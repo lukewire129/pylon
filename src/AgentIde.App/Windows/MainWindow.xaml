@@ -18,7 +18,6 @@
     <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="28" />
         </Grid.RowDefinitions>
@@ -125,100 +124,8 @@
             </Grid>
         </Border>
 
-        <!-- Slim Top Approval Toast InfoBar (Zero WebView2 Airspace Overlap) -->
-        <Border Grid.Row="1"
-                Visibility="{Binding Notifications.IsToastVisible, Converter={StaticResource BoolToVisibility}}"
-                Background="{DynamicResource StatusWarningSubtleBrush}"
-                BorderBrush="{DynamicResource StatusWarningBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="16,8">
-            <Grid DataContext="{Binding Notifications.ActiveToast}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <ui:SymbolIcon Symbol="Alert20"
-                                   FontSize="16"
-                                   Foreground="{DynamicResource StatusWarningBrush}"
-                                   Margin="0,0,8,0" />
-                    <Border Style="{StaticResource AgentBadgeBorderStyle}">
-                        <TextBlock Text="{Binding KindLabel}"
-                                   FontSize="{StaticResource FontSizeCaption}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource StatusWarningBrush}" />
-                    </Border>
-                </StackPanel>
-
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding BotName}"
-                                   FontSize="{StaticResource FontSizeBody}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   Margin="0,0,8,0" />
-                        <TextBlock Visibility="{Binding IsCreate, Converter={StaticResource BoolToVisibility}}"
-                                   FontSize="{StaticResource FontSizeSmall}"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   VerticalAlignment="Center">
-                            <Run Text="{Binding Role, Mode=OneWay}" />
-                            <Run Text=" · " />
-                            <Run Text="{Binding AgentBadge, Mode=OneWay}" />
-                        </TextBlock>
-                        <TextBlock Visibility="{Binding IsDelete, Converter={StaticResource BoolToVisibility}}"
-                                   Text="{Binding Reason}"
-                                   FontSize="{StaticResource FontSizeSmall}"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                    <TextBlock Visibility="{Binding IsCreate, Converter={StaticResource BoolToVisibility}}"
-                               Text="{Binding HarnessPath, StringFormat=하네스: {0}}"
-                               FontFamily="{DynamicResource MonoFontFamily}"
-                               FontSize="{StaticResource FontSizeCaption}"
-                               Foreground="{DynamicResource TextMutedBrush}"
-                               TextTrimming="CharacterEllipsis"
-                               Margin="0,2,0,0" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <CheckBox Visibility="{Binding IsDelete, Converter={StaticResource BoolToVisibility}}"
-                              IsChecked="{Binding PreserveHarnessOnDisk, Mode=TwoWay}"
-                              Content="하네스 폴더 디스크 보존"
-                              FontSize="{StaticResource FontSizeSmall}"
-                              Foreground="{DynamicResource TextPrimaryBrush}"
-                              VerticalAlignment="Center"
-                              Margin="0,0,12,0" />
-                    <ui:Button Content="거절"
-                               Appearance="Secondary"
-                               Padding="12,4"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Margin="0,0,8,0"
-                               Command="{Binding DataContext.Notifications.RejectProposalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                               CommandParameter="{Binding}" />
-                    <ui:Button Content="{Binding ApproveButtonText}"
-                               Appearance="Primary"
-                               Padding="12,4"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Margin="0,0,8,0"
-                               Command="{Binding DataContext.Notifications.ApproveProposalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                               CommandParameter="{Binding}" />
-                    <ui:Button Icon="{ui:SymbolIcon Dismiss16}"
-                               Appearance="Transparent"
-                               MinWidth="28"
-                               MinHeight="28"
-                               Padding="4"
-                               ToolTip="알림 닫기 (상단 알림 벨에 유지)"
-                               Command="{Binding DataContext.Notifications.DismissToastCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                               AutomationProperties.Name="승인 토스트 닫기" />
-                </StackPanel>
-            </Grid>
-        </Border>
-
         <!-- Main 3-Pane IDE Workspace -->
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="272" MinWidth="220" MaxWidth="420" />
                 <ColumnDefinition Width="4" />
@@ -384,7 +291,7 @@
         </Grid>
 
         <!-- Bottom Status Bar -->
-        <Border Grid.Row="3"
+        <Border Grid.Row="2"
                 Background="{DynamicResource AppSurfaceBrush}"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,1,0,0"
@@ -402,20 +309,29 @@
             </DockPanel>
         </Border>
 
-        <!-- Notification Bell Flyout (Native WPF Popup renders cleanly above WebView2!) -->
-        <Popup IsOpen="{Binding Notifications.IsPanelOpen, Mode=TwoWay}"
+        <!-- Notification Bell Flyout (Independent HWND WPF Popup — renders cleanly above WebView2!) -->
+        <Popup x:Name="NotificationBellPopup"
+               IsOpen="{Binding Notifications.IsPanelOpen, Mode=TwoWay}"
                PlacementTarget="{Binding ElementName=NotificationBellButton}"
                Placement="Bottom"
                HorizontalOffset="-368"
                VerticalOffset="6"
                StaysOpen="False"
                AllowsTransparency="True">
-            <Border Width="400"
+            <Border Margin="8"
+                    Width="400"
                     MaxHeight="520"
                     Background="{DynamicResource AppSurfaceBrush}"
                     BorderBrush="{DynamicResource AppBorderStrongBrush}"
                     BorderThickness="1"
                     CornerRadius="8">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14"
+                                      ShadowDepth="4"
+                                      Direction="270"
+                                      Opacity="0.28"
+                                      Color="Black" />
+                </Border.Effect>
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -597,225 +513,6 @@
                         </DockPanel>
                     </Border>
                 </Grid>
-            </Border>
-        </Popup>
-
-        <!-- Add Bot Modal (Popup renders cleanly above WebView2) -->
-        <Popup IsOpen="{Binding Sidebar.IsAddBotDialogOpen, Mode=OneWay}"
-               PlacementTarget="{Binding ElementName=RootGrid}"
-               Placement="Center"
-               StaysOpen="True"
-               AllowsTransparency="True">
-            <Border Width="480"
-                    Background="{DynamicResource AppSurfaceBrush}"
-                    BorderBrush="{DynamicResource AppBorderStrongBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="24">
-                <StackPanel>
-                    <TextBlock Text="새 봇 추가"
-                               FontSize="{StaticResource FontSizeTitle}"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               Margin="0,0,0,16" />
-
-                    <TextBlock Text="봇 이름" Style="{StaticResource FormLabelTextStyle}" />
-                    <TextBox Text="{Binding Sidebar.NewBotName, UpdateSourceTrigger=PropertyChanged}"
-                             Margin="0,0,0,12"
-                             AutomationProperties.Name="봇 이름" />
-
-                    <Grid Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="12" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="역할 프리셋" Style="{StaticResource FormLabelTextStyle}" />
-                            <ComboBox ItemsSource="{Binding Sidebar.AvailableRolePresets}"
-                                      SelectedItem="{Binding Sidebar.NewBotRolePreset, Mode=TwoWay}"
-                                      AutomationProperties.Name="봇 역할 프리셋">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Converter={StaticResource BotRolePresetToDisplay}}" />
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Text="연결 에이전트" Style="{StaticResource FormLabelTextStyle}" />
-                            <ComboBox ItemsSource="{Binding Sidebar.AvailableAgentTypes}"
-                                      SelectedItem="{Binding Sidebar.NewBotAgentType, Mode=TwoWay}"
-                                      AutomationProperties.Name="연결 에이전트 선택">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Converter={StaticResource AgentTypeToDisplay}}" />
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
-                        </StackPanel>
-                    </Grid>
-
-                    <TextBlock Text="세부 역할" Style="{StaticResource FormLabelTextStyle}" />
-                    <TextBox Text="{Binding Sidebar.NewBotRole, UpdateSourceTrigger=PropertyChanged}"
-                             Margin="0,0,0,12"
-                             AutomationProperties.Name="봇 세부 역할" />
-
-                    <TextBlock Text="하네스 폴더 (bot.json · SOUL.md · MEMORY.md · AGENTS.md 자동 생성)"
-                               Style="{StaticResource FormLabelTextStyle}" />
-                    <Grid Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="8" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox Grid.Column="0"
-                                 Text="{Binding Sidebar.NewBotHarnessPath, UpdateSourceTrigger=PropertyChanged}"
-                                 FontFamily="{DynamicResource MonoFontFamily}"
-                                 FontSize="{StaticResource FontSizeSmall}"
-                                 AutomationProperties.Name="하네스 폴더 경로" />
-                        <ui:Button Grid.Column="2"
-                                   Content="찾아보기"
-                                   Appearance="Secondary"
-                                   Command="{Binding Sidebar.BrowseBotHarnessFolderCommand}" />
-                    </Grid>
-
-                    <TextBlock Text="설명" Style="{StaticResource FormLabelTextStyle}" />
-                    <TextBox Text="{Binding Sidebar.NewBotDescription, UpdateSourceTrigger=PropertyChanged}"
-                             AcceptsReturn="True"
-                             Height="60"
-                             TextWrapping="Wrap"
-                             Margin="0,0,0,8"
-                             AutomationProperties.Name="봇 설명" />
-
-                    <TextBlock Visibility="{Binding Sidebar.AddBotValidationError, Converter={StaticResource StringToVisibility}}"
-                               Text="{Binding Sidebar.AddBotValidationError}"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Foreground="{DynamicResource StatusDangerBrush}"
-                               Margin="0,0,0,12" />
-
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                Margin="0,8,0,0">
-                        <ui:Button Content="취소"
-                                   Appearance="Secondary"
-                                   Command="{Binding Sidebar.CancelAddBotCommand}"
-                                   Margin="0,0,8,0" />
-                        <ui:Button Content="봇 추가"
-                                   Appearance="Primary"
-                                   Command="{Binding Sidebar.ConfirmAddBotCommand}" />
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-        </Popup>
-
-        <!-- Add Project Group Modal (Popup renders cleanly above WebView2) -->
-        <Popup IsOpen="{Binding Sidebar.IsAddGroupDialogOpen, Mode=OneWay}"
-               PlacementTarget="{Binding ElementName=RootGrid}"
-               Placement="Center"
-               StaysOpen="True"
-               AllowsTransparency="True">
-            <Border Width="400"
-                    Background="{DynamicResource AppSurfaceBrush}"
-                    BorderBrush="{DynamicResource AppBorderStrongBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="24">
-                <StackPanel>
-                    <TextBlock Text="새 프로젝트 그룹 추가"
-                               FontSize="{StaticResource FontSizeTitle}"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               Margin="0,0,0,16" />
-
-                    <TextBlock Text="그룹 이름" Style="{StaticResource FormLabelTextStyle}" />
-                    <TextBox Text="{Binding Sidebar.NewGroupName, UpdateSourceTrigger=PropertyChanged}"
-                             Margin="0,0,0,8"
-                             AutomationProperties.Name="프로젝트 그룹 이름" />
-
-                    <TextBlock Visibility="{Binding Sidebar.AddGroupValidationError, Converter={StaticResource StringToVisibility}}"
-                               Text="{Binding Sidebar.AddGroupValidationError}"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Foreground="{DynamicResource StatusDangerBrush}"
-                               Margin="0,0,0,12" />
-
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                Margin="0,8,0,0">
-                        <ui:Button Content="취소"
-                                   Appearance="Secondary"
-                                   Command="{Binding Sidebar.CancelAddGroupCommand}"
-                                   Margin="0,0,8,0" />
-                        <ui:Button Content="그룹 추가"
-                                   Appearance="Primary"
-                                   Command="{Binding Sidebar.ConfirmAddGroupCommand}" />
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-        </Popup>
-
-        <!-- Add Project Modal (Popup renders cleanly above WebView2) -->
-        <Popup IsOpen="{Binding Sidebar.IsAddProjectDialogOpen, Mode=OneWay}"
-               PlacementTarget="{Binding ElementName=RootGrid}"
-               Placement="Center"
-               StaysOpen="True"
-               AllowsTransparency="True">
-            <Border Width="460"
-                    Background="{DynamicResource AppSurfaceBrush}"
-                    BorderBrush="{DynamicResource AppBorderStrongBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="24">
-                <StackPanel>
-                    <TextBlock Text="프로젝트 폴더 등록"
-                               FontSize="{StaticResource FontSizeTitle}"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               Margin="0,0,0,16" />
-
-                    <TextBlock Text="소속 그룹" Style="{StaticResource FormLabelTextStyle}" />
-                    <ComboBox ItemsSource="{Binding Sidebar.AvailableProjectGroups}"
-                              SelectedItem="{Binding Sidebar.SelectedProjectGroupForAdd, Mode=TwoWay}"
-                              DisplayMemberPath="Name"
-                              Margin="0,0,0,12"
-                              AutomationProperties.Name="소속 프로젝트 그룹 선택" />
-
-                    <TextBlock Text="프로젝트 폴더 경로" Style="{StaticResource FormLabelTextStyle}" />
-                    <Grid Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="8" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox Grid.Column="0"
-                                 Text="{Binding Sidebar.NewProjectFolderPath, UpdateSourceTrigger=PropertyChanged}"
-                                 FontFamily="{DynamicResource MonoFontFamily}"
-                                 FontSize="{StaticResource FontSizeSmall}"
-                                 AutomationProperties.Name="프로젝트 폴더 경로" />
-                        <ui:Button Grid.Column="2"
-                                   Content="찾아보기"
-                                   Appearance="Secondary"
-                                   Command="{Binding Sidebar.BrowseProjectFolderCommand}" />
-                    </Grid>
-
-                    <TextBlock Visibility="{Binding Sidebar.AddProjectValidationError, Converter={StaticResource StringToVisibility}}"
-                               Text="{Binding Sidebar.AddProjectValidationError}"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Foreground="{DynamicResource StatusDangerBrush}"
-                               Margin="0,0,0,12" />
-
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                Margin="0,8,0,0">
-                        <ui:Button Content="취소"
-                                   Appearance="Secondary"
-                                   Command="{Binding Sidebar.CancelAddProjectCommand}"
-                                   Margin="0,0,8,0" />
-                        <ui:Button Content="프로젝트 등록"
-                                   Appearance="Primary"
-                                   Command="{Binding Sidebar.ConfirmAddProjectCommand}" />
-                    </StackPanel>
-                </StackPanel>
             </Border>
         </Popup>
     </Grid>

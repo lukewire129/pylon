@@ -1,0 +1,111 @@
+<Window x:Class="AgentIde.App.Windows.ApprovalToastWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="봇 승인 제안 알림"
+        Width="408"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        FontFamily="{DynamicResource UiFontFamily}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Border Margin="8"
+            Background="{DynamicResource AppSurfaceBrush}"
+            BorderBrush="{DynamicResource StatusWarningBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Padding="16">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="14"
+                              ShadowDepth="4"
+                              Direction="270"
+                              Opacity="0.28"
+                              Color="Black" />
+        </Border.Effect>
+
+        <StackPanel DataContext="{Binding ActiveToast}">
+            <DockPanel Margin="0,0,0,8">
+                <ui:Button DockPanel.Dock="Right"
+                           Icon="{ui:SymbolIcon Dismiss16}"
+                           Appearance="Transparent"
+                           MinWidth="28"
+                           MinHeight="28"
+                           Padding="4"
+                           ToolTip="토스트 닫기 (상단 알림 벨에 유지)"
+                           Command="{Binding DataContext.DismissToastCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                           AutomationProperties.Name="승인 토스트 닫기" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:SymbolIcon Symbol="Alert20"
+                                   FontSize="16"
+                                   Foreground="{DynamicResource StatusWarningBrush}"
+                                   Margin="0,0,8,0" />
+                    <Border Style="{StaticResource AgentBadgeBorderStyle}">
+                        <TextBlock Text="{Binding KindLabel}"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource StatusWarningBrush}" />
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+
+            <TextBlock Text="{Binding BotName}"
+                       FontSize="{StaticResource FontSizeSubtitle}"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}" />
+
+            <TextBlock Visibility="{Binding IsCreate, Converter={StaticResource BoolToVisibility}}"
+                       FontSize="{StaticResource FontSizeSmall}"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       Margin="0,4,0,0">
+                <Run Text="역할: " />
+                <Run Text="{Binding Role, Mode=OneWay}" />
+                <Run Text=" · 에이전트: " />
+                <Run Text="{Binding AgentBadge, Mode=OneWay}" />
+            </TextBlock>
+
+            <TextBlock Visibility="{Binding IsCreate, Converter={StaticResource BoolToVisibility}}"
+                       Text="{Binding HarnessPath}"
+                       FontFamily="{DynamicResource MonoFontFamily}"
+                       FontSize="{StaticResource FontSizeCaption}"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       Margin="0,4,0,0" />
+
+            <TextBlock Visibility="{Binding Reason, Converter={StaticResource StringToVisibility}}"
+                       Text="{Binding Reason}"
+                       FontSize="{StaticResource FontSizeSmall}"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,4,0,0" />
+
+            <CheckBox Visibility="{Binding IsDelete, Converter={StaticResource BoolToVisibility}}"
+                      IsChecked="{Binding PreserveHarnessOnDisk, Mode=TwoWay}"
+                      Content="하네스 폴더 디스크 보존 (기본 ON)"
+                      FontSize="{StaticResource FontSizeSmall}"
+                      Foreground="{DynamicResource TextPrimaryBrush}"
+                      Margin="0,8,0,0" />
+
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        Margin="0,12,0,0">
+                <ui:Button Content="거절"
+                           Appearance="Secondary"
+                           Padding="12,4"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Margin="0,0,8,0"
+                           Command="{Binding DataContext.RejectProposalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                           CommandParameter="{Binding}" />
+                <ui:Button Content="{Binding ApproveButtonText}"
+                           Appearance="Primary"
+                           Padding="12,4"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Command="{Binding DataContext.ApproveProposalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                           CommandParameter="{Binding}" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

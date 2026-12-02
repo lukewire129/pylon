@@ -36,6 +36,8 @@ public sealed partial class BotProposalItemViewModel : ObservableObject
         Proposal = proposal;
         _preserveHarnessOnDisk = proposal.PreserveHarnessOnDisk;
     }
+
+    public override string ToString() => $"{KindLabel}: {BotName}";
 }
 
 public sealed partial class BotNotificationsViewModel : ObservableObject

@@ -1,0 +1,131 @@
+<Window x:Class="AgentIde.App.Windows.AddBotDialogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="새 봇 추가"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="{DynamicResource OverlayBackdropBrush}"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        FontFamily="{DynamicResource UiFontFamily}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        PreviewKeyDown="OnPreviewKeyDown">
+    <Grid>
+        <Border Width="480"
+                Background="{DynamicResource AppSurfaceBrush}"
+                BorderBrush="{DynamicResource AppBorderStrongBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="24"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,16">
+                    <ui:Button DockPanel.Dock="Right"
+                               Icon="{ui:SymbolIcon Dismiss16}"
+                               Appearance="Transparent"
+                               MinWidth="28"
+                               MinHeight="28"
+                               Padding="4"
+                               ToolTip="닫기 (Esc)"
+                               Command="{Binding CancelAddBotCommand}"
+                               AutomationProperties.Name="새 봇 추가 닫기" />
+                    <TextBlock Text="새 봇 추가"
+                               FontSize="{StaticResource FontSizeTitle}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+
+                <TextBlock Text="봇 이름" Style="{StaticResource FormLabelTextStyle}" />
+                <TextBox x:Name="BotNameTextBox"
+                         Text="{Binding NewBotName, UpdateSourceTrigger=PropertyChanged}"
+                         Margin="0,0,0,12"
+                         AutomationProperties.Name="봇 이름" />
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="역할 프리셋" Style="{StaticResource FormLabelTextStyle}" />
+                        <ComboBox ItemsSource="{Binding AvailableRolePresets}"
+                                  SelectedItem="{Binding NewBotRolePreset, Mode=TwoWay}"
+                                  AutomationProperties.Name="봇 역할 프리셋">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Converter={StaticResource BotRolePresetToDisplay}}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="연결 에이전트" Style="{StaticResource FormLabelTextStyle}" />
+                        <ComboBox ItemsSource="{Binding AvailableAgentTypes}"
+                                  SelectedItem="{Binding NewBotAgentType, Mode=TwoWay}"
+                                  AutomationProperties.Name="연결 에이전트 선택">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Converter={StaticResource AgentTypeToDisplay}}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="세부 역할" Style="{StaticResource FormLabelTextStyle}" />
+                <TextBox Text="{Binding NewBotRole, UpdateSourceTrigger=PropertyChanged}"
+                         Margin="0,0,0,12"
+                         AutomationProperties.Name="봇 세부 역할" />
+
+                <TextBlock Text="하네스 폴더 (bot.json · SOUL.md · MEMORY.md · AGENTS.md 자동 생성)"
+                           Style="{StaticResource FormLabelTextStyle}" />
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Grid.Column="0"
+                             Text="{Binding NewBotHarnessPath, UpdateSourceTrigger=PropertyChanged}"
+                             FontFamily="{DynamicResource MonoFontFamily}"
+                             FontSize="{StaticResource FontSizeSmall}"
+                             AutomationProperties.Name="하네스 폴더 경로" />
+                    <ui:Button Grid.Column="2"
+                               Content="찾아보기"
+                               Appearance="Secondary"
+                               Command="{Binding BrowseBotHarnessFolderCommand}" />
+                </Grid>
+
+                <TextBlock Text="설명" Style="{StaticResource FormLabelTextStyle}" />
+                <TextBox Text="{Binding NewBotDescription, UpdateSourceTrigger=PropertyChanged}"
+                         AcceptsReturn="True"
+                         Height="60"
+                         TextWrapping="Wrap"
+                         Margin="0,0,0,8"
+                         AutomationProperties.Name="봇 설명" />
+
+                <TextBlock Visibility="{Binding AddBotValidationError, Converter={StaticResource StringToVisibility}}"
+                           Text="{Binding AddBotValidationError}"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="{DynamicResource StatusDangerBrush}"
+                           Margin="0,0,0,12" />
+
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            Margin="0,8,0,0">
+                    <ui:Button Content="취소"
+                               Appearance="Secondary"
+                               Command="{Binding CancelAddBotCommand}"
+                               Margin="0,0,8,0" />
+                    <ui:Button Content="봇 추가"
+                               Appearance="Primary"
+                               Command="{Binding ConfirmAddBotCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>
