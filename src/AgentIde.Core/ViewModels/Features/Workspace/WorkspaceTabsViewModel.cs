@@ -15,6 +15,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     private readonly ILocalApiInfo _localApiInfo;
     private readonly IFileSystemService _fileSystem;
     private readonly IThemeService _themeService;
+    private readonly IBotSessionStore? _botSessionStore;
+    private readonly IBotHarnessService? _botHarnessService;
 
     public ObservableCollection<WorkspaceTabViewModel> Tabs { get; } = [];
 
@@ -22,6 +24,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     private WorkspaceTabViewModel? _activeTab;
 
     public event EventHandler<string>? FileSaved;
+    public event EventHandler? TabsChanged;
+    public event EventHandler<(string BotId, string WorkingDirectory)>? BotWorkingDirectoryChanged;
 
     public WorkspaceTabsViewModel(
         IPowerShellSessionFactory sessionFactory,
@@ -29,7 +33,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         IMarkdownRenderService markdownRenderer,
         ILocalApiInfo localApiInfo,
         IFileSystemService? fileSystem = null,
-        IThemeService? themeService = null)
+        IThemeService? themeService = null,
+        IBotSessionStore? botSessionStore = null,
+        IBotHarnessService? botHarnessService = null)
     {
         _sessionFactory = sessionFactory;
         _dispatcher = dispatcher;
@@ -37,8 +43,15 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         _localApiInfo = localApiInfo;
         _fileSystem = fileSystem ?? new FileSystemService();
         _themeService = themeService ?? new ThemeService();
+        _botSessionStore = botSessionStore;
+        _botHarnessService = botHarnessService;
 
         _themeService.ThemeChanged += OnThemeChanged;
+    }
+
+    partial void OnActiveTabChanged(WorkspaceTabViewModel? value)
+    {
+        TabsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public JobGraphTabViewModel OpenOrFocusJobGraph(
@@ -92,6 +105,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return existing;
         }
 
+        var savedSession = _botSessionStore?.Load(bot);
+        var effectiveWorkingDir = ResolveBotWorkingDirectory(bot, savedSession, workingDirectory);
+
         var projectSummary = string.Join(";", registeredProjects.Select(p => $"{p.Name}={p.RootPath}"));
         var apiUrl = string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl)
             ? "http://127.0.0.1:0"
@@ -108,19 +124,26 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ["AGENTIDE_PROJECTS"] = projectSummary
         };
 
-        var contextSummary = $"연결 에이전트: {bot.AgentBadge} · 등록 프로젝트 {registeredProjects.Count}개 · API {apiUrl}";
         var tab = new TerminalTabViewModel(
             key,
             $"봇 · {bot.Name}",
-            workingDirectory,
+            effectiveWorkingDir,
             _sessionFactory,
             _dispatcher,
             env,
             bot,
-            contextSummary);
+            label: bot.Name,
+            botSessionStore: _botSessionStore,
+            restoredSession: savedSession);
+
+        tab.WorkingDirectoryChanged += (_, newDir) =>
+        {
+            BotWorkingDirectoryChanged?.Invoke(this, (bot.Id, newDir));
+        };
 
         Tabs.Add(tab);
         ActiveTab = tab;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
         return tab;
     }
 
@@ -145,10 +168,13 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             normalized,
             _sessionFactory,
             _dispatcher,
-            env);
+            env,
+            bot: null,
+            label: label);
 
         Tabs.Add(tab);
         ActiveTab = tab;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
         return tab;
     }
 
@@ -240,6 +266,70 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                 ? Tabs[Math.Min(index, Tabs.Count - 1)]
                 : null;
         }
+
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void FocusTabByKey(string? tabKey)
+    {
+        if (string.IsNullOrWhiteSpace(tabKey))
+        {
+            return;
+        }
+
+        var match = Tabs.FirstOrDefault(t => string.Equals(t.TabKey, tabKey, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            ActiveTab = match;
+        }
+    }
+
+    public List<PersistedTabEntry> CapturePersistedTabs()
+    {
+        var entries = new List<PersistedTabEntry>();
+        foreach (var tab in Tabs)
+        {
+            if (tab is TerminalTabViewModel termTab)
+            {
+                if (termTab.IsAgentTerminal && !string.IsNullOrWhiteSpace(termTab.BotId))
+                {
+                    entries.Add(new PersistedTabEntry(
+                        termTab.TabKey,
+                        PersistedTabKind.AgentTerminal,
+                        termTab.Title,
+                        BotId: termTab.BotId,
+                        WorkingDirectory: termTab.WorkingDirectory,
+                        Label: termTab.Label));
+                }
+                else
+                {
+                    entries.Add(new PersistedTabEntry(
+                        termTab.TabKey,
+                        PersistedTabKind.PowerShellTerminal,
+                        termTab.Title,
+                        WorkingDirectory: termTab.WorkingDirectory,
+                        Label: termTab.Label));
+                }
+            }
+            else if (tab is JobGraphTabViewModel graphTab)
+            {
+                entries.Add(new PersistedTabEntry(
+                    graphTab.TabKey,
+                    PersistedTabKind.JobGraph,
+                    graphTab.Title,
+                    JobId: graphTab.JobId));
+            }
+        }
+
+        return entries;
+    }
+
+    public void PersistAllBotSessions()
+    {
+        foreach (var termTab in Tabs.OfType<TerminalTabViewModel>())
+        {
+            termTab.PersistBotSession(force: true);
+        }
     }
 
     public void CloseAll()
@@ -251,6 +341,51 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
         Tabs.Clear();
         ActiveTab = null;
+    }
+
+    private string ResolveBotWorkingDirectory(
+        BotModel bot,
+        BotSessionState? savedSession,
+        string fallbackWorkingDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(savedSession?.LastWorkingDirectory) &&
+            Directory.Exists(savedSession.LastWorkingDirectory))
+        {
+            return savedSession.LastWorkingDirectory;
+        }
+
+        if (!string.IsNullOrWhiteSpace(bot.LastWorkingDirectory) &&
+            Directory.Exists(bot.LastWorkingDirectory))
+        {
+            return bot.LastWorkingDirectory;
+        }
+
+        if (!string.IsNullOrWhiteSpace(bot.HarnessPath))
+        {
+            try
+            {
+                if (_botHarnessService is not null)
+                {
+                    var scaffold = _botHarnessService.ScaffoldHarness(bot);
+                    if (Directory.Exists(scaffold.HarnessPath))
+                    {
+                        return scaffold.HarnessPath;
+                    }
+                }
+                else if (Directory.Exists(bot.HarnessPath))
+                {
+                    return bot.HarnessPath;
+                }
+            }
+            catch
+            {
+                // Fall back to project directory if harness path is not writable.
+            }
+        }
+
+        return Directory.Exists(fallbackWorkingDirectory)
+            ? fallbackWorkingDirectory
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     }
 
     private void OnThemeChanged(object? sender, AppThemeMode theme)

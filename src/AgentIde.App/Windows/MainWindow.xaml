@@ -22,106 +22,130 @@
             <RowDefinition Height="28" />
         </Grid.RowDefinitions>
 
-        <!-- Top TitleBar: Global Job Scope + Right-Aligned Theme Toggle & Notification Bell -->
+        <!-- Top TitleBar: Native Wpf.Ui TitleBar slots so CenterContent & TrailingContent receive hit-testing cleanly -->
         <Border Grid.Row="0"
                 Background="{DynamicResource AppSurfaceBrush}"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,0,0,1">
-            <Grid>
-                <ui:TitleBar Title="AgentIde"
-                             Height="48"
-                             ShowMaximize="True"
-                             ShowMinimize="True"
-                             ShowClose="True">
-                    <ui:TitleBar.Icon>
-                        <ui:SymbolIcon Symbol="Share24"
-                                       FontSize="16"
-                                       Foreground="{DynamicResource AccentPrimaryBrush}"
-                                       Margin="8,0,4,0" />
-                    </ui:TitleBar.Icon>
-                </ui:TitleBar>
+            <ui:TitleBar x:Name="MainTitleBar"
+                         Title="AgentIde"
+                         Height="48"
+                         HorizontalContentAlignment="Center"
+                         VerticalContentAlignment="Center"
+                         ShowMaximize="True"
+                         ShowMinimize="True"
+                         ShowClose="True">
+                <ui:TitleBar.Icon>
+                    <ui:SymbolIcon Symbol="Share24"
+                                   FontSize="16"
+                                   Foreground="{DynamicResource AccentPrimaryBrush}"
+                                   Margin="12,0,4,0" />
+                </ui:TitleBar.Icon>
+
+                <ui:TitleBar.Header>
+                    <TextBlock Text="AgentIde"
+                               FontSize="{StaticResource FontSizeBody}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"
+                               Margin="4,0,12,0"
+                               IsHitTestVisible="False" />
+                </ui:TitleBar.Header>
 
                 <!-- Centered Job Scope ComboBox -->
-                <StackPanel Orientation="Horizontal"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <TextBlock Text="Job 스코프"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,8,0" />
-                    <ComboBox Width="340"
-                              Height="32"
-                              ItemsSource="{Binding ScopeOptions}"
-                              SelectedItem="{Binding SelectedScope, Mode=TwoWay}"
-                              DisplayMemberPath="DisplayName"
-                              FontSize="{StaticResource FontSizeSmall}"
-                              VerticalContentAlignment="Center"
-                              AutomationProperties.Name="전역 Job 스코프 선택" />
-                </StackPanel>
+                <ui:TitleBar.CenterContent>
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <TextBlock Text="Job 스코프"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                        <ComboBox x:Name="JobScopeComboBox"
+                                  Width="340"
+                                  Height="32"
+                                  ItemsSource="{Binding ScopeOptions}"
+                                  SelectedItem="{Binding SelectedScope, Mode=TwoWay}"
+                                  DisplayMemberPath="DisplayName"
+                                  FontSize="{StaticResource FontSizeSmall}"
+                                  VerticalContentAlignment="Center"
+                                  shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                  AutomationProperties.AutomationId="JobScopeComboBox"
+                                  AutomationProperties.Name="전역 Job 스코프 선택" />
+                    </StackPanel>
+                </ui:TitleBar.CenterContent>
 
                 <!-- Right Controls (positioned cleanly left of native Min/Max/Close buttons) -->
-                <StackPanel Orientation="Horizontal"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Center"
-                            Margin="0,0,148,0"
-                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <ui:Button Command="{Binding ToggleThemeCommand}"
-                               Appearance="Transparent"
-                               MinHeight="32"
-                               Padding="8,4"
-                               Margin="0,0,4,0"
-                               ToolTip="{Binding ThemeToggleTooltip}"
-                               AutomationProperties.Name="{Binding ThemeToggleTooltip}">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <ui:SymbolIcon Symbol="{Binding IsDarkTheme, Converter={StaticResource ThemeToSymbol}}"
-                                           FontSize="16"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           Margin="0,0,4,0" />
-                            <TextBlock Text="{Binding ThemeToggleLabel}"
-                                       FontSize="{StaticResource FontSizeSmall}"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
-                    </ui:Button>
-
-                    <Grid x:Name="NotificationBellHost">
-                        <ui:Button x:Name="NotificationBellButton"
-                                   Command="{Binding Notifications.TogglePanelCommand}"
+                <ui:TitleBar.TrailingContent>
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="0,0,8,0"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <ui:Button x:Name="ThemeToggleButton"
+                                   Command="{Binding ToggleThemeCommand}"
                                    Appearance="Transparent"
-                                   MinWidth="32"
                                    MinHeight="32"
-                                   Padding="6"
-                                   ToolTip="봇 생성·삭제 승인 알림"
-                                   AutomationProperties.Name="봇 승인 알림 패널 열기">
-                            <ui:SymbolIcon Symbol="Alert20"
-                                           FontSize="16"
-                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                   Padding="8,4"
+                                   Margin="0,0,4,0"
+                                   shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                   ToolTip="{Binding ThemeToggleTooltip}"
+                                   AutomationProperties.AutomationId="ThemeToggleButton"
+                                   AutomationProperties.Name="{Binding ThemeToggleTooltip}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="{Binding IsDarkTheme, Converter={StaticResource ThemeToSymbol}}"
+                                               FontSize="16"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               Margin="0,0,4,0" />
+                                <TextBlock Text="{Binding ThemeToggleLabel}"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
                         </ui:Button>
 
-                        <Border Visibility="{Binding Notifications.HasPendingProposals, Converter={StaticResource BoolToVisibility}}"
-                                Background="{DynamicResource StatusWarningBrush}"
-                                CornerRadius="8"
-                                MinWidth="16"
-                                Height="16"
-                                Padding="4,0"
-                                HorizontalAlignment="Right"
-                                VerticalAlignment="Top"
-                                Margin="0,2,2,0"
-                                IsHitTestVisible="False">
-                            <TextBlock Text="{Binding Notifications.BadgeText}"
-                                       FontSize="10"
-                                       FontWeight="Bold"
-                                       Typography.NumeralAlignment="Tabular"
-                                       Foreground="{DynamicResource TextOnAccentBrush}"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center" />
-                        </Border>
-                    </Grid>
-                </StackPanel>
-            </Grid>
+                        <Grid x:Name="NotificationBellHost"
+                              shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                            <ui:Button x:Name="NotificationBellButton"
+                                       Command="{Binding Notifications.TogglePanelCommand}"
+                                       Appearance="Transparent"
+                                       MinWidth="32"
+                                       MinHeight="32"
+                                       Padding="6"
+                                       shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                       ToolTip="봇 생성·삭제 승인 알림"
+                                       AutomationProperties.AutomationId="NotificationBellButton"
+                                       AutomationProperties.Name="봇 승인 알림 패널 열기">
+                                <ui:SymbolIcon Symbol="Alert20"
+                                               FontSize="16"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </ui:Button>
+
+                            <Border Visibility="{Binding Notifications.HasPendingProposals, Converter={StaticResource BoolToVisibility}}"
+                                    Background="{DynamicResource StatusWarningBrush}"
+                                    CornerRadius="8"
+                                    MinWidth="16"
+                                    Height="16"
+                                    Padding="4,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    Margin="0,2,2,0"
+                                    IsHitTestVisible="False">
+                                <TextBlock Text="{Binding Notifications.BadgeText}"
+                                           FontSize="10"
+                                           FontWeight="Bold"
+                                           Typography.NumeralAlignment="Tabular"
+                                           Foreground="{DynamicResource TextOnAccentBrush}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </ui:TitleBar.TrailingContent>
+            </ui:TitleBar>
         </Border>
 
         <!-- Main 3-Pane IDE Workspace -->
@@ -142,112 +166,141 @@
                           Style="{StaticResource WorkspaceGridSplitterStyle}"
                           ResizeDirection="Columns" />
 
-            <!-- Center Multi-Tab Workspace -->
+            <!-- Center Multi-Tab Workspace (Non-destructive tab host preserves WebView2 & ConPTY across tab switches) -->
             <Grid Grid.Column="2" Background="{DynamicResource AppCanvasBrush}">
-                <TabControl ItemsSource="{Binding Workspace.Tabs}"
-                            SelectedItem="{Binding Workspace.ActiveTab, Mode=TwoWay}"
-                            Background="{DynamicResource AppCanvasBrush}"
-                            BorderThickness="0"
-                            Padding="0">
-                    <TabControl.Template>
-                        <ControlTemplate TargetType="TabControl">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-                                <!-- Tab Strip -->
-                                <Border Grid.Row="0"
-                                        Background="{DynamicResource AppSurfaceBrush}"
-                                        BorderBrush="{DynamicResource AppBorderBrush}"
-                                        BorderThickness="0,0,0,1">
-                                    <ScrollViewer HorizontalScrollBarVisibility="Auto"
-                                                  VerticalScrollBarVisibility="Disabled">
-                                        <ScrollViewer.Resources>
-                                            <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
-                                        </ScrollViewer.Resources>
-                                        <TabPanel IsItemsHost="True" Margin="4,4,4,0" />
-                                    </ScrollViewer>
-                                </Border>
+                <!-- Tab Strip -->
+                <Border Grid.Row="0"
+                        Background="{DynamicResource AppSurfaceBrush}"
+                        BorderBrush="{DynamicResource AppBorderBrush}"
+                        BorderThickness="0,0,0,1">
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Disabled">
+                        <ScrollViewer.Resources>
+                            <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                        </ScrollViewer.Resources>
+                        <ListBox x:Name="WorkspaceTabStrip"
+                                 ItemsSource="{Binding Workspace.Tabs}"
+                                 SelectedItem="{Binding Workspace.ActiveTab, Mode=TwoWay}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="4,4,4,0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" IsItemsHost="True" />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                    <Setter Property="Padding" Value="12,6" />
+                                    <Setter Property="Margin" Value="0,0,2,0" />
+                                    <Setter Property="Cursor" Value="Hand" />
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="TabBorder"
+                                                        Background="{TemplateBinding Background}"
+                                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                                        BorderThickness="1,1,1,0"
+                                                        CornerRadius="6,6,0,0"
+                                                        Padding="{TemplateBinding Padding}">
+                                                    <ContentPresenter VerticalAlignment="Center" />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AppHoverBrush}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AppCanvasBrush}" />
+                                                        <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:SymbolIcon Symbol="{Binding Kind, Converter={StaticResource TabKindToSymbol}}"
+                                                       FontSize="13"
+                                                       Foreground="{DynamicResource AccentPrimaryBrush}"
+                                                       Margin="0,0,8,0"
+                                                       VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontSize="{StaticResource FontSizeSmall}"
+                                                   MaxWidth="210"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <Button Content="×"
+                                                ToolTip="탭 닫기"
+                                                Command="{Binding DataContext.Workspace.CloseTabCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Foreground="{DynamicResource TextMutedBrush}"
+                                                FontSize="14"
+                                                Padding="4,0"
+                                                Margin="8,0,0,0"
+                                                Cursor="Hand"
+                                                VerticalAlignment="Center"
+                                                AutomationProperties.Name="탭 닫기" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </ScrollViewer>
+                </Border>
 
-                                <!-- Active Tab Content -->
-                                <ContentPresenter Grid.Row="1"
-                                                  ContentSource="SelectedContent" />
-                            </Grid>
-                        </ControlTemplate>
-                    </TabControl.Template>
-
-                    <TabControl.ItemContainerStyle>
-                        <Style TargetType="TabItem">
-                            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
-                            <Setter Property="Background" Value="Transparent" />
-                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-                            <Setter Property="BorderBrush" Value="Transparent" />
-                            <Setter Property="Padding" Value="12,6" />
-                            <Setter Property="Margin" Value="0,0,2,0" />
-                            <Setter Property="Cursor" Value="Hand" />
-                            <Setter Property="Template">
+                <!-- Persistent Tab Content Host: each tab view stays alive via Visibility toggling -->
+                <ItemsControl Grid.Row="1"
+                              ItemsSource="{Binding Workspace.Tabs}"
+                              Background="{DynamicResource AppCanvasBrush}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <Grid IsItemsHost="True" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemContainerStyle>
+                        <Style TargetType="ContentPresenter">
+                            <Setter Property="Visibility">
                                 <Setter.Value>
-                                    <ControlTemplate TargetType="TabItem">
-                                        <Border x:Name="TabBorder"
-                                                Background="{TemplateBinding Background}"
-                                                BorderBrush="{TemplateBinding BorderBrush}"
-                                                BorderThickness="1,1,1,0"
-                                                CornerRadius="6,6,0,0"
-                                                Padding="{TemplateBinding Padding}">
-                                            <ContentPresenter ContentSource="Header"
-                                                              VerticalAlignment="Center" />
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AppHoverBrush}" />
-                                            </Trigger>
-                                            <Trigger Property="IsSelected" Value="True">
-                                                <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AppCanvasBrush}" />
-                                                <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
-                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
+                                    <MultiBinding Converter="{StaticResource ActiveTabToVisibility}">
+                                        <Binding />
+                                        <Binding Path="DataContext.Workspace.ActiveTab"
+                                                 RelativeSource="{RelativeSource AncestorType=Window}" />
+                                    </MultiBinding>
+                                </Setter.Value>
+                            </Setter>
+                            <Setter Property="Panel.ZIndex">
+                                <Setter.Value>
+                                    <MultiBinding Converter="{StaticResource ActiveTabToZIndex}">
+                                        <Binding />
+                                        <Binding Path="DataContext.Workspace.ActiveTab"
+                                                 RelativeSource="{RelativeSource AncestorType=Window}" />
+                                    </MultiBinding>
                                 </Setter.Value>
                             </Setter>
                         </Style>
-                    </TabControl.ItemContainerStyle>
-
-                    <TabControl.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <ui:SymbolIcon Symbol="{Binding Kind, Converter={StaticResource TabKindToSymbol}}"
-                                               FontSize="13"
-                                               Foreground="{DynamicResource AccentPrimaryBrush}"
-                                               Margin="0,0,8,0"
-                                               VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding Title}"
-                                           FontSize="{StaticResource FontSizeSmall}"
-                                           MaxWidth="210"
-                                           TextTrimming="CharacterEllipsis"
-                                           VerticalAlignment="Center" />
-                                <Button Content="×"
-                                        ToolTip="탭 닫기"
-                                        Command="{Binding DataContext.Workspace.CloseTabCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                        CommandParameter="{Binding}"
-                                        Background="Transparent"
-                                        BorderThickness="0"
-                                        Foreground="{DynamicResource TextMutedBrush}"
-                                        FontSize="14"
-                                        Padding="4,0"
-                                        Margin="8,0,0,0"
-                                        Cursor="Hand"
-                                        VerticalAlignment="Center"
-                                        AutomationProperties.Name="탭 닫기" />
-                            </StackPanel>
-                        </DataTemplate>
-                    </TabControl.ItemTemplate>
-                </TabControl>
+                    </ItemsControl.ItemContainerStyle>
+                </ItemsControl>
 
                 <!-- Empty Workspace Prompt when all tabs closed -->
-                <Border Background="{DynamicResource AppCanvasBrush}"
+                <Border Grid.Row="1"
+                        Background="{DynamicResource AppCanvasBrush}"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         Padding="24">

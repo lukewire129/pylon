@@ -7,12 +7,13 @@ internal sealed class FakePowerShellSession : IPowerShellSession
 {
     public PowerShellSessionOptions Options { get; }
     public List<string> SentCommands { get; } = [];
+    public List<string> SentInputs { get; } = [];
+    public List<(int Cols, int Rows)> ResizeCalls { get; } = [];
     public bool IsDisposed { get; private set; }
     public bool IsRunning { get; private set; }
     public string ShellDisplayName => "pwsh-fake";
 
     public event EventHandler<string>? OutputReceived;
-    public event EventHandler<string>? ErrorReceived;
     public event EventHandler<int>? Exited;
 
     public FakePowerShellSession(PowerShellSessionOptions options)
@@ -23,14 +24,26 @@ internal sealed class FakePowerShellSession : IPowerShellSession
     public void Start()
     {
         IsRunning = true;
-        OutputReceived?.Invoke(this, "fake-started");
+        OutputReceived?.Invoke(this, "fake-started\r\n");
+    }
+
+    public Task SendInputAsync(string data)
+    {
+        SentInputs.Add(data);
+        OutputReceived?.Invoke(this, data);
+        return Task.CompletedTask;
     }
 
     public Task SendCommandAsync(string command)
     {
         SentCommands.Add(command);
-        OutputReceived?.Invoke(this, $"echo:{command}");
+        OutputReceived?.Invoke(this, $"echo:{command}\r\n");
         return Task.CompletedTask;
+    }
+
+    public void Resize(int cols, int rows)
+    {
+        ResizeCalls.Add((cols, rows));
     }
 
     public void Restart()
@@ -45,9 +58,9 @@ internal sealed class FakePowerShellSession : IPowerShellSession
         Exited?.Invoke(this, 0);
     }
 
-    public void EmitError(string error)
+    public void EmitOutput(string chunk)
     {
-        ErrorReceived?.Invoke(this, error);
+        OutputReceived?.Invoke(this, chunk);
     }
 }
 

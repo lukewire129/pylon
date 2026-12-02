@@ -25,6 +25,8 @@
     <conv:BotRolePresetToDisplayConverter x:Key="BotRolePresetToDisplay" />
     <conv:ThemeToSymbolConverter x:Key="ThemeToSymbol" />
     <conv:BoolToChevronConverter x:Key="BoolToChevron" />
+    <conv:ReferenceEqualityToVisibilityConverter x:Key="ActiveTabToVisibility" />
+    <conv:ReferenceEqualityToZIndexConverter x:Key="ActiveTabToZIndex" />
 
     <!-- Thin Seamless ScrollBar Style -->
     <Style x:Key="ThinScrollThumbStyle" TargetType="Thumb">

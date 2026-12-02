@@ -30,13 +30,22 @@ public partial class App : Application
 
         DispatcherUnhandledException += OnDispatcherUnhandledException;
 
+        var statePathOverride = ParseCliOption(e.Args, "--state-path");
+
         var builder = Host.CreateApplicationBuilder(e.Args);
-        ConfigureServices(builder.Services);
+        ConfigureServices(builder.Services, statePathOverride);
 
         _host = builder.Build();
         WebViewEnvironment = _host.Services.GetRequiredService<WebView2EnvironmentProvider>();
         ThemeService = _host.Services.GetRequiredService<IThemeService>();
         ThemeAdapter = _host.Services.GetRequiredService<WpfThemeAdapter>();
+
+        var workspaceState = _host.Services.GetRequiredService<IWorkspaceStateService>();
+        if (workspaceState.InitialUiState is { } savedUi)
+        {
+            ThemeService.SetTheme(savedUi.ThemeMode);
+        }
+
         ThemeAdapter.ApplyCurrentTheme();
 
         await _host.StartAsync();
@@ -73,17 +82,23 @@ public partial class App : Application
         Console.Error.WriteLine($"Unhandled exception: {e.Exception}");
     }
 
-    private static void ConfigureServices(IServiceCollection services)
+    private static void ConfigureServices(IServiceCollection services, string? statePathOverride)
     {
         // Core Services
         services.AddSingleton<IThemeService, ThemeService>();
         services.AddSingleton<IBotHarnessService, BotHarnessService>();
+        services.AddSingleton<IAppStateStore>(_ => new JsonAppStateStore(statePathOverride));
+        services.AddSingleton<IBotSessionStore, BotSessionStore>();
         services.AddSingleton<IGitService, GitService>();
         services.AddSingleton<IFileSystemService, FileSystemService>();
         services.AddSingleton<IDiffService, DiffService>();
         services.AddSingleton<IMarkdownRenderService, MarkdownRenderService>();
         services.AddSingleton<IPowerShellSessionFactory, PowerShellSessionFactory>();
-        services.AddSingleton<IWorkspaceStateService, WorkspaceStateService>();
+        services.AddSingleton<IWorkspaceStateService>(sp => new WorkspaceStateService(
+            sp.GetRequiredService<IGitService>(),
+            seedData: null,
+            botHarnessService: sp.GetRequiredService<IBotHarnessService>(),
+            appStateStore: sp.GetRequiredService<IAppStateStore>()));
 
         // Local Kestrel HTTP API BackgroundService
         services.AddSingleton<LocalApiHostService>();
@@ -105,5 +120,18 @@ public partial class App : Application
 
         // Windows
         services.AddSingleton<MainWindow>();
+    }
+
+    private static string? ParseCliOption(string[] args, string optionName)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], optionName, StringComparison.OrdinalIgnoreCase))
+            {
+                return args[i + 1];
+            }
+        }
+
+        return null;
     }
 }

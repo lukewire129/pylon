@@ -113,23 +113,42 @@ public sealed class CoreServicesAndApiTests
     [Fact]
     public async Task PowerShellSession_ExecutesRealCommand_AndInjectsEnvironmentVariables()
     {
+        var outputBuffer = new System.Text.StringBuilder();
+        var sync = new object();
         var outputTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
         using var session = new PowerShellSession(new PowerShellSessionOptions(
             Directory.GetCurrentDirectory(),
             new Dictionary<string, string> { ["AGENTIDE_BOT"] = "bot-smoke" }));
 
-        session.OutputReceived += (_, line) =>
+        session.OutputReceived += (_, chunk) =>
         {
-            if (line.Contains("BOT=bot-smoke", StringComparison.Ordinal))
+            string combined;
+            lock (sync)
             {
-                outputTcs.TrySetResult(line);
+                outputBuffer.Append(chunk);
+                combined = StripAnsi(outputBuffer.ToString());
+            }
+
+            if (combined.Contains("BOT_RESULT=bot-smoke", StringComparison.Ordinal))
+            {
+                outputTcs.TrySetResult(combined);
             }
         };
 
         session.Start();
-        await session.SendCommandAsync("Write-Output \"BOT=$env:AGENTIDE_BOT\"");
+        await Task.Delay(500);
+        await session.SendCommandAsync("Write-Output \"BOT_RESULT=$env:AGENTIDE_BOT\"");
 
-        var matched = await outputTcs.Task.WaitAsync(TimeSpan.FromSeconds(8));
-        Assert.Contains("BOT=bot-smoke", matched);
+        var matched = await outputTcs.Task.WaitAsync(TimeSpan.FromSeconds(12));
+        Assert.Contains("BOT_RESULT=bot-smoke", matched);
+    }
+
+    private static string StripAnsi(string input)
+    {
+        return System.Text.RegularExpressions.Regex.Replace(
+            input,
+            @"\x1B(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\))",
+            string.Empty);
     }
 }

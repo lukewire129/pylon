@@ -24,16 +24,24 @@ public static class AgentTypeMetadata
         };
     }
 
-    public static string GetDefaultLaunchCommand(AgentType agentType, string botName)
+    public static string? GetDefaultLaunchCommand(
+        AgentType agentType,
+        string botName,
+        string? resumeSessionId = null,
+        bool resumeOnReopen = false)
     {
         return agentType switch
         {
-            AgentType.Claude => "claude",
-            AgentType.Codex => "codex",
+            AgentType.Claude => !string.IsNullOrWhiteSpace(resumeSessionId)
+                ? $"claude --resume {resumeSessionId}"
+                : (resumeOnReopen ? "claude --continue" : "claude"),
+            AgentType.Codex => !string.IsNullOrWhiteSpace(resumeSessionId)
+                ? $"codex resume {resumeSessionId}"
+                : "codex",
             AgentType.Agy => "agy",
             AgentType.Copilot => "gh copilot",
-            AgentType.ScriptOnly => $"Write-Host '[{botName}] script-only 세션 준비 완료 (AGENTIDE_API='$env:AGENTIDE_API')'",
-            _ => "Write-Host 'Agent session ready'"
+            AgentType.ScriptOnly => null,
+            _ => null
         };
     }
 }
@@ -215,7 +223,8 @@ public sealed record BotModel(
     BotStatus Status,
     string CurrentActivity,
     string HarnessPath = "",
-    BotRolePreset RolePreset = BotRolePreset.Custom)
+    BotRolePreset RolePreset = BotRolePreset.Custom,
+    string LastWorkingDirectory = "")
 {
     public string AgentBadge => AgentTypeMetadata.ToBadgeText(AgentType);
     public string StatusText => WorkStatusMetadata.ToBotStatusText(Status);

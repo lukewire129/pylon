@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgentIde Terminal</title>
+  <link rel="stylesheet" href="xterm.css" />
+  <style>
+    :root {
+      --canvas-bg: #11141A;
+      --scroll-thumb: #344054;
+      --scroll-thumb-hover: #475569;
+    }
+
+    html[data-theme="light"] {
+      --canvas-bg: #F8FAFC;
+      --scroll-thumb: #CBD5E1;
+      --scroll-thumb-hover: #94A3B8;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--canvas-bg);
+    }
+
+    #terminal-root {
+      width: 100%;
+      height: 100%;
+      padding: 6px 8px 6px 10px;
+      background-color: var(--canvas-bg);
+    }
+
+    .xterm {
+      height: 100%;
+    }
+
+    .xterm-viewport {
+      background-color: var(--canvas-bg) !important;
+      scrollbar-width: thin;
+      scrollbar-color: var(--scroll-thumb) transparent;
+    }
+
+    .xterm-viewport::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    .xterm-viewport::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    .xterm-viewport::-webkit-scrollbar-thumb {
+      background-color: var(--scroll-thumb);
+      border-radius: 4px;
+    }
+
+    .xterm-viewport::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scroll-thumb-hover);
+    }
+
+    .xterm-viewport::-webkit-scrollbar-button {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="terminal-root"></div>
+
+  <script src="xterm.js"></script>
+  <script src="addon-fit.js"></script>
+  <script>
+    (function () {
+      const DARK_THEME = {
+        background: '#11141A',
+        foreground: '#E6EDF3',
+        cursor: '#38BDF8',
+        cursorAccent: '#11141A',
+        selectionBackground: 'rgba(56, 189, 248, 0.30)',
+        selectionInactiveBackground: 'rgba(56, 189, 248, 0.16)',
+        black: '#1E2430',
+        red: '#F87171',
+        green: '#4ADE80',
+        yellow: '#FBBF24',
+        blue: '#60A5FA',
+        magenta: '#C084FC',
+        cyan: '#38BDF8',
+        white: '#E6EDF3',
+        brightBlack: '#64748B',
+        brightRed: '#FCA5A5',
+        brightGreen: '#86EFAC',
+        brightYellow: '#FDE68A',
+        brightBlue: '#93C5FD',
+        brightMagenta: '#D8B4FE',
+        brightCyan: '#7DD3FC',
+        brightWhite: '#FFFFFF'
+      };
+
+      const LIGHT_THEME = {
+        background: '#F8FAFC',
+        foreground: '#0F172A',
+        cursor: '#0284C7',
+        cursorAccent: '#F8FAFC',
+        selectionBackground: 'rgba(2, 132, 199, 0.24)',
+        selectionInactiveBackground: 'rgba(2, 132, 199, 0.12)',
+        black: '#0F172A',
+        red: '#DC2626',
+        green: '#15803D',
+        yellow: '#B45309',
+        blue: '#0369A1',
+        magenta: '#7E22CE',
+        cyan: '#0E7490',
+        white: '#475569',
+        brightBlack: '#64748B',
+        brightRed: '#EF4444',
+        brightGreen: '#16A34A',
+        brightYellow: '#D97706',
+        brightBlue: '#0284C7',
+        brightMagenta: '#9333EA',
+        brightCyan: '#0891B2',
+        brightWhite: '#1E293B'
+      };
+
+      const initialMode = new URLSearchParams(window.location.search).get('theme') === 'light' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', initialMode);
+
+      const term = new window.Terminal({
+        cursorBlink: true,
+        cursorStyle: 'bar',
+        fontFamily: '"Cascadia Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace',
+        fontSize: 13.5,
+        lineHeight: 1.25,
+        scrollback: 5000,
+        convertEol: false,
+        allowTransparency: false,
+        windowsPty: {
+          backend: 'conpty'
+        },
+        theme: initialMode === 'light' ? LIGHT_THEME : DARK_THEME
+      });
+
+      const fitAddon = new window.FitAddon.FitAddon();
+      term.loadAddon(fitAddon);
+
+      const root = document.getElementById('terminal-root');
+      term.open(root);
+
+      let lastCols = 0;
+      let lastRows = 0;
+      let resizeTimer = null;
+
+      function postToHost(payload) {
+        if (window.chrome && window.chrome.webview) {
+          window.chrome.webview.postMessage(payload);
+        }
+      }
+
+      function applyTheme(mode) {
+        const normalized = mode === 'light' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', normalized);
+        term.options.theme = normalized === 'light' ? LIGHT_THEME : DARK_THEME;
+      }
+
+      function fitAndNotify(force) {
+        if (!root || root.clientWidth < 16 || root.clientHeight < 16) {
+          return;
+        }
+
+        try {
+          fitAddon.fit();
+        } catch (_) {
+          return;
+        }
+
+        const cols = Math.max(20, term.cols || 80);
+        const rows = Math.max(5, term.rows || 24);
+        if (force || cols !== lastCols || rows !== lastRows) {
+          lastCols = cols;
+          lastRows = rows;
+          postToHost({ type: 'resize', cols, rows });
+        }
+      }
+
+      function scheduleFit() {
+        if (resizeTimer) {
+          clearTimeout(resizeTimer);
+        }
+        resizeTimer = setTimeout(function () {
+          resizeTimer = null;
+          fitAndNotify(false);
+        }, 40);
+      }
+
+      term.onData(function (data) {
+        postToHost({ type: 'input', data });
+      });
+
+      term.attachCustomKeyEventHandler(function (ev) {
+        if (ev.type !== 'keydown') {
+          return true;
+        }
+
+        const key = (ev.key || '').toLowerCase();
+        if (ev.ctrlKey && !ev.altKey && key === 'c') {
+          if (ev.shiftKey || term.hasSelection()) {
+            const selected = term.getSelection();
+            if (selected && navigator.clipboard) {
+              navigator.clipboard.writeText(selected).catch(function () { });
+            }
+            if (!ev.shiftKey) {
+              term.clearSelection();
+            }
+            return false;
+          }
+          return true;
+        }
+
+        if (ev.ctrlKey && ev.shiftKey && !ev.altKey && key === 'v') {
+          if (navigator.clipboard) {
+            navigator.clipboard.readText().then(function (text) {
+              if (text) {
+                term.paste(text);
+              }
+            }).catch(function () { });
+          }
+          return false;
+        }
+
+        return true;
+      });
+
+      root.addEventListener('contextmenu', function (ev) {
+        ev.preventDefault();
+        if (term.hasSelection()) {
+          const selected = term.getSelection();
+          if (selected && navigator.clipboard) {
+            navigator.clipboard.writeText(selected).catch(function () { });
+          }
+          term.clearSelection();
+        } else if (navigator.clipboard) {
+          navigator.clipboard.readText().then(function (text) {
+            if (text) {
+              term.paste(text);
+            }
+          }).catch(function () { });
+        }
+      });
+
+      root.addEventListener('mousedown', function () {
+        term.focus();
+      });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(scheduleFit);
+        observer.observe(root);
+      }
+      window.addEventListener('resize', scheduleFit);
+
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.addEventListener('message', function (event) {
+          const msg = event.data;
+          if (!msg || typeof msg !== 'object') {
+            return;
+          }
+
+          if (msg.type === 'output' && typeof msg.data === 'string') {
+            term.write(msg.data);
+            return;
+          }
+
+          if (msg.type === 'theme') {
+            applyTheme(msg.mode);
+            return;
+          }
+
+          if (msg.type === 'fit') {
+            fitAndNotify(false);
+            return;
+          }
+
+          if (msg.type === 'focus') {
+            fitAndNotify(false);
+            term.focus();
+            return;
+          }
+
+          if (msg.type === 'clear') {
+            term.clear();
+          }
+        });
+      }
+
+      window.AgentIdeTerminal = {
+        applyTheme,
+        fit: function () { fitAndNotify(false); },
+        focus: function () { term.focus(); },
+        getBufferText: function () {
+          const buf = term.buffer.active;
+          const lines = [];
+          for (let i = 0; i < buf.length; i++) {
+            const line = buf.getLine(i);
+            if (line) {
+              lines.push(line.translateToString(true));
+            }
+          }
+          return lines.join('\n').trimEnd();
+        }
+      };
+
+      requestAnimationFrame(function () {
+        fitAndNotify(true);
+        term.focus();
+        postToHost({
+          type: 'ready',
+          cols: lastCols || term.cols || 120,
+          rows: lastRows || term.rows || 30
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

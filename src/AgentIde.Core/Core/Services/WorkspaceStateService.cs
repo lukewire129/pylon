@@ -7,6 +7,9 @@ public interface IWorkspaceStateService
     event EventHandler? StateChanged;
     event EventHandler<BotProposalModel>? BotProposalSubmitted;
 
+    AppUiState? InitialUiState { get; }
+    bool HasLoadedPersistedState { get; }
+
     IReadOnlyList<BotModel> GetAllBots();
     IReadOnlyList<BotModel> GetBotsForScope(string? jobId);
     IReadOnlyList<ProjectGroupModel> GetProjectGroups();
@@ -39,6 +42,7 @@ public interface IWorkspaceStateService
         bool scaffoldHarness = true);
 
     BotModel? UpdateBot(string botId, BotUpdateRequest update);
+    void UpdateBotLastWorkingDirectory(string botId, string workingDirectory);
 
     BotProposalModel SubmitCreateBotProposal(BotCreateProposalRequest request);
     BotProposalModel? SubmitDeleteBotProposal(
@@ -55,6 +59,9 @@ public interface IWorkspaceStateService
     Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeJobId, string? groupId, CancellationToken cancellationToken = default);
     bool ApproveJob(string jobId);
     A2AEvent RecordA2AEvent(string jobId, string fromBotId, string toBotId, string message);
+
+    AppPersistedState CreatePersistedSnapshot(AppUiState uiState);
+    void PersistState(AppUiState uiState);
 }
 
 public sealed class WorkspaceStateService : IWorkspaceStateService
@@ -62,6 +69,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private readonly object _sync = new();
     private readonly IGitService _gitService;
     private readonly IBotHarnessService _botHarnessService;
+    private readonly IAppStateStore? _appStateStore;
     private readonly List<BotModel> _bots;
     private readonly List<ProjectGroupModel> _projectGroups;
     private readonly List<ProjectModel> _projects;
@@ -69,31 +77,73 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private readonly List<SubtaskModel> _subtasks;
     private readonly List<JobModel> _jobs;
     private readonly List<A2AEvent> _a2aEvents;
-    private readonly List<BotProposalModel> _botProposals = [];
+    private readonly List<BotProposalModel> _botProposals;
 
     public event EventHandler? StateChanged;
     public event EventHandler<BotProposalModel>? BotProposalSubmitted;
 
+    public AppUiState? InitialUiState { get; }
+    public bool HasLoadedPersistedState { get; }
+
     public WorkspaceStateService(
         IGitService gitService,
         SeedData? seedData = null,
-        IBotHarnessService? botHarnessService = null)
+        IBotHarnessService? botHarnessService = null,
+        IAppStateStore? appStateStore = null)
     {
         _gitService = gitService;
         _botHarnessService = botHarnessService ?? new BotHarnessService();
+        _appStateStore = appStateStore;
+
+        var loaded = seedData is null ? _appStateStore?.Load() : null;
+        if (loaded is not null)
+        {
+            HasLoadedPersistedState = true;
+            InitialUiState = loaded.Ui;
+            _bots = loaded.Bots ?? [];
+            _projectGroups = loaded.ProjectGroups is { Count: > 0 }
+                ? loaded.ProjectGroups
+                : CreateDefaultProjectGroups();
+            _projects = loaded.Projects ?? [];
+            _worktrees = loaded.Worktrees ?? [];
+            _subtasks = loaded.Subtasks ?? [];
+            _jobs = loaded.Jobs ?? [];
+            _a2aEvents = loaded.A2AEvents ?? [];
+            _botProposals = loaded.BotProposals ?? [];
+            return;
+        }
+
         var seed = seedData ?? SampleWorkspaceSeed.Create();
         _bots = seed.Bots;
         _projectGroups = seed.ProjectGroups is { Count: > 0 }
             ? seed.ProjectGroups
-            : [
-                new ProjectGroupModel(DefaultProjectGroupIds.Company, "회사 프로젝트", IsDefault: true),
-                new ProjectGroupModel(DefaultProjectGroupIds.Personal, "개인 프로젝트", IsDefault: true)
-            ];
+            : CreateDefaultProjectGroups();
         _projects = seed.Projects;
         _worktrees = seed.Worktrees;
         _subtasks = seed.Subtasks;
         _jobs = seed.Jobs;
         _a2aEvents = seed.A2AEvents;
+        _botProposals = [];
+
+        if (_appStateStore is not null)
+        {
+            var initialUi = new AppUiState(
+                AppThemeMode.Dark,
+                SampleWorkspaceSeed.Job1Id,
+                IsAllScope: false,
+                OpenTabs: [],
+                ActiveTabKey: null);
+            PersistState(initialUi);
+        }
+    }
+
+    private static List<ProjectGroupModel> CreateDefaultProjectGroups()
+    {
+        return
+        [
+            new ProjectGroupModel(DefaultProjectGroupIds.Company, "회사 프로젝트", IsDefault: true),
+            new ProjectGroupModel(DefaultProjectGroupIds.Personal, "개인 프로젝트", IsDefault: true)
+        ];
     }
 
     public IReadOnlyList<BotModel> GetAllBots()
@@ -658,6 +708,62 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         // Silent update by owner decision: refresh state, never emit BotProposalSubmitted.
         StateChanged?.Invoke(this, EventArgs.Empty);
         return updated;
+    }
+
+    public void UpdateBotLastWorkingDirectory(string botId, string workingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            return;
+        }
+
+        var normalized = Path.GetFullPath(workingDirectory.Trim());
+        var changed = false;
+
+        lock (_sync)
+        {
+            var idx = _bots.FindIndex(b => string.Equals(b.Id, botId, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0 && !string.Equals(_bots[idx].LastWorkingDirectory, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                _bots[idx] = _bots[idx] with { LastWorkingDirectory = normalized };
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public AppPersistedState CreatePersistedSnapshot(AppUiState uiState)
+    {
+        lock (_sync)
+        {
+            return new AppPersistedState(
+                AppPersistedState.CurrentSchemaVersion,
+                DateTimeOffset.Now,
+                _bots.ToList(),
+                _projectGroups.ToList(),
+                _projects.ToList(),
+                _worktrees.ToList(),
+                _subtasks.ToList(),
+                _jobs.ToList(),
+                _a2aEvents.ToList(),
+                _botProposals.ToList(),
+                uiState);
+        }
+    }
+
+    public void PersistState(AppUiState uiState)
+    {
+        if (_appStateStore is null)
+        {
+            return;
+        }
+
+        var snapshot = CreatePersistedSnapshot(uiState);
+        _appStateStore.Save(snapshot);
     }
 
     public BotProposalModel SubmitCreateBotProposal(BotCreateProposalRequest request)

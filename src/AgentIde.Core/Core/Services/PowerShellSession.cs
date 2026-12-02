@@ -1,24 +1,31 @@
+using System.Collections;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace AgentIde.Core.Core.Services;
 
 public sealed record PowerShellSessionOptions(
     string WorkingDirectory,
     IReadOnlyDictionary<string, string> EnvironmentVariables,
-    string? StartupBannerCommand = null);
+    string? StartupCommand = null,
+    int InitialCols = 120,
+    int InitialRows = 30);
 
 public interface IPowerShellSession : IDisposable
 {
     event EventHandler<string>? OutputReceived;
-    event EventHandler<string>? ErrorReceived;
     event EventHandler<int>? Exited;
 
     bool IsRunning { get; }
     string ShellDisplayName { get; }
 
     void Start();
+    Task SendInputAsync(string data);
     Task SendCommandAsync(string command);
+    void Resize(int cols, int rows);
     void Restart();
 }
 
@@ -37,146 +44,138 @@ public sealed class PowerShellSessionFactory : IPowerShellSessionFactory
 
 public sealed class PowerShellSession : IPowerShellSession
 {
+    private const uint ExtendedStartupInfoPresent = 0x00080000;
+    private const uint CreateUnicodeEnvironment = 0x00000400;
+    private const int StartfUseStdHandles = 0x00000100;
+    private const uint InfiniteWait = 0xFFFFFFFF;
+    private static readonly IntPtr ProcThreadAttributePseudoConsole = new(0x00020016);
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
     private readonly PowerShellSessionOptions _options;
     private readonly object _sync = new();
-    private Process? _process;
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+
+    private IntPtr _pseudoConsoleHandle;
+    private IntPtr _processHandle;
+    private IntPtr _threadHandle;
+    private int _processId;
+    private SafeFileHandle? _inputWriteHandle;
+    private SafeFileHandle? _outputReadHandle;
+    private FileStream? _inputWriteStream;
+    private FileStream? _outputReadStream;
+    private Thread? _readerThread;
+    private int _currentCols;
+    private int _currentRows;
+    private volatile bool _isRunning;
     private bool _disposed;
 
     public event EventHandler<string>? OutputReceived;
-    public event EventHandler<string>? ErrorReceived;
     public event EventHandler<int>? Exited;
 
-    public bool IsRunning
-    {
-        get
-        {
-            lock (_sync)
-            {
-                return _process is { HasExited: false };
-            }
-        }
-    }
+    public bool IsRunning => _isRunning;
 
     public string ShellDisplayName { get; private set; } = "PowerShell";
 
     public PowerShellSession(PowerShellSessionOptions options)
     {
         _options = options;
+        _currentCols = ClampCols(options.InitialCols);
+        _currentRows = ClampRows(options.InitialRows);
     }
 
     public void Start()
     {
         lock (_sync)
         {
-            if (_disposed || _process is { HasExited: false })
+            if (_disposed || _isRunning)
             {
                 return;
             }
 
-            var shellExe = ResolveShellExecutable();
-            ShellDisplayName = Path.GetFileNameWithoutExtension(shellExe);
-
-            var workingDir = Directory.Exists(_options.WorkingDirectory)
-                ? _options.WorkingDirectory
-                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = shellExe,
-                Arguments = "-NoLogo -NoProfile -NoExit -Command -",
-                WorkingDirectory = workingDir,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-
-            foreach (var kv in _options.EnvironmentVariables)
-            {
-                startInfo.Environment[kv.Key] = kv.Value;
-            }
-
-            var process = new Process
-            {
-                StartInfo = startInfo,
-                EnableRaisingEvents = true
-            };
-
-            process.OutputDataReceived += (_, args) =>
-            {
-                if (args.Data is not null)
-                {
-                    OutputReceived?.Invoke(this, args.Data);
-                }
-            };
-
-            process.ErrorDataReceived += (_, args) =>
-            {
-                if (args.Data is not null)
-                {
-                    ErrorReceived?.Invoke(this, args.Data);
-                }
-            };
-
-            process.Exited += (_, _) =>
-            {
-                var exitCode = 0;
-                try
-                {
-                    exitCode = process.ExitCode;
-                }
-                catch
-                {
-                    // Process already disposed.
-                }
-
-                Exited?.Invoke(this, exitCode);
-            };
-
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-
-            // Enforce UTF-8 output so Korean characters render accurately.
-            process.StandardInput.WriteLine("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8");
-            if (!string.IsNullOrWhiteSpace(_options.StartupBannerCommand))
-            {
-                process.StandardInput.WriteLine(_options.StartupBannerCommand);
-            }
-
-            process.StandardInput.Flush();
-            _process = process;
+            StartConPtyLocked();
         }
     }
 
-    public async Task SendCommandAsync(string command)
+    public async Task SendInputAsync(string data)
     {
-        Process? current;
-        lock (_sync)
+        if (string.IsNullOrEmpty(data))
         {
-            current = _process;
-        }
-
-        if (current is null || current.HasExited)
-        {
-            Start();
-            lock (_sync)
-            {
-                current = _process;
-            }
-        }
-
-        if (current is null || current.HasExited)
-        {
-            ErrorReceived?.Invoke(this, "PowerShell 세션을 시작할 수 없습니다.");
             return;
         }
 
-        await current.StandardInput.WriteLineAsync(command);
-        await current.StandardInput.FlushAsync();
+        FileStream? stream;
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (!_isRunning || _inputWriteStream is null)
+            {
+                StartConPtyLocked();
+            }
+
+            stream = _inputWriteStream;
+        }
+
+        if (stream is null)
+        {
+            return;
+        }
+
+        var bytes = Utf8NoBom.GetBytes(data);
+        await _writeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await stream.WriteAsync(bytes).ConfigureAwait(false);
+            await stream.FlushAsync().ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            // Pipe closed while terminal was shutting down.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Session disposed concurrently.
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public Task SendCommandAsync(string command)
+    {
+        return SendInputAsync(command + "\r");
+    }
+
+    public void Resize(int cols, int rows)
+    {
+        var clampedCols = ClampCols(cols);
+        var clampedRows = ClampRows(rows);
+
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_currentCols == clampedCols && _currentRows == clampedRows)
+            {
+                return;
+            }
+
+            _currentCols = clampedCols;
+            _currentRows = clampedRows;
+
+            if (_pseudoConsoleHandle != IntPtr.Zero && _isRunning)
+            {
+                var size = new Coord((short)clampedCols, (short)clampedRows);
+                NativeMethods.ResizePseudoConsole(_pseudoConsoleHandle, size);
+            }
+        }
     }
 
     public void Restart()
@@ -187,45 +186,403 @@ public sealed class PowerShellSession : IPowerShellSession
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+        }
+
+        StopInternal();
+        _writeLock.Dispose();
+    }
+
+    private void StartConPtyLocked()
+    {
+        var shellExe = ResolveShellExecutable();
+        ShellDisplayName = Path.GetFileNameWithoutExtension(shellExe);
+
+        var workingDir = Directory.Exists(_options.WorkingDirectory)
+            ? _options.WorkingDirectory
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        if (!NativeMethods.CreatePipe(out var ptyInputRead, out var ptyInputWrite, IntPtr.Zero, 0))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "ConPTY 입력 파이프 생성에 실패했습니다.");
+        }
+
+        if (!NativeMethods.CreatePipe(out var ptyOutputRead, out var ptyOutputWrite, IntPtr.Zero, 0))
+        {
+            ptyInputRead.Dispose();
+            ptyInputWrite.Dispose();
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "ConPTY 출력 파이프 생성에 실패했습니다.");
+        }
+
+        IntPtr hPC = IntPtr.Zero;
+        IntPtr attrList = IntPtr.Zero;
+        IntPtr envBlockPtr = IntPtr.Zero;
+        var attrListInitialized = false;
+
+        try
+        {
+            var size = new Coord((short)_currentCols, (short)_currentRows);
+            var hr = NativeMethods.CreatePseudoConsole(size, ptyInputRead, ptyOutputWrite, 0, out hPC);
+            if (hr != 0 || hPC == IntPtr.Zero)
+            {
+                throw new Win32Exception(hr, $"CreatePseudoConsole 실패 (HRESULT: 0x{hr:X8}).");
+            }
+
+            var attrListSize = IntPtr.Zero;
+            NativeMethods.InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attrListSize);
+            attrList = Marshal.AllocHGlobal(attrListSize);
+
+            if (!NativeMethods.InitializeProcThreadAttributeList(attrList, 1, 0, ref attrListSize))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "InitializeProcThreadAttributeList 실패.");
+            }
+
+            attrListInitialized = true;
+
+            // Win32 ConPTY contract: lpValue is the HPCON handle value itself, not a pointer to it.
+            if (!NativeMethods.UpdateProcThreadAttribute(
+                    attrList,
+                    0,
+                    ProcThreadAttributePseudoConsole,
+                    hPC,
+                    new IntPtr(IntPtr.Size),
+                    IntPtr.Zero,
+                    IntPtr.Zero))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "UpdateProcThreadAttribute(PSEUDOCONSOLE) 실패.");
+            }
+
+            var startupInfo = new StartupInfoExW
+            {
+                StartupInfo = new StartupInfoW
+                {
+                    cb = Marshal.SizeOf<StartupInfoExW>(),
+                    // Prevent inheriting redirected parent stdio handles so the child binds to ConPTY CONIN$/CONOUT$.
+                    dwFlags = StartfUseStdHandles,
+                    hStdInput = IntPtr.Zero,
+                    hStdOutput = IntPtr.Zero,
+                    hStdError = IntPtr.Zero
+                },
+                lpAttributeList = attrList
+            };
+
+            var commandLine = new StringBuilder(BuildShellCommandLine(shellExe, _options.StartupCommand));
+            envBlockPtr = AllocateUnicodeEnvironmentBlock(_options.EnvironmentVariables);
+
+            if (!NativeMethods.CreateProcessW(
+                    null,
+                    commandLine,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    false,
+                    ExtendedStartupInfoPresent | CreateUnicodeEnvironment,
+                    envBlockPtr,
+                    workingDir,
+                    ref startupInfo,
+                    out var processInfo))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"ConPTY 셸 프로세스 시작 실패: {shellExe}");
+            }
+
+            // Close parent-side copies of the PTY pipe ends now owned by ConPTY so EOF propagates cleanly.
+            ptyInputRead.Dispose();
+            ptyOutputWrite.Dispose();
+
+            _pseudoConsoleHandle = hPC;
+            _processHandle = processInfo.hProcess;
+            _threadHandle = processInfo.hThread;
+            _processId = processInfo.dwProcessId;
+            _inputWriteHandle = ptyInputWrite;
+            _outputReadHandle = ptyOutputRead;
+            _inputWriteStream = new FileStream(ptyInputWrite, FileAccess.Write, bufferSize: 4096, isAsync: false);
+            _outputReadStream = new FileStream(ptyOutputRead, FileAccess.Read, bufferSize: 4096, isAsync: false);
+            _isRunning = true;
+
+            var readStream = _outputReadStream;
+            var readerThread = new Thread(() => ReadOutputLoop(readStream))
+            {
+                IsBackground = true,
+                Name = $"ConPTY-Read-{_processId}"
+            };
+            _readerThread = readerThread;
+            readerThread.Start();
+
+            var procHandle = _processHandle;
+            var ptyHandle = _pseudoConsoleHandle;
+            _ = Task.Run(() => WaitForProcessExit(procHandle, ptyHandle));
+        }
+        catch
+        {
+            if (hPC != IntPtr.Zero)
+            {
+                NativeMethods.ClosePseudoConsole(hPC);
+            }
+
+            ptyInputRead.Dispose();
+            ptyInputWrite.Dispose();
+            ptyOutputRead.Dispose();
+            ptyOutputWrite.Dispose();
+            throw;
+        }
+        finally
+        {
+            if (attrListInitialized)
+            {
+                NativeMethods.DeleteProcThreadAttributeList(attrList);
+            }
+
+            if (attrList != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(attrList);
+            }
+
+            if (envBlockPtr != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(envBlockPtr);
+            }
+        }
+    }
+
+    private void ReadOutputLoop(FileStream outputStream)
+    {
+        var buffer = new byte[4096];
+        var charBuffer = new char[4096];
+        var decoder = Encoding.UTF8.GetDecoder();
+
+        try
+        {
+            while (true)
+            {
+                var bytesRead = outputStream.Read(buffer, 0, buffer.Length);
+                if (bytesRead <= 0)
+                {
+                    break;
+                }
+
+                var charsDecoded = decoder.GetChars(buffer, 0, bytesRead, charBuffer, 0, flush: false);
+                if (charsDecoded > 0)
+                {
+                    var text = new string(charBuffer, 0, charsDecoded);
+                    OutputReceived?.Invoke(this, text);
+                }
+            }
+        }
+        catch (IOException)
+        {
+            // Pipe closed during shutdown.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Stream disposed during shutdown.
+        }
+    }
+
+    private void WaitForProcessExit(IntPtr processHandle, IntPtr expectedPtyHandle)
+    {
+        if (processHandle == IntPtr.Zero)
         {
             return;
         }
 
-        _disposed = true;
-        StopInternal();
+        NativeMethods.WaitForSingleObject(processHandle, InfiniteWait);
+
+        var exitCode = 0;
+        if (NativeMethods.GetExitCodeProcess(processHandle, out var rawCode))
+        {
+            exitCode = unchecked((int)rawCode);
+        }
+
+        IntPtr ptyToClose = IntPtr.Zero;
+        var shouldRaise = false;
+
+        lock (_sync)
+        {
+            if (_pseudoConsoleHandle == expectedPtyHandle && expectedPtyHandle != IntPtr.Zero)
+            {
+                _isRunning = false;
+                ptyToClose = _pseudoConsoleHandle;
+                _pseudoConsoleHandle = IntPtr.Zero;
+                shouldRaise = !_disposed;
+            }
+        }
+
+        if (ptyToClose != IntPtr.Zero)
+        {
+            NativeMethods.ClosePseudoConsole(ptyToClose);
+        }
+
+        if (shouldRaise)
+        {
+            Exited?.Invoke(this, exitCode);
+        }
     }
 
     private void StopInternal()
     {
-        Process? processToStop;
+        IntPtr ptyHandle;
+        IntPtr procHandle;
+        IntPtr threadHandle;
+        int pid;
+        FileStream? inputStream;
+        FileStream? outputStream;
+        SafeFileHandle? inputHandle;
+        SafeFileHandle? outputHandle;
+        Thread? readerThread;
+
         lock (_sync)
         {
-            processToStop = _process;
-            _process = null;
+            _isRunning = false;
+            ptyHandle = _pseudoConsoleHandle;
+            procHandle = _processHandle;
+            threadHandle = _threadHandle;
+            pid = _processId;
+            inputStream = _inputWriteStream;
+            outputStream = _outputReadStream;
+            inputHandle = _inputWriteHandle;
+            outputHandle = _outputReadHandle;
+            readerThread = _readerThread;
+
+            _pseudoConsoleHandle = IntPtr.Zero;
+            _processHandle = IntPtr.Zero;
+            _threadHandle = IntPtr.Zero;
+            _processId = 0;
+            _inputWriteStream = null;
+            _outputReadStream = null;
+            _inputWriteHandle = null;
+            _outputReadHandle = null;
+            _readerThread = null;
         }
 
-        if (processToStop is null)
+        if (pid > 0)
         {
-            return;
+            try
+            {
+                using var proc = Process.GetProcessById(pid);
+                if (!proc.HasExited)
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+                if (procHandle != IntPtr.Zero)
+                {
+                    NativeMethods.TerminateProcess(procHandle, 1);
+                }
+            }
         }
 
         try
         {
-            if (!processToStop.HasExited)
-            {
-                processToStop.Kill(entireProcessTree: true);
-            }
+            inputStream?.Dispose();
         }
         catch
         {
             // Ignore shutdown races.
         }
-        finally
+
+        inputHandle?.Dispose();
+
+        // Closing the pseudo-console while the reader thread is still active lets ConPTY flush and deliver EOF cleanly.
+        if (ptyHandle != IntPtr.Zero)
         {
-            processToStop.Dispose();
+            NativeMethods.ClosePseudoConsole(ptyHandle);
+        }
+
+        if (readerThread is not null && readerThread.IsAlive)
+        {
+            readerThread.Join(millisecondsTimeout: 1000);
+        }
+
+        try
+        {
+            outputStream?.Dispose();
+        }
+        catch
+        {
+            // Ignore shutdown races.
+        }
+
+        outputHandle?.Dispose();
+
+        if (threadHandle != IntPtr.Zero)
+        {
+            NativeMethods.CloseHandle(threadHandle);
+        }
+
+        if (procHandle != IntPtr.Zero)
+        {
+            NativeMethods.CloseHandle(procHandle);
         }
     }
+
+    private static string BuildShellCommandLine(string shellExe, string? startupCommand)
+    {
+        var isWindowsPowerShell = string.Equals(
+            Path.GetFileNameWithoutExtension(shellExe),
+            "powershell",
+            StringComparison.OrdinalIgnoreCase);
+
+        if (string.IsNullOrWhiteSpace(startupCommand))
+        {
+            return isWindowsPowerShell
+                ? $"\"{shellExe}\" -NoLogo -NoExit -Command \"[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\""
+                : $"\"{shellExe}\" -NoLogo";
+        }
+
+        var prefix = isWindowsPowerShell
+            ? "[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+            : string.Empty;
+        var escaped = (prefix + startupCommand.Trim()).Replace("\"", "\\\"");
+        return $"\"{shellExe}\" -NoLogo -NoExit -Command \"{escaped}\"";
+    }
+
+    private static IntPtr AllocateUnicodeEnvironmentBlock(IReadOnlyDictionary<string, string> overrides)
+    {
+        var merged = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            if (entry.Key is string key && !string.IsNullOrWhiteSpace(key))
+            {
+                merged[key] = entry.Value?.ToString() ?? string.Empty;
+            }
+        }
+
+        merged["TERM"] = "xterm-256color";
+        merged["COLORTERM"] = "truecolor";
+
+        foreach (var kv in overrides)
+        {
+            if (!string.IsNullOrWhiteSpace(kv.Key))
+            {
+                merged[kv.Key] = kv.Value ?? string.Empty;
+            }
+        }
+
+        var sb = new StringBuilder();
+        foreach (var kv in merged)
+        {
+            sb.Append(kv.Key).Append('=').Append(kv.Value).Append('\0');
+        }
+
+        sb.Append('\0');
+        var bytes = Encoding.Unicode.GetBytes(sb.ToString());
+        var ptr = Marshal.AllocHGlobal(bytes.Length);
+        Marshal.Copy(bytes, 0, ptr, bytes.Length);
+        return ptr;
+    }
+
+    private static int ClampCols(int cols) => Math.Clamp(cols, 20, 500);
+
+    private static int ClampRows(int rows) => Math.Clamp(rows, 5, 200);
 
     private static string ResolveShellExecutable()
     {
@@ -239,6 +596,144 @@ public sealed class PowerShellSession : IPowerShellSession
             }
         }
 
+        var defaultPwsh = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "PowerShell",
+            "7",
+            "pwsh.exe");
+        if (File.Exists(defaultPwsh))
+        {
+            return defaultPwsh;
+        }
+
         return "powershell.exe";
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct Coord
+    {
+        public readonly short X;
+        public readonly short Y;
+
+        public Coord(short x, short y)
+        {
+            X = x;
+            Y = y;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfoW
+    {
+        public int cb;
+        public IntPtr lpReserved;
+        public IntPtr lpDesktop;
+        public IntPtr lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfoExW
+    {
+        public StartupInfoW StartupInfo;
+        public IntPtr lpAttributeList;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
+    private static class NativeMethods
+    {
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool CreatePipe(
+            out SafeFileHandle hReadPipe,
+            out SafeFileHandle hWritePipe,
+            IntPtr lpPipeAttributes,
+            int nSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern int CreatePseudoConsole(
+            Coord size,
+            SafeFileHandle hInput,
+            SafeFileHandle hOutput,
+            uint dwFlags,
+            out IntPtr phPC);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern int ResizePseudoConsole(IntPtr hPC, Coord size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern void ClosePseudoConsole(IntPtr hPC);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool InitializeProcThreadAttributeList(
+            IntPtr lpAttributeList,
+            int dwAttributeCount,
+            int dwFlags,
+            ref IntPtr lpSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool UpdateProcThreadAttribute(
+            IntPtr lpAttributeList,
+            uint dwFlags,
+            IntPtr attribute,
+            IntPtr lpValue,
+            IntPtr cbSize,
+            IntPtr lpPreviousValue,
+            IntPtr lpReturnSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern void DeleteProcThreadAttributeList(IntPtr lpAttributeList);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool CreateProcessW(
+            string? lpApplicationName,
+            StringBuilder lpCommandLine,
+            IntPtr lpProcessAttributes,
+            IntPtr lpThreadAttributes,
+            [MarshalAs(UnmanagedType.Bool)] bool bInheritHandles,
+            uint dwCreationFlags,
+            IntPtr lpEnvironment,
+            string lpCurrentDirectory,
+            ref StartupInfoExW lpStartupInfo,
+            out ProcessInformation lpProcessInformation);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool CloseHandle(IntPtr hObject);
     }
 }

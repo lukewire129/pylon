@@ -1,40 +1,50 @@
-using System.Collections.ObjectModel;
+using System.Text;
 using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 
 namespace AgentIde.Core.ViewModels.Features.Workspace;
 
-public sealed record TerminalLineItem(string Text, bool IsError, bool IsCommand);
-
 public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 {
-    private const int MaxLines = 800;
+    private static readonly TimeSpan SessionSaveThrottle = TimeSpan.FromSeconds(3);
 
     private readonly IPowerShellSession _session;
     private readonly IUiDispatcher _dispatcher;
-    private readonly List<string> _commandHistory = [];
-    private int _historyIndex = -1;
+    private readonly IBotSessionStore? _botSessionStore;
+    private readonly BotModel? _bot;
+    private readonly TerminalTranscriptBuffer _transcript = new();
+    private readonly object _streamSync = new();
+    private readonly StringBuilder _pendingBeforeAttach = new();
 
-    public bool IsAgentTerminal { get; }
-    public string WorkingDirectory { get; }
-    public string? BotName { get; }
-    public string? BotRole { get; }
-    public string? AgentBadge { get; }
+    private string? _restoredTranscript;
+    private DateTimeOffset? _restoredActiveAt;
+    private bool _isRendererAttached;
+    private DateTimeOffset _lastSavedAt = DateTimeOffset.MinValue;
+    private bool _hasUnsavedTranscript;
+    private bool _closed;
+
+    public bool IsAgentTerminal => _bot is not null;
+    public string? BotId => _bot?.Id;
+    public string? BotName => _bot?.Name;
+    public string? BotRole => _bot?.Role;
+    public string? AgentBadge => _bot?.AgentBadge;
     public string? AgentLaunchCommand { get; }
-    public string ContextSummary { get; }
-
-    public ObservableCollection<TerminalLineItem> OutputLines { get; } = [];
+    public string Label { get; }
+    public string? LastAgentSessionId { get; private set; }
+    public bool ResumeOnReopen { get; private set; }
 
     [ObservableProperty]
-    private string _commandInput = string.Empty;
+    private string _workingDirectory;
 
     [ObservableProperty]
     private bool _isSessionRunning;
 
     [ObservableProperty]
     private string _shellName = "PowerShell";
+
+    public event EventHandler<string>? OutputChunkReceived;
+    public event EventHandler<string>? WorkingDirectoryChanged;
 
     public TerminalTabViewModel(
         string tabKey,
@@ -44,7 +54,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         IUiDispatcher dispatcher,
         IReadOnlyDictionary<string, string> environmentVariables,
         BotModel? bot = null,
-        string? contextSummary = null)
+        string? label = null,
+        IBotSessionStore? botSessionStore = null,
+        BotSessionState? restoredSession = null)
         : base(
             tabKey,
             bot is not null ? WorkspaceTabKind.AgentTerminal : WorkspaceTabKind.PowerShellTerminal,
@@ -52,93 +64,162 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             bot is not null ? $"{bot.Role} · {bot.AgentBadge}" : workingDirectory)
     {
         _dispatcher = dispatcher;
-        IsAgentTerminal = bot is not null;
-        WorkingDirectory = workingDirectory;
-        BotName = bot?.Name;
-        BotRole = bot?.Role;
-        AgentBadge = bot?.AgentBadge;
-        AgentLaunchCommand = bot is not null
-            ? AgentTypeMetadata.GetDefaultLaunchCommand(bot.AgentType, bot.Name)
-            : null;
-        ContextSummary = contextSummary ?? $"작업 경로: {workingDirectory}";
+        _bot = bot;
+        _botSessionStore = botSessionStore;
+        _workingDirectory = workingDirectory;
+        Label = label ?? title;
 
-        var startupBanner = bot is not null
-            ? $"Write-Host '[AgentIde] 봇 세션 준비 완료: {bot.Name} ({bot.AgentBadge}) | API=' $env:AGENTIDE_API"
-            : $"Write-Host '[AgentIde] PowerShell 세션 준비 완료: ' (Get-Location).Path";
+        if (restoredSession is not null)
+        {
+            LastAgentSessionId = restoredSession.LastAgentSessionId;
+            ResumeOnReopen = restoredSession.ResumeOnReopen;
+            _restoredActiveAt = restoredSession.LastActiveAt;
+            if (!string.IsNullOrWhiteSpace(restoredSession.LastTranscript))
+            {
+                _restoredTranscript = TerminalTranscriptBuffer.SanitizeForReplay(restoredSession.LastTranscript);
+                _transcript.Seed(_restoredTranscript);
+            }
+        }
+
+        AgentLaunchCommand = bot is not null
+            ? AgentTypeMetadata.GetDefaultLaunchCommand(
+                bot.AgentType,
+                bot.Name,
+                LastAgentSessionId,
+                ResumeOnReopen)
+            : null;
 
         _session = sessionFactory.Create(new PowerShellSessionOptions(
             workingDirectory,
             environmentVariables,
-            startupBanner));
+            StartupCommand: AgentLaunchCommand));
 
         _session.OutputReceived += OnSessionOutput;
-        _session.ErrorReceived += OnSessionError;
         _session.Exited += OnSessionExited;
 
         StartSession();
     }
 
-    [RelayCommand]
-    private async Task ExecuteCommandAsync()
+    public string AttachRendererAndTakeInitialOutput()
     {
-        var command = CommandInput.Trim();
-        if (string.IsNullOrWhiteSpace(command))
+        lock (_streamSync)
+        {
+            _isRendererAttached = true;
+
+            var sb = new StringBuilder();
+            if (!string.IsNullOrWhiteSpace(_restoredTranscript))
+            {
+                sb.Append(_restoredTranscript);
+                var ts = (_restoredActiveAt ?? DateTimeOffset.Now).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+                sb.Append($"\r\n\x1B[90m─── 이전 세션 기록 복원 ({ts}) ───\x1B[0m\r\n");
+                _restoredTranscript = null;
+            }
+
+            if (_pendingBeforeAttach.Length > 0)
+            {
+                sb.Append(_pendingBeforeAttach);
+                _pendingBeforeAttach.Clear();
+            }
+
+            return sb.ToString();
+        }
+    }
+
+    public void DetachRenderer()
+    {
+        lock (_streamSync)
+        {
+            _isRendererAttached = false;
+        }
+    }
+
+    public Task SendRawInputAsync(string data)
+    {
+        if (_closed || string.IsNullOrEmpty(data))
+        {
+            return Task.CompletedTask;
+        }
+
+        return _session.SendInputAsync(data);
+    }
+
+    public Task SendCommandAsync(string command)
+    {
+        if (_closed || string.IsNullOrWhiteSpace(command))
+        {
+            return Task.CompletedTask;
+        }
+
+        return _session.SendCommandAsync(command);
+    }
+
+    public void ResizeTerminal(int cols, int rows)
+    {
+        if (_closed)
         {
             return;
         }
 
-        CommandInput = string.Empty;
-        _commandHistory.Add(command);
-        _historyIndex = _commandHistory.Count;
-
-        AppendLine($"PS> {command}", isError: false, isCommand: true);
-        await _session.SendCommandAsync(command);
+        _session.Resize(cols, rows);
     }
 
-    [RelayCommand]
-    private async Task LaunchConnectedAgentAsync()
+    public void UpdateAgentSession(string? sessionId, bool resumeOnReopen = true)
     {
-        if (string.IsNullOrWhiteSpace(AgentLaunchCommand))
+        LastAgentSessionId = sessionId;
+        ResumeOnReopen = resumeOnReopen;
+        PersistBotSession(force: true);
+    }
+
+    public string GetTranscriptSnapshot()
+    {
+        return _transcript.GetSnapshot();
+    }
+
+    public void PersistBotSession(bool force = false)
+    {
+        if (_bot is null || _botSessionStore is null)
         {
             return;
         }
 
-        AppendLine($"PS> {AgentLaunchCommand}", isError: false, isCommand: true);
-        await _session.SendCommandAsync(AgentLaunchCommand);
-    }
-
-    [RelayCommand]
-    private void ClearOutput()
-    {
-        OutputLines.Clear();
-    }
-
-    [RelayCommand]
-    private void RestartSession()
-    {
-        AppendLine("[세션을 재시작합니다...]", isError: false, isCommand: false);
-        _session.Restart();
-        IsSessionRunning = _session.IsRunning;
-        ShellName = _session.ShellDisplayName;
-    }
-
-    public void NavigateHistory(int direction)
-    {
-        if (_commandHistory.Count == 0)
+        var now = DateTimeOffset.Now;
+        if (!force && (!_hasUnsavedTranscript || (now - _lastSavedAt) < SessionSaveThrottle))
         {
             return;
         }
 
-        _historyIndex = Math.Clamp(_historyIndex + direction, 0, _commandHistory.Count);
-        CommandInput = _historyIndex < _commandHistory.Count
-            ? _commandHistory[_historyIndex]
-            : string.Empty;
+        var snapshot = _transcript.GetSnapshot();
+        var state = new BotSessionState(
+            _bot.Id,
+            WorkingDirectory,
+            snapshot,
+            LastAgentSessionId,
+            ResumeOnReopen || !string.IsNullOrWhiteSpace(LastAgentSessionId),
+            now);
+
+        try
+        {
+            _botSessionStore.Save(_bot, state);
+            _lastSavedAt = now;
+            _hasUnsavedTranscript = false;
+        }
+        catch
+        {
+            // Keep terminal responsive even if disk write fails transiently.
+        }
     }
 
     public override void OnClosed()
     {
+        if (_closed)
+        {
+            return;
+        }
+
+        _closed = true;
+        PersistBotSession(force: true);
+
         _session.OutputReceived -= OnSessionOutput;
-        _session.ErrorReceived -= OnSessionError;
         _session.Exited -= OnSessionExited;
         _session.Dispose();
     }
@@ -150,39 +231,70 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             _session.Start();
             IsSessionRunning = _session.IsRunning;
             ShellName = _session.ShellDisplayName;
+            PersistBotSession(force: true);
         }
         catch (Exception ex)
         {
             IsSessionRunning = false;
-            AppendLine($"PowerShell 시작 실패: {ex.Message}", isError: true, isCommand: false);
+            EmitOutput($"\x1B[31mPowerShell ConPTY 시작 실패: {ex.Message}\x1B[0m\r\n");
         }
     }
 
-    private void OnSessionOutput(object? sender, string line)
+    private void OnSessionOutput(object? sender, string chunk)
     {
-        _dispatcher.Invoke(() => AppendLine(line, isError: false, isCommand: false));
-    }
+        if (string.IsNullOrEmpty(chunk))
+        {
+            return;
+        }
 
-    private void OnSessionError(object? sender, string line)
-    {
-        _dispatcher.Invoke(() => AppendLine(line, isError: true, isCommand: false));
+        var detectedCwd = _transcript.Append(chunk);
+        _hasUnsavedTranscript = true;
+
+        if (!string.IsNullOrWhiteSpace(detectedCwd) &&
+            !string.Equals(detectedCwd, WorkingDirectory, StringComparison.OrdinalIgnoreCase) &&
+            Directory.Exists(detectedCwd))
+        {
+            _dispatcher.Invoke(() =>
+            {
+                WorkingDirectory = detectedCwd;
+                WorkingDirectoryChanged?.Invoke(this, detectedCwd);
+            });
+        }
+
+        PersistBotSession(force: false);
+        EmitOutput(chunk);
     }
 
     private void OnSessionExited(object? sender, int exitCode)
     {
+        PersistBotSession(force: true);
         _dispatcher.Invoke(() =>
         {
             IsSessionRunning = false;
-            AppendLine($"[프로세스 종료: 코드 {exitCode}]", isError: exitCode != 0, isCommand: false);
         });
+
+        EmitOutput($"\r\n\x1B[90m[프로세스 종료: 코드 {exitCode}]\x1B[0m\r\n");
     }
 
-    private void AppendLine(string text, bool isError, bool isCommand)
+    private void EmitOutput(string chunk)
     {
-        OutputLines.Add(new TerminalLineItem(text, isError, isCommand));
-        while (OutputLines.Count > MaxLines)
+        bool shouldEmitLive;
+        lock (_streamSync)
         {
-            OutputLines.RemoveAt(0);
+            shouldEmitLive = _isRendererAttached;
+            if (!shouldEmitLive)
+            {
+                _pendingBeforeAttach.Append(chunk);
+                if (_pendingBeforeAttach.Length > TerminalTranscriptBuffer.DefaultMaxChars)
+                {
+                    _pendingBeforeAttach.Remove(0, _pendingBeforeAttach.Length - TerminalTranscriptBuffer.DefaultMaxChars);
+                }
+            }
+        }
+
+        if (shouldEmitLive)
+        {
+            OutputChunkReceived?.Invoke(this, chunk);
         }
     }
 }

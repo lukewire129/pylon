@@ -171,3 +171,39 @@ public sealed class BoolToChevronConverter : IValueConverter
         throw new NotSupportedException();
     }
 }
+
+public sealed class ReferenceEqualityToVisibilityConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length < 2 || values[0] is null || values[1] is null)
+        {
+            return Visibility.Collapsed;
+        }
+
+        return ReferenceEquals(values[0], values[1]) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public sealed class ReferenceEqualityToZIndexConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length < 2 || values[0] is null || values[1] is null)
+        {
+            return 0;
+        }
+
+        return ReferenceEquals(values[0], values[1]) ? 1 : 0;
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}

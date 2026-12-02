@@ -1,0 +1,144 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace AgentIde.Core.Core.Domain;
+
+public sealed partial class TerminalTranscriptBuffer
+{
+    public const int DefaultMaxChars = 65536;
+    public const int DefaultMaxLines = 400;
+
+    private readonly object _sync = new();
+    private readonly StringBuilder _buffer = new();
+    private readonly int _maxChars;
+    private readonly int _maxLines;
+
+    public TerminalTranscriptBuffer(int maxChars = DefaultMaxChars, int maxLines = DefaultMaxLines)
+    {
+        _maxChars = maxChars;
+        _maxLines = maxLines;
+    }
+
+    public bool HasContent
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _buffer.Length > 0;
+            }
+        }
+    }
+
+    public string? Append(string chunk)
+    {
+        if (string.IsNullOrEmpty(chunk))
+        {
+            return null;
+        }
+
+        var detectedCwd = TryExtractOscWorkingDirectory(chunk);
+
+        lock (_sync)
+        {
+            _buffer.Append(chunk);
+            TrimLocked();
+        }
+
+        return detectedCwd;
+    }
+
+    public void Seed(string? existingTranscript)
+    {
+        if (string.IsNullOrEmpty(existingTranscript))
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            _buffer.Clear();
+            _buffer.Append(existingTranscript);
+            TrimLocked();
+        }
+    }
+
+    public string GetSnapshot()
+    {
+        lock (_sync)
+        {
+            if (_buffer.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            return SanitizeForReplay(_buffer.ToString());
+        }
+    }
+
+    public static string SanitizeForReplay(string raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return string.Empty;
+        }
+
+        // Remove terminal query/device-status-report sequences so replaying into xterm.js never triggers synthetic replies.
+        var cleaned = TerminalQueryRegex().Replace(raw, string.Empty);
+        // Remove screen-clear / alt-screen toggles from historical replay so scrollback remains readable.
+        cleaned = AltScreenToggleRegex().Replace(cleaned, string.Empty);
+        return cleaned;
+    }
+
+    public static string? TryExtractOscWorkingDirectory(string chunk)
+    {
+        var match = Osc99PathRegex().Match(chunk);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var path = match.Groups[1].Value.Trim();
+        return string.IsNullOrWhiteSpace(path) ? null : path;
+    }
+
+    private void TrimLocked()
+    {
+        if (_buffer.Length > _maxChars)
+        {
+            var excess = _buffer.Length - _maxChars;
+            _buffer.Remove(0, excess);
+        }
+
+        // Keep at most _maxLines newline-delimited lines.
+        var text = _buffer.ToString();
+        var lineCount = 0;
+        var cutIndex = -1;
+        for (var i = text.Length - 1; i >= 0; i--)
+        {
+            if (text[i] == '\n')
+            {
+                lineCount++;
+                if (lineCount > _maxLines)
+                {
+                    cutIndex = i + 1;
+                    break;
+                }
+            }
+        }
+
+        if (cutIndex > 0)
+        {
+            _buffer.Remove(0, cutIndex);
+        }
+    }
+
+    [GeneratedRegex(@"\x1B(?:\[[\?>=]?[0-9;]*[nc]|\]1[01];\?(?:\x07|\x1B\\))", RegexOptions.Compiled)]
+    private static partial Regex TerminalQueryRegex();
+
+    [GeneratedRegex(@"\x1B\[\?(?:1049|47|1047)[hl]", RegexOptions.Compiled)]
+    private static partial Regex AltScreenToggleRegex();
+
+    [GeneratedRegex(@"\x1B\]9;9;([^\x07\x1B]+)(?:\x07|\x1B\\)", RegexOptions.Compiled)]
+    private static partial Regex Osc99PathRegex();
+}

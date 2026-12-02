@@ -20,6 +20,8 @@ public sealed partial class MainShellViewModel : ObservableObject
     private readonly IBotHarnessService _botHarnessService;
     private readonly IFileSystemService _fileSystem;
     private bool _suppressScopeChange;
+    private bool _isInitialized;
+    private bool _isShuttingDown;
 
     public LeftSidebarViewModel Sidebar { get; }
     public WorkspaceTabsViewModel Workspace { get; }
@@ -70,6 +72,11 @@ public sealed partial class MainShellViewModel : ObservableObject
         Inspector = inspector;
         Notifications = notifications ?? new BotNotificationsViewModel(workspaceState, localApiInfo, dispatcher);
 
+        if (_workspaceState.InitialUiState is { } savedUi)
+        {
+            _themeService.SetTheme(savedUi.ThemeMode);
+        }
+
         _isDarkTheme = _themeService.IsDarkTheme;
 
         Sidebar.BotClicked += OnBotClicked;
@@ -83,6 +90,8 @@ public sealed partial class MainShellViewModel : ObservableObject
         Inspector.DiffOpenRequested += OnDiffOpenRequested;
 
         Workspace.FileSaved += OnWorkspaceFileSaved;
+        Workspace.TabsChanged += OnWorkspaceTabsChanged;
+        Workspace.BotWorkingDirectoryChanged += OnBotWorkingDirectoryChanged;
         Notifications.StatusNotice += (_, msg) => StatusMessage = msg;
 
         _workspaceState.StateChanged += OnWorkspaceStateChanged;
@@ -99,15 +108,42 @@ public sealed partial class MainShellViewModel : ObservableObject
         _themeService.ToggleTheme();
     }
 
-    public async Task InitializeAsync(string? initialJobId = SampleWorkspaceSeed.Job1Id)
+    public async Task InitializeAsync(string? initialJobId = null)
     {
-        var target = ScopeOptions.FirstOrDefault(s => s.JobId == initialJobId)
-            ?? ScopeOptions.FirstOrDefault();
+        var savedUi = initialJobId is null ? _workspaceState.InitialUiState : null;
+
+        JobScopeOption? target;
+        if (initialJobId is not null)
+        {
+            target = ScopeOptions.FirstOrDefault(s => s.JobId == initialJobId)
+                ?? ScopeOptions.FirstOrDefault();
+        }
+        else if (savedUi is not null)
+        {
+            target = savedUi.IsAllScope
+                ? ScopeOptions.FirstOrDefault(s => s.IsAll)
+                : ScopeOptions.FirstOrDefault(s => string.Equals(s.JobId, savedUi.LastSelectedJobId, StringComparison.OrdinalIgnoreCase))
+                  ?? ScopeOptions.FirstOrDefault(s => s.JobId == SampleWorkspaceSeed.Job1Id)
+                  ?? ScopeOptions.FirstOrDefault();
+        }
+        else
+        {
+            target = ScopeOptions.FirstOrDefault(s => s.JobId == SampleWorkspaceSeed.Job1Id)
+                ?? ScopeOptions.FirstOrDefault();
+        }
 
         if (target is not null)
         {
             await ApplyScopeAsync(target);
         }
+
+        if (savedUi is not null && savedUi.OpenTabs.Count > 0)
+        {
+            RestoreOpenTabs(savedUi);
+        }
+
+        _isInitialized = true;
+        PersistAppState();
     }
 
     partial void OnSelectedScopeChanged(JobScopeOption? value)
@@ -145,11 +181,13 @@ public sealed partial class MainShellViewModel : ObservableObject
             var firstWorktree = _workspaceState.GetWorktreesForJob(scope.JobId).FirstOrDefault();
             Sidebar.SelectedWorktreeId = firstWorktree?.Id;
             StatusMessage = $"Job 스코프 전환: {scope.DisplayName}";
+            PersistAppState();
             return;
         }
 
         Sidebar.SelectedWorktreeId = null;
         StatusMessage = "전체 스코프 — 모든 봇 · 프로젝트 그룹 · 전체 Job 현황 표시 중";
+        PersistAppState();
     }
 
     public void SwitchScopeByJobId(string? jobId)
@@ -166,7 +204,67 @@ public sealed partial class MainShellViewModel : ObservableObject
 
     public void Shutdown()
     {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        _isShuttingDown = true;
+        Workspace.PersistAllBotSessions();
+        PersistAppState(force: true);
         Workspace.CloseAll();
+    }
+
+    public void PersistAppState(bool force = false)
+    {
+        if (!force && (!_isInitialized || _isShuttingDown))
+        {
+            return;
+        }
+
+        try
+        {
+            var uiState = new AppUiState(
+                _themeService.CurrentTheme,
+                SelectedScope?.JobId,
+                SelectedScope?.IsAll ?? false,
+                Workspace.CapturePersistedTabs(),
+                Workspace.ActiveTab?.TabKey);
+
+            _workspaceState.PersistState(uiState);
+        }
+        catch
+        {
+            // Keep UI resilient even if persistence encounters a transient I/O error.
+        }
+    }
+
+    private void RestoreOpenTabs(AppUiState savedUi)
+    {
+        foreach (var entry in savedUi.OpenTabs)
+        {
+            switch (entry.Kind)
+            {
+                case PersistedTabKind.AgentTerminal when !string.IsNullOrWhiteSpace(entry.BotId):
+                    var bot = _workspaceState.GetBot(entry.BotId);
+                    if (bot is not null)
+                    {
+                        OpenAgentTerminal(bot);
+                    }
+
+                    break;
+
+                case PersistedTabKind.PowerShellTerminal when !string.IsNullOrWhiteSpace(entry.WorkingDirectory):
+                    if (Directory.Exists(entry.WorkingDirectory))
+                    {
+                        OpenPowerShellForPath(entry.WorkingDirectory, entry.Label ?? entry.Title);
+                    }
+
+                    break;
+            }
+        }
+
+        Workspace.FocusTabByKey(savedUi.ActiveTabKey);
     }
 
     private void RebuildScopeOptions()
@@ -290,8 +388,19 @@ public sealed partial class MainShellViewModel : ObservableObject
         var defaultDir = projects.FirstOrDefault(p => p.IsRealPath)?.RootPath
             ?? Directory.GetCurrentDirectory();
 
-        Workspace.OpenOrFocusAgentTerminal(bot, projects, defaultDir);
+        var tab = Workspace.OpenOrFocusAgentTerminal(bot, projects, defaultDir);
+        _workspaceState.UpdateBotLastWorkingDirectory(bot.Id, tab.WorkingDirectory);
         StatusMessage = $"에이전트 터미널 열기: {bot.Name} ({bot.AgentBadge})";
+    }
+
+    private void OnWorkspaceTabsChanged(object? sender, EventArgs e)
+    {
+        PersistAppState();
+    }
+
+    private void OnBotWorkingDirectoryChanged(object? sender, (string BotId, string WorkingDirectory) args)
+    {
+        _workspaceState.UpdateBotLastWorkingDirectory(args.BotId, args.WorkingDirectory);
     }
 
     private void OpenPowerShellForPath(string path, string label)
@@ -313,6 +422,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             Sidebar.RefreshForScope(currentJobId);
             Inspector.RefreshJobsList();
             Workspace.RefreshOpenJobGraphs(id => _workspaceState.BuildJobGraph(id));
+            PersistAppState();
         });
     }
 
@@ -329,6 +439,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             StatusMessage = theme == AppThemeMode.Dark
                 ? "다크 테마로 전환했습니다."
                 : "라이트 테마로 전환했습니다.";
+            PersistAppState();
         });
     }
 
