@@ -8,7 +8,7 @@ namespace AgentIde.Core.ViewModels.Features.Inspector;
 
 public enum AllScopeInspectorTab
 {
-    JobStatus,
+    TicketStatus,
     FilesAndGit
 }
 
@@ -22,21 +22,21 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private string? _activeTargetId;
     private bool _activeTargetIsRealPath;
 
-    public ObservableCollection<JobModel> Jobs { get; } = [];
+    public ObservableCollection<TicketModel> Tickets { get; } = [];
     public ObservableCollection<GitFileChange> ChangedFiles { get; } = [];
     public ObservableCollection<FileTreeNode> FileTree { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowAllScopeJobStatus))]
+    [NotifyPropertyChangedFor(nameof(ShowAllScopeTicketStatus))]
     [NotifyPropertyChangedFor(nameof(ShowFilesAndGit))]
     private bool _isAllScope = true;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowAllScopeJobStatus))]
+    [NotifyPropertyChangedFor(nameof(ShowAllScopeTicketStatus))]
     [NotifyPropertyChangedFor(nameof(ShowFilesAndGit))]
-    [NotifyPropertyChangedFor(nameof(IsJobStatusTabSelected))]
+    [NotifyPropertyChangedFor(nameof(IsTicketStatusTabSelected))]
     [NotifyPropertyChangedFor(nameof(IsFilesTabSelected))]
-    private AllScopeInspectorTab _allScopeTab = AllScopeInspectorTab.JobStatus;
+    private AllScopeInspectorTab _allScopeTab = AllScopeInspectorTab.TicketStatus;
 
     [ObservableProperty]
     private string _activeTargetName = "선택된 워크트리 없음";
@@ -88,16 +88,16 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasNoFiles;
 
-    public bool ShowAllScopeJobStatus => IsAllScope && AllScopeTab == AllScopeInspectorTab.JobStatus;
+    public bool ShowAllScopeTicketStatus => IsAllScope && AllScopeTab == AllScopeInspectorTab.TicketStatus;
     public bool ShowFilesAndGit => !IsAllScope || AllScopeTab == AllScopeInspectorTab.FilesAndGit;
-    public bool IsJobStatusTabSelected => AllScopeTab == AllScopeInspectorTab.JobStatus;
+    public bool IsTicketStatusTabSelected => AllScopeTab == AllScopeInspectorTab.TicketStatus;
     public bool IsFilesTabSelected => AllScopeTab == AllScopeInspectorTab.FilesAndGit;
     public bool ShowWorktreePurposeCard => IsWorktreeTarget;
     public bool HasWorktreePurpose => !string.IsNullOrWhiteSpace(ActiveWorktreePurpose);
     public bool ShowWorktreePurposeBody => IsWorktreePurposeExpanded && !IsEditingWorktreePurpose && HasWorktreePurpose;
     public bool ShowWorktreePurposeEmptyHint => IsWorktreePurposeExpanded && !IsEditingWorktreePurpose && !HasWorktreePurpose;
 
-    public event EventHandler<string>? JobScopeRequested;
+    public event EventHandler<string>? TicketScopeRequested;
     public event EventHandler<(FileTreeNode Node, string Content)>? FileOpenRequested;
     public event EventHandler<(GitFileChange Change, DiffDocument Diff)>? DiffOpenRequested;
     public event EventHandler<string>? StatusNotice;
@@ -114,27 +114,27 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         _diffService = diffService;
     }
 
-    public void RefreshJobsList()
+    public void RefreshTicketsList()
     {
-        Jobs.Clear();
-        foreach (var job in _workspaceState.GetJobs())
+        Tickets.Clear();
+        foreach (var ticket in _workspaceState.GetTickets())
         {
-            Jobs.Add(job);
+            Tickets.Add(ticket);
         }
     }
 
-    public async Task SetScopeAsync(string? jobId)
+    public async Task SetScopeAsync(string? ticketId)
     {
-        RefreshJobsList();
-        IsAllScope = string.IsNullOrWhiteSpace(jobId);
+        RefreshTicketsList();
+        IsAllScope = string.IsNullOrWhiteSpace(ticketId);
 
         if (IsAllScope)
         {
-            AllScopeTab = AllScopeInspectorTab.JobStatus;
+            AllScopeTab = AllScopeInspectorTab.TicketStatus;
             return;
         }
 
-        var firstWorktree = _workspaceState.GetWorktreesForJob(jobId!).FirstOrDefault();
+        var firstWorktree = _workspaceState.GetWorktreesForTicket(ticketId!).FirstOrDefault();
         if (firstWorktree is not null)
         {
             await LoadWorktreeAsync(firstWorktree);
@@ -237,9 +237,9 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SelectJobStatusTab()
+    private void SelectTicketStatusTab()
     {
-        AllScopeTab = AllScopeInspectorTab.JobStatus;
+        AllScopeTab = AllScopeInspectorTab.TicketStatus;
     }
 
     [RelayCommand]
@@ -257,14 +257,14 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SwitchToJob(JobModel? job)
+    private void SwitchToTicket(TicketModel? ticket)
     {
-        if (job is null)
+        if (ticket is null)
         {
             return;
         }
 
-        JobScopeRequested?.Invoke(this, job.Id);
+        TicketScopeRequested?.Invoke(this, ticket.Id);
     }
 
     [RelayCommand]

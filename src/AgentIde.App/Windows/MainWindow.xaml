@@ -52,19 +52,19 @@
                                IsHitTestVisible="False" />
                 </ui:TitleBar.Header>
 
-                <!-- Centered Job Scope ComboBox -->
+                <!-- Centered Ticket Scope ComboBox -->
                 <ui:TitleBar.CenterContent>
                     <StackPanel Orientation="Horizontal"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                        <TextBlock Text="Job 스코프"
+                        <TextBlock Text="티켓 스코프"
                                    FontSize="{StaticResource FontSizeSmall}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
                                    Margin="0,0,8,0" />
-                        <ComboBox x:Name="JobScopeComboBox"
+                        <ComboBox x:Name="TicketScopeComboBox"
                                   Width="340"
                                   Height="32"
                                   ItemsSource="{Binding ScopeOptions}"
@@ -72,9 +72,10 @@
                                   DisplayMemberPath="DisplayName"
                                   FontSize="{StaticResource FontSizeSmall}"
                                   VerticalContentAlignment="Center"
+                                  ToolTip="전역 티켓 스코프 선택 (전체 또는 개별 티켓)"
                                   shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                                  AutomationProperties.AutomationId="JobScopeComboBox"
-                                  AutomationProperties.Name="전역 Job 스코프 선택" />
+                                  AutomationProperties.AutomationId="TicketScopeComboBox"
+                                  AutomationProperties.Name="전역 티켓 스코프 선택" />
                     </StackPanel>
                 </ui:TitleBar.CenterContent>
 
@@ -325,7 +326,7 @@
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                    HorizontalAlignment="Center" />
-                        <TextBlock Text="상단 Job 스코프를 선택하거나 왼쪽 봇·프로젝트, 오른쪽 파일을 클릭해 탭을 열어보세요."
+                        <TextBlock Text="상단 티켓 스코프를 선택하거나 왼쪽 봇·프로젝트, 오른쪽 파일을 클릭해 탭을 열어보세요."
                                    FontSize="{StaticResource FontSizeSmall}"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    HorizontalAlignment="Center"

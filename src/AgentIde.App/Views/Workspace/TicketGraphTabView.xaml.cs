@@ -8,13 +8,13 @@ using Microsoft.Web.WebView2.Core;
 
 namespace AgentIde.App.Views.Workspace;
 
-public partial class JobGraphTabView : UserControl
+public partial class TicketGraphTabView : UserControl
 {
-    private JobGraphTabViewModel? _boundVm;
+    private TicketGraphTabViewModel? _boundVm;
     private bool _isInitialized;
     private bool _isNavigationCompleted;
 
-    public JobGraphTabView()
+    public TicketGraphTabView()
     {
         InitializeComponent();
         GraphWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
@@ -25,7 +25,7 @@ public partial class JobGraphTabView : UserControl
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        AttachViewModel(DataContext as JobGraphTabViewModel);
+        AttachViewModel(DataContext as TicketGraphTabViewModel);
         if (App.ThemeService is not null)
         {
             App.ThemeService.ThemeChanged -= OnThemeChanged;
@@ -45,7 +45,7 @@ public partial class JobGraphTabView : UserControl
             GraphWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
             GraphWebView.NavigationCompleted += OnNavigationCompleted;
 
-            var htmlPath = Path.Combine(AppContext.BaseDirectory, "Assets", "job-graph.html");
+            var htmlPath = Path.Combine(AppContext.BaseDirectory, "Assets", "ticket-graph.html");
             if (File.Exists(htmlPath))
             {
                 var html = await File.ReadAllTextAsync(htmlPath);
@@ -53,7 +53,7 @@ public partial class JobGraphTabView : UserControl
             }
             else
             {
-                FallbackText.Text = $"그래프 리소스 파일을 찾을 수 없습니다: {htmlPath}";
+                FallbackText.Text = $"티켓 그래프 리소스 파일을 찾을 수 없습니다: {htmlPath}";
                 FallbackBanner.Visibility = Visibility.Visible;
             }
 
@@ -77,7 +77,7 @@ public partial class JobGraphTabView : UserControl
 
     private async void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        AttachViewModel(e.NewValue as JobGraphTabViewModel);
+        AttachViewModel(e.NewValue as TicketGraphTabViewModel);
         if (_isNavigationCompleted)
         {
             await PushThemeAsync();
@@ -94,7 +94,7 @@ public partial class JobGraphTabView : UserControl
         });
     }
 
-    private void AttachViewModel(JobGraphTabViewModel? vm)
+    private void AttachViewModel(TicketGraphTabViewModel? vm)
     {
         if (ReferenceEquals(_boundVm, vm))
         {

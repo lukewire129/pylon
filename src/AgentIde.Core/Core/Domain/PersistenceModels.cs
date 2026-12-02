@@ -4,7 +4,7 @@ public enum PersistedTabKind
 {
     AgentTerminal,
     PowerShellTerminal,
-    JobGraph
+    TicketGraph
 }
 
 public sealed record BotSessionState(
@@ -22,11 +22,11 @@ public sealed record PersistedTabEntry(
     string? BotId = null,
     string? WorkingDirectory = null,
     string? Label = null,
-    string? JobId = null);
+    string? TicketId = null);
 
 public sealed record AppUiState(
     AppThemeMode ThemeMode,
-    string? LastSelectedJobId,
+    string? LastSelectedTicketId,
     bool IsAllScope,
     List<PersistedTabEntry> OpenTabs,
     string? ActiveTabKey);
@@ -39,10 +39,10 @@ public sealed record AppPersistedState(
     List<ProjectModel> Projects,
     List<WorktreeModel> Worktrees,
     List<SubtaskModel> Subtasks,
-    List<JobModel> Jobs,
+    List<TicketModel> Tickets,
     List<A2AEvent> A2AEvents,
     List<BotProposalModel> BotProposals,
     AppUiState Ui)
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 }

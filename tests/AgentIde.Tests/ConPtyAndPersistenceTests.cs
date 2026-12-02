@@ -129,22 +129,22 @@ public sealed class ConPtyAndPersistenceTests
 
             await shell1.InitializeAsync();
 
-            // Mutate bots, groups, projects, job approval, theme, scope, and open tabs
+            // Mutate bots, groups, projects, ticket approval, theme, scope, and open tabs
             var customGroup = state1.AddProjectGroup("연구 프로젝트");
-            var customProject = await state1.RegisterLocalProjectAsync(projDir, activeJobId: null, customGroup.Id);
+            var customProject = await state1.RegisterLocalProjectAsync(projDir, activeTicketId: null, customGroup.Id);
             var customBot = state1.AddBot(
                 "영속봇",
                 "영속 저장 테스트",
                 AgentType.Claude,
                 "재기동 후 유지 확인",
-                activeJobId: null,
+                activeTicketId: null,
                 Path.Combine(botsRoot, "persist-bot"),
                 BotRolePreset.Backend,
                 scaffoldHarness: true);
-            state1.ApproveJob(SampleWorkspaceSeed.Job1Id);
+            state1.ApproveTicket(SampleWorkspaceSeed.Ticket1Id);
 
             shell1.ToggleThemeCommand.Execute(null); // Dark -> Light
-            await shell1.ApplyScopeAsync(JobScopeOption.All);
+            await shell1.ApplyScopeAsync(TicketScopeOption.All);
 
             // Open custom bot terminal + emit some output so session.json is written too
             shell1.Sidebar.SelectBotCommand.Execute(customBot);
@@ -196,11 +196,11 @@ public sealed class ConPtyAndPersistenceTests
 
             await shell2.InitializeAsync();
 
-            // Verify bots, groups, projects, jobs, theme, scope, and open tabs were restored!
+            // Verify bots, groups, projects, tickets, theme, scope, and open tabs were restored!
             Assert.Contains(state2.GetAllBots(), b => b.Id == customBot.Id && b.Name == "영속봇");
             Assert.Contains(state2.GetProjectGroups(), g => g.Id == customGroup.Id && g.Name == "연구 프로젝트");
             Assert.Contains(state2.GetAllProjects(), p => p.Id == customProject.Id && p.GroupId == customGroup.Id);
-            Assert.False(state2.GetJob(SampleWorkspaceSeed.Job1Id)!.IsApprovalPending);
+            Assert.False(state2.GetTicket(SampleWorkspaceSeed.Ticket1Id)!.IsApprovalPending);
             Assert.Equal(AppThemeMode.Light, theme2.CurrentTheme);
             Assert.False(shell2.IsDarkTheme);
             Assert.True(shell2.SelectedScope!.IsAll);
@@ -300,6 +300,297 @@ public sealed class ConPtyAndPersistenceTests
             Assert.Contains("이전 세션 기록 복원", replay);
 
             workspace.CloseAll();
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AppStatePersistence_MigratesLegacyJobsSchema_AndSavesAsNewTicketSchema()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-mig-{Guid.NewGuid():N}");
+        var statePath = Path.Combine(tempRoot, "state.json");
+        var botsRoot = Path.Combine(tempRoot, "bots");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            const string legacyJson = """
+                {
+                  "schemaVersion": 1,
+                  "savedAt": "2026-12-01T10:00:00+09:00",
+                  "bots": [
+                    {
+                      "id": "bot-arch",
+                      "name": "아키텍트봇",
+                      "role": "도메인 설계",
+                      "agentType": "claude",
+                      "description": "기존 봇",
+                      "status": "working",
+                      "currentActivity": "작업 중",
+                      "harnessPath": "",
+                      "rolePreset": "orchestrator",
+                      "lastWorkingDirectory": ""
+                    }
+                  ],
+                  "projectGroups": [
+                    {
+                      "id": "grp-company",
+                      "name": "회사 프로젝트",
+                      "isDefault": true
+                    }
+                  ],
+                  "projects": [
+                    {
+                      "id": "proj-checkout",
+                      "name": "CheckoutPlatform",
+                      "rootPath": "C:\\workspaces\\CheckoutPlatform",
+                      "defaultBranch": "main",
+                      "description": "결제 저장소",
+                      "isRealPath": false,
+                      "groupId": "grp-company"
+                    }
+                  ],
+                  "worktrees": [
+                    {
+                      "id": "wt-legacy-1",
+                      "projectId": "proj-checkout",
+                      "jobId": "job-1",
+                      "name": "wt-legacy-1",
+                      "branchName": "feat/legacy-branch",
+                      "path": "C:\\workspaces\\CheckoutPlatform\\.wt\\legacy-1",
+                      "assignedBotId": "bot-arch",
+                      "taskSummary": "레거시 워크트리 요약",
+                      "status": "inProgress",
+                      "durationMinutes": 25,
+                      "changedFilesCount": 2,
+                      "isRealPath": false,
+                      "purpose": "레거시 상태 마이그레이션 보존 확인"
+                    }
+                  ],
+                  "subtasks": [
+                    {
+                      "id": "sub-legacy-1",
+                      "jobId": "job-1",
+                      "worktreeId": "wt-legacy-1",
+                      "assignedBotId": "bot-arch",
+                      "title": "하위 작업 1",
+                      "description": "마이그레이션 대상 하위 작업",
+                      "status": "inProgress",
+                      "durationMinutes": 10
+                    }
+                  ],
+                  "jobs": [
+                    {
+                      "id": "job-1",
+                      "title": "Job #1 · 결제 모듈 리팩토링 & UI 개편",
+                      "summary": "기존 저장된 샘플 티켓 데이터",
+                      "status": "pendingApproval",
+                      "isApprovalPending": true,
+                      "pendingApprovalNote": "마이그레이션 승인 대기 항목",
+                      "participantBotIds": ["bot-arch"],
+                      "relatedProjectIds": ["proj-checkout"],
+                      "createdAt": "2026-12-01T09:00:00+09:00"
+                    }
+                  ],
+                  "a2AEvents": [
+                    {
+                      "id": "a2a-legacy-1",
+                      "jobId": "job-1",
+                      "fromBotId": "bot-arch",
+                      "toBotId": "bot-arch",
+                      "message": "레거시 A2A 메시지",
+                      "timestamp": "2026-12-01T09:30:00+09:00",
+                      "isActive": true
+                    }
+                  ],
+                  "botProposals": [
+                    {
+                      "id": "prop-legacy-1",
+                      "kind": "create",
+                      "status": "pending",
+                      "createdAt": "2026-12-01T09:45:00+09:00",
+                      "requestedBy": "local-api",
+                      "reason": "레거시 제안",
+                      "targetBotId": null,
+                      "botName": "제안봇",
+                      "role": "백엔드",
+                      "rolePreset": "backend",
+                      "agentType": "claude",
+                      "description": "설명",
+                      "harnessPath": "",
+                      "activeJobId": "job-1",
+                      "preserveHarnessOnDisk": true
+                    }
+                  ],
+                  "ui": {
+                    "themeMode": "light",
+                    "lastSelectedJobId": "job-1",
+                    "isAllScope": false,
+                    "openTabs": [
+                      {
+                        "tabKey": "graph:job-1",
+                        "kind": "jobGraph",
+                        "title": "그래프 · Job #1",
+                        "jobId": "job-1"
+                      }
+                    ],
+                    "activeTabKey": "graph:job-1"
+                  }
+                }
+                """;
+
+            await File.WriteAllTextAsync(statePath, legacyJson, Encoding.UTF8);
+
+            var store = new JsonAppStateStore(statePath);
+            var loaded = store.Load();
+            Assert.NotNull(loaded);
+            Assert.Single(loaded.Tickets);
+            Assert.Equal("job-1", loaded.Tickets[0].Id);
+            Assert.Equal("Job #1 · 결제 모듈 리팩토링 & UI 개편", loaded.Tickets[0].Title);
+            Assert.Equal("job-1", loaded.Worktrees[0].TicketId);
+            Assert.Equal("job-1", loaded.Subtasks[0].TicketId);
+            Assert.Equal("job-1", loaded.A2AEvents[0].TicketId);
+            Assert.Equal("job-1", loaded.BotProposals[0].ActiveTicketId);
+            Assert.Equal("job-1", loaded.Ui.LastSelectedTicketId);
+            Assert.Single(loaded.Ui.OpenTabs);
+            Assert.Equal(PersistedTabKind.TicketGraph, loaded.Ui.OpenTabs[0].Kind);
+            Assert.Equal("job-1", loaded.Ui.OpenTabs[0].TicketId);
+
+            // End-to-end startup with migrated state + save in new schema
+            var harness = new BotHarnessService(botsRoot);
+            var git = new GitService();
+            var state = new WorkspaceStateService(git, seedData: null, harness, store);
+            var theme = new ThemeService();
+            var api = new FakeLocalApiInfo();
+            var dispatcher = new ImmediateUiDispatcher();
+            var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService(), harness);
+            var workspace = new WorkspaceTabsViewModel(
+                new FakePowerShellSessionFactory(),
+                dispatcher,
+                new MarkdownRenderService(),
+                api,
+                new FileSystemService(),
+                theme,
+                new BotSessionStore(harness),
+                harness);
+            var inspector = new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService());
+            var shell = new MainShellViewModel(
+                state,
+                api,
+                dispatcher,
+                sidebar,
+                workspace,
+                inspector,
+                theme,
+                new BotNotificationsViewModel(state, api, dispatcher),
+                harness);
+
+            Assert.True(state.HasLoadedPersistedState);
+            await shell.InitializeAsync();
+
+            Assert.Equal("job-1", shell.SelectedScope?.TicketId);
+            Assert.Equal("Job #1 · 결제 모듈 리팩토링 & UI 개편", shell.SelectedScope?.DisplayName);
+            var graphTab = Assert.IsType<TicketGraphTabViewModel>(shell.Workspace.ActiveTab);
+            Assert.Equal("job-1", graphTab.TicketId);
+
+            shell.Shutdown();
+
+            var savedJson = await File.ReadAllTextAsync(statePath, Encoding.UTF8);
+            using var savedDoc = System.Text.Json.JsonDocument.Parse(savedJson);
+            var root = savedDoc.RootElement;
+            Assert.Equal(AppPersistedState.CurrentSchemaVersion, root.GetProperty("schemaVersion").GetInt32());
+            Assert.True(root.TryGetProperty("tickets", out var ticketsProp));
+            Assert.Equal(1, ticketsProp.GetArrayLength());
+            Assert.False(root.TryGetProperty("jobs", out _));
+            Assert.True(root.GetProperty("worktrees")[0].TryGetProperty("ticketId", out _));
+            Assert.False(root.GetProperty("worktrees")[0].TryGetProperty("jobId", out _));
+            Assert.True(root.GetProperty("subtasks")[0].TryGetProperty("ticketId", out _));
+            Assert.True(root.GetProperty("a2AEvents")[0].TryGetProperty("ticketId", out _));
+            Assert.True(root.GetProperty("botProposals")[0].TryGetProperty("activeTicketId", out _));
+            Assert.True(root.GetProperty("ui").TryGetProperty("lastSelectedTicketId", out var selectedTicketProp));
+            Assert.Equal("job-1", selectedTicketProp.GetString());
+            Assert.False(root.GetProperty("ui").TryGetProperty("lastSelectedJobId", out _));
+            Assert.Equal("ticketGraph", root.GetProperty("ui").GetProperty("openTabs")[0].GetProperty("kind").GetString());
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void AppStatePersistence_PrefersNewTicketKeysOverLegacyKeys_AndSupportsSelectedJobIdFallback()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-pref-{Guid.NewGuid():N}");
+        var statePath = Path.Combine(tempRoot, "state.json");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            const string mixedJson = """
+                {
+                  "schemaVersion": 2,
+                  "savedAt": "2026-12-02T10:00:00+09:00",
+                  "bots": [],
+                  "projectGroups": [],
+                  "projects": [],
+                  "worktrees": [],
+                  "subtasks": [],
+                  "tickets": [
+                    {
+                      "id": "ticket-new",
+                      "title": "티켓 #1 · 신규 스키마 우선",
+                      "summary": "신규 키가 우선 적용됩니다.",
+                      "status": "inProgress",
+                      "isApprovalPending": false,
+                      "pendingApprovalNote": null,
+                      "participantBotIds": [],
+                      "relatedProjectIds": [],
+                      "createdAt": "2026-12-02T09:00:00+09:00"
+                    }
+                  ],
+                  "jobs": [
+                    {
+                      "id": "job-old",
+                      "title": "Old Legacy Entry",
+                      "summary": "무시되어야 함",
+                      "status": "planned",
+                      "isApprovalPending": false,
+                      "pendingApprovalNote": null,
+                      "participantBotIds": [],
+                      "relatedProjectIds": [],
+                      "createdAt": "2026-12-01T09:00:00+09:00"
+                    }
+                  ],
+                  "a2AEvents": [],
+                  "botProposals": [],
+                  "ui": {
+                    "themeMode": "dark",
+                    "selectedJobId": "ticket-new",
+                    "isAllScope": false,
+                    "openTabs": [],
+                    "activeTabKey": null
+                  }
+                }
+                """;
+
+            File.WriteAllText(statePath, mixedJson, Encoding.UTF8);
+
+            var store = new JsonAppStateStore(statePath);
+            var loaded = store.Load();
+            Assert.NotNull(loaded);
+            Assert.Single(loaded.Tickets);
+            Assert.Equal("ticket-new", loaded.Tickets[0].Id);
+            Assert.Equal("ticket-new", loaded.Ui.LastSelectedTicketId);
         }
         finally
         {

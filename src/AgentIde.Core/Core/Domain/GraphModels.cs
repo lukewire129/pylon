@@ -2,7 +2,7 @@ namespace AgentIde.Core.Core.Domain;
 
 public enum GraphNodeKind
 {
-    JobHub,
+    TicketHub,
     Bot,
     Project,
     Worktree,
@@ -49,11 +49,11 @@ public sealed record GraphEdge(
     string? Label,
     bool IsAnimated);
 
-public sealed record JobGraphSnapshot(
-    string JobId,
-    string JobTitle,
-    string JobSummary,
-    WorkStatus JobStatus,
+public sealed record TicketGraphSnapshot(
+    string TicketId,
+    string TicketTitle,
+    string TicketSummary,
+    WorkStatus TicketStatus,
     bool IsApprovalPending,
     string? PendingApprovalNote,
     IReadOnlyList<GraphNode> Nodes,

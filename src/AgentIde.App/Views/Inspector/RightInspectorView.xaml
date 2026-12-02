@@ -10,7 +10,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- All-Scope Compact Switcher: [Job 현황 | 파일·Git] -->
+        <!-- All-Scope Compact Switcher: [티켓 현황 | 파일·Git] -->
         <Border Grid.Row="0"
                 Visibility="{Binding IsAllScope, Converter={StaticResource BoolToVisibility}}"
                 BorderBrush="{DynamicResource AppBorderBrush}"
@@ -27,12 +27,12 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <Button Grid.Column="0"
-                            Content="Job 현황"
-                            Command="{Binding SelectJobStatusTabCommand}">
+                            Content="티켓 현황"
+                            Command="{Binding SelectTicketStatusTabCommand}">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsJobStatusTabSelected}" Value="True">
+                                    <DataTrigger Binding="{Binding IsTicketStatusTabSelected}" Value="True">
                                         <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
                                         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                                         <Setter Property="FontWeight" Value="SemiBold" />
@@ -60,21 +60,21 @@
             </Border>
         </Border>
 
-        <!-- ALL SCOPE: Job Overview List -->
+        <!-- ALL SCOPE: Ticket Overview List -->
         <Grid Grid.Row="1"
-              Visibility="{Binding ShowAllScopeJobStatus, Converter={StaticResource BoolToVisibility}}">
+              Visibility="{Binding ShowAllScopeTicketStatus, Converter={StaticResource BoolToVisibility}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
             <Border Grid.Row="0" Padding="12,12,12,8">
-                <TextBlock Text="전체 Job 진행 현황"
+                <TextBlock Text="전체 티켓 진행 현황"
                            Style="{StaticResource SectionHeaderTextStyle}" />
             </Border>
 
             <ListBox Grid.Row="1"
-                     ItemsSource="{Binding Jobs}"
+                     ItemsSource="{Binding Tickets}"
                      Background="Transparent"
                      BorderThickness="0"
                      Padding="8,0,8,12"
@@ -104,7 +104,7 @@
                                 Background="{DynamicResource AppElevatedBrush}"
                                 BorderBrush="{DynamicResource AppBorderBrush}"
                                 Padding="12,12"
-                                Command="{Binding DataContext.SwitchToJobCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                Command="{Binding DataContext.SwitchToTicketCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                 CommandParameter="{Binding}"
                                 AutomationProperties.Name="{Binding Title}">
                             <StackPanel>
@@ -146,7 +146,7 @@
             </ListBox>
         </Grid>
 
-        <!-- JOB SCOPE OR FILES TAB: Worktree Purpose + Changes + File Tree -->
+        <!-- TICKET SCOPE OR FILES TAB: Worktree Purpose + Changes + File Tree -->
         <Grid Grid.Row="1"
               Visibility="{Binding ShowFilesAndGit, Converter={StaticResource BoolToVisibility}}">
             <Grid.RowDefinitions>

@@ -42,17 +42,17 @@ public sealed class CoreServicesAndApiTests
         var gitService = new GitService();
         var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create("C:\\nonexistent"));
 
-        var bot = state.AddBot("커스텀봇", "리팩토링 전담", AgentType.Codex, "테스트 추가 봇", SampleWorkspaceSeed.Job1Id);
-        Assert.Contains(state.GetBotsForScope(SampleWorkspaceSeed.Job1Id), b => b.Id == bot.Id);
+        var bot = state.AddBot("커스텀봇", "리팩토링 전담", AgentType.Codex, "테스트 추가 봇", SampleWorkspaceSeed.Ticket1Id);
+        Assert.Contains(state.GetBotsForScope(SampleWorkspaceSeed.Ticket1Id), b => b.Id == bot.Id);
 
         var tempDir = Path.Combine(Path.GetTempPath(), $"agentide-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         try
         {
-            var project = await state.RegisterLocalProjectAsync(tempDir, SampleWorkspaceSeed.Job1Id);
+            var project = await state.RegisterLocalProjectAsync(tempDir, SampleWorkspaceSeed.Ticket1Id);
             Assert.True(project.IsRealPath);
             Assert.Contains(state.GetAllProjects(), p => p.Id == project.Id);
-            Assert.Contains(state.GetSidebarProjects(SampleWorkspaceSeed.Job1Id), g => g.Project.Id == project.Id);
+            Assert.Contains(state.GetSidebarProjects(SampleWorkspaceSeed.Ticket1Id), g => g.Project.Id == project.Id);
         }
         finally
         {
@@ -93,16 +93,16 @@ public sealed class CoreServicesAndApiTests
             var projectsResp = await http.GetAsync("/api/projects");
             Assert.Equal(HttpStatusCode.OK, projectsResp.StatusCode);
 
-            var jobsResp = await http.GetAsync("/api/jobs");
-            Assert.Equal(HttpStatusCode.OK, jobsResp.StatusCode);
+            var ticketsResp = await http.GetAsync("/api/tickets");
+            Assert.Equal(HttpStatusCode.OK, ticketsResp.StatusCode);
 
             var a2aResp = await http.PostAsJsonAsync("/a2a", new A2ARequestPayload(
-                SampleWorkspaceSeed.Job1Id,
+                SampleWorkspaceSeed.Ticket1Id,
                 "bot-arch",
                 "bot-qa",
                 "단위 테스트 A2A 핑"));
             Assert.Equal(HttpStatusCode.OK, a2aResp.StatusCode);
-            Assert.Contains(state.GetA2AEvents(SampleWorkspaceSeed.Job1Id), e => e.Message == "단위 테스트 A2A 핑");
+            Assert.Contains(state.GetA2AEvents(SampleWorkspaceSeed.Ticket1Id), e => e.Message == "단위 테스트 A2A 핑");
         }
         finally
         {

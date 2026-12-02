@@ -7,17 +7,17 @@ using AgentIde.Core.ViewModels.Shell;
 
 namespace AgentIde.Tests;
 
-public sealed class JobGraphAndApprovalTests
+public sealed class TicketGraphAndApprovalTests
 {
     [Fact]
-    public void BuildJobGraph_ContainsAllNodeKinds_VaryingDurations_AndAccurateConnectionCounts()
+    public void BuildTicketGraph_ContainsAllNodeKinds_VaryingDurations_AndAccurateConnectionCounts()
     {
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
-        var snapshot = state.BuildJobGraph(SampleWorkspaceSeed.Job1Id);
+        var snapshot = state.BuildTicketGraph(SampleWorkspaceSeed.Ticket1Id);
 
         Assert.NotNull(snapshot);
         Assert.True(snapshot.IsApprovalPending);
-        Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.JobHub);
+        Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.TicketHub);
         Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.Bot);
         Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.Project);
         Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.Worktree);
@@ -30,7 +30,7 @@ public sealed class JobGraphAndApprovalTests
     }
 
     [Fact]
-    public async Task GraphBridgeMessages_ApproveJob_SelectWorktree_AndOpenTerminals_WorkEndToEnd()
+    public async Task GraphBridgeMessages_ApproveTicket_SelectWorktree_AndOpenTerminals_WorkEndToEnd()
     {
         var gitService = new GitService();
         var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create("C:\\nonexistent"));
@@ -41,8 +41,8 @@ public sealed class JobGraphAndApprovalTests
         var inspector = new RightInspectorViewModel(state, gitService, new FileSystemService(), new DiffService());
         var shell = new MainShellViewModel(state, new FakeLocalApiInfo(), dispatcher, sidebar, workspace, inspector);
 
-        await shell.InitializeAsync(SampleWorkspaceSeed.Job1Id);
-        var graphTab = Assert.IsType<JobGraphTabViewModel>(shell.Workspace.ActiveTab);
+        await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
+        var graphTab = Assert.IsType<TicketGraphTabViewModel>(shell.Workspace.ActiveTab);
         Assert.True(graphTab.Snapshot.IsApprovalPending);
 
         // Toggle size mode & pause motion via bridge
@@ -57,11 +57,11 @@ public sealed class JobGraphAndApprovalTests
         await Task.Delay(50);
         Assert.Equal("wt-payment-ui", shell.Inspector.ActiveTargetName);
 
-        // Approve job from graph banner -> clears approval & transitions status
-        graphTab.HandleWebMessage("{\"type\":\"approveJob\"}");
+        // Approve ticket from graph banner -> clears approval & transitions status
+        graphTab.HandleWebMessage("{\"type\":\"approveTicket\"}");
         Assert.False(graphTab.Snapshot.IsApprovalPending);
-        Assert.Equal(WorkStatus.InProgress, graphTab.Snapshot.JobStatus);
-        Assert.False(state.GetJob(SampleWorkspaceSeed.Job1Id)!.IsApprovalPending);
+        Assert.Equal(WorkStatus.InProgress, graphTab.Snapshot.TicketStatus);
+        Assert.False(state.GetTicket(SampleWorkspaceSeed.Ticket1Id)!.IsApprovalPending);
 
         // Open Agent Terminal & PowerShell directly from graph HUD buttons
         graphTab.HandleWebMessage("{\"type\":\"openAgentTerminal\",\"botId\":\"bot-ui\"}");

@@ -43,7 +43,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private readonly IBotHarnessService _botHarnessService;
     private readonly Dictionary<string, bool> _groupExpandedStates = new(StringComparer.OrdinalIgnoreCase);
 
-    private string? _activeJobId;
+    private string? _activeTicketId;
     private bool _hasManualHarnessPath;
     private bool _isUpdatingHarnessProgrammatically;
     private bool _hasManualWorktreeBranch;
@@ -232,10 +232,10 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             !string.Equals(value.Trim(), suggested, StringComparison.OrdinalIgnoreCase);
     }
 
-    public void RefreshForScope(string? jobId)
+    public void RefreshForScope(string? ticketId)
     {
-        _activeJobId = jobId;
-        IsAllScope = string.IsNullOrWhiteSpace(jobId);
+        _activeTicketId = ticketId;
+        IsAllScope = string.IsNullOrWhiteSpace(ticketId);
         BotsSectionSubtitle = IsAllScope ? "전체" : "참여";
         ProjectsSectionSubtitle = IsAllScope ? "원본" : "워크트리";
 
@@ -245,7 +245,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         Bots.Clear();
-        foreach (var bot in _workspaceState.GetBotsForScope(jobId))
+        foreach (var bot in _workspaceState.GetBotsForScope(ticketId))
         {
             Bots.Add(bot);
         }
@@ -259,13 +259,13 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         ProjectGroups.Clear();
-        foreach (var item in _workspaceState.GetSidebarProjects(jobId))
+        foreach (var item in _workspaceState.GetSidebarProjects(ticketId))
         {
             ProjectGroups.Add(item);
         }
 
         GroupedProjects.Clear();
-        foreach (var category in _workspaceState.GetSidebarProjectHierarchy(jobId))
+        foreach (var category in _workspaceState.GetSidebarProjectHierarchy(ticketId))
         {
             var isExpanded = _groupExpandedStates.TryGetValue(category.Group.Id, out var saved)
                 ? saved
@@ -388,14 +388,14 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
                 NewBotRole,
                 NewBotAgentType,
                 NewBotDescription,
-                _activeJobId,
+                _activeTicketId,
                 targetHarness,
                 NewBotRolePreset,
                 scaffoldHarness: true);
 
             IsAddBotDialogOpen = false;
             AddBotValidationError = null;
-            RefreshForScope(_activeJobId);
+            RefreshForScope(_activeTicketId);
             StatusNotice?.Invoke(this, $"봇 '{created.Name}' 추가 및 하네스 스캐폴딩 완료: {created.HarnessPath}");
         }
         catch (Exception ex)
@@ -432,7 +432,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         _groupExpandedStates[group.Id] = true;
         IsAddGroupDialogOpen = false;
         AddGroupValidationError = null;
-        RefreshForScope(_activeJobId);
+        RefreshForScope(_activeTicketId);
         StatusNotice?.Invoke(this, $"프로젝트 그룹 '{group.Name}'을(를) 추가했습니다.");
     }
 
@@ -479,10 +479,10 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         var groupId = SelectedProjectGroupForAdd?.Id;
-        var project = await _workspaceState.RegisterLocalProjectAsync(NewProjectFolderPath, _activeJobId, groupId);
+        var project = await _workspaceState.RegisterLocalProjectAsync(NewProjectFolderPath, _activeTicketId, groupId);
         IsAddProjectDialogOpen = false;
         AddProjectValidationError = null;
-        RefreshForScope(_activeJobId);
+        RefreshForScope(_activeTicketId);
         StatusNotice?.Invoke(this, $"프로젝트 '{project.Name}' ({project.DefaultBranch})을(를) 등록했습니다.");
         ProjectClicked?.Invoke(this, project);
     }
@@ -497,8 +497,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         var defaultGroupId = _workspaceState.GetProjectGroups().FirstOrDefault()?.Id;
-        var project = await _workspaceState.RegisterLocalProjectAsync(pickedFolder, _activeJobId, defaultGroupId);
-        RefreshForScope(_activeJobId);
+        var project = await _workspaceState.RegisterLocalProjectAsync(pickedFolder, _activeTicketId, defaultGroupId);
+        RefreshForScope(_activeTicketId);
         StatusNotice?.Invoke(this, $"프로젝트 '{project.Name}' ({project.DefaultBranch})을(를) 등록했습니다.");
         ProjectClicked?.Invoke(this, project);
     }
@@ -518,8 +518,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         _groupExpandedStates[group.Id] = true;
-        var project = await _workspaceState.RegisterLocalProjectAsync(pickedFolder, _activeJobId, group.Id);
-        RefreshForScope(_activeJobId);
+        var project = await _workspaceState.RegisterLocalProjectAsync(pickedFolder, _activeTicketId, group.Id);
+        RefreshForScope(_activeTicketId);
         StatusNotice?.Invoke(this, $"'{group.Name}' 그룹에 프로젝트 '{project.Name}'을(를) 등록했습니다.");
         ProjectClicked?.Invoke(this, project);
     }
@@ -589,12 +589,12 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
                 NewWorktreeName,
                 NewWorktreeBranch,
                 Purpose: NewWorktreePurpose,
-                JobId: _activeJobId,
+                TicketId: _activeTicketId,
                 AssignedBotId: NewWorktreeAssignedBot?.Id));
 
             IsAddWorktreeDialogOpen = false;
             AddWorktreeValidationError = null;
-            RefreshForScope(_activeJobId);
+            RefreshForScope(_activeTicketId);
             SelectedWorktreeId = created.Id;
             StatusNotice?.Invoke(this, $"워크트리 '{created.Name}' ({created.BranchName}) 생성 완료");
             WorktreeClicked?.Invoke(this, created);

@@ -15,8 +15,8 @@
         <inspectorViews:RightInspectorView />
     </DataTemplate>
 
-    <DataTemplate DataType="{x:Type wsVm:JobGraphTabViewModel}">
-        <wsViews:JobGraphTabView />
+    <DataTemplate DataType="{x:Type wsVm:TicketGraphTabViewModel}">
+        <wsViews:TicketGraphTabView />
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type wsVm:TerminalTabViewModel}">

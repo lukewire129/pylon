@@ -238,7 +238,7 @@ public sealed class SecondPhaseEnhancementTests
                 "임시",
                 AgentType.ScriptOnly,
                 "삭제 테스트",
-                activeJobId: null,
+                activeTicketId: null,
                 disposableHarness,
                 BotRolePreset.Custom,
                 scaffoldHarness: true);
@@ -346,7 +346,7 @@ public sealed class SecondPhaseEnhancementTests
     }
 
     [Fact]
-    public async Task ProjectGroups_FilterCleanlyBetweenAllScopeAndJobScope()
+    public async Task ProjectGroups_FilterCleanlyBetweenAllScopeAndTicketScope()
     {
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
         var folderPicker = new FakeFolderPickerService();
@@ -381,8 +381,8 @@ public sealed class SecondPhaseEnhancementTests
             var refreshedSide = sidebar.GroupedProjects.First(g => g.Group.Id == sideGroup.Id);
             Assert.Single(refreshedSide.Projects);
 
-            // Job #1 scope: hides unrelated "사이드 프로젝트" group & shows worktrees under related projects
-            sidebar.RefreshForScope(SampleWorkspaceSeed.Job1Id);
+            // 티켓 #1 scope: hides unrelated "사이드 프로젝트" group & shows worktrees under related projects
+            sidebar.RefreshForScope(SampleWorkspaceSeed.Ticket1Id);
             Assert.DoesNotContain(sidebar.GroupedProjects, g => g.Group.Id == sideGroup.Id);
 
             var companyGroup = sidebar.GroupedProjects.First(g => g.Group.Id == DefaultProjectGroupIds.Company);

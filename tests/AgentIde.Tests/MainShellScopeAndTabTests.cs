@@ -33,11 +33,11 @@ public sealed class MainShellScopeAndTabTests
     }
 
     [Fact]
-    public async Task AllScope_HidesWorktrees_ShowsAllBotsAndProjects_AndDefaultsToJobStatus()
+    public async Task AllScope_HidesWorktrees_ShowsAllBotsAndProjects_AndDefaultsToTicketStatus()
     {
         var (shell, state, _) = CreateShell();
 
-        await shell.ApplyScopeAsync(JobScopeOption.All);
+        await shell.ApplyScopeAsync(TicketScopeOption.All);
 
         Assert.True(shell.Sidebar.IsAllScope);
         Assert.Equal(state.GetAllBots().Count, shell.Sidebar.Bots.Count);
@@ -49,16 +49,16 @@ public sealed class MainShellScopeAndTabTests
         });
 
         Assert.True(shell.Inspector.IsAllScope);
-        Assert.True(shell.Inspector.ShowAllScopeJobStatus);
-        Assert.Equal(state.GetJobs().Count, shell.Inspector.Jobs.Count);
+        Assert.True(shell.Inspector.ShowAllScopeTicketStatus);
+        Assert.Equal(state.GetTickets().Count, shell.Inspector.Tickets.Count);
     }
 
     [Fact]
-    public async Task JobScope_FiltersParticipants_ShowsMultipleWorktreesUnderSameProject_AndOpensJobGraph()
+    public async Task TicketScope_FiltersParticipants_ShowsMultipleWorktreesUnderSameProject_AndOpensTicketGraph()
     {
         var (shell, _, _) = CreateShell();
 
-        await shell.InitializeAsync(SampleWorkspaceSeed.Job1Id);
+        await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
 
         Assert.False(shell.Sidebar.IsAllScope);
         Assert.Equal(3, shell.Sidebar.Bots.Count);
@@ -67,8 +67,8 @@ public sealed class MainShellScopeAndTabTests
         Assert.True(checkoutGroup.ShowWorktrees);
         Assert.True(checkoutGroup.Worktrees.Count >= 2);
 
-        var activeGraph = Assert.IsType<JobGraphTabViewModel>(shell.Workspace.ActiveTab);
-        Assert.Equal(SampleWorkspaceSeed.Job1Id, activeGraph.JobId);
+        var activeGraph = Assert.IsType<TicketGraphTabViewModel>(shell.Workspace.ActiveTab);
+        Assert.Equal(SampleWorkspaceSeed.Ticket1Id, activeGraph.TicketId);
 
         Assert.False(shell.Inspector.IsAllScope);
         Assert.True(shell.Inspector.ShowFilesAndGit);
@@ -77,27 +77,27 @@ public sealed class MainShellScopeAndTabTests
     }
 
     [Fact]
-    public async Task ClickingJobInAllScopeInspector_SwitchesGlobalJobScope()
+    public async Task ClickingTicketInAllScopeInspector_SwitchesGlobalTicketScope()
     {
         var (shell, state, _) = CreateShell();
-        await shell.ApplyScopeAsync(JobScopeOption.All);
+        await shell.ApplyScopeAsync(TicketScopeOption.All);
 
-        var job2 = state.GetJob(SampleWorkspaceSeed.Job2Id)!;
-        shell.Inspector.SwitchToJobCommand.Execute(job2);
+        var ticket2 = state.GetTicket(SampleWorkspaceSeed.Ticket2Id)!;
+        shell.Inspector.SwitchToTicketCommand.Execute(ticket2);
         await Task.Delay(50);
 
-        Assert.Equal(SampleWorkspaceSeed.Job2Id, shell.SelectedScope?.JobId);
-        var activeGraph = Assert.IsType<JobGraphTabViewModel>(shell.Workspace.ActiveTab);
-        Assert.Equal(SampleWorkspaceSeed.Job2Id, activeGraph.JobId);
+        Assert.Equal(SampleWorkspaceSeed.Ticket2Id, shell.SelectedScope?.TicketId);
+        var activeGraph = Assert.IsType<TicketGraphTabViewModel>(shell.Workspace.ActiveTab);
+        Assert.Equal(SampleWorkspaceSeed.Ticket2Id, activeGraph.TicketId);
     }
 
     [Fact]
     public async Task WorkspaceTabs_CreateReuseFocusAndClose_AcrossAllFiveTabKinds()
     {
         var (shell, state, sessionFactory) = CreateShell();
-        await shell.InitializeAsync(SampleWorkspaceSeed.Job1Id);
+        await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
 
-        // 1. JobGraph tab already open
+        // 1. TicketGraph tab already open
         Assert.Single(shell.Workspace.Tabs);
 
         // 2. Agent Terminal tab (bot click) + reuse on second click + env context injection

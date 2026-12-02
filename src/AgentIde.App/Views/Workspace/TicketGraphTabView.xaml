@@ -1,4 +1,4 @@
-<UserControl x:Class="AgentIde.App.Views.Workspace.JobGraphTabView"
+<UserControl x:Class="AgentIde.App.Views.Workspace.TicketGraphTabView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
@@ -17,7 +17,7 @@
                 VerticalAlignment="Center">
             <TextBlock x:Name="FallbackText"
                        Foreground="{DynamicResource TextSecondaryBrush}"
-                       Text="WebView2 그래프를 초기화하는 중입니다..." />
+                       Text="WebView2 티켓 그래프를 초기화하는 중입니다..." />
         </Border>
     </Grid>
 </UserControl>

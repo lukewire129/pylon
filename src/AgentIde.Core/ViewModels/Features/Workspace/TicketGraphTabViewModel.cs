@@ -6,7 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace AgentIde.Core.ViewModels.Features.Workspace;
 
-public sealed partial class JobGraphTabViewModel : WorkspaceTabViewModel
+public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -14,15 +14,15 @@ public sealed partial class JobGraphTabViewModel : WorkspaceTabViewModel
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
-    private readonly Action<string> _onApproveJob;
+    private readonly Action<string> _onApproveTicket;
     private readonly Action<string> _onWorktreeSelected;
     private readonly Action<string> _onOpenAgentTerminal;
     private readonly Action<string, string> _onOpenPowerShell;
 
-    public string JobId { get; }
+    public string TicketId { get; }
 
     [ObservableProperty]
-    private JobGraphSnapshot _snapshot;
+    private TicketGraphSnapshot _snapshot;
 
     [ObservableProperty]
     private string _graphJson;
@@ -38,27 +38,27 @@ public sealed partial class JobGraphTabViewModel : WorkspaceTabViewModel
 
     public event EventHandler? GraphDataUpdated;
 
-    public JobGraphTabViewModel(
-        JobGraphSnapshot snapshot,
-        Action<string> onApproveJob,
+    public TicketGraphTabViewModel(
+        TicketGraphSnapshot snapshot,
+        Action<string> onApproveTicket,
         Action<string> onWorktreeSelected,
         Action<string> onOpenAgentTerminal,
         Action<string, string> onOpenPowerShell)
-        : base($"graph:{snapshot.JobId}", WorkspaceTabKind.JobGraph, $"그래프 · {snapshot.JobTitle}", "신경망 오케스트레이션")
+        : base($"graph:{snapshot.TicketId}", WorkspaceTabKind.TicketGraph, $"티켓 그래프 · {snapshot.TicketTitle}", "신경망 오케스트레이션")
     {
-        JobId = snapshot.JobId;
+        TicketId = snapshot.TicketId;
         _snapshot = snapshot;
-        _onApproveJob = onApproveJob;
+        _onApproveTicket = onApproveTicket;
         _onWorktreeSelected = onWorktreeSelected;
         _onOpenAgentTerminal = onOpenAgentTerminal;
         _onOpenPowerShell = onOpenPowerShell;
         _graphJson = SerializePayload(snapshot, _sizeMode, _isMotionPaused, _selectedNodeId);
     }
 
-    public void UpdateSnapshot(JobGraphSnapshot snapshot)
+    public void UpdateSnapshot(TicketGraphSnapshot snapshot)
     {
         Snapshot = snapshot;
-        Title = $"그래프 · {snapshot.JobTitle}";
+        Title = $"티켓 그래프 · {snapshot.TicketTitle}";
         RebuildJson();
     }
 
@@ -129,9 +129,9 @@ public sealed partial class JobGraphTabViewModel : WorkspaceTabViewModel
                     break;
                 }
 
-                case "approveJob":
+                case "approveTicket":
                 {
-                    _onApproveJob(JobId);
+                    _onApproveTicket(TicketId);
                     break;
                 }
 
@@ -190,7 +190,7 @@ public sealed partial class JobGraphTabViewModel : WorkspaceTabViewModel
     }
 
     private static string SerializePayload(
-        JobGraphSnapshot snapshot,
+        TicketGraphSnapshot snapshot,
         GraphSizeMode sizeMode,
         bool isMotionPaused,
         string? selectedNodeId)

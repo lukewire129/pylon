@@ -248,7 +248,7 @@ public sealed record ProjectModel(
 public sealed record WorktreeModel(
     string Id,
     string ProjectId,
-    string JobId,
+    string TicketId,
     string Name,
     string BranchName,
     string Path,
@@ -269,7 +269,7 @@ public sealed record WorktreeCreateRequest(
     string Name,
     string BranchName,
     string? Purpose = null,
-    string? JobId = null,
+    string? TicketId = null,
     string? AssignedBotId = null,
     string? Path = null,
     string? TaskSummary = null);
@@ -282,7 +282,7 @@ public sealed record WorktreeUpdateRequest(
 
 public sealed record SubtaskModel(
     string Id,
-    string JobId,
+    string TicketId,
     string WorktreeId,
     string AssignedBotId,
     string Title,
@@ -290,7 +290,7 @@ public sealed record SubtaskModel(
     WorkStatus Status,
     int DurationMinutes);
 
-public sealed record JobModel(
+public sealed record TicketModel(
     string Id,
     string Title,
     string Summary,
@@ -306,20 +306,20 @@ public sealed record JobModel(
 
 public sealed record A2AEvent(
     string Id,
-    string JobId,
+    string TicketId,
     string FromBotId,
     string ToBotId,
     string Message,
     DateTimeOffset Timestamp,
     bool IsActive);
 
-public sealed record JobScopeOption(
+public sealed record TicketScopeOption(
     string Id,
     string DisplayName,
     bool IsAll,
-    string? JobId)
+    string? TicketId)
 {
-    public static JobScopeOption All { get; } = new("all", "전체 (All)", true, null);
+    public static TicketScopeOption All { get; } = new("all", "전체", true, null);
 }
 
 public sealed record SidebarProjectGroup(
@@ -358,7 +358,7 @@ public sealed record BotProposalModel(
     AgentType AgentType,
     string Description,
     string HarnessPath,
-    string? ActiveJobId,
+    string? ActiveTicketId,
     bool PreserveHarnessOnDisk = true)
 {
     public bool IsCreate => Kind == BotProposalKind.Create;
@@ -376,7 +376,7 @@ public sealed record BotCreateProposalRequest(
     AgentType AgentType = AgentType.Claude,
     string? Description = null,
     string? HarnessPath = null,
-    string? ActiveJobId = null,
+    string? ActiveTicketId = null,
     string? RequestedBy = null,
     string? Reason = null);
 

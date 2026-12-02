@@ -22,7 +22,7 @@ public sealed class WorktreePurposeTests
     };
 
     [Fact]
-    public void SampleSeedWorktrees_HaveConcretePurpose_AndExposePurposeInJobGraphNodes()
+    public void SampleSeedWorktrees_HaveConcretePurpose_AndExposePurposeInTicketGraphNodes()
     {
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
         var worktrees = state.GetAllWorktrees();
@@ -30,7 +30,7 @@ public sealed class WorktreePurposeTests
         Assert.NotEmpty(worktrees);
         Assert.All(worktrees, wt => Assert.False(string.IsNullOrWhiteSpace(wt.Purpose)));
 
-        var snapshot = state.BuildJobGraph(SampleWorkspaceSeed.Job1Id);
+        var snapshot = state.BuildTicketGraph(SampleWorkspaceSeed.Ticket1Id);
         Assert.NotNull(snapshot);
 
         var wtNodes = snapshot.Nodes.Where(n => n.Kind == GraphNodeKind.Worktree).ToList();
@@ -76,9 +76,9 @@ public sealed class WorktreePurposeTests
                 new BotNotificationsViewModel(state, api, dispatcher),
                 harness);
 
-            await shell.InitializeAsync(SampleWorkspaceSeed.Job1Id);
+            await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
 
-            // Job scope defaults to first worktree -> purpose card visible with assigned bot & purpose
+            // Ticket scope defaults to first worktree -> purpose card visible with assigned bot & purpose
             Assert.True(inspector.ShowWorktreePurposeCard);
             Assert.Equal("아키텍트봇", inspector.ActiveWorktreeAssignedBotName);
             Assert.False(string.IsNullOrWhiteSpace(inspector.ActiveWorktreePurpose));
@@ -91,7 +91,7 @@ public sealed class WorktreePurposeTests
             inspector.ToggleWorktreePurposeExpandedCommand.Execute(null);
             Assert.True(inspector.IsWorktreePurposeExpanded);
 
-            // Inline edit -> saves to WorkspaceStateService, persists state.json, updates open JobGraph HUD JSON
+            // Inline edit -> saves to WorkspaceStateService, persists state.json, updates open TicketGraph HUD JSON
             inspector.BeginEditWorktreePurposeCommand.Execute(null);
             Assert.True(inspector.IsEditingWorktreePurpose);
             inspector.WorktreePurposeDraft = "결제 승인 타임아웃 재시도 멱등키 브레이크포인트 추적";
@@ -101,7 +101,7 @@ public sealed class WorktreePurposeTests
             Assert.Equal("결제 승인 타임아웃 재시도 멱등키 브레이크포인트 추적", inspector.ActiveWorktreePurpose);
             Assert.Equal("결제 승인 타임아웃 재시도 멱등키 브레이크포인트 추적", state.GetWorktree("wt-payment-core")!.Purpose);
 
-            var graphTab = Assert.IsType<JobGraphTabViewModel>(workspace.ActiveTab);
+            var graphTab = Assert.IsType<TicketGraphTabViewModel>(workspace.ActiveTab);
             var wtNode = graphTab.Snapshot.Nodes.First(n => n.WorktreeId == "wt-payment-core");
             Assert.Equal("결제 승인 타임아웃 재시도 멱등키 브레이크포인트 추적", wtNode.Purpose);
 
@@ -161,7 +161,7 @@ public sealed class WorktreePurposeTests
             var inspector1 = new RightInspectorViewModel(state1, git, new FileSystemService(), new DiffService());
             var shell1 = new MainShellViewModel(state1, api, dispatcher, sidebar1, workspace1, inspector1);
 
-            await shell1.InitializeAsync(SampleWorkspaceSeed.Job1Id);
+            await shell1.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
 
             var checkoutProject = state1.GetProject("proj-checkout")!;
             sidebar1.OpenAddWorktreeDialogCommand.Execute(checkoutProject);
@@ -228,7 +228,7 @@ public sealed class WorktreePurposeTests
                     Name: "wt-api-debug",
                     BranchName: "fix/api-debug",
                     Purpose: "외부 API에서 기록한 디버깅 목적",
-                    JobId: SampleWorkspaceSeed.Job1Id,
+                    TicketId: SampleWorkspaceSeed.Ticket1Id,
                     AssignedBotId: "bot-qa"),
                 ApiJsonOptions);
 
@@ -249,7 +249,7 @@ public sealed class WorktreePurposeTests
             Assert.Equal("업데이트된 디버깅 메모", state.GetWorktree(created.Id)!.Purpose);
 
             var listResp = await http.GetFromJsonAsync<List<WorktreeModel>>(
-                $"/api/worktrees?jobId={SampleWorkspaceSeed.Job1Id}",
+                $"/api/worktrees?ticketId={SampleWorkspaceSeed.Ticket1Id}",
                 ApiJsonOptions);
             Assert.NotNull(listResp);
             Assert.Contains(listResp, w => w.Id == created.Id && w.Purpose == "업데이트된 디버깅 메모");

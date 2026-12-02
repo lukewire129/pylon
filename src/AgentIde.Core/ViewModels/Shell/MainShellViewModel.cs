@@ -28,10 +28,10 @@ public sealed partial class MainShellViewModel : ObservableObject
     public RightInspectorViewModel Inspector { get; }
     public BotNotificationsViewModel Notifications { get; }
 
-    public ObservableCollection<JobScopeOption> ScopeOptions { get; } = [];
+    public ObservableCollection<TicketScopeOption> ScopeOptions { get; } = [];
 
     [ObservableProperty]
-    private JobScopeOption? _selectedScope;
+    private TicketScopeOption? _selectedScope;
 
     [ObservableProperty]
     private string _statusMessage = "준비 완료";
@@ -85,7 +85,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         Sidebar.WorktreeClicked += OnWorktreeClicked;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
 
-        Inspector.JobScopeRequested += OnJobScopeRequested;
+        Inspector.TicketScopeRequested += OnTicketScopeRequested;
         Inspector.FileOpenRequested += OnFileOpenRequested;
         Inspector.DiffOpenRequested += OnDiffOpenRequested;
         Inspector.StatusNotice += (_, msg) => StatusMessage = msg;
@@ -109,27 +109,29 @@ public sealed partial class MainShellViewModel : ObservableObject
         _themeService.ToggleTheme();
     }
 
-    public async Task InitializeAsync(string? initialJobId = null)
+    public async Task InitializeAsync(string? initialTicketId = null)
     {
-        var savedUi = initialJobId is null ? _workspaceState.InitialUiState : null;
+        var savedUi = initialTicketId is null ? _workspaceState.InitialUiState : null;
 
-        JobScopeOption? target;
-        if (initialJobId is not null)
+        TicketScopeOption? target;
+        if (initialTicketId is not null)
         {
-            target = ScopeOptions.FirstOrDefault(s => s.JobId == initialJobId)
+            target = ScopeOptions.FirstOrDefault(s => s.TicketId == initialTicketId)
                 ?? ScopeOptions.FirstOrDefault();
         }
         else if (savedUi is not null)
         {
             target = savedUi.IsAllScope
                 ? ScopeOptions.FirstOrDefault(s => s.IsAll)
-                : ScopeOptions.FirstOrDefault(s => string.Equals(s.JobId, savedUi.LastSelectedJobId, StringComparison.OrdinalIgnoreCase))
-                  ?? ScopeOptions.FirstOrDefault(s => s.JobId == SampleWorkspaceSeed.Job1Id)
+                : ScopeOptions.FirstOrDefault(s => string.Equals(s.TicketId, savedUi.LastSelectedTicketId, StringComparison.OrdinalIgnoreCase))
+                  ?? ScopeOptions.FirstOrDefault(s => s.TicketId == SampleWorkspaceSeed.Ticket1Id)
+                  ?? ScopeOptions.FirstOrDefault(s => !s.IsAll)
                   ?? ScopeOptions.FirstOrDefault();
         }
         else
         {
-            target = ScopeOptions.FirstOrDefault(s => s.JobId == SampleWorkspaceSeed.Job1Id)
+            target = ScopeOptions.FirstOrDefault(s => s.TicketId == SampleWorkspaceSeed.Ticket1Id)
+                ?? ScopeOptions.FirstOrDefault(s => !s.IsAll)
                 ?? ScopeOptions.FirstOrDefault();
         }
 
@@ -147,7 +149,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         PersistAppState();
     }
 
-    partial void OnSelectedScopeChanged(JobScopeOption? value)
+    partial void OnSelectedScopeChanged(TicketScopeOption? value)
     {
         if (_suppressScopeChange || value is null)
         {
@@ -157,45 +159,45 @@ public sealed partial class MainShellViewModel : ObservableObject
         _ = ApplyScopeAsync(value);
     }
 
-    public async Task ApplyScopeAsync(JobScopeOption scope)
+    public async Task ApplyScopeAsync(TicketScopeOption scope)
     {
         _suppressScopeChange = true;
         SelectedScope = scope;
         _suppressScopeChange = false;
 
-        Sidebar.RefreshForScope(scope.JobId);
-        await Inspector.SetScopeAsync(scope.JobId);
+        Sidebar.RefreshForScope(scope.TicketId);
+        await Inspector.SetScopeAsync(scope.TicketId);
 
-        if (!scope.IsAll && !string.IsNullOrWhiteSpace(scope.JobId))
+        if (!scope.IsAll && !string.IsNullOrWhiteSpace(scope.TicketId))
         {
-            var snapshot = _workspaceState.BuildJobGraph(scope.JobId);
+            var snapshot = _workspaceState.BuildTicketGraph(scope.TicketId);
             if (snapshot is not null)
             {
-                Workspace.OpenOrFocusJobGraph(
+                Workspace.OpenOrFocusTicketGraph(
                     snapshot,
-                    ApproveJobFromGraph,
+                    ApproveTicketFromGraph,
                     SelectWorktreeFromGraph,
                     OpenAgentTerminalById,
                     OpenPowerShellForPath);
             }
 
-            var firstWorktree = _workspaceState.GetWorktreesForJob(scope.JobId).FirstOrDefault();
+            var firstWorktree = _workspaceState.GetWorktreesForTicket(scope.TicketId).FirstOrDefault();
             Sidebar.SelectedWorktreeId = firstWorktree?.Id;
-            StatusMessage = $"Job 스코프 전환: {scope.DisplayName}";
+            StatusMessage = $"티켓 스코프 전환: {scope.DisplayName}";
             PersistAppState();
             return;
         }
 
         Sidebar.SelectedWorktreeId = null;
-        StatusMessage = "전체 스코프 — 모든 봇 · 프로젝트 그룹 · 전체 Job 현황 표시 중";
+        StatusMessage = "전체 스코프 — 모든 봇 · 프로젝트 그룹 · 전체 티켓 현황 표시 중";
         PersistAppState();
     }
 
-    public void SwitchScopeByJobId(string? jobId)
+    public void SwitchScopeByTicketId(string? ticketId)
     {
-        var option = string.IsNullOrWhiteSpace(jobId)
+        var option = string.IsNullOrWhiteSpace(ticketId)
             ? ScopeOptions.FirstOrDefault(s => s.IsAll)
-            : ScopeOptions.FirstOrDefault(s => string.Equals(s.JobId, jobId, StringComparison.OrdinalIgnoreCase));
+            : ScopeOptions.FirstOrDefault(s => string.Equals(s.TicketId, ticketId, StringComparison.OrdinalIgnoreCase));
 
         if (option is not null)
         {
@@ -227,7 +229,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         {
             var uiState = new AppUiState(
                 _themeService.CurrentTheme,
-                SelectedScope?.JobId,
+                SelectedScope?.TicketId,
                 SelectedScope?.IsAll ?? false,
                 Workspace.CapturePersistedTabs(),
                 Workspace.ActiveTab?.TabKey);
@@ -270,17 +272,17 @@ public sealed partial class MainShellViewModel : ObservableObject
 
     private void RebuildScopeOptions()
     {
-        var currentJobId = SelectedScope?.JobId;
+        var currentTicketId = SelectedScope?.TicketId;
         ScopeOptions.Clear();
-        ScopeOptions.Add(JobScopeOption.All);
+        ScopeOptions.Add(TicketScopeOption.All);
 
-        foreach (var job in _workspaceState.GetJobs())
+        foreach (var ticket in _workspaceState.GetTickets())
         {
-            ScopeOptions.Add(new JobScopeOption(job.Id, job.Title, false, job.Id));
+            ScopeOptions.Add(new TicketScopeOption(ticket.Id, ticket.Title, false, ticket.Id));
         }
 
         _suppressScopeChange = true;
-        SelectedScope = ScopeOptions.FirstOrDefault(s => s.JobId == currentJobId)
+        SelectedScope = ScopeOptions.FirstOrDefault(s => s.TicketId == currentTicketId)
             ?? ScopeOptions.FirstOrDefault();
         _suppressScopeChange = false;
     }
@@ -330,9 +332,9 @@ public sealed partial class MainShellViewModel : ObservableObject
         StatusMessage = $"워크트리 선택: {worktree.Name} ({worktree.BranchName})";
     }
 
-    private void OnJobScopeRequested(object? sender, string jobId)
+    private void OnTicketScopeRequested(object? sender, string ticketId)
     {
-        SwitchScopeByJobId(jobId);
+        SwitchScopeByTicketId(ticketId);
     }
 
     private void OnFileOpenRequested(object? sender, (FileTreeNode Node, string Content) args)
@@ -353,11 +355,11 @@ public sealed partial class MainShellViewModel : ObservableObject
         _ = Inspector.RefreshCurrentTargetAsync();
     }
 
-    private void ApproveJobFromGraph(string jobId)
+    private void ApproveTicketFromGraph(string ticketId)
     {
-        if (_workspaceState.ApproveJob(jobId))
+        if (_workspaceState.ApproveTicket(ticketId))
         {
-            StatusMessage = "승인 대기 항목을 승인했습니다. 그래프와 상태가 즉시 반영되었습니다.";
+            StatusMessage = "승인 대기 항목을 승인했습니다. 티켓 그래프와 상태가 즉시 반영되었습니다.";
         }
     }
 
@@ -371,7 +373,7 @@ public sealed partial class MainShellViewModel : ObservableObject
 
         Sidebar.SelectedWorktreeId = wt.Id;
         _ = Inspector.LoadWorktreeAsync(wt);
-        StatusMessage = $"그래프에서 워크트리 선택: {wt.Name}";
+        StatusMessage = $"티켓 그래프에서 워크트리 선택: {wt.Name}";
     }
 
     private void OpenAgentTerminalById(string botId)
@@ -418,12 +420,12 @@ public sealed partial class MainShellViewModel : ObservableObject
     {
         _dispatcher.Invoke(() =>
         {
-            var currentJobId = SelectedScope?.JobId;
+            var currentTicketId = SelectedScope?.TicketId;
             RebuildScopeOptions();
-            Sidebar.RefreshForScope(currentJobId);
-            Inspector.RefreshJobsList();
+            Sidebar.RefreshForScope(currentTicketId);
+            Inspector.RefreshTicketsList();
             Inspector.RefreshActiveWorktreeMetadata();
-            Workspace.RefreshOpenJobGraphs(id => _workspaceState.BuildJobGraph(id));
+            Workspace.RefreshOpenTicketGraphs(id => _workspaceState.BuildTicketGraph(id));
             PersistAppState();
         });
     }

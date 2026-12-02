@@ -24,7 +24,7 @@ public interface ILocalApiInfo
 }
 
 public sealed record A2ARequestPayload(
-    string JobId,
+    string TicketId,
     string FromBotId,
     string ToBotId,
     string Message);
@@ -104,15 +104,15 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         }));
 
         app.MapGet("/api/projects", () => Results.Ok(_workspaceState.GetAllProjects()));
-        app.MapGet("/api/jobs", () => Results.Ok(_workspaceState.GetJobs()));
+        app.MapGet("/api/tickets", () => Results.Ok(_workspaceState.GetTickets()));
         app.MapGet("/api/bots", () => Results.Ok(_workspaceState.GetAllBots()));
 
         app.MapGet("/api/worktrees", (HttpRequest request) =>
         {
-            var jobId = request.Query["jobId"].FirstOrDefault();
-            var list = string.IsNullOrWhiteSpace(jobId)
+            var ticketId = request.Query["ticketId"].FirstOrDefault();
+            var list = string.IsNullOrWhiteSpace(ticketId)
                 ? _workspaceState.GetAllWorktrees()
-                : _workspaceState.GetWorktreesForJob(jobId);
+                : _workspaceState.GetWorktreesForTicket(ticketId);
             return Results.Ok(list);
         });
 
@@ -221,16 +221,16 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
 
         app.MapPost("/a2a", (A2ARequestPayload payload) =>
         {
-            if (string.IsNullOrWhiteSpace(payload.JobId) ||
+            if (string.IsNullOrWhiteSpace(payload.TicketId) ||
                 string.IsNullOrWhiteSpace(payload.FromBotId) ||
                 string.IsNullOrWhiteSpace(payload.ToBotId) ||
                 string.IsNullOrWhiteSpace(payload.Message))
             {
-                return Results.BadRequest(new { error = "jobId, fromBotId, toBotId, and message are required." });
+                return Results.BadRequest(new { error = "ticketId, fromBotId, toBotId, and message are required." });
             }
 
             var recorded = _workspaceState.RecordA2AEvent(
-                payload.JobId,
+                payload.TicketId,
                 payload.FromBotId,
                 payload.ToBotId,
                 payload.Message);

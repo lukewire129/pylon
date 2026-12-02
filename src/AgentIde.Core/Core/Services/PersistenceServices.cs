@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using AgentIde.Core.Core.Domain;
 
@@ -21,6 +22,13 @@ public interface IBotSessionStore
 
 public sealed class JsonAppStateStore : IAppStateStore
 {
+    private const string LegacyTicketsKey = "jobs";
+    private const string LegacyTicketIdKey = "jobId";
+    private const string LegacyActiveTicketIdKey = "activeJobId";
+    private const string LegacyLastSelectedTicketIdKey = "lastSelectedJobId";
+    private const string LegacySelectedTicketIdKey = "selectedJobId";
+    private const string LegacyTicketGraphKind = "jobGraph";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -57,6 +65,13 @@ public sealed class JsonAppStateStore : IAppStateStore
             try
             {
                 var json = File.ReadAllText(StateFilePath, Encoding.UTF8);
+                var node = JsonNode.Parse(json);
+                if (node is JsonObject root)
+                {
+                    MigrateLegacySchema(root);
+                    return root.Deserialize<AppPersistedState>(JsonOptions);
+                }
+
                 return JsonSerializer.Deserialize<AppPersistedState>(json, JsonOptions);
             }
             catch
@@ -64,6 +79,127 @@ public sealed class JsonAppStateStore : IAppStateStore
                 return null;
             }
         }
+    }
+
+    // Automatically migrates pre-Ticket state.json payloads in memory; subsequent Save writes the new Ticket schema.
+    private static void MigrateLegacySchema(JsonObject root)
+    {
+        MigratePropertyIfMissing(root, "tickets", LegacyTicketsKey);
+
+        MigrateArrayItems(root, "worktrees", item =>
+        {
+            MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);
+        });
+
+        MigrateArrayItems(root, "subtasks", item =>
+        {
+            MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);
+        });
+
+        MigrateArrayItems(root, "a2AEvents", item =>
+        {
+            MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);
+        });
+
+        MigrateArrayItems(root, "botProposals", item =>
+        {
+            MigratePropertyIfMissing(item, "activeTicketId", LegacyActiveTicketIdKey);
+        });
+
+        if (TryGetPropertyCaseInsensitive(root, "ui", out _, out var uiNode) && uiNode is JsonObject uiObj)
+        {
+            MigratePropertyIfMissing(
+                uiObj,
+                "lastSelectedTicketId",
+                "selectedTicketId",
+                LegacyLastSelectedTicketIdKey,
+                LegacySelectedTicketIdKey);
+
+            MigrateArrayItems(uiObj, "openTabs", tab =>
+            {
+                MigratePropertyIfMissing(tab, "ticketId", LegacyTicketIdKey);
+
+                if (TryGetPropertyCaseInsensitive(tab, "kind", out var kindKey, out var kindNode) &&
+                    kindNode is JsonValue kindVal &&
+                    kindVal.TryGetValue<string>(out var kindStr) &&
+                    string.Equals(kindStr, LegacyTicketGraphKind, StringComparison.OrdinalIgnoreCase))
+                {
+                    tab[kindKey] = "ticketGraph";
+                }
+            });
+        }
+    }
+
+    private static void MigrateArrayItems(JsonObject parent, string arrayPropertyName, Action<JsonObject> migrateItem)
+    {
+        if (!TryGetPropertyCaseInsensitive(parent, arrayPropertyName, out _, out var node) ||
+            node is not JsonArray array)
+        {
+            return;
+        }
+
+        foreach (var element in array)
+        {
+            if (element is JsonObject item)
+            {
+                migrateItem(item);
+            }
+        }
+    }
+
+    private static void MigratePropertyIfMissing(JsonObject obj, string targetName, params string[] legacyNames)
+    {
+        var hasTargetValue = TryGetPropertyCaseInsensitive(obj, targetName, out var existingTargetKey, out var existingTargetValue) &&
+            existingTargetValue is not null;
+
+        if (!hasTargetValue)
+        {
+            foreach (var legacyName in legacyNames)
+            {
+                if (!TryGetPropertyCaseInsensitive(obj, legacyName, out var matchedKey, out var legacyValue))
+                {
+                    continue;
+                }
+
+                obj.Remove(matchedKey);
+                if (!string.IsNullOrEmpty(existingTargetKey))
+                {
+                    obj.Remove(existingTargetKey);
+                }
+
+                obj[targetName] = legacyValue;
+                break;
+            }
+        }
+
+        foreach (var legacyName in legacyNames)
+        {
+            if (TryGetPropertyCaseInsensitive(obj, legacyName, out var leftoverKey, out _))
+            {
+                obj.Remove(leftoverKey);
+            }
+        }
+    }
+
+    private static bool TryGetPropertyCaseInsensitive(
+        JsonObject obj,
+        string propertyName,
+        out string matchedKey,
+        out JsonNode? value)
+    {
+        foreach (var kvp in obj)
+        {
+            if (string.Equals(kvp.Key, propertyName, StringComparison.OrdinalIgnoreCase))
+            {
+                matchedKey = kvp.Key;
+                value = kvp.Value;
+                return true;
+            }
+        }
+
+        matchedKey = string.Empty;
+        value = null;
+        return false;
     }
 
     public void Save(AppPersistedState state)

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>AgentIde Job Graph</title>
+<title>AgentIde 티켓 그래프</title>
 <style>
   :root,
   :root[data-theme="dark"] {
@@ -97,22 +97,22 @@
     z-index: 10;
   }
 
-  /* Top-Left Job Summary + Approval Banner */
-  #job-summary-card {
+  /* Top-Left Ticket Summary + Approval Banner */
+  #ticket-summary-card {
     top: 12px;
     left: 12px;
     max-width: 440px;
     padding: 12px 16px;
   }
 
-  .job-header-row {
+  .ticket-header-row {
     display: flex;
     align-items: center;
     gap: 8px;
     margin-bottom: 4px;
   }
 
-  .job-title {
+  .ticket-title {
     font-size: 14px;
     font-weight: 600;
     color: var(--text);
@@ -138,13 +138,13 @@
     display: inline-block;
   }
 
-  .job-desc {
+  .ticket-desc {
     color: var(--muted);
     font-size: 12px;
     line-height: 1.45;
   }
 
-  .job-meta {
+  .ticket-meta {
     margin-top: 8px;
     display: flex;
     gap: 12px;
@@ -433,16 +433,16 @@
 <body>
   <canvas id="graph-canvas"></canvas>
 
-  <div id="job-summary-card" class="hud-card">
-    <div class="job-header-row">
-      <span id="job-title" class="job-title">Job 그래프 불러오는 중...</span>
-      <span id="job-status-pill" class="status-pill">
-        <span id="job-status-dot" class="status-dot"></span>
-        <span id="job-status-text">대기</span>
+  <div id="ticket-summary-card" class="hud-card">
+    <div class="ticket-header-row">
+      <span id="ticket-title" class="ticket-title">티켓 그래프 불러오는 중...</span>
+      <span id="ticket-status-pill" class="status-pill">
+        <span id="ticket-status-dot" class="status-dot"></span>
+        <span id="ticket-status-text">대기</span>
       </span>
     </div>
-    <div id="job-summary" class="job-desc"></div>
-    <div id="job-meta" class="job-meta"></div>
+    <div id="ticket-summary" class="ticket-desc"></div>
+    <div id="ticket-meta" class="ticket-meta"></div>
     <div id="approval-banner">
       <div id="approval-text" class="approval-text"></div>
       <button id="btn-approve" class="btn btn-accent" type="button">승인</button>
@@ -612,7 +612,7 @@
 
   function kindLabel(kind) {
     switch (kind) {
-      case 'jobHub': return 'Job 허브';
+      case 'ticketHub': return '티켓 허브';
       case 'bot': return '봇 에이전트';
       case 'project': return '프로젝트';
       case 'worktree': return 'Git 워크트리';
@@ -626,7 +626,7 @@
       ? (node.connectionCount || 1)
       : (node.durationMinutes || 4);
 
-    if (node.kind === 'jobHub') {
+    if (node.kind === 'ticketHub') {
       return 34;
     }
 
@@ -665,7 +665,7 @@
     }
 
     const byKind = {
-      jobHub: [],
+      ticketHub: [],
       bot: [],
       project: [],
       worktree: [],
@@ -695,7 +695,7 @@
     }
 
     // Hub at origin
-    for (const hub of byKind.jobHub) {
+    for (const hub of byKind.ticketHub) {
       place(hub, 0, 0);
     }
 
@@ -774,11 +774,11 @@
             const push = (minDist - dist) * 0.25;
             const nx = dx / dist;
             const ny = dy / dist;
-            if (a.kind !== 'jobHub') {
+            if (a.kind !== 'ticketHub') {
               a.x -= nx * push;
               a.y -= ny * push;
             }
-            if (b.kind !== 'jobHub') {
+            if (b.kind !== 'ticketHub') {
               b.x += nx * push;
               b.y += ny * push;
             }
@@ -841,14 +841,14 @@
     const snap = state.snapshot;
     if (!snap) return;
 
-    document.getElementById('job-title').textContent = snap.jobTitle;
-    document.getElementById('job-summary').textContent = snap.jobSummary;
-    document.getElementById('job-status-text').textContent = statusLabel(snap.jobStatus);
-    document.getElementById('job-status-dot').style.background = statusColor(snap.jobStatus);
+    document.getElementById('ticket-title').textContent = snap.ticketTitle;
+    document.getElementById('ticket-summary').textContent = snap.ticketSummary;
+    document.getElementById('ticket-status-text').textContent = statusLabel(snap.ticketStatus);
+    document.getElementById('ticket-status-dot').style.background = statusColor(snap.ticketStatus);
 
     const wtCount = state.nodes.filter(n => n.kind === 'worktree').length;
     const botCount = state.nodes.filter(n => n.kind === 'bot').length;
-    document.getElementById('job-meta').textContent =
+    document.getElementById('ticket-meta').textContent =
       `참여 봇 ${botCount} · 워크트리 ${wtCount} · 활성 A2A ${snap.activeA2ACount}`;
 
     const banner = document.getElementById('approval-banner');
@@ -1018,7 +1018,7 @@
     ctx.beginPath();
     ctx.arc(node.x, node.y, node.r, 0, Math.PI * 2);
 
-    if (node.kind === 'jobHub') {
+    if (node.kind === 'ticketHub') {
       ctx.fillStyle = p.hubFill;
       ctx.fill();
       ctx.lineWidth = 2.6;
@@ -1068,16 +1068,16 @@
         ? `${node.connectionCount}`
         : `${node.durationMinutes}m`;
       ctx.fillText(innerText, node.x, node.y);
-    } else if (node.kind === 'jobHub') {
+    } else if (node.kind === 'ticketHub') {
       ctx.fillStyle = p.centerText;
       ctx.font = '600 11px "Segoe UI Variable", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('JOB', node.x, node.y);
+      ctx.fillText('티켓', node.x, node.y);
     }
 
     // Label beneath node
-    const labelText = node.kind === 'jobHub'
+    const labelText = node.kind === 'ticketHub'
       ? node.label.split('·')[0].trim()
       : node.label;
     ctx.font = node.kind === 'subtask'
@@ -1234,7 +1234,7 @@
 
   // UI Control Buttons
   document.getElementById('btn-approve').addEventListener('click', () => {
-    postToHost({ type: 'approveJob' });
+    postToHost({ type: 'approveTicket' });
   });
 
   document.getElementById('hud-close').addEventListener('click', () => {
@@ -1281,7 +1281,7 @@
     },
     setPayload(payload) {
       if (!payload || !payload.snapshot) return;
-      const isNewJob = !state.snapshot || state.snapshot.jobId !== payload.snapshot.jobId;
+      const isNewTicket = !state.snapshot || state.snapshot.ticketId !== payload.snapshot.ticketId;
       state.snapshot = payload.snapshot;
       state.sizeMode = payload.sizeMode || 'duration';
       state.isMotionPaused = Boolean(payload.isMotionPaused);
@@ -1290,7 +1290,7 @@
       }
 
       layoutNodes(payload.snapshot.nodes || [], payload.snapshot.edges || []);
-      if (isNewJob) {
+      if (isNewTicket) {
         fitToView();
       }
       updateSummaryCard();

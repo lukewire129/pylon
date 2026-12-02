@@ -54,24 +54,24 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         TabsChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    public JobGraphTabViewModel OpenOrFocusJobGraph(
-        JobGraphSnapshot snapshot,
-        Action<string> onApproveJob,
+    public TicketGraphTabViewModel OpenOrFocusTicketGraph(
+        TicketGraphSnapshot snapshot,
+        Action<string> onApproveTicket,
         Action<string> onWorktreeSelected,
         Action<string> onOpenAgentTerminal,
         Action<string, string> onOpenPowerShell)
     {
-        var key = $"graph:{snapshot.JobId}";
-        if (FindTab<JobGraphTabViewModel>(key) is { } existing)
+        var key = $"graph:{snapshot.TicketId}";
+        if (FindTab<TicketGraphTabViewModel>(key) is { } existing)
         {
             existing.UpdateSnapshot(snapshot);
             ActiveTab = existing;
             return existing;
         }
 
-        var tab = new JobGraphTabViewModel(
+        var tab = new TicketGraphTabViewModel(
             snapshot,
-            onApproveJob,
+            onApproveTicket,
             onWorktreeSelected,
             onOpenAgentTerminal,
             onOpenPowerShell);
@@ -81,11 +81,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return tab;
     }
 
-    public void RefreshOpenJobGraphs(Func<string, JobGraphSnapshot?> snapshotLookup)
+    public void RefreshOpenTicketGraphs(Func<string, TicketGraphSnapshot?> snapshotLookup)
     {
-        foreach (var tab in Tabs.OfType<JobGraphTabViewModel>())
+        foreach (var tab in Tabs.OfType<TicketGraphTabViewModel>())
         {
-            var updated = snapshotLookup(tab.JobId);
+            var updated = snapshotLookup(tab.TicketId);
             if (updated is not null)
             {
                 tab.UpdateSnapshot(updated);
@@ -311,13 +311,13 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                         Label: termTab.Label));
                 }
             }
-            else if (tab is JobGraphTabViewModel graphTab)
+            else if (tab is TicketGraphTabViewModel graphTab)
             {
                 entries.Add(new PersistedTabEntry(
                     graphTab.TabKey,
-                    PersistedTabKind.JobGraph,
+                    PersistedTabKind.TicketGraph,
                     graphTab.Title,
-                    JobId: graphTab.JobId));
+                    TicketId: graphTab.TicketId));
             }
         }
 
