@@ -1,0 +1,94 @@
+﻿using System.Windows;
+using System.Windows.Threading;
+using AgentIde.App.Adapters;
+using AgentIde.App.Windows;
+using AgentIde.Core.Core.Services;
+using AgentIde.Core.Core.Workers;
+using AgentIde.Core.ViewModels.Features.Inspector;
+using AgentIde.Core.ViewModels.Features.Sidebar;
+using AgentIde.Core.ViewModels.Features.Workspace;
+using AgentIde.Core.ViewModels.Shell;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace AgentIde.App;
+
+public partial class App : Application
+{
+    private IHost? _host;
+    private bool _hasUnhandledException;
+
+    public static WebView2EnvironmentProvider WebViewEnvironment { get; private set; } = new();
+
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+
+        var builder = Host.CreateApplicationBuilder(e.Args);
+        ConfigureServices(builder.Services);
+
+        _host = builder.Build();
+        WebViewEnvironment = _host.Services.GetRequiredService<WebView2EnvironmentProvider>();
+
+        await _host.StartAsync();
+
+        var mainWindow = _host.Services.GetRequiredService<MainWindow>();
+        MainWindow = mainWindow;
+        mainWindow.Show();
+
+        if (e.Args.Any(a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase)))
+        {
+            await Task.Delay(2500);
+            Shutdown(_hasUnhandledException ? 1 : 0);
+        }
+    }
+
+    protected override async void OnExit(ExitEventArgs e)
+    {
+        if (_host is not null)
+        {
+            await _host.StopAsync();
+            _host.Dispose();
+        }
+
+        base.OnExit(e);
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        _hasUnhandledException = true;
+        Console.Error.WriteLine($"Unhandled exception: {e.Exception}");
+    }
+
+    private static void ConfigureServices(IServiceCollection services)
+    {
+        // Core Services
+        services.AddSingleton<IGitService, GitService>();
+        services.AddSingleton<IFileSystemService, FileSystemService>();
+        services.AddSingleton<IDiffService, DiffService>();
+        services.AddSingleton<IMarkdownRenderService, MarkdownRenderService>();
+        services.AddSingleton<IPowerShellSessionFactory, PowerShellSessionFactory>();
+        services.AddSingleton<IWorkspaceStateService, WorkspaceStateService>();
+
+        // Local Kestrel HTTP API BackgroundService
+        services.AddSingleton<LocalApiHostService>();
+        services.AddSingleton<ILocalApiInfo>(sp => sp.GetRequiredService<LocalApiHostService>());
+        services.AddHostedService(sp => sp.GetRequiredService<LocalApiHostService>());
+
+        // WPF UI Adapters
+        services.AddSingleton<WebView2EnvironmentProvider>();
+        services.AddSingleton<IFolderPickerService, FolderPickerAdapter>();
+        services.AddSingleton<IUiDispatcher, WpfUiDispatcher>();
+
+        // ViewModels
+        services.AddSingleton<LeftSidebarViewModel>();
+        services.AddSingleton<WorkspaceTabsViewModel>();
+        services.AddSingleton<RightInspectorViewModel>();
+        services.AddSingleton<MainShellViewModel>();
+
+        // Windows
+        services.AddSingleton<MainWindow>();
+    }
+}

@@ -1,0 +1,130 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Data;
+using System.Windows.Media;
+using AgentIde.Core.Core.Domain;
+using AgentIde.Core.ViewModels.Features.Workspace;
+using Wpf.Ui.Controls;
+
+namespace AgentIde.App.Converters;
+
+public sealed class BoolToVisibilityConverter : IValueConverter
+{
+    public bool Invert { get; set; }
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var flag = value is bool b && b;
+        if (Invert)
+        {
+            flag = !flag;
+        }
+
+        return flag ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var visible = value is Visibility v && v == Visibility.Visible;
+        return Invert ? !visible : visible;
+    }
+}
+
+public sealed class StringNullOrEmptyToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var text = value as string;
+        return string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public sealed class StatusToBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var resourceKey = value switch
+        {
+            WorkStatus.InProgress => "StatusInfoBrush",
+            WorkStatus.PendingApproval => "StatusWarningBrush",
+            WorkStatus.Completed => "StatusSuccessBrush",
+            WorkStatus.Planned => "TextMutedBrush",
+            BotStatus.Working => "StatusInfoBrush",
+            BotStatus.WaitingApproval => "StatusWarningBrush",
+            BotStatus.Idle => "StatusSuccessBrush",
+            BotStatus.Offline => "TextMutedBrush",
+            _ => "TextMutedBrush"
+        };
+
+        return Application.Current.TryFindResource(resourceKey) ?? Brushes.Gray;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public sealed class DiffKindToBackgroundConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var resourceKey = value switch
+        {
+            DiffLineKind.Inserted => "DiffInsertedBgBrush",
+            DiffLineKind.Deleted => "DiffDeletedBgBrush",
+            DiffLineKind.Modified => "DiffModifiedBgBrush",
+            DiffLineKind.Imaginary => "DiffImaginaryBgBrush",
+            _ => "TransparentBrush"
+        };
+
+        return Application.Current.TryFindResource(resourceKey) ?? Brushes.Transparent;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public sealed class TabKindToSymbolConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        return value switch
+        {
+            WorkspaceTabKind.JobGraph => SymbolRegular.Share24,
+            WorkspaceTabKind.AgentTerminal => SymbolRegular.Bot24,
+            WorkspaceTabKind.PowerShellTerminal => SymbolRegular.WindowConsole20,
+            WorkspaceTabKind.CodeViewer => SymbolRegular.Code24,
+            WorkspaceTabKind.MarkdownViewer => SymbolRegular.DocumentText24,
+            WorkspaceTabKind.GitDiff => SymbolRegular.BranchCompare24,
+            _ => SymbolRegular.Document24
+        };
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public sealed class AgentTypeToDisplayConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        return value is AgentType agentType
+            ? AgentTypeMetadata.ToBadgeText(agentType)
+            : string.Empty;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
