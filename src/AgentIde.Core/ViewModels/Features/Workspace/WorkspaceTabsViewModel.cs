@@ -13,22 +13,32 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     private readonly IUiDispatcher _dispatcher;
     private readonly IMarkdownRenderService _markdownRenderer;
     private readonly ILocalApiInfo _localApiInfo;
+    private readonly IFileSystemService _fileSystem;
+    private readonly IThemeService _themeService;
 
     public ObservableCollection<WorkspaceTabViewModel> Tabs { get; } = [];
 
     [ObservableProperty]
     private WorkspaceTabViewModel? _activeTab;
 
+    public event EventHandler<string>? FileSaved;
+
     public WorkspaceTabsViewModel(
         IPowerShellSessionFactory sessionFactory,
         IUiDispatcher dispatcher,
         IMarkdownRenderService markdownRenderer,
-        ILocalApiInfo localApiInfo)
+        ILocalApiInfo localApiInfo,
+        IFileSystemService? fileSystem = null,
+        IThemeService? themeService = null)
     {
         _sessionFactory = sessionFactory;
         _dispatcher = dispatcher;
         _markdownRenderer = markdownRenderer;
         _localApiInfo = localApiInfo;
+        _fileSystem = fileSystem ?? new FileSystemService();
+        _themeService = themeService ?? new ThemeService();
+
+        _themeService.ThemeChanged += OnThemeChanged;
     }
 
     public JobGraphTabViewModel OpenOrFocusJobGraph(
@@ -94,6 +104,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ["AGENTIDE_BOT"] = bot.Id,
             ["AGENTIDE_BOT_NAME"] = bot.Name,
             ["AGENTIDE_AGENT"] = bot.AgentBadge,
+            ["AGENTIDE_BOT_HARNESS"] = bot.HarnessPath,
             ["AGENTIDE_PROJECTS"] = projectSummary
         };
 
@@ -148,15 +159,23 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
         if (isMarkdown)
         {
-            var html = _markdownRenderer.RenderToOfflineHtml(content, node.Name);
             if (FindTab<MarkdownViewerTabViewModel>(key) is { } existingMd)
             {
-                existingMd.RenderedHtml = html;
+                existingMd.ReloadFromDiskContent(content);
                 ActiveTab = existingMd;
                 return existingMd;
             }
 
-            var mdTab = new MarkdownViewerTabViewModel(key, node.Name, node.FullPath, html);
+            var mdTab = new MarkdownViewerTabViewModel(
+                key,
+                node.Name,
+                node.FullPath,
+                content,
+                node.IsVirtual,
+                _markdownRenderer,
+                _fileSystem,
+                _themeService.CurrentTheme);
+            mdTab.FileSaved += (_, savedPath) => FileSaved?.Invoke(this, savedPath);
             Tabs.Add(mdTab);
             ActiveTab = mdTab;
             return mdTab;
@@ -232,6 +251,14 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
         Tabs.Clear();
         ActiveTab = null;
+    }
+
+    private void OnThemeChanged(object? sender, AppThemeMode theme)
+    {
+        foreach (var mdTab in Tabs.OfType<MarkdownViewerTabViewModel>())
+        {
+            mdTab.ApplyTheme(theme);
+        }
     }
 
     private T? FindTab<T>(string key) where T : WorkspaceTabViewModel

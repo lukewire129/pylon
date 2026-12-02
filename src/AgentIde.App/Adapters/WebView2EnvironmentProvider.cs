@@ -43,9 +43,9 @@ public sealed class WebView2EnvironmentProvider
         }
     }
 
-    public async Task InitializeWebViewAsync(WebView2 webView)
+    public async Task InitializeWebViewAsync(WebView2 webView, Color? backgroundColor = null)
     {
-        webView.DefaultBackgroundColor = AppCanvasBackgroundColor;
+        webView.DefaultBackgroundColor = backgroundColor ?? App.ThemeAdapter?.CurrentCanvasDrawingColor ?? AppCanvasBackgroundColor;
         var env = await GetEnvironmentAsync();
         await webView.EnsureCoreWebView2Async(env);
 

@@ -1,5 +1,8 @@
 using System.Net;
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -26,9 +29,23 @@ public sealed record A2ARequestPayload(
     string ToBotId,
     string Message);
 
+public sealed record BotDeleteProposalPayload(
+    string? Reason = null,
+    string? RequestedBy = null,
+    bool PreserveHarnessOnDisk = true);
+
+public sealed record BotProposalApprovePayload(
+    bool? PreserveHarnessOnDisk = null);
+
 public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
 {
     public const string TokenHeaderName = "X-AgentIde-Token";
+
+    private static readonly JsonSerializerOptions RequestJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+    };
 
     private readonly IWorkspaceStateService _workspaceState;
     private WebApplication? _webApp;
@@ -48,6 +65,11 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
+        builder.Services.ConfigureHttpJsonOptions(options =>
+        {
+            options.SerializerOptions.PropertyNameCaseInsensitive = true;
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        });
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.Listen(IPAddress.Loopback, 0);
@@ -84,6 +106,78 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         app.MapGet("/api/projects", () => Results.Ok(_workspaceState.GetAllProjects()));
         app.MapGet("/api/jobs", () => Results.Ok(_workspaceState.GetJobs()));
         app.MapGet("/api/bots", () => Results.Ok(_workspaceState.GetAllBots()));
+
+        // Bot Update: immediate & silent (no proposal, no owner notification).
+        app.MapPut("/api/bots/{id}", (string id, BotUpdateRequest payload) =>
+        {
+            var updated = _workspaceState.UpdateBot(id, payload);
+            if (updated is null)
+            {
+                return Results.NotFound(new { error = $"Bot '{id}' not found." });
+            }
+
+            return Results.Ok(updated);
+        });
+
+        // Bot Create Proposal: queued as Pending + notifies UI for approval.
+        app.MapPost("/api/bots/proposals", (BotCreateProposalRequest payload) =>
+        {
+            if (string.IsNullOrWhiteSpace(payload.Name))
+            {
+                return Results.BadRequest(new { error = "Bot name is required." });
+            }
+
+            var proposal = _workspaceState.SubmitCreateBotProposal(payload);
+            return Results.Accepted($"/api/bots/proposals/{proposal.Id}", proposal);
+        });
+
+        // Bot Delete Proposal: supports both DELETE /api/bots/{id}/proposals and POST /api/bots/{id}/delete-proposal.
+        app.MapDelete("/api/bots/{id}/proposals", async (string id, HttpRequest request) =>
+        {
+            var payload = await TryReadOptionalJsonAsync<BotDeleteProposalPayload>(request);
+            return HandleDeleteProposal(id, payload);
+        });
+
+        app.MapPost("/api/bots/{id}/delete-proposal", async (string id, HttpRequest request) =>
+        {
+            var payload = await TryReadOptionalJsonAsync<BotDeleteProposalPayload>(request);
+            return HandleDeleteProposal(id, payload);
+        });
+
+        app.MapGet("/api/bots/proposals", (HttpRequest request) =>
+        {
+            var statusFilter = request.Query["status"].FirstOrDefault();
+            var pendingOnly = string.Equals(statusFilter, "pending", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(request.Query["pendingOnly"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase);
+            return Results.Ok(_workspaceState.GetBotProposals(pendingOnly));
+        });
+
+        app.MapPost("/api/bots/proposals/{proposalId}/approve", async (string proposalId, HttpRequest request) =>
+        {
+            var payload = await TryReadOptionalJsonAsync<BotProposalApprovePayload>(request);
+            var result = _workspaceState.ApproveBotProposal(proposalId, payload?.PreserveHarnessOnDisk);
+            if (!result.Succeeded)
+            {
+                return result.Proposal is null
+                    ? Results.NotFound(new { error = result.Message })
+                    : Results.Conflict(new { error = result.Message, proposal = result.Proposal });
+            }
+
+            return Results.Ok(result);
+        });
+
+        app.MapPost("/api/bots/proposals/{proposalId}/reject", (string proposalId) =>
+        {
+            var result = _workspaceState.RejectBotProposal(proposalId);
+            if (!result.Succeeded)
+            {
+                return result.Proposal is null
+                    ? Results.NotFound(new { error = result.Message })
+                    : Results.Conflict(new { error = result.Message, proposal = result.Proposal });
+            }
+
+            return Results.Ok(result);
+        });
 
         app.MapPost("/a2a", (A2ARequestPayload payload) =>
         {
@@ -135,5 +229,38 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         }
 
         await base.StopAsync(cancellationToken);
+    }
+
+    private IResult HandleDeleteProposal(string botId, BotDeleteProposalPayload? payload)
+    {
+        var proposal = _workspaceState.SubmitDeleteBotProposal(
+            botId,
+            payload?.Reason,
+            payload?.RequestedBy,
+            payload?.PreserveHarnessOnDisk ?? true);
+
+        if (proposal is null)
+        {
+            return Results.NotFound(new { error = $"Bot '{botId}' not found." });
+        }
+
+        return Results.Accepted($"/api/bots/proposals/{proposal.Id}", proposal);
+    }
+
+    private static async Task<T?> TryReadOptionalJsonAsync<T>(HttpRequest request) where T : class
+    {
+        if (request.ContentLength is 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await JsonSerializer.DeserializeAsync<T>(request.Body, RequestJsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

@@ -30,7 +30,7 @@
                                        Margin="0,0,8,0" />
                         <TextBlock Text="{Binding Title}"
                                    FontWeight="SemiBold"
-                                   FontSize="13"
+                                   FontSize="{StaticResource FontSizeBody}"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                    VerticalAlignment="Center" />
                         <Border Visibility="{Binding IsAgentTerminal, Converter={StaticResource BoolToVisibility}}"
@@ -38,21 +38,21 @@
                                 Margin="8,0,0,0">
                             <TextBlock Text="{Binding AgentBadge}"
                                        FontFamily="{DynamicResource MonoFontFamily}"
-                                       FontSize="11"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource AccentPrimaryBrush}" />
                         </Border>
                         <TextBlock Text="{Binding ShellName}"
                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                   FontSize="11"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource TextMutedBrush}"
-                                   Margin="10,0,0,0"
+                                   Margin="8,0,0,0"
                                    VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock Text="{Binding ContextSummary}"
-                               FontSize="11"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                TextTrimming="CharacterEllipsis"
-                               Margin="0,3,0,0" />
+                               Margin="0,4,0,0" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -61,20 +61,20 @@
                                Appearance="Primary"
                                Icon="{ui:SymbolIcon Play20}"
                                Command="{Binding LaunchConnectedAgentCommand}"
-                               Padding="10,4"
-                               FontSize="12"
+                               Padding="12,4"
+                               FontSize="{StaticResource FontSizeSmall}"
                                Margin="0,0,8,0" />
                     <ui:Button Content="지우기"
                                Appearance="Secondary"
                                Command="{Binding ClearOutputCommand}"
                                Padding="8,4"
-                               FontSize="12"
-                               Margin="0,0,6,0" />
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Margin="0,0,8,0" />
                     <ui:Button Content="재시작"
                                Appearance="Secondary"
                                Command="{Binding RestartSessionCommand}"
                                Padding="8,4"
-                               FontSize="12" />
+                               FontSize="{StaticResource FontSizeSmall}" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -113,7 +113,7 @@
                 <DataTemplate>
                     <TextBlock Text="{Binding Text}"
                                FontFamily="{DynamicResource MonoFontFamily}"
-                               FontSize="12.5"
+                               FontSize="{StaticResource FontSizeBody}"
                                TextWrapping="NoWrap">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -150,7 +150,7 @@
                 <TextBlock Grid.Column="0"
                            Text="PS&gt;"
                            FontFamily="{DynamicResource MonoFontFamily}"
-                           FontSize="13"
+                           FontSize="{StaticResource FontSizeBody}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource AccentPrimaryBrush}"
                            VerticalAlignment="Center"
@@ -160,22 +160,23 @@
                          Grid.Column="1"
                          Text="{Binding CommandInput, UpdateSourceTrigger=PropertyChanged}"
                          FontFamily="{DynamicResource MonoFontFamily}"
-                         FontSize="13"
+                         FontSize="{StaticResource FontSizeBody}"
                          Background="{DynamicResource AppCanvasBrush}"
                          Foreground="{DynamicResource TextPrimaryBrush}"
                          CaretBrush="{DynamicResource AccentPrimaryBrush}"
                          BorderBrush="{DynamicResource AppBorderBrush}"
                          BorderThickness="1"
-                         Padding="8,5"
+                         Padding="8,4"
                          VerticalContentAlignment="Center"
-                         KeyDown="OnCommandKeyDown" />
+                         KeyDown="OnCommandKeyDown"
+                         AutomationProperties.Name="PowerShell 명령 입력" />
 
                 <ui:Button Grid.Column="2"
                            Content="실행"
                            Appearance="Secondary"
                            Command="{Binding ExecuteCommandCommand}"
-                           Padding="12,5"
-                           FontSize="12"
+                           Padding="12,4"
+                           FontSize="{StaticResource FontSizeSmall}"
                            Margin="8,0,0,0" />
             </Grid>
         </Border>

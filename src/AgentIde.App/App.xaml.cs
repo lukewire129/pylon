@@ -2,9 +2,11 @@
 using System.Windows.Threading;
 using AgentIde.App.Adapters;
 using AgentIde.App.Windows;
+using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.Core.Workers;
 using AgentIde.Core.ViewModels.Features.Inspector;
+using AgentIde.Core.ViewModels.Features.Notifications;
 using AgentIde.Core.ViewModels.Features.Sidebar;
 using AgentIde.Core.ViewModels.Features.Workspace;
 using AgentIde.Core.ViewModels.Shell;
@@ -19,6 +21,8 @@ public partial class App : Application
     private bool _hasUnhandledException;
 
     public static WebView2EnvironmentProvider WebViewEnvironment { get; private set; } = new();
+    public static IThemeService? ThemeService { get; private set; }
+    public static WpfThemeAdapter? ThemeAdapter { get; private set; }
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -31,6 +35,9 @@ public partial class App : Application
 
         _host = builder.Build();
         WebViewEnvironment = _host.Services.GetRequiredService<WebView2EnvironmentProvider>();
+        ThemeService = _host.Services.GetRequiredService<IThemeService>();
+        ThemeAdapter = _host.Services.GetRequiredService<WpfThemeAdapter>();
+        ThemeAdapter.ApplyCurrentTheme();
 
         await _host.StartAsync();
 
@@ -40,7 +47,11 @@ public partial class App : Application
 
         if (e.Args.Any(a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase)))
         {
-            await Task.Delay(2500);
+            await Task.Delay(1200);
+            ThemeService.SetTheme(AppThemeMode.Light);
+            await Task.Delay(900);
+            ThemeService.SetTheme(AppThemeMode.Dark);
+            await Task.Delay(700);
             Shutdown(_hasUnhandledException ? 1 : 0);
         }
     }
@@ -65,6 +76,8 @@ public partial class App : Application
     private static void ConfigureServices(IServiceCollection services)
     {
         // Core Services
+        services.AddSingleton<IThemeService, ThemeService>();
+        services.AddSingleton<IBotHarnessService, BotHarnessService>();
         services.AddSingleton<IGitService, GitService>();
         services.AddSingleton<IFileSystemService, FileSystemService>();
         services.AddSingleton<IDiffService, DiffService>();
@@ -78,6 +91,7 @@ public partial class App : Application
         services.AddHostedService(sp => sp.GetRequiredService<LocalApiHostService>());
 
         // WPF UI Adapters
+        services.AddSingleton<WpfThemeAdapter>();
         services.AddSingleton<WebView2EnvironmentProvider>();
         services.AddSingleton<IFolderPickerService, FolderPickerAdapter>();
         services.AddSingleton<IUiDispatcher, WpfUiDispatcher>();
@@ -86,6 +100,7 @@ public partial class App : Application
         services.AddSingleton<LeftSidebarViewModel>();
         services.AddSingleton<WorkspaceTabsViewModel>();
         services.AddSingleton<RightInspectorViewModel>();
+        services.AddSingleton<BotNotificationsViewModel>();
         services.AddSingleton<MainShellViewModel>();
 
         // Windows

@@ -6,7 +6,8 @@ public sealed record SeedData(
     List<WorktreeModel> Worktrees,
     List<SubtaskModel> Subtasks,
     List<JobModel> Jobs,
-    List<A2AEvent> A2AEvents);
+    List<A2AEvent> A2AEvents,
+    List<ProjectGroupModel>? ProjectGroups = null);
 
 public static class SampleWorkspaceSeed
 {
@@ -19,6 +20,11 @@ public static class SampleWorkspaceSeed
         var realRepoPath = ResolveRealRepoPath(detectedRepoPath);
         var hasRealRepo = Directory.Exists(realRepoPath);
 
+        var defaultBotsRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".agentide",
+            "bots");
+
         var bots = new List<BotModel>
         {
             new(
@@ -28,7 +34,9 @@ public static class SampleWorkspaceSeed
                 AgentType.Claude,
                 "결제 도메인 경계 분리 및 워크트리 간 인터페이스 정합성 검토",
                 BotStatus.Working,
-                "CheckoutPlatform 결제 서비스 경계 리팩토링"),
+                "CheckoutPlatform 결제 서비스 경계 리팩토링",
+                Path.Combine(defaultBotsRoot, "bot-arch"),
+                BotRolePreset.Orchestrator),
             new(
                 "bot-ui",
                 "UI봇",
@@ -36,7 +44,9 @@ public static class SampleWorkspaceSeed
                 AgentType.Agy,
                 "결제 수단 선택 화면 및 워크스페이스 그래프 인터랙션 구현",
                 BotStatus.WaitingApproval,
-                "카드 저장 스키마 마이그레이션 승인 대기"),
+                "카드 저장 스키마 마이그레이션 승인 대기",
+                Path.Combine(defaultBotsRoot, "bot-ui"),
+                BotRolePreset.Frontend),
             new(
                 "bot-qa",
                 "검증봇",
@@ -44,7 +54,9 @@ public static class SampleWorkspaceSeed
                 AgentType.Codex,
                 "단위/E2E 회귀 테스트 작성 및 결제 실패 복구 시나리오 검증",
                 BotStatus.Working,
-                "토큰 만료 시나리오 E2E 스위트 실행"),
+                "토큰 만료 시나리오 E2E 스위트 실행",
+                Path.Combine(defaultBotsRoot, "bot-qa"),
+                BotRolePreset.QA),
             new(
                 "bot-sec",
                 "보안봇",
@@ -52,7 +64,9 @@ public static class SampleWorkspaceSeed
                 AgentType.Copilot,
                 "OAuth 리프레시 토큰 회전 정책 및 세션 보안 헤더 점검",
                 BotStatus.Working,
-                "리프레시 토큰 재사용 탐지 로직 보강"),
+                "리프레시 토큰 재사용 탐지 로직 보강",
+                Path.Combine(defaultBotsRoot, "bot-sec"),
+                BotRolePreset.Backend),
             new(
                 "bot-ci",
                 "릴리스봇",
@@ -60,7 +74,15 @@ public static class SampleWorkspaceSeed
                 AgentType.ScriptOnly,
                 "자동 빌드 검증 및 완료된 Git 워크트리 아카이브 스크립트 실행",
                 BotStatus.Idle,
-                "대기 중")
+                "대기 중",
+                Path.Combine(defaultBotsRoot, "bot-ci"),
+                BotRolePreset.Custom)
+        };
+
+        var projectGroups = new List<ProjectGroupModel>
+        {
+            new(DefaultProjectGroupIds.Company, "회사 프로젝트", IsDefault: true),
+            new(DefaultProjectGroupIds.Personal, "개인 프로젝트", IsDefault: true)
         };
 
         var projects = new List<ProjectModel>
@@ -71,21 +93,24 @@ public static class SampleWorkspaceSeed
                 @"C:\workspaces\CheckoutPlatform",
                 "main",
                 "결제 승인·정산 코어 API 및 체크아웃 프론트엔드 저장소",
-                false),
+                false,
+                DefaultProjectGroupIds.Company),
             new(
                 "proj-agentide",
                 "AgentIde",
                 realRepoPath,
                 "lukewire/agentide-mvp",
                 "멀티 봇 · Git Worktree 오케스트레이션 WPF IDE 저장소",
-                hasRealRepo),
+                hasRealRepo,
+                DefaultProjectGroupIds.Personal),
             new(
                 "proj-auth",
                 "AuthGateway",
                 @"C:\workspaces\AuthGateway",
                 "main",
                 "OAuth2 / OIDC 토큰 발급 및 리프레시 게이트웨이",
-                false)
+                false,
+                DefaultProjectGroupIds.Company)
         };
 
         var worktrees = new List<WorktreeModel>
@@ -257,7 +282,7 @@ public static class SampleWorkspaceSeed
             new("a2a-3", Job2Id, "bot-sec", "bot-qa", "토큰 재사용 감지 401 에러 코드 확정", now.AddMinutes(-5), true)
         };
 
-        return new SeedData(bots, projects, worktrees, subtasks, jobs, a2aEvents);
+        return new SeedData(bots, projects, worktrees, subtasks, jobs, a2aEvents, projectGroups);
     }
 
     private static string ResolveRealRepoPath(string? detectedRepoPath)

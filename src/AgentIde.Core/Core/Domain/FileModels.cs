@@ -10,6 +10,8 @@ public sealed class FileTreeNode
     public string Extension { get; init; } = string.Empty;
     public string? WorktreeId { get; init; }
     public List<FileTreeNode> Children { get; init; } = [];
+
+    public override string ToString() => Name;
 }
 
 public sealed record GitFileChange(

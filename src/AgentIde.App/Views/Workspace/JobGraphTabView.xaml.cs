@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using AgentIde.App.Adapters;
+using AgentIde.Core.Core.Domain;
 using AgentIde.Core.ViewModels.Features.Workspace;
 using Microsoft.Web.WebView2.Core;
 
@@ -16,7 +17,7 @@ public partial class JobGraphTabView : UserControl
     public JobGraphTabView()
     {
         InitializeComponent();
-        GraphWebView.DefaultBackgroundColor = WebView2EnvironmentProvider.AppCanvasBackgroundColor;
+        GraphWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         DataContextChanged += OnDataContextChanged;
@@ -25,15 +26,22 @@ public partial class JobGraphTabView : UserControl
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         AttachViewModel(DataContext as JobGraphTabViewModel);
+        if (App.ThemeService is not null)
+        {
+            App.ThemeService.ThemeChanged -= OnThemeChanged;
+            App.ThemeService.ThemeChanged += OnThemeChanged;
+        }
+
         if (_isInitialized)
         {
+            await PushThemeAsync();
             await PushGraphPayloadAsync();
             return;
         }
 
         try
         {
-            await App.WebViewEnvironment.InitializeWebViewAsync(GraphWebView);
+            await App.WebViewEnvironment.InitializeWebViewAsync(GraphWebView, GetCurrentCanvasColor());
             GraphWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
             GraphWebView.NavigationCompleted += OnNavigationCompleted;
 
@@ -61,6 +69,10 @@ public partial class JobGraphTabView : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         DetachViewModel();
+        if (App.ThemeService is not null)
+        {
+            App.ThemeService.ThemeChanged -= OnThemeChanged;
+        }
     }
 
     private async void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -68,8 +80,18 @@ public partial class JobGraphTabView : UserControl
         AttachViewModel(e.NewValue as JobGraphTabViewModel);
         if (_isNavigationCompleted)
         {
+            await PushThemeAsync();
             await PushGraphPayloadAsync();
         }
+    }
+
+    private void OnThemeChanged(object? sender, AppThemeMode mode)
+    {
+        Dispatcher.InvokeAsync(async () =>
+        {
+            GraphWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
+            await PushThemeAsync();
+        });
     }
 
     private void AttachViewModel(JobGraphTabViewModel? vm)
@@ -104,6 +126,7 @@ public partial class JobGraphTabView : UserControl
     private async void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
         _isNavigationCompleted = true;
+        await PushThemeAsync();
         await PushGraphPayloadAsync();
     }
 
@@ -117,11 +140,33 @@ public partial class JobGraphTabView : UserControl
 
         if (raw.Contains("\"graphReady\"", StringComparison.Ordinal))
         {
-            _ = PushGraphPayloadAsync();
+            _ = Dispatcher.InvokeAsync(async () =>
+            {
+                await PushThemeAsync();
+                await PushGraphPayloadAsync();
+            });
             return;
         }
 
         _boundVm?.HandleWebMessage(raw);
+    }
+
+    private async Task PushThemeAsync()
+    {
+        if (!_isNavigationCompleted || GraphWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var themeArg = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";
+            await GraphWebView.ExecuteScriptAsync($"window.AgentIdeGraph && window.AgentIdeGraph.setTheme('{themeArg}');");
+        }
+        catch
+        {
+            // Ignore transient script calls during tab transitions.
+        }
     }
 
     private async Task PushGraphPayloadAsync()
@@ -140,5 +185,10 @@ public partial class JobGraphTabView : UserControl
         {
             // Ignore transient script calls during tab transitions.
         }
+    }
+
+    private static System.Drawing.Color GetCurrentCanvasColor()
+    {
+        return App.ThemeAdapter?.CurrentCanvasDrawingColor ?? WpfThemeAdapter.DarkCanvasDrawingColor;
     }
 }

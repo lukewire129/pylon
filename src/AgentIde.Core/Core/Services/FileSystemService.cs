@@ -13,6 +13,11 @@ public interface IFileSystemService
     Task<string> ReadFileContentAsync(
         FileTreeNode node,
         CancellationToken cancellationToken = default);
+
+    Task WriteFileContentAsync(
+        string fullPath,
+        string content,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class FileSystemService : IFileSystemService
@@ -73,6 +78,25 @@ public sealed class FileSystemService : IFileSystemService
         }
 
         return await File.ReadAllTextAsync(node.FullPath, cancellationToken);
+    }
+
+    public async Task WriteFileContentAsync(
+        string fullPath,
+        string content,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            throw new ArgumentException("파일 경로가 비어 있습니다.", nameof(fullPath));
+        }
+
+        var directory = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrWhiteSpace(directory) && !Directory.Exists(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        await File.WriteAllTextAsync(fullPath, content ?? string.Empty, cancellationToken);
     }
 
     private static List<FileTreeNode> ScanDirectory(

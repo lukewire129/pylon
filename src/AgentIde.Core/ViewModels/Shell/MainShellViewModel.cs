@@ -3,9 +3,11 @@ using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.Core.Workers;
 using AgentIde.Core.ViewModels.Features.Inspector;
+using AgentIde.Core.ViewModels.Features.Notifications;
 using AgentIde.Core.ViewModels.Features.Sidebar;
 using AgentIde.Core.ViewModels.Features.Workspace;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace AgentIde.Core.ViewModels.Shell;
 
@@ -14,11 +16,15 @@ public sealed partial class MainShellViewModel : ObservableObject
     private readonly IWorkspaceStateService _workspaceState;
     private readonly ILocalApiInfo _localApiInfo;
     private readonly IUiDispatcher _dispatcher;
+    private readonly IThemeService _themeService;
+    private readonly IBotHarnessService _botHarnessService;
+    private readonly IFileSystemService _fileSystem;
     private bool _suppressScopeChange;
 
     public LeftSidebarViewModel Sidebar { get; }
     public WorkspaceTabsViewModel Workspace { get; }
     public RightInspectorViewModel Inspector { get; }
+    public BotNotificationsViewModel Notifications { get; }
 
     public ObservableCollection<JobScopeOption> ScopeOptions { get; } = [];
 
@@ -31,22 +37,43 @@ public sealed partial class MainShellViewModel : ObservableObject
     [ObservableProperty]
     private string _localApiStatus = "로컬 API 시작 중...";
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ThemeToggleLabel))]
+    [NotifyPropertyChangedFor(nameof(ThemeToggleTooltip))]
+    private bool _isDarkTheme;
+
+    public AppThemeMode CurrentTheme => _themeService.CurrentTheme;
+    public string ThemeToggleLabel => IsDarkTheme ? "라이트" : "다크";
+    public string ThemeToggleTooltip => IsDarkTheme ? "라이트 테마로 전환" : "다크 테마로 전환";
+
     public MainShellViewModel(
         IWorkspaceStateService workspaceState,
         ILocalApiInfo localApiInfo,
         IUiDispatcher dispatcher,
         LeftSidebarViewModel sidebar,
         WorkspaceTabsViewModel workspace,
-        RightInspectorViewModel inspector)
+        RightInspectorViewModel inspector,
+        IThemeService? themeService = null,
+        BotNotificationsViewModel? notifications = null,
+        IBotHarnessService? botHarnessService = null,
+        IFileSystemService? fileSystem = null)
     {
         _workspaceState = workspaceState;
         _localApiInfo = localApiInfo;
         _dispatcher = dispatcher;
+        _themeService = themeService ?? new ThemeService();
+        _botHarnessService = botHarnessService ?? new BotHarnessService();
+        _fileSystem = fileSystem ?? new FileSystemService();
+
         Sidebar = sidebar;
         Workspace = workspace;
         Inspector = inspector;
+        Notifications = notifications ?? new BotNotificationsViewModel(workspaceState, localApiInfo, dispatcher);
+
+        _isDarkTheme = _themeService.IsDarkTheme;
 
         Sidebar.BotClicked += OnBotClicked;
+        Sidebar.BotHarnessFileRequested += OnBotHarnessFileRequested;
         Sidebar.ProjectClicked += OnProjectClicked;
         Sidebar.WorktreeClicked += OnWorktreeClicked;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
@@ -55,11 +82,21 @@ public sealed partial class MainShellViewModel : ObservableObject
         Inspector.FileOpenRequested += OnFileOpenRequested;
         Inspector.DiffOpenRequested += OnDiffOpenRequested;
 
+        Workspace.FileSaved += OnWorkspaceFileSaved;
+        Notifications.StatusNotice += (_, msg) => StatusMessage = msg;
+
         _workspaceState.StateChanged += OnWorkspaceStateChanged;
         _localApiInfo.Ready += OnLocalApiReady;
+        _themeService.ThemeChanged += OnThemeChanged;
 
         RebuildScopeOptions();
         UpdateLocalApiStatus();
+    }
+
+    [RelayCommand]
+    private void ToggleTheme()
+    {
+        _themeService.ToggleTheme();
     }
 
     public async Task InitializeAsync(string? initialJobId = SampleWorkspaceSeed.Job1Id)
@@ -112,7 +149,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
 
         Sidebar.SelectedWorktreeId = null;
-        StatusMessage = "전체 스코프 — 모든 봇 · 원본 프로젝트 · 전체 Job 현황 표시 중";
+        StatusMessage = "전체 스코프 — 모든 봇 · 프로젝트 그룹 · 전체 Job 현황 표시 중";
     }
 
     public void SwitchScopeByJobId(string? jobId)
@@ -154,6 +191,32 @@ public sealed partial class MainShellViewModel : ObservableObject
         OpenAgentTerminal(bot);
     }
 
+    private async void OnBotHarnessFileRequested(object? sender, (BotModel Bot, string FileName) args)
+    {
+        try
+        {
+            var filePath = _botHarnessService.EnsureHarnessFile(args.Bot, args.FileName);
+            var node = new FileTreeNode
+            {
+                Name = $"{args.Bot.Name}/{args.FileName}",
+                FullPath = filePath,
+                RelativePath = args.FileName,
+                IsDirectory = false,
+                IsVirtual = false,
+                Extension = Path.GetExtension(args.FileName),
+                WorktreeId = $"harness:{args.Bot.Id}"
+            };
+
+            var content = await _fileSystem.ReadFileContentAsync(node);
+            Workspace.OpenOrFocusFile(node, content);
+            StatusMessage = $"봇 하네스 파일 열기: {args.Bot.Name} · {args.FileName}";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"하네스 파일을 열지 못했습니다: {ex.Message}";
+        }
+    }
+
     private void OnProjectClicked(object? sender, ProjectModel project)
     {
         _ = Inspector.LoadProjectAsync(project);
@@ -183,6 +246,12 @@ public sealed partial class MainShellViewModel : ObservableObject
     {
         Workspace.OpenOrFocusDiff(args.Change, args.Diff);
         StatusMessage = $"Git Diff 열기: {args.Change.RelativePath}";
+    }
+
+    private void OnWorkspaceFileSaved(object? sender, string filePath)
+    {
+        StatusMessage = $"저장 완료: {Path.GetFileName(filePath)}";
+        _ = Inspector.RefreshCurrentTargetAsync();
     }
 
     private void ApproveJobFromGraph(string jobId)
@@ -250,6 +319,17 @@ public sealed partial class MainShellViewModel : ObservableObject
     private void OnLocalApiReady(object? sender, EventArgs e)
     {
         _dispatcher.Invoke(UpdateLocalApiStatus);
+    }
+
+    private void OnThemeChanged(object? sender, AppThemeMode theme)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            IsDarkTheme = theme == AppThemeMode.Dark;
+            StatusMessage = theme == AppThemeMode.Dark
+                ? "다크 테마로 전환했습니다."
+                : "라이트 테마로 전환했습니다.";
+        });
     }
 
     private void UpdateLocalApiStatus()

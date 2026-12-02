@@ -38,4 +38,6 @@ public abstract partial class WorkspaceTabViewModel : ObservableObject
     public virtual void OnClosed()
     {
     }
+
+    public override string ToString() => Title;
 }

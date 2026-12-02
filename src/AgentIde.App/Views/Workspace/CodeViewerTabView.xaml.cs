@@ -1,8 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
+using AgentIde.App.Adapters;
+using AgentIde.Core.Core.Domain;
 using AgentIde.Core.ViewModels.Features.Workspace;
-using ICSharpCode.AvalonEdit.Highlighting;
 
 namespace AgentIde.App.Views.Workspace;
 
@@ -11,8 +11,33 @@ public partial class CodeViewerTabView : UserControl
     public CodeViewerTabView()
     {
         InitializeComponent();
-        Loaded += (_, _) => SyncEditor();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
         DataContextChanged += (_, _) => SyncEditor();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (App.ThemeService is not null)
+        {
+            App.ThemeService.ThemeChanged -= OnThemeChanged;
+            App.ThemeService.ThemeChanged += OnThemeChanged;
+        }
+
+        SyncEditor();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (App.ThemeService is not null)
+        {
+            App.ThemeService.ThemeChanged -= OnThemeChanged;
+        }
+    }
+
+    private void OnThemeChanged(object? sender, AppThemeMode mode)
+    {
+        Dispatcher.Invoke(ApplyTheme);
     }
 
     private void SyncEditor()
@@ -22,56 +47,22 @@ public partial class CodeViewerTabView : UserControl
             return;
         }
 
-        CodeEditor.Text = vm.Content;
-        var baseDefinition = HighlightingManager.Instance.GetDefinitionByExtension(vm.Extension);
-        if (baseDefinition is not null)
+        if (!string.Equals(CodeEditor.Text, vm.Content, StringComparison.Ordinal))
         {
-            ApplyDarkPalette(baseDefinition);
-            CodeEditor.SyntaxHighlighting = baseDefinition;
+            CodeEditor.Text = vm.Content;
         }
-        else
-        {
-            CodeEditor.SyntaxHighlighting = null;
-        }
+
+        ApplyTheme();
     }
 
-    private static void ApplyDarkPalette(IHighlightingDefinition definition)
+    private void ApplyTheme()
     {
-        foreach (var color in definition.NamedHighlightingColors)
+        if (DataContext is not CodeViewerTabViewModel vm)
         {
-            var name = color.Name ?? string.Empty;
-            if (name.Contains("Comment", StringComparison.OrdinalIgnoreCase))
-            {
-                color.Foreground = new SimpleHighlightingBrush(Color.FromRgb(106, 153, 85));
-            }
-            else if (name.Contains("String", StringComparison.OrdinalIgnoreCase) ||
-                     name.Contains("Char", StringComparison.OrdinalIgnoreCase))
-            {
-                color.Foreground = new SimpleHighlightingBrush(Color.FromRgb(206, 145, 120));
-            }
-            else if (name.Contains("Keyword", StringComparison.OrdinalIgnoreCase) ||
-                     name.Contains("Visibility", StringComparison.OrdinalIgnoreCase) ||
-                     name.Contains("Modifiers", StringComparison.OrdinalIgnoreCase) ||
-                     name.Contains("ValueType", StringComparison.OrdinalIgnoreCase) ||
-                     name.Contains("ReferenceType", StringComparison.OrdinalIgnoreCase))
-            {
-                color.Foreground = new SimpleHighlightingBrush(Color.FromRgb(86, 156, 214));
-            }
-            else if (name.Contains("Number", StringComparison.OrdinalIgnoreCase) ||
-                     name.Contains("Digit", StringComparison.OrdinalIgnoreCase))
-            {
-                color.Foreground = new SimpleHighlightingBrush(Color.FromRgb(181, 206, 168));
-            }
-            else if (name.Contains("Method", StringComparison.OrdinalIgnoreCase) ||
-                     name.Contains("Attribute", StringComparison.OrdinalIgnoreCase) ||
-                     name.Contains("XmlTag", StringComparison.OrdinalIgnoreCase))
-            {
-                color.Foreground = new SimpleHighlightingBrush(Color.FromRgb(220, 220, 170));
-            }
-            else
-            {
-                color.Foreground = new SimpleHighlightingBrush(Color.FromRgb(220, 227, 236));
-            }
+            return;
         }
+
+        var mode = App.ThemeService?.CurrentTheme ?? AppThemeMode.Dark;
+        WpfThemeAdapter.ApplyAvalonEditorTheme(CodeEditor, vm.Extension, mode);
     }
 }

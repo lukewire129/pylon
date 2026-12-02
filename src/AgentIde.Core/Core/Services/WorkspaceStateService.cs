@@ -5,11 +5,14 @@ namespace AgentIde.Core.Core.Services;
 public interface IWorkspaceStateService
 {
     event EventHandler? StateChanged;
+    event EventHandler<BotProposalModel>? BotProposalSubmitted;
 
     IReadOnlyList<BotModel> GetAllBots();
     IReadOnlyList<BotModel> GetBotsForScope(string? jobId);
+    IReadOnlyList<ProjectGroupModel> GetProjectGroups();
     IReadOnlyList<ProjectModel> GetAllProjects();
     IReadOnlyList<SidebarProjectGroup> GetSidebarProjects(string? jobId);
+    IReadOnlyList<SidebarProjectCategory> GetSidebarProjectHierarchy(string? jobId);
     IReadOnlyList<WorktreeModel> GetAllWorktrees();
     IReadOnlyList<WorktreeModel> GetWorktreesForJob(string jobId);
     IReadOnlyList<JobModel> GetJobs();
@@ -22,8 +25,34 @@ public interface IWorkspaceStateService
 
     JobGraphSnapshot? BuildJobGraph(string jobId);
 
+    ProjectGroupModel AddProjectGroup(string name);
+
     BotModel AddBot(string name, string role, AgentType agentType, string description, string? activeJobId);
+    BotModel AddBot(
+        string name,
+        string role,
+        AgentType agentType,
+        string description,
+        string? activeJobId,
+        string? harnessPath,
+        BotRolePreset rolePreset,
+        bool scaffoldHarness = true);
+
+    BotModel? UpdateBot(string botId, BotUpdateRequest update);
+
+    BotProposalModel SubmitCreateBotProposal(BotCreateProposalRequest request);
+    BotProposalModel? SubmitDeleteBotProposal(
+        string botId,
+        string? reason = null,
+        string? requestedBy = null,
+        bool preserveHarnessOnDisk = true);
+    IReadOnlyList<BotProposalModel> GetBotProposals(bool pendingOnly = false);
+    BotProposalModel? GetBotProposal(string proposalId);
+    BotProposalDecisionResult ApproveBotProposal(string proposalId, bool? preserveHarnessOnDiskOverride = null);
+    BotProposalDecisionResult RejectBotProposal(string proposalId);
+
     Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeJobId, CancellationToken cancellationToken = default);
+    Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeJobId, string? groupId, CancellationToken cancellationToken = default);
     bool ApproveJob(string jobId);
     A2AEvent RecordA2AEvent(string jobId, string fromBotId, string toBotId, string message);
 }
@@ -32,20 +61,34 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 {
     private readonly object _sync = new();
     private readonly IGitService _gitService;
+    private readonly IBotHarnessService _botHarnessService;
     private readonly List<BotModel> _bots;
+    private readonly List<ProjectGroupModel> _projectGroups;
     private readonly List<ProjectModel> _projects;
     private readonly List<WorktreeModel> _worktrees;
     private readonly List<SubtaskModel> _subtasks;
     private readonly List<JobModel> _jobs;
     private readonly List<A2AEvent> _a2aEvents;
+    private readonly List<BotProposalModel> _botProposals = [];
 
     public event EventHandler? StateChanged;
+    public event EventHandler<BotProposalModel>? BotProposalSubmitted;
 
-    public WorkspaceStateService(IGitService gitService, SeedData? seedData = null)
+    public WorkspaceStateService(
+        IGitService gitService,
+        SeedData? seedData = null,
+        IBotHarnessService? botHarnessService = null)
     {
         _gitService = gitService;
+        _botHarnessService = botHarnessService ?? new BotHarnessService();
         var seed = seedData ?? SampleWorkspaceSeed.Create();
         _bots = seed.Bots;
+        _projectGroups = seed.ProjectGroups is { Count: > 0 }
+            ? seed.ProjectGroups
+            : [
+                new ProjectGroupModel(DefaultProjectGroupIds.Company, "회사 프로젝트", IsDefault: true),
+                new ProjectGroupModel(DefaultProjectGroupIds.Personal, "개인 프로젝트", IsDefault: true)
+            ];
         _projects = seed.Projects;
         _worktrees = seed.Worktrees;
         _subtasks = seed.Subtasks;
@@ -81,6 +124,40 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
     }
 
+    public IReadOnlyList<ProjectGroupModel> GetProjectGroups()
+    {
+        lock (_sync)
+        {
+            return _projectGroups.ToList();
+        }
+    }
+
+    public ProjectGroupModel AddProjectGroup(string name)
+    {
+        var trimmed = name.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            throw new ArgumentException("프로젝트 그룹 이름을 입력해 주세요.", nameof(name));
+        }
+
+        ProjectGroupModel group;
+        lock (_sync)
+        {
+            var existing = _projectGroups.FirstOrDefault(
+                g => string.Equals(g.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                return existing;
+            }
+
+            group = new ProjectGroupModel($"grp-{Guid.NewGuid().ToString("N")[..8]}", trimmed);
+            _projectGroups.Add(group);
+        }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return group;
+    }
+
     public IReadOnlyList<ProjectModel> GetAllProjects()
     {
         lock (_sync)
@@ -93,39 +170,85 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     {
         lock (_sync)
         {
-            if (string.IsNullOrWhiteSpace(jobId))
+            return BuildSidebarProjectItemsLocked(jobId);
+        }
+    }
+
+    public IReadOnlyList<SidebarProjectCategory> GetSidebarProjectHierarchy(string? jobId)
+    {
+        lock (_sync)
+        {
+            var items = BuildSidebarProjectItemsLocked(jobId);
+            var isAllScope = string.IsNullOrWhiteSpace(jobId);
+            var categories = new List<SidebarProjectCategory>();
+            var assignedProjectIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var group in _projectGroups)
             {
-                // All scope: show ONLY raw projects with worktrees hidden.
-                return _projects
-                    .Select(p => new SidebarProjectGroup(p, [], ShowWorktrees: false))
+                var groupProjects = items
+                    .Where(item => string.Equals(item.Project.GroupId, group.Id, StringComparison.OrdinalIgnoreCase))
                     .ToList();
-            }
 
-            var job = _jobs.FirstOrDefault(j => j.Id == jobId);
-            if (job is null)
-            {
-                return [];
-            }
-
-            var relatedIds = job.RelatedProjectIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var groups = new List<SidebarProjectGroup>();
-
-            foreach (var project in _projects)
-            {
-                if (!relatedIds.Contains(project.Id))
+                foreach (var item in groupProjects)
                 {
-                    continue;
+                    assignedProjectIds.Add(item.Project.Id);
                 }
 
-                var projectWorktrees = _worktrees
-                    .Where(w => w.JobId == jobId && w.ProjectId == project.Id)
-                    .ToList();
-
-                groups.Add(new SidebarProjectGroup(project, projectWorktrees, ShowWorktrees: true));
+                // In Job scope, hide empty groups; in All scope, show all groups so user sees newly added groups.
+                if (isAllScope || groupProjects.Count > 0)
+                {
+                    categories.Add(new SidebarProjectCategory(group, groupProjects));
+                }
             }
 
-            return groups;
+            var uncategorized = items
+                .Where(item => !assignedProjectIds.Contains(item.Project.Id))
+                .ToList();
+
+            if (uncategorized.Count > 0)
+            {
+                var fallbackGroup = new ProjectGroupModel(DefaultProjectGroupIds.Uncategorized, "미분류", IsDefault: true);
+                categories.Add(new SidebarProjectCategory(fallbackGroup, uncategorized));
+            }
+
+            return categories;
         }
+    }
+
+    private List<SidebarProjectGroup> BuildSidebarProjectItemsLocked(string? jobId)
+    {
+        if (string.IsNullOrWhiteSpace(jobId))
+        {
+            // All scope: show ONLY raw projects with worktrees hidden.
+            return _projects
+                .Select(p => new SidebarProjectGroup(p, [], ShowWorktrees: false))
+                .ToList();
+        }
+
+        var job = _jobs.FirstOrDefault(j => j.Id == jobId);
+        if (job is null)
+        {
+            return [];
+        }
+
+        var relatedIds = job.RelatedProjectIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var groups = new List<SidebarProjectGroup>();
+
+        foreach (var project in _projects)
+        {
+            if (!relatedIds.Contains(project.Id))
+            {
+                continue;
+            }
+
+            var projectWorktrees = _worktrees
+                .Where(w => w.JobId == jobId && w.ProjectId == project.Id)
+                .ToList();
+
+            groups.Add(new SidebarProjectGroup(project, projectWorktrees, ShowWorktrees: true));
+        }
+
+        return groups;
     }
 
     public IReadOnlyList<WorktreeModel> GetAllWorktrees()
@@ -438,14 +561,50 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         string description,
         string? activeJobId)
     {
+        return AddBot(
+            name,
+            role,
+            agentType,
+            description,
+            activeJobId,
+            harnessPath: null,
+            rolePreset: BotRolePreset.Custom,
+            scaffoldHarness: false);
+    }
+
+    public BotModel AddBot(
+        string name,
+        string role,
+        AgentType agentType,
+        string description,
+        string? activeJobId,
+        string? harnessPath,
+        BotRolePreset rolePreset,
+        bool scaffoldHarness = true)
+    {
+        var trimmedName = name.Trim();
+        var effectiveRole = string.IsNullOrWhiteSpace(role)
+            ? BotRolePresetMetadata.GetDefaultRoleSummary(rolePreset)
+            : role.Trim();
+        var effectiveHarness = string.IsNullOrWhiteSpace(harnessPath)
+            ? _botHarnessService.GetDefaultHarnessPath(trimmedName)
+            : Path.GetFullPath(harnessPath.Trim());
+
         var bot = new BotModel(
             $"bot-{Guid.NewGuid().ToString("N")[..8]}",
-            name.Trim(),
-            string.IsNullOrWhiteSpace(role) ? "커스텀 역할" : role.Trim(),
+            trimmedName,
+            effectiveRole,
             agentType,
             string.IsNullOrWhiteSpace(description) ? "사용자가 추가한 에이전트 봇" : description.Trim(),
             BotStatus.Idle,
-            "세션 대기 중");
+            "세션 대기 중",
+            effectiveHarness,
+            rolePreset);
+
+        if (scaffoldHarness)
+        {
+            _botHarnessService.ScaffoldHarness(bot);
+        }
 
         lock (_sync)
         {
@@ -467,9 +626,291 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return bot;
     }
 
+    public BotModel? UpdateBot(string botId, BotUpdateRequest update)
+    {
+        BotModel? updated;
+        lock (_sync)
+        {
+            var idx = _bots.FindIndex(b => string.Equals(b.Id, botId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            var current = _bots[idx];
+            updated = current with
+            {
+                Name = string.IsNullOrWhiteSpace(update.Name) ? current.Name : update.Name.Trim(),
+                Role = string.IsNullOrWhiteSpace(update.Role) ? current.Role : update.Role.Trim(),
+                RolePreset = update.RolePreset ?? current.RolePreset,
+                AgentType = update.AgentType ?? current.AgentType,
+                Description = update.Description is null ? current.Description : update.Description.Trim(),
+                Status = update.Status ?? current.Status,
+                CurrentActivity = update.CurrentActivity is null ? current.CurrentActivity : update.CurrentActivity.Trim(),
+                HarnessPath = string.IsNullOrWhiteSpace(update.HarnessPath)
+                    ? current.HarnessPath
+                    : Path.GetFullPath(update.HarnessPath.Trim())
+            };
+
+            _bots[idx] = updated;
+        }
+
+        // Silent update by owner decision: refresh state, never emit BotProposalSubmitted.
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return updated;
+    }
+
+    public BotProposalModel SubmitCreateBotProposal(BotCreateProposalRequest request)
+    {
+        var trimmedName = request.Name.Trim();
+        var effectiveRole = string.IsNullOrWhiteSpace(request.Role)
+            ? BotRolePresetMetadata.GetDefaultRoleSummary(request.RolePreset)
+            : request.Role.Trim();
+        var effectiveHarness = string.IsNullOrWhiteSpace(request.HarnessPath)
+            ? _botHarnessService.GetDefaultHarnessPath(trimmedName)
+            : Path.GetFullPath(request.HarnessPath.Trim());
+
+        var proposal = new BotProposalModel(
+            $"prop-{Guid.NewGuid().ToString("N")[..8]}",
+            BotProposalKind.Create,
+            BotProposalStatus.Pending,
+            DateTimeOffset.Now,
+            string.IsNullOrWhiteSpace(request.RequestedBy) ? "local-api" : request.RequestedBy.Trim(),
+            string.IsNullOrWhiteSpace(request.Reason) ? "외부/에이전트 봇 생성 요청" : request.Reason.Trim(),
+            TargetBotId: null,
+            BotName: trimmedName,
+            Role: effectiveRole,
+            RolePreset: request.RolePreset,
+            AgentType: request.AgentType,
+            Description: string.IsNullOrWhiteSpace(request.Description) ? "제안 승인으로 생성되는 에이전트 봇" : request.Description.Trim(),
+            HarnessPath: effectiveHarness,
+            ActiveJobId: request.ActiveJobId,
+            PreserveHarnessOnDisk: true);
+
+        lock (_sync)
+        {
+            _botProposals.Insert(0, proposal);
+        }
+
+        BotProposalSubmitted?.Invoke(this, proposal);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return proposal;
+    }
+
+    public BotProposalModel? SubmitDeleteBotProposal(
+        string botId,
+        string? reason = null,
+        string? requestedBy = null,
+        bool preserveHarnessOnDisk = true)
+    {
+        BotProposalModel? proposal;
+        lock (_sync)
+        {
+            var target = _bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.OrdinalIgnoreCase));
+            if (target is null)
+            {
+                return null;
+            }
+
+            proposal = new BotProposalModel(
+                $"prop-{Guid.NewGuid().ToString("N")[..8]}",
+                BotProposalKind.Delete,
+                BotProposalStatus.Pending,
+                DateTimeOffset.Now,
+                string.IsNullOrWhiteSpace(requestedBy) ? "local-api" : requestedBy.Trim(),
+                string.IsNullOrWhiteSpace(reason) ? "외부/에이전트 봇 삭제 요청" : reason.Trim(),
+                TargetBotId: target.Id,
+                BotName: target.Name,
+                Role: target.Role,
+                RolePreset: target.RolePreset,
+                AgentType: target.AgentType,
+                Description: target.Description,
+                HarnessPath: target.HarnessPath,
+                ActiveJobId: null,
+                PreserveHarnessOnDisk: preserveHarnessOnDisk);
+
+            _botProposals.Insert(0, proposal);
+        }
+
+        BotProposalSubmitted?.Invoke(this, proposal);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return proposal;
+    }
+
+    public IReadOnlyList<BotProposalModel> GetBotProposals(bool pendingOnly = false)
+    {
+        lock (_sync)
+        {
+            return pendingOnly
+                ? _botProposals.Where(p => p.IsPending).ToList()
+                : _botProposals.ToList();
+        }
+    }
+
+    public BotProposalModel? GetBotProposal(string proposalId)
+    {
+        lock (_sync)
+        {
+            return _botProposals.FirstOrDefault(p => string.Equals(p.Id, proposalId, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public BotProposalDecisionResult ApproveBotProposal(string proposalId, bool? preserveHarnessOnDiskOverride = null)
+    {
+        BotProposalModel? targetProposal;
+        lock (_sync)
+        {
+            var idx = _botProposals.FindIndex(p => string.Equals(p.Id, proposalId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return new BotProposalDecisionResult(false, "제안을 찾을 수 없습니다.");
+            }
+
+            targetProposal = _botProposals[idx];
+            if (!targetProposal.IsPending)
+            {
+                return new BotProposalDecisionResult(false, "이미 처리된 제안입니다.", targetProposal);
+            }
+        }
+
+        if (targetProposal.IsCreate)
+        {
+            var createdBot = new BotModel(
+                $"bot-{Guid.NewGuid().ToString("N")[..8]}",
+                targetProposal.BotName,
+                targetProposal.Role,
+                targetProposal.AgentType,
+                targetProposal.Description,
+                BotStatus.Idle,
+                "승인 완료 · 세션 대기 중",
+                targetProposal.HarnessPath,
+                targetProposal.RolePreset);
+
+            _botHarnessService.ScaffoldHarness(createdBot);
+
+            BotProposalModel approvedProposal;
+            lock (_sync)
+            {
+                var idx = _botProposals.FindIndex(p => p.Id == targetProposal.Id);
+                if (idx < 0 || !_botProposals[idx].IsPending)
+                {
+                    return new BotProposalDecisionResult(false, "이미 처리된 제안입니다.");
+                }
+
+                _bots.Add(createdBot);
+
+                if (!string.IsNullOrWhiteSpace(targetProposal.ActiveJobId))
+                {
+                    var jobIdx = _jobs.FindIndex(j => j.Id == targetProposal.ActiveJobId);
+                    if (jobIdx >= 0)
+                    {
+                        var job = _jobs[jobIdx];
+                        var participants = job.ParticipantBotIds.Append(createdBot.Id).Distinct().ToList();
+                        _jobs[jobIdx] = job with { ParticipantBotIds = participants };
+                    }
+                }
+
+                approvedProposal = _botProposals[idx] with { Status = BotProposalStatus.Approved };
+                _botProposals[idx] = approvedProposal;
+            }
+
+            StateChanged?.Invoke(this, EventArgs.Empty);
+            return new BotProposalDecisionResult(
+                true,
+                $"봇 '{createdBot.Name}' 생성 승인 및 하네스 스캐폴딩을 완료했습니다.",
+                approvedProposal,
+                createdBot);
+        }
+
+        // Delete proposal approval
+        var preserveOnDisk = preserveHarnessOnDiskOverride ?? targetProposal.PreserveHarnessOnDisk;
+        BotModel? removedBot = null;
+        BotProposalModel approvedDelete;
+
+        lock (_sync)
+        {
+            var idx = _botProposals.FindIndex(p => p.Id == targetProposal.Id);
+            if (idx < 0 || !_botProposals[idx].IsPending)
+            {
+                return new BotProposalDecisionResult(false, "이미 처리된 제안입니다.");
+            }
+
+            var botIdx = _bots.FindIndex(b => string.Equals(b.Id, targetProposal.TargetBotId, StringComparison.OrdinalIgnoreCase));
+            if (botIdx >= 0)
+            {
+                removedBot = _bots[botIdx];
+                _bots.RemoveAt(botIdx);
+
+                for (var i = 0; i < _jobs.Count; i++)
+                {
+                    if (_jobs[i].ParticipantBotIds.Contains(removedBot.Id))
+                    {
+                        var filtered = _jobs[i].ParticipantBotIds
+                            .Where(id => !string.Equals(id, removedBot.Id, StringComparison.OrdinalIgnoreCase))
+                            .ToList();
+                        _jobs[i] = _jobs[i] with { ParticipantBotIds = filtered };
+                    }
+                }
+            }
+
+            approvedDelete = _botProposals[idx] with
+            {
+                Status = BotProposalStatus.Approved,
+                PreserveHarnessOnDisk = preserveOnDisk
+            };
+            _botProposals[idx] = approvedDelete;
+        }
+
+        if (!preserveOnDisk)
+        {
+            _botHarnessService.DeleteHarnessDirectory(removedBot?.HarnessPath ?? targetProposal.HarnessPath);
+        }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        var diskNote = preserveOnDisk ? "하네스 폴더 보존" : "하네스 폴더 삭제";
+        return new BotProposalDecisionResult(
+            true,
+            $"봇 '{targetProposal.BotName}' 삭제를 승인했습니다 ({diskNote}).",
+            approvedDelete,
+            removedBot);
+    }
+
+    public BotProposalDecisionResult RejectBotProposal(string proposalId)
+    {
+        BotProposalModel rejected;
+        lock (_sync)
+        {
+            var idx = _botProposals.FindIndex(p => string.Equals(p.Id, proposalId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return new BotProposalDecisionResult(false, "제안을 찾을 수 없습니다.");
+            }
+
+            if (!_botProposals[idx].IsPending)
+            {
+                return new BotProposalDecisionResult(false, "이미 처리된 제안입니다.", _botProposals[idx]);
+            }
+
+            rejected = _botProposals[idx] with { Status = BotProposalStatus.Rejected };
+            _botProposals[idx] = rejected;
+        }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return new BotProposalDecisionResult(true, $"'{rejected.BotName}' {rejected.KindLabel}을 거절했습니다.", rejected);
+    }
+
+    public Task<ProjectModel> RegisterLocalProjectAsync(
+        string folderPath,
+        string? activeJobId,
+        CancellationToken cancellationToken = default)
+    {
+        return RegisterLocalProjectAsync(folderPath, activeJobId, groupId: null, cancellationToken);
+    }
+
     public async Task<ProjectModel> RegisterLocalProjectAsync(
         string folderPath,
         string? activeJobId,
+        string? groupId,
         CancellationToken cancellationToken = default)
     {
         var normalized = Path.GetFullPath(folderPath.Trim());
@@ -485,11 +926,19 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         ProjectModel registered;
         lock (_sync)
         {
-            var existing = _projects.FirstOrDefault(
+            var targetGroupId = ResolveGroupIdLocked(groupId);
+            var existingIdx = _projects.FindIndex(
                 p => string.Equals(p.RootPath, normalized, StringComparison.OrdinalIgnoreCase));
 
-            if (existing is not null)
+            if (existingIdx >= 0)
             {
+                var existing = _projects[existingIdx];
+                if (!string.IsNullOrWhiteSpace(groupId) && !string.Equals(existing.GroupId, targetGroupId, StringComparison.OrdinalIgnoreCase))
+                {
+                    existing = existing with { GroupId = targetGroupId };
+                    _projects[existingIdx] = existing;
+                }
+
                 registered = existing;
             }
             else
@@ -500,7 +949,8 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     normalized,
                     branch,
                     "로컬 디스크에서 등록한 Git 프로젝트",
-                    Directory.Exists(normalized));
+                    Directory.Exists(normalized),
+                    targetGroupId);
                 _projects.Add(registered);
             }
 
@@ -641,6 +1091,17 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
         StateChanged?.Invoke(this, EventArgs.Empty);
         return evt;
+    }
+
+    private string ResolveGroupIdLocked(string? requestedGroupId)
+    {
+        if (!string.IsNullOrWhiteSpace(requestedGroupId) &&
+            _projectGroups.Any(g => string.Equals(g.Id, requestedGroupId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return requestedGroupId;
+        }
+
+        return _projectGroups.FirstOrDefault()?.Id ?? DefaultProjectGroupIds.Uncategorized;
     }
 
     private static WorkStatus MapBotStatusToWorkStatus(BotStatus status)

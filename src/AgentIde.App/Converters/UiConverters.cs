@@ -128,3 +128,46 @@ public sealed class AgentTypeToDisplayConverter : IValueConverter
         throw new NotSupportedException();
     }
 }
+
+public sealed class BotRolePresetToDisplayConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        return value is BotRolePreset preset
+            ? BotRolePresetMetadata.ToDisplayName(preset)
+            : string.Empty;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public sealed class ThemeToSymbolConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var isDark = value is bool b && b;
+        return isDark ? SymbolRegular.WeatherSunny20 : SymbolRegular.WeatherMoon20;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public sealed class BoolToChevronConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var isExpanded = value is bool b && b;
+        return isExpanded ? SymbolRegular.ChevronDown16 : SymbolRegular.ChevronRight16;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}

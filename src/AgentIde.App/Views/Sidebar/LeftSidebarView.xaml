@@ -13,246 +13,356 @@
         </Grid.RowDefinitions>
 
         <!-- Bots Section Header -->
-        <Border Grid.Row="0" Padding="12,10,10,6">
+        <Border Grid.Row="0" Padding="12,12,8,8">
             <DockPanel>
                 <ui:Button DockPanel.Dock="Right"
                            ToolTip="새 봇 추가"
                            Icon="{ui:SymbolIcon Add16}"
                            Appearance="Transparent"
-                           Padding="5"
+                           MinWidth="28"
+                           MinHeight="28"
+                           Padding="4"
                            Command="{Binding OpenAddBotDialogCommand}"
                            AutomationProperties.Name="새 봇 추가" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <ui:SymbolIcon Symbol="Bot20"
                                    FontSize="14"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,0,6,0" />
+                                   Margin="0,0,8,0" />
                     <TextBlock Text="봇"
                                Style="{StaticResource SectionHeaderTextStyle}" />
                     <TextBlock Text="{Binding BotsSectionSubtitle, StringFormat=· {0}}"
-                               FontSize="11"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource TextMutedBrush}"
-                               Margin="6,0,0,0"
+                               Margin="8,0,0,0"
                                VerticalAlignment="Center" />
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <!-- Bots List (Virtualized ListBox) -->
-        <ListBox Grid.Row="1"
-                 ItemsSource="{Binding Bots}"
-                 Background="Transparent"
-                 BorderThickness="0"
-                 Padding="6,0,6,8"
-                 VirtualizingPanel.IsVirtualizing="True"
-                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-            <ListBox.Resources>
-                <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
-            </ListBox.Resources>
-            <ListBox.ItemContainerStyle>
-                <Style TargetType="ListBoxItem">
-                    <Setter Property="Padding" Value="0" />
-                    <Setter Property="Margin" Value="0,1" />
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Background" Value="Transparent" />
-                    <Setter Property="BorderThickness" Value="0" />
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="ListBoxItem">
-                                <ContentPresenter />
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Style>
-            </ListBox.ItemContainerStyle>
-            <ListBox.ItemTemplate>
-                <DataTemplate>
-                    <Button Style="{StaticResource SidebarItemButtonStyle}"
-                            Command="{Binding DataContext.SelectBotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                            CommandParameter="{Binding}"
-                            AutomationProperties.Name="{Binding Name}">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <DockPanel Grid.Row="0">
-                                <Border DockPanel.Dock="Right"
-                                        Style="{StaticResource AgentBadgeBorderStyle}"
-                                        VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding AgentBadge}"
-                                               FontFamily="{DynamicResource MonoFontFamily}"
-                                               FontSize="10.5"
-                                               Foreground="{DynamicResource AccentPrimaryBrush}" />
-                                </Border>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Ellipse Width="7"
-                                             Height="7"
-                                             Fill="{Binding Status, Converter={StaticResource StatusToBrush}}"
-                                             Margin="0,0,7,0"
-                                             VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding Name}"
-                                               FontSize="13"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                            </DockPanel>
-                            <DockPanel Grid.Row="1" Margin="14,3,0,0">
-                                <TextBlock DockPanel.Dock="Right"
-                                           Text="{Binding StatusText}"
-                                           FontSize="10.5"
-                                           Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}" />
-                                <TextBlock Text="{Binding Role}"
-                                           FontSize="11.5"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           TextTrimming="CharacterEllipsis" />
-                            </DockPanel>
-                        </Grid>
-                    </Button>
-                </DataTemplate>
-            </ListBox.ItemTemplate>
-        </ListBox>
+        <!-- Bots List (Virtualized ListBox + Right-Click Harness Menu) -->
+        <Grid Grid.Row="1">
+            <ListBox ItemsSource="{Binding Bots}"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Padding="8,0,8,8"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.Resources>
+                    <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                </ListBox.Resources>
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,4" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Button Style="{StaticResource SidebarItemButtonStyle}"
+                                Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                Command="{Binding DataContext.SelectBotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                CommandParameter="{Binding}"
+                                ToolTip="클릭: 에이전트 터미널 열기 · 우클릭: 하네스 파일 편집"
+                                AutomationProperties.Name="{Binding Name}">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="SOUL.md 열기"
+                                              Command="{Binding PlacementTarget.Tag.OpenBotSoulCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                              CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                    <MenuItem Header="MEMORY.md 열기"
+                                              Command="{Binding PlacementTarget.Tag.OpenBotMemoryCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                              CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                    <MenuItem Header="AGENTS.md 열기"
+                                              Command="{Binding PlacementTarget.Tag.OpenBotAgentsCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                              CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                    <Separator />
+                                    <MenuItem Header="bot.json 열기"
+                                              Command="{Binding PlacementTarget.Tag.OpenBotConfigCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                              CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0">
+                                    <Border DockPanel.Dock="Right"
+                                            Style="{StaticResource AgentBadgeBorderStyle}"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding AgentBadge}"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                    </Border>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse Style="{StaticResource BotStatusDotStyle}"
+                                                 Margin="0,0,8,0"
+                                                 VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Name}"
+                                                   FontSize="{StaticResource FontSizeBody}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel Grid.Row="1" Margin="16,4,0,0">
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Text="{Binding StatusText}"
+                                               Style="{StaticResource BotStatusTextStyle}" />
+                                    <TextBlock Text="{Binding Role}"
+                                               FontSize="{StaticResource FontSizeSmall}"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,0,8,0" />
+                                </DockPanel>
+                            </Grid>
+                        </Button>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <TextBlock Visibility="{Binding HasNoBots, Converter={StaticResource BoolToVisibility}}"
+                       Text="표시할 봇이 없습니다."
+                       FontSize="{StaticResource FontSizeSmall}"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       Margin="12,8" />
+        </Grid>
 
         <Border Grid.Row="2" Background="{DynamicResource AppBorderBrush}" />
 
-        <!-- Projects Section Header -->
-        <Border Grid.Row="3" Padding="12,10,10,6">
+        <!-- Projects Section Header: [+ 그룹] & [+ 프로젝트] -->
+        <Border Grid.Row="3" Padding="12,12,8,8">
             <DockPanel>
-                <ui:Button DockPanel.Dock="Right"
-                           ToolTip="로컬 프로젝트 폴더 등록"
-                           Icon="{ui:SymbolIcon FolderAdd20}"
-                           Appearance="Transparent"
-                           Padding="5"
-                           Command="{Binding AddLocalProjectCommand}"
-                           AutomationProperties.Name="로컬 프로젝트 폴더 등록" />
+                <StackPanel DockPanel.Dock="Right"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <ui:Button ToolTip="새 프로젝트 그룹 추가"
+                               Content="그룹"
+                               Icon="{ui:SymbolIcon Add16}"
+                               Appearance="Transparent"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               MinHeight="28"
+                               Padding="8,4"
+                               Margin="0,0,4,0"
+                               Command="{Binding OpenAddGroupDialogCommand}"
+                               AutomationProperties.Name="새 프로젝트 그룹 추가" />
+                    <ui:Button ToolTip="프로젝트 폴더 추가"
+                               Icon="{ui:SymbolIcon FolderAdd20}"
+                               Appearance="Transparent"
+                               MinWidth="28"
+                               MinHeight="28"
+                               Padding="4"
+                               Command="{Binding OpenAddProjectDialogCommand}"
+                               AutomationProperties.Name="프로젝트 폴더 추가" />
+                </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <ui:SymbolIcon Symbol="Folder20"
                                    FontSize="14"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,0,6,0" />
+                                   Margin="0,0,8,0" />
                     <TextBlock Text="프로젝트"
                                Style="{StaticResource SectionHeaderTextStyle}" />
                     <TextBlock Text="{Binding ProjectsSectionSubtitle, StringFormat=· {0}}"
-                               FontSize="11"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource TextMutedBrush}"
-                               Margin="6,0,0,0"
+                               Margin="8,0,0,0"
                                VerticalAlignment="Center" />
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <!-- Projects & Conditional Worktree Tree -->
-        <ScrollViewer Grid.Row="4"
-                      VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled"
-                      Padding="6,0,6,12">
-            <ScrollViewer.Resources>
-                <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
-            </ScrollViewer.Resources>
-            <ItemsControl ItemsSource="{Binding ProjectGroups}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <StackPanel Margin="0,2,0,6">
-                            <!-- Project Row -->
-                            <Button Style="{StaticResource SidebarItemButtonStyle}"
-                                    Command="{Binding DataContext.SelectProjectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                    CommandParameter="{Binding Project}"
-                                    AutomationProperties.Name="{Binding Project.Name}">
-                                <Grid>
+        <!-- Project Groups -> Projects -> Conditional Worktree Tree -->
+        <Grid Grid.Row="4">
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="8,0,8,12">
+                <ScrollViewer.Resources>
+                    <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                </ScrollViewer.Resources>
+                <ItemsControl ItemsSource="{Binding GroupedProjects}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="0,0,0,8">
+                                <!-- Collapsible Project Group Header -->
+                                <Grid Margin="0,0,0,4">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <ui:SymbolIcon Grid.Column="0"
-                                                   Symbol="Folder20"
-                                                   FontSize="14"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   Margin="0,0,8,0"
-                                                   VerticalAlignment="Center" />
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Project.Name}"
-                                                   FontSize="13"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding Project.DefaultBranch}"
-                                                   FontFamily="{DynamicResource MonoFontFamily}"
-                                                   FontSize="10.5"
-                                                   Foreground="{DynamicResource TextMutedBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                    <Border Grid.Column="2"
-                                            Visibility="{Binding Project.IsRealPath, Converter={StaticResource BoolToVisibility}}"
-                                            Style="{StaticResource AgentBadgeBorderStyle}"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="로컬"
-                                                   FontSize="10"
-                                                   Foreground="{DynamicResource StatusSuccessBrush}" />
-                                    </Border>
-                                </Grid>
-                            </Button>
 
-                            <!-- Worktrees Sub-Tree (Hidden in All scope!) -->
-                            <ItemsControl ItemsSource="{Binding Worktrees}"
-                                          Visibility="{Binding ShowWorktrees, Converter={StaticResource BoolToVisibility}}"
-                                          Margin="14,2,0,0">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border BorderBrush="{DynamicResource AppBorderBrush}"
-                                                BorderThickness="1,0,0,0"
-                                                Padding="6,1,0,1">
-                                            <Button Style="{StaticResource SidebarItemButtonStyle}"
-                                                    Padding="8,5"
-                                                    Command="{Binding DataContext.SelectWorktreeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}"
-                                                    AutomationProperties.Name="{Binding Name}">
-                                                <Grid>
-                                                    <Grid.RowDefinitions>
-                                                        <RowDefinition Height="Auto" />
-                                                        <RowDefinition Height="Auto" />
-                                                    </Grid.RowDefinitions>
-                                                    <DockPanel Grid.Row="0">
-                                                        <TextBlock DockPanel.Dock="Right"
-                                                                   Text="{Binding DurationMinutes, StringFormat={}{0}분}"
-                                                                   FontFamily="{DynamicResource MonoFontFamily}"
-                                                                   FontSize="10.5"
-                                                                   Foreground="{DynamicResource TextMutedBrush}"
-                                                                   Margin="6,0,0,0" />
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Ellipse Width="6"
-                                                                     Height="6"
-                                                                     Fill="{Binding Status, Converter={StaticResource StatusToBrush}}"
-                                                                     Margin="0,0,6,0" />
-                                                            <TextBlock Text="{Binding Name}"
-                                                                       FontSize="12.5"
-                                                                       FontWeight="Medium"
-                                                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                                                       TextTrimming="CharacterEllipsis" />
-                                                        </StackPanel>
-                                                    </DockPanel>
-                                                    <DockPanel Grid.Row="1" Margin="12,2,0,0">
-                                                        <TextBlock DockPanel.Dock="Right"
-                                                                   Text="{Binding StatusText}"
-                                                                   FontSize="10"
-                                                                   Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}" />
-                                                        <TextBlock Text="{Binding BranchName}"
-                                                                   FontFamily="{DynamicResource MonoFontFamily}"
-                                                                   FontSize="10.5"
-                                                                   Foreground="{DynamicResource TextMutedBrush}"
-                                                                   TextTrimming="CharacterEllipsis" />
-                                                    </DockPanel>
-                                                </Grid>
-                                            </Button>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+                                    <Button Grid.Column="0"
+                                            Style="{StaticResource SidebarItemButtonStyle}"
+                                            Padding="8,4"
+                                            MinHeight="28"
+                                            Command="{Binding ToggleExpandedCommand}"
+                                            AutomationProperties.Name="{Binding Group.Name}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ui:SymbolIcon Symbol="{Binding IsExpanded, Converter={StaticResource BoolToChevron}}"
+                                                           FontSize="12"
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           Margin="0,0,8,0" />
+                                            <TextBlock Text="{Binding Group.Name}"
+                                                       FontSize="{StaticResource FontSizeSmall}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding ProjectCount}"
+                                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       Margin="8,0,0,0" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <ui:Button Grid.Column="1"
+                                               Icon="{ui:SymbolIcon Add16}"
+                                               Appearance="Transparent"
+                                               MinWidth="28"
+                                               MinHeight="28"
+                                               Padding="4"
+                                               ToolTip="이 그룹에 프로젝트 폴더 추가"
+                                               Command="{Binding DataContext.AddLocalProjectToGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                               CommandParameter="{Binding Group}"
+                                               AutomationProperties.Name="이 그룹에 프로젝트 추가" />
+                                </Grid>
+
+                                <!-- Group Children -->
+                                <StackPanel Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisibility}}"
+                                            Margin="8,0,0,0">
+                                    <TextBlock Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}"
+                                               Text="프로젝트가 없습니다 (+ 버튼으로 추가)"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="8,4,8,8" />
+
+                                    <ItemsControl ItemsSource="{Binding Projects}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="0,0,0,4">
+                                                    <!-- Project Row -->
+                                                    <Button Style="{StaticResource SidebarItemButtonStyle}"
+                                                            Command="{Binding DataContext.SelectProjectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            CommandParameter="{Binding Project}"
+                                                            AutomationProperties.Name="{Binding Project.Name}">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <ui:SymbolIcon Grid.Column="0"
+                                                                           Symbol="Folder20"
+                                                                           FontSize="14"
+                                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                           Margin="0,0,8,0"
+                                                                           VerticalAlignment="Center" />
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding Project.Name}"
+                                                                           FontSize="{StaticResource FontSizeBody}"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Text="{Binding Project.DefaultBranch}"
+                                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                            <Border Grid.Column="2"
+                                                                    Visibility="{Binding Project.IsRealPath, Converter={StaticResource BoolToVisibility}}"
+                                                                    Style="{StaticResource AgentBadgeBorderStyle}"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock Text="로컬"
+                                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                                           Foreground="{DynamicResource StatusSuccessBrush}" />
+                                                            </Border>
+                                                        </Grid>
+                                                    </Button>
+
+                                                    <!-- Worktrees Sub-Tree (Hidden in All scope!) -->
+                                                    <ItemsControl ItemsSource="{Binding Worktrees}"
+                                                                  Visibility="{Binding ShowWorktrees, Converter={StaticResource BoolToVisibility}}"
+                                                                  Margin="12,4,0,0">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border BorderBrush="{DynamicResource AppBorderBrush}"
+                                                                        BorderThickness="1,0,0,0"
+                                                                        Padding="8,0,0,4">
+                                                                    <Button Style="{StaticResource SidebarItemButtonStyle}"
+                                                                            Padding="8,4"
+                                                                            Command="{Binding DataContext.SelectWorktreeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                            CommandParameter="{Binding}"
+                                                                            AutomationProperties.Name="{Binding Name}">
+                                                                        <Grid>
+                                                                            <Grid.RowDefinitions>
+                                                                                <RowDefinition Height="Auto" />
+                                                                                <RowDefinition Height="Auto" />
+                                                                            </Grid.RowDefinitions>
+                                                                            <DockPanel Grid.Row="0">
+                                                                                <TextBlock DockPanel.Dock="Right"
+                                                                                           Text="{Binding DurationMinutes, StringFormat={}{0}분}"
+                                                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                                                           Typography.NumeralAlignment="Tabular"
+                                                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                                                           Margin="8,0,0,0" />
+                                                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                                    <Ellipse Style="{StaticResource WorkStatusDotStyle}"
+                                                                                             Margin="0,0,8,0" />
+                                                                                    <TextBlock Text="{Binding Name}"
+                                                                                               FontSize="{StaticResource FontSizeSmall}"
+                                                                                               FontWeight="SemiBold"
+                                                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                                               TextTrimming="CharacterEllipsis" />
+                                                                                </StackPanel>
+                                                                            </DockPanel>
+                                                                            <DockPanel Grid.Row="1" Margin="16,4,0,0">
+                                                                                <TextBlock DockPanel.Dock="Right"
+                                                                                           Text="{Binding StatusText}"
+                                                                                           Style="{StaticResource WorkStatusTextStyle}" />
+                                                                                <TextBlock Text="{Binding BranchName}"
+                                                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                                                           TextTrimming="CharacterEllipsis"
+                                                                                           Margin="0,0,8,0" />
+                                                                            </DockPanel>
+                                                                        </Grid>
+                                                                    </Button>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <TextBlock Visibility="{Binding HasNoProjectGroups, Converter={StaticResource BoolToVisibility}}"
+                       Text="연결된 프로젝트가 없습니다."
+                       FontSize="{StaticResource FontSizeSmall}"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       Margin="12,8" />
+        </Grid>
     </Grid>
 </UserControl>

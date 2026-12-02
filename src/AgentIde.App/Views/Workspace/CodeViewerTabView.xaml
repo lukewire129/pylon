@@ -13,17 +13,18 @@
                 Background="{DynamicResource AppSurfaceBrush}"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="12,7">
+                Padding="12,8">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right"
                            Text="{Binding LineCount, StringFormat={}{0}줄}"
                            FontFamily="{DynamicResource MonoFontFamily}"
-                           FontSize="11"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Typography.NumeralAlignment="Tabular"
                            Foreground="{DynamicResource TextMutedBrush}"
                            VerticalAlignment="Center" />
                 <TextBlock Text="{Binding FilePath}"
                            FontFamily="{DynamicResource MonoFontFamily}"
-                           FontSize="12"
+                           FontSize="{StaticResource FontSizeSmall}"
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center" />
@@ -36,10 +37,10 @@
                            ShowLineNumbers="True"
                            WordWrap="False"
                            FontFamily="{DynamicResource MonoFontFamily}"
-                           FontSize="13"
+                           FontSize="{StaticResource FontSizeBody}"
                            Background="{DynamicResource AppCanvasBrush}"
                            Foreground="{DynamicResource TextPrimaryBrush}"
                            LineNumbersForeground="{DynamicResource TextMutedBrush}"
-                           Padding="10,8" />
+                           Padding="12,8" />
     </Grid>
 </UserControl>

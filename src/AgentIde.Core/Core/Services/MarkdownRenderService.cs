@@ -1,11 +1,13 @@
 using System.Net;
+using AgentIde.Core.Core.Domain;
 using Markdig;
 
 namespace AgentIde.Core.Core.Services;
 
 public interface IMarkdownRenderService
 {
-    string RenderToOfflineHtml(string markdownContent, string title);
+    string RenderToOfflineHtml(string markdownContent, string title, AppThemeMode theme = AppThemeMode.Dark);
+    string RenderBodyHtml(string markdownContent);
 }
 
 public sealed class MarkdownRenderService : IMarkdownRenderService
@@ -14,28 +16,55 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
         .UseAdvancedExtensions()
         .Build();
 
-    public string RenderToOfflineHtml(string markdownContent, string title)
+    public string RenderBodyHtml(string markdownContent)
+    {
+        return Markdown.ToHtml(markdownContent ?? string.Empty, Pipeline);
+    }
+
+    public string RenderToOfflineHtml(string markdownContent, string title, AppThemeMode theme = AppThemeMode.Dark)
     {
         var safeTitle = WebUtility.HtmlEncode(title);
-        var bodyHtml = Markdown.ToHtml(markdownContent ?? string.Empty, Pipeline);
+        var bodyHtml = RenderBodyHtml(markdownContent);
+        var themeName = theme == AppThemeMode.Light ? "light" : "dark";
 
         return $$"""
         <!DOCTYPE html>
-        <html lang="ko">
+        <html lang="ko" data-theme="{{themeName}}">
         <head>
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1" />
             <title>{{safeTitle}}</title>
             <style>
-                :root {
+                :root,
+                :root[data-theme="dark"] {
                     color-scheme: dark;
-                    --bg: #14171D;
-                    --surface: #1B2028;
-                    --border: #2B3240;
+                    --bg: #11141A;
+                    --surface: #161A22;
+                    --surface-strong: #1E2430;
+                    --border: #272F3D;
                     --text: #E6EDF3;
-                    --muted: #9AA4B2;
+                    --heading: #F3F6FA;
+                    --muted: #94A3B8;
+                    --quote-text: #CBD5E1;
                     --accent: #38BDF8;
-                    --code-bg: #0F1217;
+                    --code-bg: #0D1117;
+                    --code-text: #E2E8F0;
+                    --scroll-thumb: #344054;
+                }
+                :root[data-theme="light"] {
+                    color-scheme: light;
+                    --bg: #F8FAFC;
+                    --surface: #FFFFFF;
+                    --surface-strong: #EEF2F6;
+                    --border: #D0D7DE;
+                    --text: #1E293B;
+                    --heading: #0F172A;
+                    --muted: #475569;
+                    --quote-text: #334155;
+                    --accent: #0284C7;
+                    --code-bg: #F1F5F9;
+                    --code-text: #0F172A;
+                    --scroll-thumb: #CBD5E1;
                 }
                 * { box-sizing: border-box; }
                 html, body {
@@ -50,34 +79,34 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
                 main {
                     max-width: 860px;
                     margin: 0 auto;
-                    padding: 28px 32px 48px;
+                    padding: 24px 32px 48px;
                 }
                 h1, h2, h3, h4 {
-                    color: #F3F6FA;
+                    color: var(--heading);
                     font-weight: 600;
-                    line-height: 1.3;
+                    line-height: 1.35;
                     margin-top: 24px;
                     margin-bottom: 12px;
                 }
                 h1 {
                     font-size: 24px;
-                    padding-bottom: 10px;
+                    padding-bottom: 8px;
                     border-bottom: 1px solid var(--border);
                     margin-top: 0;
                 }
                 h2 { font-size: 18px; }
                 h3 { font-size: 15px; }
-                p, ul, ol { margin: 0 0 14px; }
+                p, ul, ol { margin: 0 0 12px; }
                 li { margin-bottom: 4px; }
                 a { color: var(--accent); text-decoration: none; }
                 a:hover { text-decoration: underline; }
                 blockquote {
-                    margin: 14px 0;
-                    padding: 10px 16px;
+                    margin: 16px 0;
+                    padding: 12px 16px;
                     background: var(--surface);
                     border-left: 3px solid var(--accent);
                     border-radius: 0 6px 6px 0;
-                    color: #CBD5E1;
+                    color: var(--quote-text);
                 }
                 code {
                     font-family: "Cascadia Mono", "Consolas", monospace;
@@ -85,14 +114,14 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
                     background: var(--code-bg);
                     border: 1px solid var(--border);
                     border-radius: 4px;
-                    padding: 1px 5px;
-                    color: #E2E8F0;
+                    padding: 1px 6px;
+                    color: var(--code-text);
                 }
                 pre {
                     background: var(--code-bg);
                     border: 1px solid var(--border);
                     border-radius: 8px;
-                    padding: 14px 16px;
+                    padding: 12px 16px;
                     overflow-x: auto;
                 }
                 pre code {
@@ -114,9 +143,9 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
                     text-align: left;
                 }
                 th {
-                    background: #222834;
+                    background: var(--surface-strong);
                     font-weight: 600;
-                    color: #F1F5F9;
+                    color: var(--heading);
                 }
                 hr {
                     border: none;
@@ -125,11 +154,24 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
                 }
                 ::-webkit-scrollbar { width: 8px; height: 8px; }
                 ::-webkit-scrollbar-track { background: transparent; }
-                ::-webkit-scrollbar-thumb { background: #333C4D; border-radius: 4px; }
+                ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 4px; }
             </style>
         </head>
         <body>
-            <main>{{bodyHtml}}</main>
+            <main id="md-content">{{bodyHtml}}</main>
+            <script>
+                window.AgentIdeMarkdown = {
+                    setTheme(theme) {
+                        document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+                    },
+                    setBodyHtml(html) {
+                        const root = document.getElementById('md-content');
+                        if (root) {
+                            root.innerHTML = html || '';
+                        }
+                    }
+                };
+            </script>
         </body>
         </html>
         """;

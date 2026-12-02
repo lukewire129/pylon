@@ -5,21 +5,57 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>AgentIde Job Graph</title>
 <style>
-  :root {
+  :root,
+  :root[data-theme="dark"] {
     color-scheme: dark;
     --bg: #11141A;
-    --surface: rgba(22, 26, 34, 0.90);
-    --elevated: rgba(30, 36, 48, 0.94);
+    --surface: #161A22;
+    --elevated: #1E2430;
+    --hover: #242C3A;
     --border: #272F3D;
-    --border-strong: #39465C;
+    --border-strong: #344054;
     --text: #E6EDF3;
+    --text-body: #CBD5E1;
     --muted: #94A3B8;
-    --dim: #64748B;
+    --dim: #73839B;
     --accent: #38BDF8;
     --accent-hover: #56CCF9;
+    --on-accent: #08121B;
     --warn: #F59E0B;
+    --warn-text: #FDE68A;
     --warn-bg: rgba(245, 158, 11, 0.14);
+    --warn-border: rgba(245, 158, 11, 0.45);
     --success: #22C55E;
+    --seg-bg: #0F131A;
+    --seg-active: #242C3A;
+    --metric-bg: #11141A;
+    --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #F4F6FA;
+    --surface: #FFFFFF;
+    --elevated: #EEF2F6;
+    --hover: #E2E8F0;
+    --border: #D0D7DE;
+    --border-strong: #94A3B8;
+    --text: #0F172A;
+    --text-body: #334155;
+    --muted: #475569;
+    --dim: #526074;
+    --accent: #0284C7;
+    --accent-hover: #0369A1;
+    --on-accent: #FFFFFF;
+    --warn: #B45309;
+    --warn-text: #78350F;
+    --warn-bg: #FEF3C7;
+    --warn-border: #F59E0B;
+    --success: #15803D;
+    --seg-bg: #E2E8F0;
+    --seg-active: #FFFFFF;
+    --metric-bg: #F8FAFC;
+    --card-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
   }
 
   * {
@@ -56,18 +92,17 @@
     position: fixed;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    backdrop-filter: blur(8px);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    border-radius: 8px;
+    box-shadow: var(--card-shadow);
     z-index: 10;
   }
 
   /* Top-Left Job Summary + Approval Banner */
   #job-summary-card {
-    top: 14px;
-    left: 14px;
+    top: 12px;
+    left: 12px;
     max-width: 440px;
-    padding: 12px 14px;
+    padding: 12px 16px;
   }
 
   .job-header-row {
@@ -118,15 +153,15 @@
   }
 
   #approval-banner {
-    margin-top: 10px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    border: 1px solid rgba(245, 158, 11, 0.45);
+    margin-top: 12px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--warn-border);
     background: var(--warn-bg);
     display: none;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
   }
 
   #approval-banner.visible {
@@ -135,8 +170,8 @@
 
   .approval-text {
     font-size: 12px;
-    color: #FDE68A;
-    line-height: 1.35;
+    color: var(--warn-text);
+    line-height: 1.4;
     flex: 1;
   }
 
@@ -145,7 +180,7 @@
     background: var(--elevated);
     color: var(--text);
     border-radius: 6px;
-    padding: 6px 10px;
+    padding: 6px 12px;
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
@@ -155,13 +190,13 @@
   }
 
   .btn:hover {
-    background: #283142;
-    border-color: #4A5B76;
+    background: var(--hover);
+    border-color: var(--border-strong);
   }
 
   .btn-accent {
     background: var(--accent);
-    color: #08121B;
+    color: var(--on-accent);
     border-color: var(--accent);
     font-weight: 600;
   }
@@ -173,10 +208,10 @@
 
   /* Top-Right Selected Node HUD */
   #node-detail-hud {
-    top: 14px;
-    right: 14px;
-    width: 310px;
-    padding: 12px 14px;
+    top: 12px;
+    right: 12px;
+    width: 312px;
+    padding: 12px 16px;
     display: none;
   }
 
@@ -215,20 +250,20 @@
 
   .node-summary {
     font-size: 12px;
-    color: #CBD5E1;
+    color: var(--text-body);
     line-height: 1.5;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
   }
 
   .metrics-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-    margin-bottom: 10px;
+    gap: 8px;
+    margin-bottom: 12px;
   }
 
   .metric-box {
-    background: rgba(15, 19, 26, 0.72);
+    background: var(--metric-bg);
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 6px 8px;
@@ -269,8 +304,8 @@
 
   /* Bottom-Right Controls */
   #controls-bar {
-    bottom: 14px;
-    right: 14px;
+    bottom: 12px;
+    right: 12px;
     padding: 6px 8px;
     display: flex;
     align-items: center;
@@ -279,7 +314,7 @@
 
   .segmented {
     display: inline-flex;
-    background: #0F131A;
+    background: var(--seg-bg);
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 2px;
@@ -299,7 +334,7 @@
   }
 
   .seg-btn.active {
-    background: #232C3C;
+    background: var(--seg-active);
     color: var(--text);
   }
 
@@ -321,9 +356,9 @@
 
   /* Bottom-Left Compact Legend */
   #legend-card {
-    bottom: 14px;
-    left: 14px;
-    padding: 7px 12px;
+    bottom: 12px;
+    left: 12px;
+    padding: 8px 12px;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -334,7 +369,7 @@
   .legend-item {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
   }
 
   .swatch {
@@ -346,23 +381,23 @@
 
   .swatch-ring {
     background: transparent;
-    border: 2px solid #38BDF8;
+    border: 2px solid var(--accent);
   }
 
   .swatch-hollow {
-    background: #11141A;
-    border: 1.5px solid #94A3B8;
+    background: var(--bg);
+    border: 1.5px solid var(--muted);
   }
 
   .swatch-wt {
-    background: #22354D;
-    border: 2px solid #38BDF8;
+    background: var(--elevated);
+    border: 2px solid var(--accent);
   }
 
   .swatch-sub {
     width: 7px;
     height: 7px;
-    background: #64748B;
+    background: var(--dim);
   }
 </style>
 </head>
@@ -437,7 +472,53 @@
   const canvas = document.getElementById('graph-canvas');
   const ctx = canvas.getContext('2d');
 
+  const PALETTES = {
+    dark: {
+      canvasBg: '#11141A',
+      gridDot: 'rgba(148, 163, 184, 0.08)',
+      info: '#38BDF8',
+      warn: '#F59E0B',
+      success: '#22C55E',
+      planned: '#64748B',
+      edgeCompleted: '#2E7D57',
+      edgeDefault: '#3B485E',
+      selectionHalo: '#E6EDF3',
+      hubFill: '#182436',
+      nodeInterior: '#11141A',
+      botCore: 'rgba(56, 189, 248, 0.16)',
+      projectStroke: '#94A3B8',
+      wtPendingFill: 'rgba(245, 158, 11, 0.18)',
+      wtActiveFill: 'rgba(56, 189, 248, 0.15)',
+      centerText: '#E6EDF3',
+      labelHighlight: '#F8FAFC',
+      labelDefault: '#CBD5E1',
+      badgeText: '#94A3B8'
+    },
+    light: {
+      canvasBg: '#F4F6FA',
+      gridDot: 'rgba(15, 23, 42, 0.09)',
+      info: '#0284C7',
+      warn: '#D97706',
+      success: '#15803D',
+      planned: '#64748B',
+      edgeCompleted: '#15803D',
+      edgeDefault: '#94A3B8',
+      selectionHalo: '#0F172A',
+      hubFill: '#E0F2FE',
+      nodeInterior: '#FFFFFF',
+      botCore: 'rgba(2, 132, 199, 0.16)',
+      projectStroke: '#475569',
+      wtPendingFill: 'rgba(217, 119, 6, 0.16)',
+      wtActiveFill: 'rgba(2, 132, 199, 0.14)',
+      centerText: '#0F172A',
+      labelHighlight: '#0F172A',
+      labelDefault: '#334155',
+      badgeText: '#475569'
+    }
+  };
+
   const state = {
+    theme: 'dark',
     snapshot: null,
     sizeMode: 'duration',
     isMotionPaused: false,
@@ -461,6 +542,16 @@
     didPointerMove: false
   };
 
+  function currentPalette() {
+    return state.theme === 'light' ? PALETTES.light : PALETTES.dark;
+  }
+
+  function applyTheme(theme) {
+    state.theme = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', state.theme);
+    updateSummaryCard();
+  }
+
   function postToHost(payload) {
     if (window.chrome && window.chrome.webview) {
       window.chrome.webview.postMessage(JSON.stringify(payload));
@@ -468,11 +559,12 @@
   }
 
   function statusColor(status) {
+    const p = currentPalette();
     switch (status) {
-      case 'inProgress': return '#38BDF8';
-      case 'pendingApproval': return '#F59E0B';
-      case 'completed': return '#22C55E';
-      default: return '#64748B';
+      case 'inProgress': return p.info;
+      case 'pendingApproval': return p.warn;
+      case 'completed': return p.success;
+      default: return p.planned;
     }
   }
 
@@ -811,17 +903,18 @@
       ctx.setLineDash([2, 3]);
     }
 
+    const p = currentPalette();
     const baseColor = isA2A
-      ? '#38BDF8'
+      ? p.info
       : edge.status === 'pendingApproval'
-        ? '#F59E0B'
+        ? p.warn
         : edge.status === 'completed'
-          ? '#2E7D57'
-          : '#3B485E';
+          ? p.edgeCompleted
+          : p.edgeDefault;
 
     ctx.strokeStyle = baseColor;
-    ctx.globalAlpha = isDimmed ? 0.12 : (isA2A ? 0.78 : 0.56);
-    ctx.lineWidth = isA2A ? 2.0 : 1.35;
+    ctx.globalAlpha = isDimmed ? 0.14 : (isA2A ? 0.82 : 0.62);
+    ctx.lineWidth = isA2A ? 2.0 : 1.4;
     ctx.stroke();
 
     // Animated synapse pulse dot
@@ -832,14 +925,14 @@
       const px = inv * inv * src.x + 2 * inv * progress * cx + progress * progress * dst.x;
       const py = inv * inv * src.y + 2 * inv * progress * cy + progress * progress * dst.y;
 
-      const dotColor = edge.status === 'pendingApproval' ? '#F59E0B' : '#38BDF8';
+      const dotColor = edge.status === 'pendingApproval' ? p.warn : p.info;
       ctx.setLineDash([]);
       ctx.globalAlpha = 0.95;
       ctx.beginPath();
       ctx.arc(px, py, isA2A ? 3.5 : 2.6, 0, Math.PI * 2);
       ctx.fillStyle = dotColor;
       ctx.shadowColor = dotColor;
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = state.theme === 'light' ? 4 : 10;
       ctx.fill();
     }
 
@@ -847,13 +940,14 @@
   }
 
   function drawNode(node, isDimmed, isHighlighted, t) {
+    const p = currentPalette();
     const color = statusColor(node.status);
     const pulse = (node.status === 'inProgress' || node.status === 'pendingApproval')
       ? 0.5 + 0.5 * Math.sin(t * 2.6 + node.x * 0.02)
       : 0;
 
     ctx.save();
-    ctx.globalAlpha = isDimmed ? 0.16 : 1.0;
+    ctx.globalAlpha = isDimmed ? 0.18 : 1.0;
 
     // Breathing glow ring for active or pending approval nodes
     if ((node.status === 'inProgress' || node.status === 'pendingApproval') && !isDimmed) {
@@ -871,7 +965,7 @@
     if (node.id === state.selectedNodeId) {
       ctx.beginPath();
       ctx.arc(node.x, node.y, node.r + 6, 0, Math.PI * 2);
-      ctx.strokeStyle = '#E6EDF3';
+      ctx.strokeStyle = p.selectionHalo;
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
@@ -881,14 +975,14 @@
     ctx.arc(node.x, node.y, node.r, 0, Math.PI * 2);
 
     if (node.kind === 'jobHub') {
-      ctx.fillStyle = '#182436';
+      ctx.fillStyle = p.hubFill;
       ctx.fill();
       ctx.lineWidth = 2.6;
       ctx.strokeStyle = color;
       ctx.stroke();
     } else if (node.kind === 'bot') {
       // Ringed node
-      ctx.fillStyle = '#11141A';
+      ctx.fillStyle = p.nodeInterior;
       ctx.fill();
       ctx.lineWidth = 3.2;
       ctx.strokeStyle = color;
@@ -896,20 +990,20 @@
 
       ctx.beginPath();
       ctx.arc(node.x, node.y, Math.max(4, node.r - 6), 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.fillStyle = p.botCore;
       ctx.fill();
     } else if (node.kind === 'project') {
       // Hollow circle node
-      ctx.fillStyle = '#11141A';
+      ctx.fillStyle = p.nodeInterior;
       ctx.fill();
       ctx.lineWidth = 2.0;
-      ctx.strokeStyle = '#94A3B8';
+      ctx.strokeStyle = p.projectStroke;
       ctx.stroke();
     } else if (node.kind === 'worktree') {
       // Large filled + accented ring node
       ctx.fillStyle = node.status === 'pendingApproval'
-        ? 'rgba(245, 158, 11, 0.18)'
-        : 'rgba(56, 189, 248, 0.15)';
+        ? p.wtPendingFill
+        : p.wtActiveFill;
       ctx.fill();
       ctx.lineWidth = isHighlighted ? 2.8 : 2.1;
       ctx.strokeStyle = color;
@@ -922,7 +1016,7 @@
 
     // Center metric text for larger worktrees & hub
     if (node.kind === 'worktree' && node.r >= 17) {
-      ctx.fillStyle = '#E6EDF3';
+      ctx.fillStyle = p.centerText;
       ctx.font = '600 11px "Cascadia Mono", Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -931,7 +1025,7 @@
         : `${node.durationMinutes}m`;
       ctx.fillText(innerText, node.x, node.y);
     } else if (node.kind === 'jobHub') {
-      ctx.fillStyle = '#E6EDF3';
+      ctx.fillStyle = p.centerText;
       ctx.font = '600 11px "Segoe UI Variable", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -945,14 +1039,14 @@
     ctx.font = node.kind === 'subtask'
       ? '400 11px "Segoe UI Variable", sans-serif'
       : '600 12px "Segoe UI Variable", sans-serif';
-    ctx.fillStyle = isHighlighted ? '#F8FAFC' : '#CBD5E1';
+    ctx.fillStyle = isHighlighted ? p.labelHighlight : p.labelDefault;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.fillText(labelText, node.x, node.y + node.r + 6);
 
     if (node.kind === 'bot' && node.agentBadge) {
       ctx.font = '500 10px "Cascadia Mono", Consolas, monospace';
-      ctx.fillStyle = '#94A3B8';
+      ctx.fillStyle = p.badgeText;
       ctx.fillText(node.agentBadge, node.x, node.y + node.r + 21);
     }
 
@@ -960,6 +1054,7 @@
   }
 
   function renderFrame(now) {
+    const p = currentPalette();
     const dt = Math.min(0.05, (now - state.lastFrame) / 1000);
     state.lastFrame = now;
     if (!state.isMotionPaused) {
@@ -976,14 +1071,14 @@
     ctx.scale(dpr, dpr);
 
     // Background fill + subtle neural dot grid
-    ctx.fillStyle = '#11141A';
+    ctx.fillStyle = p.canvasBg;
     ctx.fillRect(0, 0, state.width, state.height);
 
     const gridStep = 36 * state.zoom;
     if (gridStep >= 14) {
       const offsetX = ((state.width / 2 + state.camX * state.zoom) % gridStep + gridStep) % gridStep;
       const offsetY = ((state.height / 2 + state.camY * state.zoom) % gridStep + gridStep) % gridStep;
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.08)';
+      ctx.fillStyle = p.gridDot;
       for (let gx = offsetX; gx < state.width; gx += gridStep) {
         for (let gy = offsetY; gy < state.height; gy += gridStep) {
           ctx.fillRect(gx, gy, 1.5, 1.5);
@@ -1137,6 +1232,9 @@
 
   // Entry point called from WPF host
   window.AgentIdeGraph = {
+    setTheme(theme) {
+      applyTheme(theme);
+    },
     setPayload(payload) {
       if (!payload || !payload.snapshot) return;
       const isNewJob = !state.snapshot || state.snapshot.jobId !== payload.snapshot.jobId;

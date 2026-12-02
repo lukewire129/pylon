@@ -15,7 +15,7 @@
                 Visibility="{Binding IsAllScope, Converter={StaticResource BoolToVisibility}}"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="10,8">
+                Padding="12,8">
             <Border Background="{DynamicResource AppCanvasBrush}"
                     BorderBrush="{DynamicResource AppBorderBrush}"
                     BorderThickness="1"
@@ -28,15 +28,9 @@
                     </Grid.ColumnDefinitions>
                     <Button Grid.Column="0"
                             Content="Job 현황"
-                            Command="{Binding SelectJobStatusTabCommand}"
-                            Padding="8,5"
-                            FontSize="12"
-                            BorderThickness="0"
-                            Cursor="Hand">
+                            Command="{Binding SelectJobStatusTabCommand}">
                         <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Background" Value="Transparent" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                            <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsJobStatusTabSelected}" Value="True">
                                         <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
@@ -49,15 +43,9 @@
                     </Button>
                     <Button Grid.Column="1"
                             Content="파일 · Git"
-                            Command="{Binding SelectFilesAndGitTabCommand}"
-                            Padding="8,5"
-                            FontSize="12"
-                            BorderThickness="0"
-                            Cursor="Hand">
+                            Command="{Binding SelectFilesAndGitTabCommand}">
                         <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Background" Value="Transparent" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                            <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsFilesTabSelected}" Value="True">
                                         <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
@@ -80,8 +68,8 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Border Grid.Row="0" Padding="12,10,12,6">
-                <TextBlock Text="전체 Job 진행 현황 (클릭하여 스코프 전환)"
+            <Border Grid.Row="0" Padding="12,12,12,8">
+                <TextBlock Text="전체 Job 진행 현황"
                            Style="{StaticResource SectionHeaderTextStyle}" />
             </Border>
 
@@ -97,6 +85,7 @@
                 </ListBox.Resources>
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
+                        <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
                         <Setter Property="Padding" Value="0" />
                         <Setter Property="Margin" Value="0,0,0,8" />
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -114,49 +103,42 @@
                         <Button Style="{StaticResource SidebarItemButtonStyle}"
                                 Background="{DynamicResource AppElevatedBrush}"
                                 BorderBrush="{DynamicResource AppBorderBrush}"
-                                Padding="10,9"
+                                Padding="12,12"
                                 Command="{Binding DataContext.SwitchToJobCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                 CommandParameter="{Binding}"
                                 AutomationProperties.Name="{Binding Title}">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,4">
                                     <Border DockPanel.Dock="Right"
-                                            Background="{DynamicResource AppCanvasBrush}"
-                                            BorderBrush="{Binding Status, Converter={StaticResource StatusToBrush}}"
-                                            BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="7,2">
+                                            Style="{StaticResource WorkStatusPillBorderStyle}">
                                         <StackPanel Orientation="Horizontal">
-                                            <Ellipse Width="6"
-                                                     Height="6"
-                                                     Fill="{Binding Status, Converter={StaticResource StatusToBrush}}"
-                                                     Margin="0,0,5,0"
+                                            <Ellipse Style="{StaticResource WorkStatusDotStyle}"
+                                                     Margin="0,0,6,0"
                                                      VerticalAlignment="Center" />
                                             <TextBlock Text="{Binding StatusText}"
-                                                       FontSize="10.5"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}" />
+                                                       Style="{StaticResource WorkStatusTextStyle}"
+                                                       FontWeight="SemiBold" />
                                         </StackPanel>
                                     </Border>
                                     <TextBlock Text="{Binding Title}"
-                                               FontSize="12.5"
+                                               FontSize="{StaticResource FontSizeBody}"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center"
-                                               Margin="0,0,6,0" />
+                                               Margin="0,0,8,0" />
                                 </DockPanel>
                                 <TextBlock Text="{Binding Summary}"
-                                           FontSize="11.5"
+                                           FontSize="{StaticResource FontSizeSmall}"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            TextWrapping="Wrap"
-                                           LineHeight="17" />
+                                           LineHeight="18" />
                                 <TextBlock Visibility="{Binding IsApprovalPending, Converter={StaticResource BoolToVisibility}}"
                                            Text="{Binding PendingApprovalNote, StringFormat=승인 필요: {0}}"
-                                           FontSize="11"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource StatusWarningBrush}"
                                            TextWrapping="Wrap"
-                                           Margin="0,6,0,0" />
+                                           Margin="0,8,0,0" />
                             </StackPanel>
                         </Button>
                     </DataTemplate>
@@ -181,7 +163,7 @@
                     Background="{DynamicResource AppCanvasBrush}"
                     BorderBrush="{DynamicResource AppBorderBrush}"
                     BorderThickness="0,0,0,1"
-                    Padding="12,9">
+                    Padding="12,12">
                 <StackPanel>
                     <DockPanel>
                         <Border DockPanel.Dock="Right"
@@ -189,24 +171,24 @@
                                 Style="{StaticResource AgentBadgeBorderStyle}">
                             <TextBlock Text="{Binding ActiveTargetBranch}"
                                        FontFamily="{DynamicResource MonoFontFamily}"
-                                       FontSize="10.5"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource AccentPrimaryBrush}" />
                         </Border>
                         <TextBlock Text="{Binding ActiveTargetName}"
-                                   FontSize="13"
+                                   FontSize="{StaticResource FontSizeBody}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                    TextTrimming="CharacterEllipsis" />
                     </DockPanel>
                     <TextBlock Text="{Binding ActiveTargetPath}"
                                FontFamily="{DynamicResource MonoFontFamily}"
-                               FontSize="10.5"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource TextMutedBrush}"
                                TextTrimming="CharacterEllipsis"
-                               Margin="0,3,0,0" />
+                               Margin="0,4,0,0" />
                     <TextBlock Visibility="{Binding ErrorMessage, Converter={StaticResource StringToVisibility}}"
                                Text="{Binding ErrorMessage}"
-                               FontSize="11"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource StatusDangerBrush}"
                                TextWrapping="Wrap"
                                Margin="0,4,0,0" />
@@ -214,18 +196,19 @@
             </Border>
 
             <!-- Git Changed Files Header -->
-            <Border Grid.Row="1" Padding="12,10,12,6">
+            <Border Grid.Row="1" Padding="12,12,12,8">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Right"
                                Text="{Binding ChangedFiles.Count}"
                                FontFamily="{DynamicResource MonoFontFamily}"
-                               FontSize="11"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Typography.NumeralAlignment="Tabular"
                                Foreground="{DynamicResource TextMutedBrush}" />
                     <StackPanel Orientation="Horizontal">
                         <ui:SymbolIcon Symbol="BranchCompare20"
                                        FontSize="14"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
-                                       Margin="0,0,6,0" />
+                                       Margin="0,0,8,0" />
                         <TextBlock Text="변경 파일 (Git Diff)"
                                    Style="{StaticResource SectionHeaderTextStyle}" />
                     </StackPanel>
@@ -237,7 +220,7 @@
                 <ListBox ItemsSource="{Binding ChangedFiles}"
                          Background="Transparent"
                          BorderThickness="0"
-                         Padding="6,0,6,8"
+                         Padding="8,0,8,8"
                          VirtualizingPanel.IsVirtualizing="True"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.Resources>
@@ -245,8 +228,9 @@
                     </ListBox.Resources>
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
+                            <Setter Property="AutomationProperties.Name" Value="{Binding RelativePath}" />
                             <Setter Property="Padding" Value="0" />
-                            <Setter Property="Margin" Value="0,1" />
+                            <Setter Property="Margin" Value="0,0,0,2" />
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                             <Setter Property="Template">
                                 <Setter.Value>
@@ -260,23 +244,23 @@
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Button Style="{StaticResource SidebarItemButtonStyle}"
-                                    Padding="8,5"
+                                    Padding="8,4"
                                     Command="{Binding DataContext.OpenChangedFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                     CommandParameter="{Binding}"
                                     AutomationProperties.Name="{Binding RelativePath}">
                                 <DockPanel>
                                     <Border DockPanel.Dock="Right"
                                             Style="{StaticResource AgentBadgeBorderStyle}"
-                                            Margin="6,0,0,0">
+                                            Margin="8,0,0,0">
                                         <TextBlock Text="{Binding StatusCode}"
                                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                                   FontSize="10.5"
+                                                   FontSize="{StaticResource FontSizeCaption}"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource AccentPrimaryBrush}" />
                                     </Border>
                                     <TextBlock Text="{Binding RelativePath}"
                                                FontFamily="{DynamicResource MonoFontFamily}"
-                                               FontSize="11.5"
+                                               FontSize="{StaticResource FontSizeSmall}"
                                                Foreground="{DynamicResource TextPrimaryBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center" />
@@ -288,20 +272,20 @@
 
                 <TextBlock Visibility="{Binding HasNoChanges, Converter={StaticResource BoolToVisibility}}"
                            Text="변경된 파일이 없습니다."
-                           FontSize="12"
+                           FontSize="{StaticResource FontSizeSmall}"
                            Foreground="{DynamicResource TextMutedBrush}"
-                           Margin="14,6,14,0" />
+                           Margin="12,8" />
             </Grid>
 
             <Border Grid.Row="3" Background="{DynamicResource AppBorderBrush}" />
 
             <!-- File Tree Header -->
-            <Border Grid.Row="4" Padding="12,10,12,6">
+            <Border Grid.Row="4" Padding="12,12,12,8">
                 <StackPanel Orientation="Horizontal">
                     <ui:SymbolIcon Symbol="DocumentMultiple20"
                                    FontSize="14"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,0,6,0" />
+                                   Margin="0,0,8,0" />
                     <TextBlock Text="파일 트리"
                                Style="{StaticResource SectionHeaderTextStyle}" />
                 </StackPanel>
@@ -313,7 +297,7 @@
                           ItemsSource="{Binding FileTree}"
                           Background="Transparent"
                           BorderThickness="0"
-                          Padding="6,0,6,12"
+                          Padding="8,0,8,12"
                           SelectedItemChanged="OnFileTreeSelectedItemChanged">
                     <TreeView.Resources>
                         <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
@@ -321,7 +305,7 @@
                                                   ItemsSource="{Binding Children}">
                             <StackPanel Orientation="Horizontal" Margin="0,2">
                                 <ui:SymbolIcon FontSize="14"
-                                               Margin="0,0,6,0"
+                                               Margin="0,0,8,0"
                                                VerticalAlignment="Center">
                                     <ui:SymbolIcon.Style>
                                         <Style TargetType="ui:SymbolIcon">
@@ -337,7 +321,7 @@
                                     </ui:SymbolIcon.Style>
                                 </ui:SymbolIcon>
                                 <TextBlock Text="{Binding Name}"
-                                           FontSize="12.5"
+                                           FontSize="{StaticResource FontSizeSmall}"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
@@ -345,6 +329,7 @@
                     </TreeView.Resources>
                     <TreeView.ItemContainerStyle>
                         <Style TargetType="TreeViewItem">
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
                             <Setter Property="IsExpanded" Value="True" />
                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                         </Style>
@@ -353,9 +338,9 @@
 
                 <TextBlock Visibility="{Binding HasNoFiles, Converter={StaticResource BoolToVisibility}}"
                            Text="표시할 파일이 없습니다."
-                           FontSize="12"
+                           FontSize="{StaticResource FontSizeSmall}"
                            Foreground="{DynamicResource TextMutedBrush}"
-                           Margin="14,6,14,0" />
+                           Margin="12,8" />
             </Grid>
         </Grid>
     </Grid>

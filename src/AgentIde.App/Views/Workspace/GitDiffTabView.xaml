@@ -28,14 +28,15 @@
                                    Margin="0,0,8,0" />
                     <TextBlock Text="{Binding Document.FilePath}"
                                FontFamily="{DynamicResource MonoFontFamily}"
-                               FontSize="12.5"
+                               FontSize="{StaticResource FontSizeBody}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}"
                                VerticalAlignment="Center" />
-                    <Border Style="{StaticResource AgentBadgeBorderStyle}" Margin="10,0,0,0">
+                    <Border Style="{StaticResource AgentBadgeBorderStyle}" Margin="12,0,0,0">
                         <TextBlock Text="{Binding DiffSummary}"
                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                   FontSize="11"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Border>
                 </StackPanel>
@@ -50,14 +51,9 @@
                     <StackPanel Orientation="Horizontal">
                         <Button Content="Unified"
                                 Command="{Binding SetUnifiedModeCommand}"
-                                Padding="10,4"
-                                FontSize="12"
-                                BorderThickness="0"
-                                Cursor="Hand">
+                                Padding="12,4">
                             <Button.Style>
-                                <Style TargetType="Button">
-                                    <Setter Property="Background" Value="Transparent" />
-                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsUnified}" Value="True">
                                             <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
@@ -70,14 +66,9 @@
                         </Button>
                         <Button Content="Side-by-Side"
                                 Command="{Binding SetSideBySideModeCommand}"
-                                Padding="10,4"
-                                FontSize="12"
-                                BorderThickness="0"
-                                Cursor="Hand">
+                                Padding="12,4">
                             <Button.Style>
-                                <Style TargetType="Button">
-                                    <Setter Property="Background" Value="Transparent" />
-                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsSideBySide}" Value="True">
                                             <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
@@ -122,39 +113,40 @@
             </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <Border Background="{Binding Kind, Converter={StaticResource DiffKindToBackground}}"
-                            Padding="8,1.5">
+                    <Border Style="{StaticResource DiffUnifiedRowBorderStyle}">
                         <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="42" />
-                                <ColumnDefinition Width="42" />
+                                <ColumnDefinition Width="44" />
+                                <ColumnDefinition Width="44" />
                                 <ColumnDefinition Width="20" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0"
                                        Text="{Binding OldLineNumber}"
                                        FontFamily="{DynamicResource MonoFontFamily}"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeSmall}"
+                                       Typography.NumeralAlignment="Tabular"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        TextAlignment="Right"
                                        Margin="0,0,8,0" />
                             <TextBlock Grid.Column="1"
                                        Text="{Binding NewLineNumber}"
                                        FontFamily="{DynamicResource MonoFontFamily}"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeSmall}"
+                                       Typography.NumeralAlignment="Tabular"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        TextAlignment="Right"
                                        Margin="0,0,8,0" />
                             <TextBlock Grid.Column="2"
                                        Text="{Binding Prefix}"
                                        FontFamily="{DynamicResource MonoFontFamily}"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeSmall}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                             <TextBlock Grid.Column="3"
                                        Text="{Binding Text}"
                                        FontFamily="{DynamicResource MonoFontFamily}"
-                                       FontSize="12.5"
+                                       FontSize="{StaticResource FontSizeBody}"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        TextWrapping="NoWrap" />
                         </Grid>
@@ -200,9 +192,7 @@
                         </Grid.ColumnDefinitions>
 
                         <!-- Old (Left) -->
-                        <Border Grid.Column="0"
-                                Background="{Binding OldKind, Converter={StaticResource DiffKindToBackground}}"
-                                Padding="6,1.5">
+                        <Border Grid.Column="0" Style="{StaticResource DiffOldSideBorderStyle}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="40" />
@@ -211,14 +201,15 @@
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding OldLineNumber}"
                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                           FontSize="12"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Typography.NumeralAlignment="Tabular"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            TextAlignment="Right"
                                            Margin="0,0,8,0" />
                                 <TextBlock Grid.Column="1"
                                            Text="{Binding OldText}"
                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                           FontSize="12.5"
+                                           FontSize="{StaticResource FontSizeBody}"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            TextWrapping="NoWrap" />
                             </Grid>
@@ -227,9 +218,7 @@
                         <Border Grid.Column="1" Background="{DynamicResource AppBorderBrush}" />
 
                         <!-- New (Right) -->
-                        <Border Grid.Column="2"
-                                Background="{Binding NewKind, Converter={StaticResource DiffKindToBackground}}"
-                                Padding="6,1.5">
+                        <Border Grid.Column="2" Style="{StaticResource DiffNewSideBorderStyle}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="40" />
@@ -238,14 +227,15 @@
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding NewLineNumber}"
                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                           FontSize="12"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Typography.NumeralAlignment="Tabular"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            TextAlignment="Right"
                                            Margin="0,0,8,0" />
                                 <TextBlock Grid.Column="1"
                                            Text="{Binding NewText}"
                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                           FontSize="12.5"
+                                           FontSize="{StaticResource FontSizeBody}"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            TextWrapping="NoWrap" />
                             </Grid>

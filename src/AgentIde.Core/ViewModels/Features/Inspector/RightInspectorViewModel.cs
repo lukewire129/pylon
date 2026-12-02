@@ -19,6 +19,9 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private readonly IFileSystemService _fileSystem;
     private readonly IDiffService _diffService;
 
+    private string? _activeTargetId;
+    private bool _activeTargetIsRealPath;
+
     public ObservableCollection<JobModel> Jobs { get; } = [];
     public ObservableCollection<GitFileChange> ChangedFiles { get; } = [];
     public ObservableCollection<FileTreeNode> FileTree { get; } = [];
@@ -207,6 +210,21 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
     }
 
+    public async Task RefreshCurrentTargetAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_activeTargetId) || string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            return;
+        }
+
+        await LoadDirectoryTargetAsync(
+            _activeTargetId,
+            ActiveTargetName,
+            ActiveTargetBranch,
+            ActiveTargetPath,
+            _activeTargetIsRealPath);
+    }
+
     private async Task LoadDirectoryTargetAsync(
         string targetId,
         string name,
@@ -214,6 +232,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         string path,
         bool isRealPath)
     {
+        _activeTargetId = targetId;
+        _activeTargetIsRealPath = isRealPath;
         ActiveTargetName = name;
         ActiveTargetBranch = branch;
         ActiveTargetPath = path;
