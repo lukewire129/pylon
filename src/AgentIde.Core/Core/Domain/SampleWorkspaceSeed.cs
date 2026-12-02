@@ -128,7 +128,8 @@ public static class SampleWorkspaceSeed
                 WorkStatus.InProgress,
                 42,
                 3,
-                false),
+                false,
+                "PG 승인 타임아웃 재시도 시 중복 결제 차단 멱등키(Idempotency-Key) 경로를 디버깅하고 PG 어댑터 경계를 분리합니다."),
             new(
                 "wt-payment-ui",
                 "proj-checkout",
@@ -141,7 +142,8 @@ public static class SampleWorkspaceSeed
                 WorkStatus.PendingApproval,
                 28,
                 3,
-                false),
+                false,
+                "결제 수단 전환 시 카드 토큰 저장 동의 배너 상태 꼬임 및 스키마 마이그레이션 반영 전후 UI 동작을 검증합니다."),
             new(
                 "wt-payment-tests",
                 "proj-checkout",
@@ -154,7 +156,8 @@ public static class SampleWorkspaceSeed
                 WorkStatus.Planned,
                 11,
                 2,
-                false),
+                false,
+                "부분 환불 누적 금액 소수점 반올림 오차와 타임아웃 재시도 중복 호출 시나리오를 재현·디버깅하기 위한 테스트 전용 워크트리입니다."),
             // Job #1: 실제 디스크 레포에 연결된 워크트리
             new(
                 "wt-ide-main",
@@ -168,7 +171,8 @@ public static class SampleWorkspaceSeed
                 WorkStatus.InProgress,
                 19,
                 2,
-                hasRealRepo),
+                hasRealRepo,
+                "타이틀바 클릭 히트테스트, ConPTY xterm.js 터미널 유지, 상태 영속 저장 및 워크트리 목적 표시 기능을 실환경에서 디버깅합니다."),
 
             // Job #2: AuthGateway 아래 2개 워크트리 + AgentIde 1개
             new(
@@ -183,7 +187,8 @@ public static class SampleWorkspaceSeed
                 WorkStatus.InProgress,
                 34,
                 2,
-                false),
+                false,
+                "만료된 리프레시 토큰 재사용 공격 탐지 시 동일 패밀리 세션을 즉시 무효화하고 401 응답 코드를 추적 디버깅합니다."),
             new(
                 "wt-e2e-suite",
                 "proj-auth",
@@ -196,7 +201,8 @@ public static class SampleWorkspaceSeed
                 WorkStatus.Completed,
                 16,
                 2,
-                false),
+                false,
+                "다중 API 동시 401 만료 상황에서 단일 갱신 락이 데드락 없이 모든 대기 요청을 재시도하는지 E2E 검증했습니다."),
             new(
                 "wt-token-hooks",
                 "proj-agentide",
@@ -209,7 +215,8 @@ public static class SampleWorkspaceSeed
                 WorkStatus.InProgress,
                 8,
                 1,
-                hasRealRepo),
+                hasRealRepo,
+                "봇 터미널 실행 시 AGENTIDE_API·AGENTIDE_TOKEN 환경변수 주입과 로컬 Kestrel 인증 헤더 동작을 점검합니다."),
 
             // Job #3: 완료된 Job
             new(
@@ -224,7 +231,8 @@ public static class SampleWorkspaceSeed
                 WorkStatus.Completed,
                 24,
                 1,
-                hasRealRepo)
+                hasRealRepo,
+                "병합 완료된 임시 워크트리와 미사용 로컬 브랜치를 안전하게 정리하고 아카이브 로그를 검증했습니다.")
         };
 
         var subtasks = new List<SubtaskModel>

@@ -52,6 +52,12 @@ public partial class MainWindow : FluentWindow
         if (e.PropertyName == nameof(LeftSidebarViewModel.IsAddProjectDialogOpen) && _viewModel.Sidebar.IsAddProjectDialogOpen)
         {
             ShowOwnedModal(() => new AddProjectDialogWindow(this, _viewModel.Sidebar));
+            return;
+        }
+
+        if (e.PropertyName == nameof(LeftSidebarViewModel.IsAddWorktreeDialogOpen) && _viewModel.Sidebar.IsAddWorktreeDialogOpen)
+        {
+            ShowOwnedModal(() => new AddWorktreeDialogWindow(this, _viewModel.Sidebar));
         }
     }
 

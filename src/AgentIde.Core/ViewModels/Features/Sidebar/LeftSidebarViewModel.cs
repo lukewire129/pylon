@@ -46,8 +46,11 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private string? _activeJobId;
     private bool _hasManualHarnessPath;
     private bool _isUpdatingHarnessProgrammatically;
+    private bool _hasManualWorktreeBranch;
+    private bool _isUpdatingWorktreeBranchProgrammatically;
 
     public ObservableCollection<BotModel> Bots { get; } = [];
+    public ObservableCollection<BotModel> AvailableBotsForWorktree { get; } = [];
     public ObservableCollection<SidebarProjectGroup> ProjectGroups { get; } = [];
     public ObservableCollection<ProjectGroupNodeViewModel> GroupedProjects { get; } = [];
     public ObservableCollection<ProjectGroupModel> AvailableProjectGroups { get; } = [];
@@ -133,6 +136,28 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     [ObservableProperty]
     private string? _addProjectValidationError;
 
+    // Add Worktree Dialog state
+    [ObservableProperty]
+    private bool _isAddWorktreeDialogOpen;
+
+    [ObservableProperty]
+    private ProjectModel? _targetProjectForNewWorktree;
+
+    [ObservableProperty]
+    private string _newWorktreeName = string.Empty;
+
+    [ObservableProperty]
+    private string _newWorktreeBranch = string.Empty;
+
+    [ObservableProperty]
+    private BotModel? _newWorktreeAssignedBot;
+
+    [ObservableProperty]
+    private string _newWorktreePurpose = string.Empty;
+
+    [ObservableProperty]
+    private string? _addWorktreeValidationError;
+
     [ObservableProperty]
     private string? _selectedWorktreeId;
 
@@ -180,6 +205,31 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         {
             NewBotRole = BotRolePresetMetadata.GetDefaultRoleSummary(value);
         }
+    }
+
+    partial void OnNewWorktreeNameChanged(string value)
+    {
+        if (_hasManualWorktreeBranch)
+        {
+            return;
+        }
+
+        var slug = _botHarnessService.BuildSlug(value);
+        SetWorktreeBranchProgrammatically(string.IsNullOrWhiteSpace(value) ? string.Empty : $"feat/{slug}");
+    }
+
+    partial void OnNewWorktreeBranchChanged(string value)
+    {
+        if (_isUpdatingWorktreeBranchProgrammatically)
+        {
+            return;
+        }
+
+        var suggested = string.IsNullOrWhiteSpace(NewWorktreeName)
+            ? string.Empty
+            : $"feat/{_botHarnessService.BuildSlug(NewWorktreeName)}";
+        _hasManualWorktreeBranch = !string.IsNullOrWhiteSpace(value) &&
+            !string.Equals(value.Trim(), suggested, StringComparison.OrdinalIgnoreCase);
     }
 
     public void RefreshForScope(string? jobId)
@@ -474,6 +524,87 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         ProjectClicked?.Invoke(this, project);
     }
 
+    [RelayCommand]
+    private void OpenAddWorktreeDialog(ProjectModel? project)
+    {
+        if (project is null)
+        {
+            return;
+        }
+
+        AvailableBotsForWorktree.Clear();
+        foreach (var bot in _workspaceState.GetAllBots())
+        {
+            AvailableBotsForWorktree.Add(bot);
+        }
+
+        _hasManualWorktreeBranch = false;
+        TargetProjectForNewWorktree = project;
+        NewWorktreeName = string.Empty;
+        SetWorktreeBranchProgrammatically(string.Empty);
+        NewWorktreeAssignedBot = AvailableBotsForWorktree.FirstOrDefault();
+        NewWorktreePurpose = string.Empty;
+        AddWorktreeValidationError = null;
+        IsAddWorktreeDialogOpen = true;
+    }
+
+    [RelayCommand]
+    private void CancelAddWorktree()
+    {
+        IsAddWorktreeDialogOpen = false;
+        AddWorktreeValidationError = null;
+    }
+
+    [RelayCommand]
+    private void ConfirmAddWorktree()
+    {
+        if (TargetProjectForNewWorktree is null)
+        {
+            AddWorktreeValidationError = "대상 프로젝트가 선택되지 않았습니다.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(NewWorktreeName))
+        {
+            AddWorktreeValidationError = "워크트리 이름을 입력해 주세요.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(NewWorktreeBranch))
+        {
+            AddWorktreeValidationError = "브랜치 이름을 입력해 주세요.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(NewWorktreePurpose))
+        {
+            AddWorktreeValidationError = "워크트리 생성 목적(작업·디버깅 메모)을 입력해 주세요.";
+            return;
+        }
+
+        try
+        {
+            var created = _workspaceState.AddWorktree(new WorktreeCreateRequest(
+                TargetProjectForNewWorktree.Id,
+                NewWorktreeName,
+                NewWorktreeBranch,
+                Purpose: NewWorktreePurpose,
+                JobId: _activeJobId,
+                AssignedBotId: NewWorktreeAssignedBot?.Id));
+
+            IsAddWorktreeDialogOpen = false;
+            AddWorktreeValidationError = null;
+            RefreshForScope(_activeJobId);
+            SelectedWorktreeId = created.Id;
+            StatusNotice?.Invoke(this, $"워크트리 '{created.Name}' ({created.BranchName}) 생성 완료");
+            WorktreeClicked?.Invoke(this, created);
+        }
+        catch (Exception ex)
+        {
+            AddWorktreeValidationError = $"워크트리를 생성하지 못했습니다: {ex.Message}";
+        }
+    }
+
     private void RequestBotHarnessFile(BotModel? bot, string fileName)
     {
         if (bot is null)
@@ -489,6 +620,13 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         _isUpdatingHarnessProgrammatically = true;
         NewBotHarnessPath = path;
         _isUpdatingHarnessProgrammatically = false;
+    }
+
+    private void SetWorktreeBranchProgrammatically(string branch)
+    {
+        _isUpdatingWorktreeBranchProgrammatically = true;
+        NewWorktreeBranch = branch;
+        _isUpdatingWorktreeBranchProgrammatically = false;
     }
 
     private static bool IsPresetDefaultRole(string role)

@@ -48,6 +48,35 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private string _activeTargetPath = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowWorktreePurposeCard))]
+    private bool _isWorktreeTarget;
+
+    [ObservableProperty]
+    private string? _activeWorktreeId;
+
+    [ObservableProperty]
+    private string _activeWorktreeAssignedBotName = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWorktreePurpose))]
+    [NotifyPropertyChangedFor(nameof(ShowWorktreePurposeEmptyHint))]
+    [NotifyPropertyChangedFor(nameof(ShowWorktreePurposeBody))]
+    private string _activeWorktreePurpose = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowWorktreePurposeBody))]
+    [NotifyPropertyChangedFor(nameof(ShowWorktreePurposeEmptyHint))]
+    private bool _isWorktreePurposeExpanded = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowWorktreePurposeBody))]
+    [NotifyPropertyChangedFor(nameof(ShowWorktreePurposeEmptyHint))]
+    private bool _isEditingWorktreePurpose;
+
+    [ObservableProperty]
+    private string _worktreePurposeDraft = string.Empty;
+
+    [ObservableProperty]
     private bool _isLoading;
 
     [ObservableProperty]
@@ -63,10 +92,15 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public bool ShowFilesAndGit => !IsAllScope || AllScopeTab == AllScopeInspectorTab.FilesAndGit;
     public bool IsJobStatusTabSelected => AllScopeTab == AllScopeInspectorTab.JobStatus;
     public bool IsFilesTabSelected => AllScopeTab == AllScopeInspectorTab.FilesAndGit;
+    public bool ShowWorktreePurposeCard => IsWorktreeTarget;
+    public bool HasWorktreePurpose => !string.IsNullOrWhiteSpace(ActiveWorktreePurpose);
+    public bool ShowWorktreePurposeBody => IsWorktreePurposeExpanded && !IsEditingWorktreePurpose && HasWorktreePurpose;
+    public bool ShowWorktreePurposeEmptyHint => IsWorktreePurposeExpanded && !IsEditingWorktreePurpose && !HasWorktreePurpose;
 
     public event EventHandler<string>? JobScopeRequested;
     public event EventHandler<(FileTreeNode Node, string Content)>? FileOpenRequested;
     public event EventHandler<(GitFileChange Change, DiffDocument Diff)>? DiffOpenRequested;
+    public event EventHandler<string>? StatusNotice;
 
     public RightInspectorViewModel(
         IWorkspaceStateService workspaceState,
@@ -112,6 +146,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     public async Task LoadWorktreeAsync(WorktreeModel worktree)
     {
+        ApplyWorktreeMetadata(worktree);
         await LoadDirectoryTargetAsync(
             worktree.Id,
             worktree.Name,
@@ -127,12 +162,78 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             AllScopeTab = AllScopeInspectorTab.FilesAndGit;
         }
 
+        ClearWorktreeMetadata();
         await LoadDirectoryTargetAsync(
             project.Id,
             project.Name,
             project.DefaultBranch,
             project.RootPath,
             project.IsRealPath);
+    }
+
+    public void RefreshActiveWorktreeMetadata()
+    {
+        if (!IsWorktreeTarget || string.IsNullOrWhiteSpace(ActiveWorktreeId))
+        {
+            return;
+        }
+
+        var latest = _workspaceState.GetWorktree(ActiveWorktreeId);
+        if (latest is null)
+        {
+            return;
+        }
+
+        var botName = ResolveAssignedBotName(latest.AssignedBotId);
+        ActiveWorktreeAssignedBotName = botName;
+        if (!IsEditingWorktreePurpose)
+        {
+            ActiveWorktreePurpose = latest.EffectivePurpose;
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleWorktreePurposeExpanded()
+    {
+        IsWorktreePurposeExpanded = !IsWorktreePurposeExpanded;
+    }
+
+    [RelayCommand]
+    private void BeginEditWorktreePurpose()
+    {
+        if (!IsWorktreeTarget || string.IsNullOrWhiteSpace(ActiveWorktreeId))
+        {
+            return;
+        }
+
+        WorktreePurposeDraft = ActiveWorktreePurpose;
+        IsWorktreePurposeExpanded = true;
+        IsEditingWorktreePurpose = true;
+    }
+
+    [RelayCommand]
+    private void SaveWorktreePurpose()
+    {
+        if (!IsWorktreeTarget || string.IsNullOrWhiteSpace(ActiveWorktreeId))
+        {
+            return;
+        }
+
+        var updated = _workspaceState.UpdateWorktreePurpose(ActiveWorktreeId, WorktreePurposeDraft);
+        if (updated is not null)
+        {
+            ActiveWorktreePurpose = updated.Purpose;
+            StatusNotice?.Invoke(this, $"워크트리 '{updated.Name}' 목적을 저장했습니다.");
+        }
+
+        IsEditingWorktreePurpose = false;
+    }
+
+    [RelayCommand]
+    private void CancelEditWorktreePurpose()
+    {
+        IsEditingWorktreePurpose = false;
+        WorktreePurposeDraft = ActiveWorktreePurpose;
     }
 
     [RelayCommand]
@@ -273,6 +374,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     private void ClearTarget(string emptyTitle)
     {
+        ClearWorktreeMetadata();
         ActiveTargetName = emptyTitle;
         ActiveTargetBranch = string.Empty;
         ActiveTargetPath = string.Empty;
@@ -281,5 +383,35 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         HasNoChanges = true;
         HasNoFiles = true;
         ErrorMessage = null;
+    }
+
+    private void ApplyWorktreeMetadata(WorktreeModel worktree)
+    {
+        IsWorktreeTarget = true;
+        ActiveWorktreeId = worktree.Id;
+        ActiveWorktreeAssignedBotName = ResolveAssignedBotName(worktree.AssignedBotId);
+        ActiveWorktreePurpose = worktree.EffectivePurpose;
+        WorktreePurposeDraft = ActiveWorktreePurpose;
+        IsEditingWorktreePurpose = false;
+    }
+
+    private void ClearWorktreeMetadata()
+    {
+        IsWorktreeTarget = false;
+        ActiveWorktreeId = null;
+        ActiveWorktreeAssignedBotName = string.Empty;
+        ActiveWorktreePurpose = string.Empty;
+        WorktreePurposeDraft = string.Empty;
+        IsEditingWorktreePurpose = false;
+    }
+
+    private string ResolveAssignedBotName(string? botId)
+    {
+        if (string.IsNullOrWhiteSpace(botId))
+        {
+            return string.Empty;
+        }
+
+        return _workspaceState.GetBot(botId)?.Name ?? botId;
     }
 }

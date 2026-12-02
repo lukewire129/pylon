@@ -88,6 +88,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         Inspector.JobScopeRequested += OnJobScopeRequested;
         Inspector.FileOpenRequested += OnFileOpenRequested;
         Inspector.DiffOpenRequested += OnDiffOpenRequested;
+        Inspector.StatusNotice += (_, msg) => StatusMessage = msg;
 
         Workspace.FileSaved += OnWorkspaceFileSaved;
         Workspace.TabsChanged += OnWorkspaceTabsChanged;
@@ -421,6 +422,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             RebuildScopeOptions();
             Sidebar.RefreshForScope(currentJobId);
             Inspector.RefreshJobsList();
+            Inspector.RefreshActiveWorktreeMetadata();
             Workspace.RefreshOpenJobGraphs(id => _workspaceState.BuildJobGraph(id));
             PersistAppState();
         });

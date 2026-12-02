@@ -107,6 +107,46 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         app.MapGet("/api/jobs", () => Results.Ok(_workspaceState.GetJobs()));
         app.MapGet("/api/bots", () => Results.Ok(_workspaceState.GetAllBots()));
 
+        app.MapGet("/api/worktrees", (HttpRequest request) =>
+        {
+            var jobId = request.Query["jobId"].FirstOrDefault();
+            var list = string.IsNullOrWhiteSpace(jobId)
+                ? _workspaceState.GetAllWorktrees()
+                : _workspaceState.GetWorktreesForJob(jobId);
+            return Results.Ok(list);
+        });
+
+        app.MapPost("/api/worktrees", (WorktreeCreateRequest payload) =>
+        {
+            if (string.IsNullOrWhiteSpace(payload.ProjectId) ||
+                string.IsNullOrWhiteSpace(payload.Name) ||
+                string.IsNullOrWhiteSpace(payload.BranchName))
+            {
+                return Results.BadRequest(new { error = "projectId, name, and branchName are required." });
+            }
+
+            try
+            {
+                var created = _workspaceState.AddWorktree(payload);
+                return Results.Created($"/api/worktrees/{created.Id}", created);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+        });
+
+        app.MapPut("/api/worktrees/{id}", (string id, WorktreeUpdateRequest payload) =>
+        {
+            var updated = _workspaceState.UpdateWorktree(id, payload);
+            if (updated is null)
+            {
+                return Results.NotFound(new { error = $"Worktree '{id}' not found." });
+            }
+
+            return Results.Ok(updated);
+        });
+
         // Bot Update: immediate & silent (no proposal, no owner notification).
         app.MapPut("/api/bots/{id}", (string id, BotUpdateRequest payload) =>
         {

@@ -146,10 +146,11 @@
             </ListBox>
         </Grid>
 
-        <!-- JOB SCOPE OR FILES TAB: Worktree Changes + File Tree -->
+        <!-- JOB SCOPE OR FILES TAB: Worktree Purpose + Changes + File Tree -->
         <Grid Grid.Row="1"
               Visibility="{Binding ShowFilesAndGit, Converter={StaticResource BoolToVisibility}}">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" MinHeight="120" />
@@ -195,8 +196,118 @@
                 </StackPanel>
             </Border>
 
+            <!-- Worktree Purpose Card (Shown ONLY for Worktrees; hidden for raw projects) -->
+            <Border Grid.Row="1"
+                    Visibility="{Binding ShowWorktreePurposeCard, Converter={StaticResource BoolToVisibility}}"
+                    Background="{DynamicResource AppElevatedBrush}"
+                    BorderBrush="{DynamicResource AppBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="12,8"
+                    AutomationProperties.AutomationId="WorktreePurposeCard">
+                <StackPanel>
+                    <DockPanel>
+                        <ui:Button DockPanel.Dock="Right"
+                                   Visibility="{Binding IsEditingWorktreePurpose, Converter={StaticResource InverseBoolToVisibility}}"
+                                   Icon="{ui:SymbolIcon Edit16}"
+                                   Appearance="Transparent"
+                                   MinWidth="26"
+                                   MinHeight="26"
+                                   Padding="4"
+                                   ToolTip="워크트리 목적 편집"
+                                   Command="{Binding BeginEditWorktreePurposeCommand}"
+                                   AutomationProperties.AutomationId="EditWorktreePurposeButton"
+                                   AutomationProperties.Name="워크트리 목적 편집" />
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource SidebarItemButtonStyle}"
+                                    Padding="4,2"
+                                    MinHeight="24"
+                                    Command="{Binding ToggleWorktreePurposeExpandedCommand}"
+                                    ToolTip="워크트리 목적 접기/펼치기"
+                                    AutomationProperties.Name="워크트리 목적 접기/펼치기">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon Symbol="{Binding IsWorktreePurposeExpanded, Converter={StaticResource BoolToChevron}}"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   Margin="0,0,6,0" />
+                                    <ui:SymbolIcon Symbol="Target20"
+                                                   FontSize="13"
+                                                   Foreground="{DynamicResource AccentPrimaryBrush}"
+                                                   Margin="0,0,6,0" />
+                                    <TextBlock Text="워크트리 목적"
+                                               FontSize="{StaticResource FontSizeSmall}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Border Visibility="{Binding ActiveWorktreeAssignedBotName, Converter={StaticResource StringToVisibility}}"
+                                    Style="{StaticResource AgentBadgeBorderStyle}"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding ActiveWorktreeAssignedBotName}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </Border>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Read Mode -->
+                    <TextBlock Visibility="{Binding ShowWorktreePurposeBody, Converter={StaticResource BoolToVisibility}}"
+                               Text="{Binding ActiveWorktreePurpose}"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               LineHeight="18"
+                               Margin="4,6,4,2"
+                               AutomationProperties.AutomationId="WorktreePurposeText" />
+
+                    <!-- Empty Purpose Prompt -->
+                    <TextBlock Visibility="{Binding ShowWorktreePurposeEmptyHint, Converter={StaticResource BoolToVisibility}}"
+                               Text="목적이 아직 기록되지 않았습니다. 우측 편집 버튼으로 작업·디버깅 목적을 남겨 보세요."
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               TextWrapping="Wrap"
+                               Margin="4,6,4,2" />
+
+                    <!-- Inline Edit Mode -->
+                    <StackPanel Visibility="{Binding IsEditingWorktreePurpose, Converter={StaticResource BoolToVisibility}}"
+                                Margin="0,8,0,2">
+                        <TextBox Text="{Binding WorktreePurposeDraft, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 MinHeight="64"
+                                 MaxHeight="120"
+                                 FontSize="{StaticResource FontSizeSmall}"
+                                 Background="{DynamicResource AppCanvasBrush}"
+                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                 BorderBrush="{DynamicResource AppBorderStrongBrush}"
+                                 Padding="8,6"
+                                 AutomationProperties.AutomationId="WorktreePurposeEditBox"
+                                 AutomationProperties.Name="워크트리 목적 입력" />
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    Margin="0,8,0,0">
+                            <ui:Button Content="취소"
+                                       Appearance="Secondary"
+                                       Padding="10,4"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Margin="0,0,6,0"
+                                       Command="{Binding CancelEditWorktreePurposeCommand}" />
+                            <ui:Button Content="저장"
+                                       Appearance="Primary"
+                                       Padding="10,4"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Command="{Binding SaveWorktreePurposeCommand}"
+                                       AutomationProperties.AutomationId="SaveWorktreePurposeButton" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <!-- Git Changed Files Header -->
-            <Border Grid.Row="1" Padding="12,12,12,8">
+            <Border Grid.Row="2" Padding="12,12,12,8">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Right"
                                Text="{Binding ChangedFiles.Count}"
@@ -216,7 +327,7 @@
             </Border>
 
             <!-- Changed Files List -->
-            <Grid Grid.Row="2">
+            <Grid Grid.Row="3">
                 <ListBox ItemsSource="{Binding ChangedFiles}"
                          Background="Transparent"
                          BorderThickness="0"
@@ -277,10 +388,10 @@
                            Margin="12,8" />
             </Grid>
 
-            <Border Grid.Row="3" Background="{DynamicResource AppBorderBrush}" />
+            <Border Grid.Row="4" Background="{DynamicResource AppBorderBrush}" />
 
             <!-- File Tree Header -->
-            <Border Grid.Row="4" Padding="12,12,12,8">
+            <Border Grid.Row="5" Padding="12,12,12,8">
                 <StackPanel Orientation="Horizontal">
                     <ui:SymbolIcon Symbol="DocumentMultiple20"
                                    FontSize="14"
@@ -292,7 +403,7 @@
             </Border>
 
             <!-- File TreeView -->
-            <Grid Grid.Row="5">
+            <Grid Grid.Row="6">
                 <TreeView x:Name="WorkspaceFileTree"
                           ItemsSource="{Binding FileTree}"
                           Background="Transparent"

@@ -257,10 +257,28 @@ public sealed record WorktreeModel(
     WorkStatus Status,
     int DurationMinutes,
     int ChangedFilesCount,
-    bool IsRealPath)
+    bool IsRealPath,
+    string Purpose = "")
 {
     public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
+    public string EffectivePurpose => string.IsNullOrWhiteSpace(Purpose) ? TaskSummary : Purpose;
 }
+
+public sealed record WorktreeCreateRequest(
+    string ProjectId,
+    string Name,
+    string BranchName,
+    string? Purpose = null,
+    string? JobId = null,
+    string? AssignedBotId = null,
+    string? Path = null,
+    string? TaskSummary = null);
+
+public sealed record WorktreeUpdateRequest(
+    string? Purpose = null,
+    string? TaskSummary = null,
+    WorkStatus? Status = null,
+    string? AssignedBotId = null);
 
 public sealed record SubtaskModel(
     string Id,

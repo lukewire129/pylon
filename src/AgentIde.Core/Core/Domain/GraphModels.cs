@@ -37,7 +37,8 @@ public sealed record GraphNode(
     string? ProjectId,
     string? Path,
     string? TaskSummary,
-    string? AgentBadge);
+    string? AgentBadge,
+    string? Purpose = null);
 
 public sealed record GraphEdge(
     string Id,

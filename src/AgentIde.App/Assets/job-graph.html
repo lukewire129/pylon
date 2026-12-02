@@ -255,6 +255,35 @@
     margin-bottom: 12px;
   }
 
+  .hud-purpose-box {
+    display: none;
+    background: var(--metric-bg);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 12px;
+  }
+
+  .hud-purpose-box.visible {
+    display: block;
+  }
+
+  .hud-purpose-label {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--accent);
+    margin-bottom: 4px;
+  }
+
+  .hud-purpose-text {
+    font-size: 12px;
+    color: var(--text-body);
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
   .metrics-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -429,6 +458,10 @@
       <button id="hud-close" class="hud-close" type="button" title="닫기">&times;</button>
     </div>
     <div id="hud-sub" class="node-sub"></div>
+    <div id="hud-purpose-box" class="hud-purpose-box">
+      <div class="hud-purpose-label">워크트리 목적</div>
+      <div id="hud-purpose-text" class="hud-purpose-text"></div>
+    </div>
     <div id="hud-summary" class="node-summary"></div>
     <div class="metrics-grid">
       <div class="metric-box">
@@ -839,6 +872,17 @@
     document.getElementById('hud-title').textContent = node.label;
     document.getElementById('hud-sub').textContent = node.subtitle || '';
     document.getElementById('hud-summary').textContent = node.taskSummary || '세부 설명 없음';
+
+    const purposeBox = document.getElementById('hud-purpose-box');
+    const purposeText = document.getElementById('hud-purpose-text');
+    if (node.kind === 'worktree' && node.purpose) {
+      purposeText.textContent = node.purpose;
+      purposeBox.classList.add('visible');
+    } else {
+      purposeText.textContent = '';
+      purposeBox.classList.remove('visible');
+    }
+
     document.getElementById('hud-duration').textContent = `${node.durationMinutes}분`;
     document.getElementById('hud-connections').textContent = `${node.connectionCount}개`;
     document.getElementById('hud-bot').textContent = node.assignedBotName || '-';

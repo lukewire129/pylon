@@ -57,6 +57,9 @@ public interface IWorkspaceStateService
 
     Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeJobId, CancellationToken cancellationToken = default);
     Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeJobId, string? groupId, CancellationToken cancellationToken = default);
+    WorktreeModel AddWorktree(WorktreeCreateRequest request);
+    WorktreeModel? UpdateWorktreePurpose(string worktreeId, string purpose);
+    WorktreeModel? UpdateWorktree(string worktreeId, WorktreeUpdateRequest request);
     bool ApproveJob(string jobId);
     A2AEvent RecordA2AEvent(string jobId, string fromBotId, string toBotId, string message);
 
@@ -507,7 +510,8 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     wt.ProjectId,
                     wt.Path,
                     wt.TaskSummary,
-                    null));
+                    null,
+                    wt.EffectivePurpose));
 
                 edges.Add(new GraphEdge(
                     $"edge:{projNodeId}->{wtNodeId}",
@@ -1113,6 +1117,134 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
         StateChanged?.Invoke(this, EventArgs.Empty);
         return registered;
+    }
+
+    public WorktreeModel AddWorktree(WorktreeCreateRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.ProjectId))
+        {
+            throw new ArgumentException("프로젝트를 선택해 주세요.", nameof(request));
+        }
+
+        var trimmedName = request.Name.Trim();
+        var trimmedBranch = request.BranchName.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedName))
+        {
+            throw new ArgumentException("워크트리 이름을 입력해 주세요.", nameof(request));
+        }
+
+        if (string.IsNullOrWhiteSpace(trimmedBranch))
+        {
+            throw new ArgumentException("브랜치 이름을 입력해 주세요.", nameof(request));
+        }
+
+        var trimmedPurpose = request.Purpose?.Trim() ?? string.Empty;
+
+        WorktreeModel created;
+        lock (_sync)
+        {
+            var project = _projects.FirstOrDefault(p => string.Equals(p.Id, request.ProjectId, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"프로젝트를 찾을 수 없습니다: {request.ProjectId}");
+
+            var targetJobId = !string.IsNullOrWhiteSpace(request.JobId) &&
+                              _jobs.Any(j => string.Equals(j.Id, request.JobId, StringComparison.OrdinalIgnoreCase))
+                ? request.JobId.Trim()
+                : _jobs.FirstOrDefault()?.Id ?? SampleWorkspaceSeed.Job1Id;
+
+            var jobIndex = _jobs.FindIndex(j => string.Equals(j.Id, targetJobId, StringComparison.OrdinalIgnoreCase));
+            var defaultBotId = !string.IsNullOrWhiteSpace(request.AssignedBotId) &&
+                               _bots.Any(b => string.Equals(b.Id, request.AssignedBotId, StringComparison.OrdinalIgnoreCase))
+                ? request.AssignedBotId.Trim()
+                : (jobIndex >= 0 ? _jobs[jobIndex].ParticipantBotIds.FirstOrDefault() : null)
+                  ?? _bots.FirstOrDefault()?.Id
+                  ?? string.Empty;
+
+            var effectivePath = !string.IsNullOrWhiteSpace(request.Path)
+                ? Path.GetFullPath(request.Path.Trim())
+                : Path.Combine(project.RootPath, ".wt", trimmedName);
+
+            var taskSummary = !string.IsNullOrWhiteSpace(request.TaskSummary)
+                ? request.TaskSummary.Trim()
+                : (!string.IsNullOrWhiteSpace(trimmedPurpose)
+                    ? trimmedPurpose
+                    : $"새 워크트리 ({trimmedBranch})");
+
+            created = new WorktreeModel(
+                $"wt-{Guid.NewGuid().ToString("N")[..8]}",
+                project.Id,
+                targetJobId,
+                trimmedName,
+                trimmedBranch,
+                effectivePath,
+                defaultBotId,
+                taskSummary,
+                WorkStatus.InProgress,
+                DurationMinutes: 1,
+                ChangedFilesCount: 0,
+                IsRealPath: Directory.Exists(effectivePath),
+                Purpose: trimmedPurpose);
+
+            _worktrees.Add(created);
+
+            if (jobIndex >= 0)
+            {
+                var job = _jobs[jobIndex];
+                var relatedProjects = job.RelatedProjectIds.Contains(project.Id, StringComparer.OrdinalIgnoreCase)
+                    ? job.RelatedProjectIds
+                    : job.RelatedProjectIds.Append(project.Id).ToList();
+                var participants = !string.IsNullOrWhiteSpace(defaultBotId) &&
+                                   !job.ParticipantBotIds.Contains(defaultBotId, StringComparer.OrdinalIgnoreCase)
+                    ? job.ParticipantBotIds.Append(defaultBotId).ToList()
+                    : job.ParticipantBotIds;
+
+                _jobs[jobIndex] = job with
+                {
+                    RelatedProjectIds = relatedProjects,
+                    ParticipantBotIds = participants
+                };
+            }
+        }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return created;
+    }
+
+    public WorktreeModel? UpdateWorktreePurpose(string worktreeId, string purpose)
+    {
+        return UpdateWorktree(worktreeId, new WorktreeUpdateRequest(Purpose: purpose));
+    }
+
+    public WorktreeModel? UpdateWorktree(string worktreeId, WorktreeUpdateRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(worktreeId))
+        {
+            return null;
+        }
+
+        WorktreeModel? updated;
+        lock (_sync)
+        {
+            var idx = _worktrees.FindIndex(w => string.Equals(w.Id, worktreeId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            var current = _worktrees[idx];
+            var nextPurpose = request.Purpose is null ? current.Purpose : request.Purpose.Trim();
+            updated = current with
+            {
+                Purpose = nextPurpose,
+                TaskSummary = request.TaskSummary is null ? current.TaskSummary : request.TaskSummary.Trim(),
+                Status = request.Status ?? current.Status,
+                AssignedBotId = string.IsNullOrWhiteSpace(request.AssignedBotId) ? current.AssignedBotId : request.AssignedBotId.Trim()
+            };
+
+            _worktrees[idx] = updated;
+        }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return updated;
     }
 
     public bool ApproveJob(string jobId)
