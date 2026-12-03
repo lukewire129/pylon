@@ -12,6 +12,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -38,6 +39,16 @@
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center"
                                MaxWidth="460" />
+
+                    <Border Visibility="{Binding IsReadOnly, Converter={StaticResource BoolToVisibility}}"
+                            Style="{StaticResource AgentBadgeBorderStyle}"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="읽기 전용"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource StatusWarningBrush}" />
+                    </Border>
 
                     <TextBlock Visibility="{Binding IsDirty, Converter={StaticResource BoolToVisibility}}"
                                Text="● 미저장"
@@ -134,8 +145,36 @@
             </Grid>
         </Border>
 
+        <!-- Read-Only Protection Banner (Large / Forced Read-Only / Virtual Documents) -->
+        <Border Grid.Row="1"
+                Visibility="{Binding HasReadOnlyReason, Converter={StaticResource BoolToVisibility}}"
+                Background="{DynamicResource StatusWarningSubtleBrush}"
+                BorderBrush="{DynamicResource StatusWarningBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,6"
+                AutomationProperties.AutomationId="MarkdownViewerReadOnlyBanner">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ui:SymbolIcon Grid.Column="0"
+                               Symbol="LockClosed16"
+                               FontSize="13"
+                               Foreground="{DynamicResource StatusWarningBrush}"
+                               Margin="0,0,6,0"
+                               VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding ReadOnlyReason}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
         <!-- Dynamic Content Grid: Edit / Split / Preview -->
-        <Grid x:Name="ContentGrid" Grid.Row="1">
+        <Grid x:Name="ContentGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="EditorColumn" Width="0" />
                 <ColumnDefinition x:Name="SplitterColumn" Width="0" />
@@ -144,7 +183,7 @@
 
             <avalon:TextEditor x:Name="MarkdownEditor"
                                Grid.Column="0"
-                               IsReadOnly="False"
+                               IsReadOnly="{Binding IsReadOnly}"
                                ShowLineNumbers="True"
                                WordWrap="True"
                                FontFamily="{DynamicResource MonoFontFamily}"

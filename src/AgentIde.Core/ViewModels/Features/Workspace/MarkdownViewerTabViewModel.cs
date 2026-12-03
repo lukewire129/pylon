@@ -18,6 +18,7 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
     public bool IsVirtual { get; }
     public bool IsReadOnly => IsVirtual || _isForcedReadOnly;
     public string ReadOnlyReason => _readOnlyReason;
+    public bool HasReadOnlyReason => IsReadOnly && !string.IsNullOrWhiteSpace(_readOnlyReason);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDirty))]
@@ -108,6 +109,7 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
         _readOnlyReason = readOnlyReason ?? string.Empty;
         OnPropertyChanged(nameof(IsReadOnly));
         OnPropertyChanged(nameof(ReadOnlyReason));
+        OnPropertyChanged(nameof(HasReadOnlyReason));
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(CanSave));
 

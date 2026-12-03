@@ -593,7 +593,7 @@
                     <ScrollViewer.Resources>
                         <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
                     </ScrollViewer.Resources>
-                    <Grid>
+                    <Grid Margin="0,0,8,0">
                         <!-- Editor Mode -->
                         <StackPanel Visibility="{Binding IsEditing, Converter={StaticResource BoolToVisibility}}">
                             <DockPanel Margin="0,0,0,10">

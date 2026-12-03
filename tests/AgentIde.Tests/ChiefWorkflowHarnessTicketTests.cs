@@ -609,13 +609,16 @@ public sealed class ChiefWorkflowHarnessTicketTests
             await binTab.SaveAsync();
             Assert.Equal(binaryOriginal, await File.ReadAllBytesAsync(binaryPath));
 
-            // 3. >512KB Markdown file also opens read-only and blocks SaveAsync
+            // 3. >512KB Markdown file also opens read-only with reason banner and blocks SaveAsync
             var largeMdNode = inspector.HarnessTree.First(n => n.Name == "large-doc.md");
             await inspector.OpenHarnessFileNodeAsync(largeMdNode);
             var largeMdTab = Assert.IsType<MarkdownViewerTabViewModel>(workspace.ActiveTab);
             Assert.True(largeMdTab.IsReadOnly);
+            Assert.True(largeMdTab.HasReadOnlyReason);
+            Assert.False(string.IsNullOrWhiteSpace(largeMdTab.ReadOnlyReason));
             Assert.False(largeMdTab.CanSave);
             largeMdTab.MarkdownContent = "overwrite md";
+            Assert.False(largeMdTab.IsDirty);
             await largeMdTab.SaveAsync();
             Assert.Equal(largeMdOriginal, await File.ReadAllTextAsync(largeMdPath, Encoding.UTF8));
 

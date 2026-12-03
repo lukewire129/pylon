@@ -157,7 +157,7 @@ public partial class MarkdownViewerTabView : UserControl
 
     private void OnMarkdownEditorTextChanged(object? sender, EventArgs e)
     {
-        if (_isSyncingEditorText || _boundVm is null)
+        if (_isSyncingEditorText || _boundVm is null || _boundVm.IsReadOnly)
         {
             return;
         }
