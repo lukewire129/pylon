@@ -130,6 +130,10 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                 var created = _workspaceState.AddWorktree(payload);
                 return Results.Created($"/api/worktrees/{created.Id}", created);
             }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
             catch (InvalidOperationException ex)
             {
                 return Results.NotFound(new { error = ex.Message });
@@ -142,6 +146,28 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             if (updated is null)
             {
                 return Results.NotFound(new { error = $"Worktree '{id}' not found." });
+            }
+
+            return Results.Ok(updated);
+        });
+
+        app.MapPost("/api/worktrees/{id}/bots/{botId}", (string id, string botId) =>
+        {
+            var updated = _workspaceState.AddBotToWorktree(id, botId);
+            if (updated is null)
+            {
+                return Results.NotFound(new { error = $"Worktree '{id}' or bot '{botId}' not found." });
+            }
+
+            return Results.Ok(updated);
+        });
+
+        app.MapDelete("/api/worktrees/{id}/bots/{botId}", (string id, string botId) =>
+        {
+            var updated = _workspaceState.RemoveBotFromWorktree(id, botId);
+            if (updated is null)
+            {
+                return Results.NotFound(new { error = $"Worktree '{id}' or bot '{botId}' not found." });
             }
 
             return Results.Ok(updated);

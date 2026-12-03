@@ -89,6 +89,7 @@ public sealed class JsonAppStateStore : IAppStateStore
         MigrateArrayItems(root, "worktrees", item =>
         {
             MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);
+            MigrateWorktreeParticipantBotIds(item);
         });
 
         MigrateArrayItems(root, "subtasks", item =>
@@ -128,6 +129,33 @@ public sealed class JsonAppStateStore : IAppStateStore
                 }
             });
         }
+    }
+
+    private static void MigrateWorktreeParticipantBotIds(JsonObject item)
+    {
+        if (TryGetPropertyCaseInsensitive(item, "participantBotIds", out var existingKey, out var existingValue))
+        {
+            if (existingValue is JsonArray)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(existingKey))
+            {
+                item.Remove(existingKey);
+            }
+        }
+
+        if (TryGetPropertyCaseInsensitive(item, "assignedBotId", out _, out var assignedNode) &&
+            assignedNode is JsonValue assignedVal &&
+            assignedVal.TryGetValue<string>(out var assignedStr) &&
+            !string.IsNullOrWhiteSpace(assignedStr))
+        {
+            item["participantBotIds"] = new JsonArray(assignedStr.Trim());
+            return;
+        }
+
+        item["participantBotIds"] = new JsonArray();
     }
 
     private static void MigrateArrayItems(JsonObject parent, string arrayPropertyName, Action<JsonObject> migrateItem)

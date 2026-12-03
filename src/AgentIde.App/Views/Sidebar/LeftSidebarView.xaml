@@ -2,7 +2,11 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:local="clr-namespace:AgentIde.App.Views.Sidebar"
              Background="{DynamicResource AppSurfaceBrush}">
+    <UserControl.Resources>
+        <local:StringEqualityMultiConverter x:Key="StringEquals" />
+    </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -70,12 +74,27 @@
                 </ListBox.ItemContainerStyle>
                 <ListBox.ItemTemplate>
                     <DataTemplate>
-                        <Button Style="{StaticResource SidebarItemButtonStyle}"
-                                Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        <Button Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                 Command="{Binding DataContext.SelectBotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                 CommandParameter="{Binding}"
-                                ToolTip="클릭: 에이전트 터미널 열기 · 우클릭: 하네스 파일 편집"
+                                ToolTip="클릭: 에이전트 터미널 및 봇 설정 열기 · 우클릭: 하네스 파일 편집"
                                 AutomationProperties.Name="{Binding Name}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Value="True">
+                                            <DataTrigger.Binding>
+                                                <MultiBinding Converter="{StaticResource StringEquals}">
+                                                    <Binding Path="Id" />
+                                                    <Binding Path="DataContext.SelectedBotId" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                                </MultiBinding>
+                                            </DataTrigger.Binding>
+                                            <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
                             <Button.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem Header="SOUL.md 열기"
@@ -305,10 +324,10 @@
                                                                    MinHeight="26"
                                                                    Padding="4"
                                                                    VerticalAlignment="Center"
-                                                                   ToolTip="이 프로젝트에 새 워크트리 생성"
+                                                                   ToolTip="워크트리 또는 브랜치 생성"
                                                                    Command="{Binding DataContext.OpenAddWorktreeDialogCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                    CommandParameter="{Binding Project}"
-                                                                   AutomationProperties.Name="새 워크트리 생성" />
+                                                                   AutomationProperties.Name="워크트리 또는 브랜치 생성" />
                                                     </Grid>
 
                                                     <!-- Worktrees Sub-Tree (Hidden in All scope!) -->
@@ -320,24 +339,81 @@
                                                                 <Border BorderBrush="{DynamicResource AppBorderBrush}"
                                                                         BorderThickness="1,0,0,0"
                                                                         Padding="8,0,0,4">
-                                                                    <Button Style="{StaticResource SidebarItemButtonStyle}"
-                                                                            Padding="8,4"
+                                                                    <Button Padding="8,4"
+                                                                            Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                             Command="{Binding DataContext.SelectWorktreeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                             CommandParameter="{Binding}"
+                                                                            ToolTip="클릭: 워크트리 선택 · 우클릭: 이 워크트리에서 봇 실행"
                                                                             AutomationProperties.Name="{Binding Name}">
+                                                                        <Button.Style>
+                                                                            <Style TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Value="True">
+                                                                                        <DataTrigger.Binding>
+                                                                                            <MultiBinding Converter="{StaticResource StringEquals}">
+                                                                                                <Binding Path="Id" />
+                                                                                                <Binding Path="DataContext.SelectedWorktreeId" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                                                                            </MultiBinding>
+                                                                                        </DataTrigger.Binding>
+                                                                                        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </Button.Style>
+                                                                        <Button.ContextMenu>
+                                                                            <ContextMenu>
+                                                                                <MenuItem Header="이 워크트리에서 봇 실행"
+                                                                                          ItemsSource="{Binding PlacementTarget.Tag.AllBots, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                                                          Tag="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                                                          Click="OnLaunchBotInWorktreeMenuItemClick">
+                                                                                    <MenuItem.Style>
+                                                                                        <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                                            <Style.Triggers>
+                                                                                                <DataTrigger Binding="{Binding PlacementTarget.Tag.AllBots.Count, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Value="0">
+                                                                                                    <Setter Property="IsEnabled" Value="False" />
+                                                                                                </DataTrigger>
+                                                                                            </Style.Triggers>
+                                                                                        </Style>
+                                                                                    </MenuItem.Style>
+                                                                                    <MenuItem.ItemContainerStyle>
+                                                                                        <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                                            <Setter Property="Header" Value="{Binding Name}" />
+                                                                                            <Setter Property="InputGestureText" Value="{Binding AgentBadge}" />
+                                                                                        </Style>
+                                                                                    </MenuItem.ItemContainerStyle>
+                                                                                </MenuItem>
+                                                                            </ContextMenu>
+                                                                        </Button.ContextMenu>
                                                                         <Grid>
                                                                             <Grid.RowDefinitions>
                                                                                 <RowDefinition Height="Auto" />
                                                                                 <RowDefinition Height="Auto" />
                                                                             </Grid.RowDefinitions>
                                                                             <DockPanel Grid.Row="0">
-                                                                                <TextBlock DockPanel.Dock="Right"
-                                                                                           Text="{Binding DurationMinutes, StringFormat={}{0}분}"
-                                                                                           FontFamily="{DynamicResource MonoFontFamily}"
-                                                                                           FontSize="{StaticResource FontSizeCaption}"
-                                                                                           Typography.NumeralAlignment="Tabular"
-                                                                                           Foreground="{DynamicResource TextMutedBrush}"
-                                                                                           Margin="8,0,0,0" />
+                                                                                <StackPanel DockPanel.Dock="Right"
+                                                                                            Orientation="Horizontal"
+                                                                                            VerticalAlignment="Center"
+                                                                                            Margin="6,0,0,0">
+                                                                                    <Border Visibility="{Binding HasParticipantBots, Converter={StaticResource BoolToVisibility}}"
+                                                                                            Style="{StaticResource AgentBadgeBorderStyle}"
+                                                                                            Padding="5,1"
+                                                                                            Margin="0,0,6,0"
+                                                                                            VerticalAlignment="Center"
+                                                                                            ToolTip="{Binding ParticipantBotCount, StringFormat=참여 봇 {0}명}">
+                                                                                        <TextBlock Text="{Binding ParticipantBotCount, StringFormat=봇 {0}}"
+                                                                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                                                                   Typography.NumeralAlignment="Tabular"
+                                                                                                   Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                                                    </Border>
+                                                                                    <TextBlock Text="{Binding DurationMinutes, StringFormat={}{0}분}"
+                                                                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                                                               Typography.NumeralAlignment="Tabular"
+                                                                                               Foreground="{DynamicResource TextMutedBrush}"
+                                                                                               VerticalAlignment="Center" />
+                                                                                </StackPanel>
                                                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                                                     <Ellipse Style="{StaticResource WorkStatusDotStyle}"
                                                                                              Margin="0,0,8,0" />

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using AgentIde.Core.Core.Domain;
 
 namespace AgentIde.Core.Core.Services;
@@ -16,6 +17,7 @@ public interface IBotHarnessService
     BotHarnessScaffoldResult ScaffoldHarness(BotModel bot);
     bool DeleteHarnessDirectory(string? harnessPath);
     string EnsureHarnessFile(BotModel bot, string fileName);
+    BotHarnessInfo ReadHarnessInfo(BotModel bot);
 }
 
 public sealed class BotHarnessService : IBotHarnessService
@@ -126,6 +128,209 @@ public sealed class BotHarnessService : IBotHarnessService
     {
         var result = ScaffoldHarness(bot);
         return Path.Combine(result.HarnessPath, fileName);
+    }
+
+    public BotHarnessInfo ReadHarnessInfo(BotModel bot)
+    {
+        var resolvedPath = TryNormalizeHarnessPath(bot.HarnessPath);
+        var folderExists = !string.IsNullOrWhiteSpace(resolvedPath) && Directory.Exists(resolvedPath);
+        var documentNames = new[] { SoulFileName, MemoryFileName, AgentsFileName, BotConfigFileName };
+
+        var documents = new List<BotHarnessDocumentStatus>(documentNames.Length);
+        foreach (var fileName in documentNames)
+        {
+            var fullPath = string.IsNullOrWhiteSpace(resolvedPath)
+                ? string.Empty
+                : Path.Combine(resolvedPath, fileName);
+            var exists = folderExists && !string.IsNullOrWhiteSpace(fullPath) && File.Exists(fullPath);
+            documents.Add(new BotHarnessDocumentStatus(fileName, fullPath, exists));
+        }
+
+        if (string.IsNullOrWhiteSpace(resolvedPath))
+        {
+            return new BotHarnessInfo(
+                string.Empty,
+                FolderExists: false,
+                documents,
+                Policy: null,
+                PolicyErrorMessage: "하네스 경로가 설정되지 않았습니다.");
+        }
+
+        if (!folderExists)
+        {
+            return new BotHarnessInfo(
+                resolvedPath,
+                FolderExists: false,
+                documents,
+                Policy: null,
+                PolicyErrorMessage: "하네스 폴더가 존재하지 않습니다.");
+        }
+
+        var botJsonPath = Path.Combine(resolvedPath, BotConfigFileName);
+        if (!File.Exists(botJsonPath))
+        {
+            return new BotHarnessInfo(
+                resolvedPath,
+                FolderExists: true,
+                documents,
+                Policy: null,
+                PolicyErrorMessage: "bot.json 파일을 찾을 수 없습니다.");
+        }
+
+        var (policy, errorMessage) = TryReadPolicySnapshot(botJsonPath);
+        return new BotHarnessInfo(
+            resolvedPath,
+            FolderExists: true,
+            documents,
+            policy,
+            errorMessage);
+    }
+
+    internal static void SyncBotMetadataIfExists(BotModel bot)
+    {
+        var resolvedPath = TryNormalizeHarnessPath(bot.HarnessPath);
+        if (string.IsNullOrWhiteSpace(resolvedPath) || !Directory.Exists(resolvedPath))
+        {
+            return;
+        }
+
+        var botJsonPath = Path.Combine(resolvedPath, BotConfigFileName);
+        try
+        {
+            if (!File.Exists(botJsonPath))
+            {
+                AtomicFileWriter.WriteAllText(botJsonPath, BuildBotJson(bot, resolvedPath));
+                return;
+            }
+
+            var rawJson = File.ReadAllText(botJsonPath, Encoding.UTF8);
+            var parsed = JsonNode.Parse(rawJson);
+            if (parsed is not JsonObject root)
+            {
+                return;
+            }
+
+            root["id"] = bot.Id;
+            root["name"] = bot.Name;
+            root["role"] = bot.Role;
+            root["rolePreset"] = bot.RolePreset.ToString();
+            root["agentType"] = bot.AgentBadge;
+            root["description"] = bot.Description;
+            root["harnessPath"] = resolvedPath;
+
+            AtomicFileWriter.WriteAllText(botJsonPath, root.ToJsonString(JsonOptions));
+        }
+        catch
+        {
+            // Keep UpdateBot resilient even if bot.json is corrupt or temporarily locked.
+        }
+    }
+
+    private static string TryNormalizeHarnessPath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = rawPath.Trim();
+        try
+        {
+            return Path.GetFullPath(trimmed);
+        }
+        catch
+        {
+            return trimmed;
+        }
+    }
+
+    private static (BotPolicySnapshot? Policy, string? ErrorMessage) TryReadPolicySnapshot(string botJsonPath)
+    {
+        try
+        {
+            var json = File.ReadAllText(botJsonPath, Encoding.UTF8);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return (null, "bot.json 형식이 올바른 JSON 객체가 아닙니다.");
+            }
+
+            if (!TryGetJsonPropertyIgnoreCase(doc.RootElement, "policy", out var policyElement))
+            {
+                return (null, "bot.json에 policy 항목이 없습니다.");
+            }
+
+            if (policyElement.ValueKind != JsonValueKind.Object)
+            {
+                return (null, "bot.json의 policy 항목이 올바른 객체 형식이 아닙니다.");
+            }
+
+            if (!TryReadBoolFlag(policyElement, "requireApprovalForCreate", out var requireCreate, out var err1))
+            {
+                return (null, err1);
+            }
+
+            if (!TryReadBoolFlag(policyElement, "requireApprovalForDelete", out var requireDelete, out var err2))
+            {
+                return (null, err2);
+            }
+
+            if (!TryReadBoolFlag(policyElement, "silentUpdate", out var silentUpdate, out var err3))
+            {
+                return (null, err3);
+            }
+
+            if (!TryReadBoolFlag(policyElement, "autoReadSoulAndMemory", out var autoRead, out var err4))
+            {
+                return (null, err4);
+            }
+
+            return (new BotPolicySnapshot(requireCreate, requireDelete, silentUpdate, autoRead), null);
+        }
+        catch (Exception ex)
+        {
+            return (null, $"bot.json 정책을 읽지 못했습니다: {ex.Message}");
+        }
+    }
+
+    private static bool TryGetJsonPropertyIgnoreCase(JsonElement obj, string propertyName, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static bool TryReadBoolFlag(
+        JsonElement policyElement,
+        string propertyName,
+        out bool value,
+        out string? errorMessage)
+    {
+        if (!TryGetJsonPropertyIgnoreCase(policyElement, propertyName, out var prop))
+        {
+            value = false;
+            errorMessage = null;
+            return true;
+        }
+
+        if (prop.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            value = prop.GetBoolean();
+            errorMessage = null;
+            return true;
+        }
+
+        value = false;
+        errorMessage = $"bot.json policy.{propertyName} 값이 불리언 형식이 아닙니다.";
+        return false;
     }
 
     private static void WriteIfMissing(

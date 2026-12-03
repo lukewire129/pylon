@@ -13,6 +13,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     private readonly IUiDispatcher _dispatcher;
     private readonly IBotSessionStore? _botSessionStore;
     private readonly BotModel? _bot;
+    private readonly bool _persistGlobalSession;
     private readonly TerminalTranscriptBuffer _transcript = new();
     private readonly object _streamSync = new();
     private readonly StringBuilder _pendingBeforeAttach = new();
@@ -29,6 +30,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public string? BotName => _bot?.Name;
     public string? BotRole => _bot?.Role;
     public string? AgentBadge => _bot?.AgentBadge;
+    public string? WorktreeId { get; }
     public string? AgentLaunchCommand { get; }
     public string Label { get; }
     public string? LastAgentSessionId { get; private set; }
@@ -56,7 +58,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         BotModel? bot = null,
         string? label = null,
         IBotSessionStore? botSessionStore = null,
-        BotSessionState? restoredSession = null)
+        BotSessionState? restoredSession = null,
+        string? worktreeId = null,
+        bool persistGlobalSession = true)
         : base(
             tabKey,
             bot is not null ? WorkspaceTabKind.AgentTerminal : WorkspaceTabKind.PowerShellTerminal,
@@ -66,7 +70,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         _dispatcher = dispatcher;
         _bot = bot;
         _botSessionStore = botSessionStore;
+        _persistGlobalSession = persistGlobalSession;
         _workingDirectory = workingDirectory;
+        WorktreeId = string.IsNullOrWhiteSpace(worktreeId) ? null : worktreeId.Trim();
         Label = label ?? title;
 
         if (restoredSession is not null)
@@ -177,7 +183,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
     public void PersistBotSession(bool force = false)
     {
-        if (_bot is null || _botSessionStore is null)
+        if (!_persistGlobalSession || _bot is null || _botSessionStore is null)
         {
             return;
         }
@@ -257,7 +263,10 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             _dispatcher.Invoke(() =>
             {
                 WorkingDirectory = detectedCwd;
-                WorkingDirectoryChanged?.Invoke(this, detectedCwd);
+                if (_persistGlobalSession)
+                {
+                    WorkingDirectoryChanged?.Invoke(this, detectedCwd);
+                }
             });
         }
 

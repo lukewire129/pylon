@@ -109,6 +109,7 @@ public partial class App : Application
         services.AddSingleton<WpfThemeAdapter>();
         services.AddSingleton<WebView2EnvironmentProvider>();
         services.AddSingleton<IFolderPickerService, FolderPickerAdapter>();
+        services.AddSingleton<IShellLauncherService, ShellLauncherAdapter>();
         services.AddSingleton<IUiDispatcher, WpfUiDispatcher>();
 
         // ViewModels

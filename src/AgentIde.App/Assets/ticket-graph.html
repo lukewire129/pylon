@@ -309,6 +309,7 @@
     color: var(--text);
     margin-top: 2px;
     font-variant-numeric: tabular-nums;
+    word-break: break-word;
   }
 
   .hud-actions {
@@ -473,7 +474,7 @@
         <div id="hud-connections" class="metric-value">-</div>
       </div>
       <div class="metric-box">
-        <div class="metric-label">담당 봇</div>
+        <div id="hud-bot-label" class="metric-label">담당 봇</div>
         <div id="hud-bot" class="metric-value">-</div>
       </div>
     </div>
@@ -885,17 +886,63 @@
 
     document.getElementById('hud-duration').textContent = `${node.durationMinutes}분`;
     document.getElementById('hud-connections').textContent = `${node.connectionCount}개`;
-    document.getElementById('hud-bot').textContent = node.assignedBotName || '-';
+
+    const botLabelEl = document.getElementById('hud-bot-label');
+    if (botLabelEl) {
+      botLabelEl.textContent = node.kind === 'worktree' ? '참여 봇' : '담당 봇';
+    }
+
+    const participants = [];
+    if (Array.isArray(node.participantBotIds) && node.participantBotIds.length > 0) {
+      const names = Array.isArray(node.participantBotNames) ? node.participantBotNames : [];
+      node.participantBotIds.forEach((botId, idx) => {
+        if (!botId) return;
+        participants.push({
+          id: botId,
+          name: names[idx] || botId
+        });
+      });
+    } else if (node.assignedBotId) {
+      participants.push({
+        id: node.assignedBotId,
+        name: node.assignedBotName || node.assignedBotId
+      });
+    }
+
+    if (node.kind === 'worktree') {
+      document.getElementById('hud-bot').textContent = participants.length > 0
+        ? participants.map(p => p.name).join(', ')
+        : '참여 봇 없음';
+    } else {
+      document.getElementById('hud-bot').textContent = node.assignedBotName || '-';
+    }
 
     const actionsEl = document.getElementById('hud-actions');
     actionsEl.innerHTML = '';
 
-    if (node.assignedBotId) {
+    if (node.kind === 'worktree') {
+      participants.forEach((bot, idx) => {
+        const btnAgent = document.createElement('button');
+        btnAgent.type = 'button';
+        btnAgent.className = idx === 0 ? 'btn btn-accent' : 'btn';
+        btnAgent.textContent = `${bot.name} 터미널 열기`;
+        btnAgent.onclick = () => postToHost({
+          type: 'openAgentTerminal',
+          botId: bot.id,
+          worktreeId: node.worktreeId
+        });
+        actionsEl.appendChild(btnAgent);
+      });
+    } else if (node.assignedBotId) {
       const btnAgent = document.createElement('button');
       btnAgent.type = 'button';
       btnAgent.className = 'btn btn-accent';
       btnAgent.textContent = '에이전트 터미널 열기';
-      btnAgent.onclick = () => postToHost({ type: 'openAgentTerminal', botId: node.assignedBotId });
+      btnAgent.onclick = () => postToHost({
+        type: 'openAgentTerminal',
+        botId: node.assignedBotId,
+        worktreeId: node.worktreeId || undefined
+      });
       actionsEl.appendChild(btnAgent);
     }
 

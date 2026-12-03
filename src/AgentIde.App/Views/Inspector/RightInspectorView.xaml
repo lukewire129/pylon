@@ -42,7 +42,7 @@
                         </Button.Style>
                     </Button>
                     <Button Grid.Column="1"
-                            Content="파일 · Git"
+                            Content="{Binding AllScopeDetailTabLabel}"
                             Command="{Binding SelectFilesAndGitTabCommand}">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
@@ -146,17 +146,909 @@
             </ListBox>
         </Grid>
 
-        <!-- TICKET SCOPE OR FILES TAB: Worktree Purpose + Changes + File Tree -->
+        <!-- BOT INSPECTOR: Profile, Harness, Policy, Session & Participation -->
+        <Grid Grid.Row="1"
+              Visibility="{Binding ShowBotInspector, Converter={StaticResource BoolToVisibility}}"
+              AutomationProperties.AutomationId="BotInspectorPanel">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Ticket-Scope Return Bar -->
+            <Border Grid.Row="0"
+                    Visibility="{Binding IsAllScope, Converter={StaticResource InverseBoolToVisibility}}"
+                    Background="{DynamicResource AppCanvasBrush}"
+                    BorderBrush="{DynamicResource AppBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="8,6">
+                <ui:Button Content="파일 · Git으로 돌아가기"
+                           Icon="{ui:SymbolIcon ArrowLeft16}"
+                           Appearance="Transparent"
+                           HorizontalAlignment="Left"
+                           Padding="8,4"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Command="{Binding ReturnToFilesAndGitCommand}"
+                           AutomationProperties.Name="파일 및 Git 인스펙터로 돌아가기" />
+            </Border>
+
+            <!-- Pinned Bot Header -->
+            <Border Grid.Row="1"
+                    Background="{DynamicResource AppCanvasBrush}"
+                    BorderBrush="{DynamicResource AppBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="12,12">
+                <StackPanel>
+                    <DockPanel DataContext="{Binding ActiveBot}">
+                        <Border DockPanel.Dock="Right"
+                                Style="{StaticResource AgentBadgeBorderStyle}"
+                                VerticalAlignment="Center"
+                                Margin="8,0,0,0">
+                            <TextBlock Text="{Binding AgentBadge}"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource AccentPrimaryBrush}" />
+                        </Border>
+                        <TextBlock Text="{Binding Name}"
+                                   ToolTip="{Binding Name}"
+                                   FontSize="{StaticResource FontSizeTitle}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"
+                                   AutomationProperties.AutomationId="BotInspectorNameText" />
+                    </DockPanel>
+
+                    <DockPanel Margin="0,6,0,0"
+                               DataContext="{Binding ActiveBot}">
+                        <StackPanel DockPanel.Dock="Left"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center">
+                            <Ellipse Style="{StaticResource BotStatusDotStyle}"
+                                     Margin="0,0,6,0"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding StatusText}"
+                                       Style="{StaticResource BotStatusTextStyle}"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding DataContext.ActiveBotRolePresetDisplayName, RelativeSource={RelativeSource AncestorType=UserControl}, StringFormat=· {0}}"
+                                   ToolTip="{Binding DataContext.ActiveBotRolePresetDisplayName, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="6,0,0,0"
+                                   VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <TextBlock Visibility="{Binding ActiveBot.Role, Converter={StaticResource StringToVisibility}}"
+                               Text="{Binding ActiveBot.Role}"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,4,0,0" />
+
+                    <TextBlock Visibility="{Binding HasActiveBotActivity, Converter={StaticResource BoolToVisibility}}"
+                               Text="{Binding ActiveBot.CurrentActivity}"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource StatusInfoBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,4,0,0" />
+
+                    <WrapPanel Margin="0,10,0,0">
+                        <ui:Button Visibility="{Binding IsEditingBotSettings, Converter={StaticResource InverseBoolToVisibility}}"
+                                   Content="편집"
+                                   Icon="{ui:SymbolIcon Edit16}"
+                                   Appearance="Secondary"
+                                   Padding="10,4"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Margin="0,0,8,0"
+                                   Command="{Binding BeginEditBotSettingsCommand}"
+                                   AutomationProperties.AutomationId="BeginEditBotSettingsButton"
+                                   AutomationProperties.Name="봇 설정 편집" />
+                        <ui:Button Content="터미널"
+                                   Icon="{ui:SymbolIcon WindowConsole20}"
+                                   Appearance="Secondary"
+                                   Padding="10,4"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   ToolTip="봇 에이전트 터미널로 이동"
+                                   Command="{Binding FocusActiveBotTerminalCommand}"
+                                   AutomationProperties.AutomationId="FocusActiveBotTerminalButton"
+                                   AutomationProperties.Name="봇 터미널 열기" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Scrollable Bot Settings Body -->
+            <ScrollViewer Grid.Row="2"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer.Resources>
+                    <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                </ScrollViewer.Resources>
+                <StackPanel>
+                    <!-- Bot Inspector Error Banner -->
+                    <Border Visibility="{Binding HasBotInspectorError, Converter={StaticResource BoolToVisibility}}"
+                            Background="{DynamicResource StatusDangerSubtleBrush}"
+                            BorderBrush="{DynamicResource StatusDangerBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,8"
+                            Margin="12,12,12,0">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <ui:SymbolIcon Symbol="ErrorCircle16"
+                                               FontSize="14"
+                                               Foreground="{DynamicResource StatusDangerBrush}"
+                                               Margin="0,0,6,0"
+                                               VerticalAlignment="Center" />
+                                <TextBlock Text="봇 정보를 불러오는 중 오류가 발생했습니다"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource StatusDangerBrush}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding BotInspectorErrorMessage}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,8" />
+                            <ui:Button Content="다시 읽기"
+                                       Icon="{ui:SymbolIcon ArrowClockwise16}"
+                                       Appearance="Secondary"
+                                       HorizontalAlignment="Left"
+                                       Padding="8,4"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Command="{Binding RefreshBotInspectorCommand}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Section 1: Basic Settings (Read <-> Inline Edit) -->
+                    <StackPanel Margin="12,16,12,16">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <ui:SymbolIcon Symbol="Settings20"
+                                           FontSize="14"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center" />
+                            <TextBlock Text="기본 설정"
+                                       Style="{StaticResource SectionHeaderTextStyle}" />
+                        </StackPanel>
+
+                        <!-- Read Mode -->
+                        <StackPanel Visibility="{Binding IsEditingBotSettings, Converter={StaticResource InverseBoolToVisibility}}">
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="에이전트"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding ActiveBot.AgentType, Converter={StaticResource AgentTypeToDisplay}}"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="기본 CLI"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Top"
+                                           Margin="0,2,0,0" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding ActiveBotLaunchCommand}"
+                                           ToolTip="{Binding ActiveBotLaunchCommand}"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource AccentPrimaryBrush}"
+                                           TextWrapping="Wrap" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="역할 프리셋"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Top"
+                                           Margin="0,2,0,0" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding ActiveBotRolePresetDisplayName}"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="세부 역할"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Top"
+                                           Margin="0,2,0,0" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding ActiveBot.Role}"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap" />
+                            </Grid>
+
+                            <TextBlock Text="설명"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       Margin="0,4,0,4" />
+                            <TextBlock Visibility="{Binding HasActiveBotDescription, Converter={StaticResource BoolToVisibility}}"
+                                       Text="{Binding ActiveBot.Description}"
+                                       FontSize="{StaticResource FontSizeSmall}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       LineHeight="18" />
+                            <StackPanel Visibility="{Binding HasActiveBotDescription, Converter={StaticResource InverseBoolToVisibility}}">
+                                <TextBlock Text="설명이 등록되지 않았습니다."
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,6" />
+                                <ui:Button Content="설명 추가"
+                                           Appearance="Secondary"
+                                           HorizontalAlignment="Left"
+                                           Padding="10,4"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Command="{Binding BeginEditBotSettingsCommand}"
+                                           AutomationProperties.Name="봇 설명 추가" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Inline Edit Mode -->
+                        <StackPanel Visibility="{Binding IsEditingBotSettings, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="봇 이름" Style="{StaticResource FormLabelTextStyle}" />
+                            <TextBox Text="{Binding EditBotName, UpdateSourceTrigger=PropertyChanged}"
+                                     FontSize="{StaticResource FontSizeSmall}"
+                                     Margin="0,0,0,10"
+                                     AutomationProperties.AutomationId="EditBotNameBox"
+                                     AutomationProperties.Name="봇 이름" />
+
+                            <TextBlock Text="역할 프리셋" Style="{StaticResource FormLabelTextStyle}" />
+                            <ComboBox ItemsSource="{Binding AvailableBotRolePresets}"
+                                      SelectedItem="{Binding EditBotRolePreset, Mode=TwoWay}"
+                                      Margin="0,0,0,10"
+                                      AutomationProperties.Name="봇 역할 프리셋">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource BotRolePresetToDisplay}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <TextBlock Text="세부 역할" Style="{StaticResource FormLabelTextStyle}" />
+                            <TextBox Text="{Binding EditBotRole, UpdateSourceTrigger=PropertyChanged}"
+                                     FontSize="{StaticResource FontSizeSmall}"
+                                     Margin="0,0,0,10"
+                                     AutomationProperties.Name="봇 세부 역할" />
+
+                            <TextBlock Text="연결 에이전트" Style="{StaticResource FormLabelTextStyle}" />
+                            <ComboBox ItemsSource="{Binding AvailableBotAgentTypes}"
+                                      SelectedItem="{Binding EditBotAgentType, Mode=TwoWay}"
+                                      Margin="0,0,0,10"
+                                      AutomationProperties.Name="연결 에이전트">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource AgentTypeToDisplay}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <TextBlock Text="하네스 경로" Style="{StaticResource FormLabelTextStyle}" />
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0"
+                                         Text="{Binding EditBotHarnessPath, UpdateSourceTrigger=PropertyChanged}"
+                                         FontFamily="{DynamicResource MonoFontFamily}"
+                                         FontSize="{StaticResource FontSizeSmall}"
+                                         AutomationProperties.Name="하네스 경로" />
+                                <ui:Button Grid.Column="2"
+                                           Content="찾아보기"
+                                           Appearance="Secondary"
+                                           Padding="10,4"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Command="{Binding BrowseEditBotHarnessFolderCommand}" />
+                            </Grid>
+
+                            <TextBlock Text="설명" Style="{StaticResource FormLabelTextStyle}" />
+                            <TextBox Text="{Binding EditBotDescription, UpdateSourceTrigger=PropertyChanged}"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     MinHeight="64"
+                                     MaxHeight="120"
+                                     FontSize="{StaticResource FontSizeSmall}"
+                                     Margin="0,0,0,8"
+                                     AutomationProperties.Name="봇 설명" />
+
+                            <TextBlock Visibility="{Binding BotEditValidationError, Converter={StaticResource StringToVisibility}}"
+                                       Text="{Binding BotEditValidationError}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource StatusDangerBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,8" />
+
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <ui:Button Content="취소"
+                                           Appearance="Secondary"
+                                           Padding="10,4"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Margin="0,0,8,0"
+                                           Command="{Binding CancelEditBotSettingsCommand}" />
+                                <ui:Button Content="저장"
+                                           Appearance="Primary"
+                                           Padding="12,4"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Command="{Binding SaveBotSettingsCommand}"
+                                           AutomationProperties.AutomationId="SaveBotSettingsButton" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+
+                    <!-- Section 2: Harness, Documents & Policy -->
+                    <StackPanel Margin="12,16,12,16">
+                        <DockPanel Margin="0,0,0,10">
+                            <ui:Button DockPanel.Dock="Right"
+                                       Icon="{ui:SymbolIcon ArrowClockwise16}"
+                                       Appearance="Transparent"
+                                       MinWidth="26"
+                                       MinHeight="26"
+                                       Padding="4"
+                                       ToolTip="하네스·정책 다시 읽기"
+                                       Command="{Binding RefreshBotInspectorCommand}"
+                                       AutomationProperties.Name="하네스 및 정책 다시 읽기" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="Folder20"
+                                               FontSize="14"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Margin="0,0,8,0" />
+                                <TextBlock Text="하네스 · 문서 · 정책"
+                                           Style="{StaticResource SectionHeaderTextStyle}" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Harness Path -->
+                        <StackPanel Visibility="{Binding ActiveBot.HasHarnessPath, Converter={StaticResource BoolToVisibility}}"
+                                    Margin="0,0,0,12">
+                            <TextBlock Text="{Binding ActiveBot.HarnessPath}"
+                                       ToolTip="{Binding ActiveBot.HarnessPath}"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,6" />
+                            <DockPanel>
+                                <ui:Button DockPanel.Dock="Right"
+                                           Content="폴더 열기"
+                                           Icon="{ui:SymbolIcon FolderOpen16}"
+                                           Appearance="Secondary"
+                                           Padding="8,4"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Command="{Binding OpenBotHarnessFolderCommand}"
+                                           AutomationProperties.Name="하네스 폴더 열기" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel Visibility="{Binding HasBotHarnessFolder, Converter={StaticResource BoolToVisibility}}"
+                                                Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="CheckmarkCircle16"
+                                                       FontSize="13"
+                                                       Foreground="{DynamicResource StatusSuccessBrush}"
+                                                       Margin="0,0,4,0"
+                                                       VerticalAlignment="Center" />
+                                        <TextBlock Text="폴더 확인됨"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource StatusSuccessBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Visibility="{Binding HasBotHarnessFolder, Converter={StaticResource InverseBoolToVisibility}}"
+                                                Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="Warning16"
+                                                       FontSize="13"
+                                                       Foreground="{DynamicResource StatusWarningBrush}"
+                                                       Margin="0,0,4,0"
+                                                       VerticalAlignment="Center" />
+                                        <TextBlock Text="폴더 없음"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource StatusWarningBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
+                        </StackPanel>
+
+                        <TextBlock Visibility="{Binding ActiveBot.HasHarnessPath, Converter={StaticResource InverseBoolToVisibility}}"
+                                   Text="하네스 경로가 설정되지 않았습니다."
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,12" />
+
+                        <!-- Harness Documents Quick Open -->
+                        <TextBlock Text="문서 바로 열기"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Margin="0,0,0,6" />
+                        <ItemsControl ItemsSource="{Binding ActiveBotHarnessInfo.Documents}"
+                                      Margin="0,0,0,12">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <ui:Button Appearance="Secondary"
+                                               Padding="8,4"
+                                               Margin="0,0,6,6"
+                                               ToolTip="{Binding FullPath}"
+                                               Command="{Binding DataContext.OpenBotHarnessDocumentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                               CommandParameter="{Binding FileName}"
+                                               AutomationProperties.Name="{Binding FileName, StringFormat={}{0} 열기}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ui:SymbolIcon FontSize="13"
+                                                           Margin="0,0,6,0"
+                                                           VerticalAlignment="Center">
+                                                <ui:SymbolIcon.Style>
+                                                    <Style TargetType="ui:SymbolIcon">
+                                                        <Setter Property="Symbol" Value="DocumentAdd16" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Exists}" Value="True">
+                                                                <Setter Property="Symbol" Value="DocumentCheckmark16" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ui:SymbolIcon.Style>
+                                            </ui:SymbolIcon>
+                                            <TextBlock Text="{Binding FileName}"
+                                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Exists}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Visibility="{Binding Exists, Converter={StaticResource InverseBoolToVisibility}}"
+                                                       Text=" (미생성)"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </ui:Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- bot.json Policy Summary -->
+                        <TextBlock Text="bot.json 정책"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Margin="0,0,0,6" />
+
+                        <StackPanel Visibility="{Binding HasBotPolicy, Converter={StaticResource BoolToVisibility}}">
+                            <DockPanel Margin="0,0,0,6">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon FontSize="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                                        <ui:SymbolIcon.Style>
+                                            <Style TargetType="ui:SymbolIcon">
+                                                <Setter Property="Symbol" Value="DismissCircle16" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveBotHarnessInfo.Policy.RequireApprovalForCreate}" Value="True">
+                                                        <Setter Property="Symbol" Value="CheckmarkCircle16" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ui:SymbolIcon.Style>
+                                    </ui:SymbolIcon>
+                                    <TextBlock FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="꺼짐" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveBotHarnessInfo.Policy.RequireApprovalForCreate}" Value="True">
+                                                        <Setter Property="Text" Value="켜짐" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <TextBlock Text="봇 생성 승인 필요"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </DockPanel>
+
+                            <DockPanel Margin="0,0,0,6">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon FontSize="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                                        <ui:SymbolIcon.Style>
+                                            <Style TargetType="ui:SymbolIcon">
+                                                <Setter Property="Symbol" Value="DismissCircle16" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveBotHarnessInfo.Policy.RequireApprovalForDelete}" Value="True">
+                                                        <Setter Property="Symbol" Value="CheckmarkCircle16" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ui:SymbolIcon.Style>
+                                    </ui:SymbolIcon>
+                                    <TextBlock FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="꺼짐" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveBotHarnessInfo.Policy.RequireApprovalForDelete}" Value="True">
+                                                        <Setter Property="Text" Value="켜짐" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <TextBlock Text="봇 삭제 승인 필요"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </DockPanel>
+
+                            <DockPanel Margin="0,0,0,6">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon FontSize="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                                        <ui:SymbolIcon.Style>
+                                            <Style TargetType="ui:SymbolIcon">
+                                                <Setter Property="Symbol" Value="DismissCircle16" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveBotHarnessInfo.Policy.AutoReadSoulAndMemory}" Value="True">
+                                                        <Setter Property="Symbol" Value="CheckmarkCircle16" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ui:SymbolIcon.Style>
+                                    </ui:SymbolIcon>
+                                    <TextBlock FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="꺼짐" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveBotHarnessInfo.Policy.AutoReadSoulAndMemory}" Value="True">
+                                                        <Setter Property="Text" Value="켜짐" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <TextBlock Text="SOUL · MEMORY 자동 로드"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </DockPanel>
+
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon FontSize="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                                        <ui:SymbolIcon.Style>
+                                            <Style TargetType="ui:SymbolIcon">
+                                                <Setter Property="Symbol" Value="DismissCircle16" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveBotHarnessInfo.Policy.SilentUpdate}" Value="True">
+                                                        <Setter Property="Symbol" Value="CheckmarkCircle16" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ui:SymbolIcon.Style>
+                                    </ui:SymbolIcon>
+                                    <TextBlock FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="꺼짐" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveBotHarnessInfo.Policy.SilentUpdate}" Value="True">
+                                                        <Setter Property="Text" Value="켜짐" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <TextBlock Text="무음 설정 업데이트"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </DockPanel>
+                        </StackPanel>
+
+                        <!-- Policy Error State -->
+                        <Border Visibility="{Binding HasBotPolicyError, Converter={StaticResource BoolToVisibility}}"
+                                Background="{DynamicResource StatusWarningSubtleBrush}"
+                                BorderBrush="{DynamicResource StatusWarningBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="10,8">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <ui:SymbolIcon Symbol="Warning16"
+                                                   FontSize="13"
+                                                   Foreground="{DynamicResource StatusWarningBrush}"
+                                                   Margin="0,0,6,0"
+                                                   VerticalAlignment="Center" />
+                                    <TextBlock Text="정책 읽기 실패"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource StatusWarningBrush}" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding BotPolicyErrorMessage}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,8" />
+                                <ui:Button Content="다시 읽기"
+                                           Icon="{ui:SymbolIcon ArrowClockwise16}"
+                                           Appearance="Secondary"
+                                           HorizontalAlignment="Left"
+                                           Padding="8,4"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Command="{Binding RefreshBotInspectorCommand}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+
+                    <!-- Section 3: Session & Participation Context -->
+                    <StackPanel Margin="12,16,12,20">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <ui:SymbolIcon Symbol="History20"
+                                           FontSize="14"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center" />
+                            <TextBlock Text="세션 · 참여 컨텍스트"
+                                       Style="{StaticResource SectionHeaderTextStyle}" />
+                        </StackPanel>
+
+                        <!-- Session Summary -->
+                        <TextBlock Text="최근 세션 (session.json)"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Margin="0,0,0,6" />
+
+                        <StackPanel Visibility="{Binding HasActiveBotSession, Converter={StaticResource BoolToVisibility}}"
+                                    Margin="0,0,0,14">
+                            <TextBlock Text="마지막 작업 디렉터리"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="{Binding ActiveBotSession.LastWorkingDirectory}"
+                                       ToolTip="{Binding ActiveBotSession.LastWorkingDirectory}"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,8" />
+
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock DockPanel.Dock="Right"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           FontWeight="SemiBold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="꺼짐" />
+                                            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ActiveBotSession.ResumeOnReopen}" Value="True">
+                                                    <Setter Property="Text" Value="켜짐" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="재실행 시 세션 이어가기"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </DockPanel>
+
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right"
+                                           Text="{Binding ActiveBotLastActiveAtText}"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Typography.NumeralAlignment="Tabular"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="마지막 활성 시각"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </DockPanel>
+                        </StackPanel>
+
+                        <TextBlock Visibility="{Binding HasActiveBotSession, Converter={StaticResource InverseBoolToVisibility}}"
+                                   Text="아직 실행 이력이 없습니다."
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Margin="0,0,0,14" />
+
+                        <!-- Participating Tickets -->
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right"
+                                       Text="{Binding ActiveBotTickets.Count}"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="참여 티켓"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                        </DockPanel>
+
+                        <ItemsControl Visibility="{Binding HasActiveBotTickets, Converter={StaticResource BoolToVisibility}}"
+                                      ItemsSource="{Binding ActiveBotTickets}"
+                                      Margin="0,0,0,14">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource SidebarItemButtonStyle}"
+                                            Padding="8,6"
+                                            Margin="0,0,0,4"
+                                            Command="{Binding DataContext.SelectBotTicketCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            ToolTip="{Binding Title}"
+                                            AutomationProperties.Name="{Binding Title}">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center"
+                                                        Margin="8,0,0,0">
+                                                <Ellipse Style="{StaticResource WorkStatusDotStyle}"
+                                                         Margin="0,0,4,0"
+                                                         VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding StatusText}"
+                                                           Style="{StaticResource WorkStatusTextStyle}" />
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="{StaticResource FontSizeSmall}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Visibility="{Binding HasActiveBotTickets, Converter={StaticResource InverseBoolToVisibility}}"
+                                   Text="참여 중인 티켓이 없습니다."
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Margin="0,0,0,14" />
+
+                        <!-- Participating Worktrees -->
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right"
+                                       Text="{Binding ActiveBotWorktrees.Count}"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="참여 워크트리"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                        </DockPanel>
+
+                        <ItemsControl Visibility="{Binding HasActiveBotWorktrees, Converter={StaticResource BoolToVisibility}}"
+                                      ItemsSource="{Binding ActiveBotWorktrees}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button Grid.Column="0"
+                                                Style="{StaticResource SidebarItemButtonStyle}"
+                                                Padding="8,5"
+                                                Command="{Binding DataContext.SelectBotWorktreeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="{Binding Path}"
+                                                AutomationProperties.Name="{Binding Name}">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Name}"
+                                                           FontSize="{StaticResource FontSizeSmall}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding BranchName}"
+                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Button>
+                                        <ui:Button Grid.Column="1"
+                                                   Content="실행"
+                                                   Icon="{ui:SymbolIcon Play16}"
+                                                   Appearance="Secondary"
+                                                   Padding="8,4"
+                                                   Margin="6,0,0,0"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   VerticalAlignment="Center"
+                                                   ToolTip="이 워크트리에서 봇 터미널 실행"
+                                                   Command="{Binding DataContext.LaunchActiveBotInWorktreeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                   CommandParameter="{Binding}"
+                                                   AutomationProperties.Name="{Binding Name, StringFormat={}{0}에서 봇 실행}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Visibility="{Binding HasActiveBotWorktrees, Converter={StaticResource InverseBoolToVisibility}}"
+                                   Text="참여 중인 워크트리가 없습니다."
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- TICKET SCOPE OR FILES TAB: Worktree Purpose + Participants + Changes + File Tree -->
         <Grid Grid.Row="1"
               Visibility="{Binding ShowFilesAndGit, Converter={StaticResource BoolToVisibility}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" MinHeight="120" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" MinHeight="100" />
                 <RowDefinition Height="1" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="1.4*" MinHeight="150" />
+                <RowDefinition Height="1.3*" MinHeight="120" />
             </Grid.RowDefinitions>
 
             <!-- Active Target Worktree / Project Header -->
@@ -243,11 +1135,14 @@
 
                             <Border Visibility="{Binding ActiveWorktreeAssignedBotName, Converter={StaticResource StringToVisibility}}"
                                     Style="{StaticResource AgentBadgeBorderStyle}"
+                                    MaxWidth="130"
                                     Margin="8,0,0,0"
-                                    VerticalAlignment="Center">
+                                    VerticalAlignment="Center"
+                                    ToolTip="{Binding ActiveWorktreeAssignedBotName}">
                                 <TextBlock Text="{Binding ActiveWorktreeAssignedBotName}"
                                            FontSize="{StaticResource FontSizeCaption}"
-                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           TextTrimming="CharacterEllipsis" />
                             </Border>
                         </StackPanel>
                     </DockPanel>
@@ -306,8 +1201,141 @@
                 </StackPanel>
             </Border>
 
+            <!-- Worktree Participant Bots Section (Shown ONLY for Worktrees) -->
+            <Border Grid.Row="2"
+                    Visibility="{Binding IsWorktreeTarget, Converter={StaticResource BoolToVisibility}}"
+                    BorderBrush="{DynamicResource AppBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="12,10"
+                    AutomationProperties.AutomationId="WorktreeParticipantsSection">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <TextBlock DockPanel.Dock="Right"
+                                   Text="{Binding ActiveWorktreeParticipants.Count}"
+                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:SymbolIcon Symbol="Bot20"
+                                           FontSize="14"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Margin="0,0,8,0" />
+                            <TextBlock Text="참여 봇"
+                                       Style="{StaticResource SectionHeaderTextStyle}" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <ScrollViewer Visibility="{Binding HasActiveWorktreeParticipants, Converter={StaticResource BoolToVisibility}}"
+                                  MaxHeight="136"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer.Resources>
+                            <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                        </ScrollViewer.Resources>
+                        <ItemsControl ItemsSource="{Binding ActiveWorktreeParticipants}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource AppCanvasBrush}"
+                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="8,6"
+                                            Margin="0,0,0,6">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center"
+                                                        Margin="8,0,0,0">
+                                                <ui:Button Content="실행"
+                                                           Appearance="Secondary"
+                                                           Padding="8,3"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Margin="0,0,4,0"
+                                                           ToolTip="이 워크트리에서 봇 터미널 실행"
+                                                           Command="{Binding DataContext.LaunchBotInActiveWorktreeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           CommandParameter="{Binding}"
+                                                           AutomationProperties.Name="{Binding Name, StringFormat={}{0} 터미널 실행}" />
+                                                <ui:Button Content="제외"
+                                                           Appearance="Transparent"
+                                                           Padding="6,3"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           ToolTip="이 워크트리에서 봇 참여 제외"
+                                                           Command="{Binding DataContext.RemoveBotFromActiveWorktreeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           CommandParameter="{Binding}"
+                                                           AutomationProperties.Name="{Binding Name, StringFormat={}{0} 제외}" />
+                                            </StackPanel>
+
+                                            <StackPanel VerticalAlignment="Center">
+                                                <DockPanel>
+                                                    <Border DockPanel.Dock="Right"
+                                                            Style="{StaticResource AgentBadgeBorderStyle}"
+                                                            Margin="6,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding AgentBadge}"
+                                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                                   Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Name}"
+                                                               ToolTip="{Binding Name}"
+                                                               FontSize="{StaticResource FontSizeSmall}"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+                                                </DockPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                                    <Ellipse Style="{StaticResource BotStatusDotStyle}"
+                                                             Margin="0,0,5,0"
+                                                             VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding StatusText}"
+                                                               Style="{StaticResource BotStatusTextStyle}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <TextBlock Visibility="{Binding HasActiveWorktreeParticipants, Converter={StaticResource InverseBoolToVisibility}}"
+                               Text="참여 중인 봇이 없습니다. 아래에서 봇을 참여시켜 보세요."
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,6" />
+
+                    <Grid Visibility="{Binding HasAvailableBotsToJoinWorktree, Converter={StaticResource BoolToVisibility}}"
+                          Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox Grid.Column="0"
+                                  ItemsSource="{Binding AvailableBotsToJoinWorktree}"
+                                  SelectedItem="{Binding SelectedBotToJoinWorktree, Mode=TwoWay}"
+                                  DisplayMemberPath="Name"
+                                  FontSize="{StaticResource FontSizeSmall}"
+                                  AutomationProperties.AutomationId="JoinWorktreeBotComboBox"
+                                  AutomationProperties.Name="참여시킬 봇 선택" />
+                        <ui:Button Grid.Column="2"
+                                   Content="봇 참여"
+                                   Appearance="Secondary"
+                                   Padding="10,4"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Command="{Binding AddBotToActiveWorktreeCommand}"
+                                   AutomationProperties.AutomationId="AddBotToWorktreeButton"
+                                   AutomationProperties.Name="선택한 봇 참여" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
             <!-- Git Changed Files Header -->
-            <Border Grid.Row="2" Padding="12,12,12,8">
+            <Border Grid.Row="3" Padding="12,12,12,8">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Right"
                                Text="{Binding ChangedFiles.Count}"
@@ -327,7 +1355,7 @@
             </Border>
 
             <!-- Changed Files List -->
-            <Grid Grid.Row="3">
+            <Grid Grid.Row="4">
                 <ListBox ItemsSource="{Binding ChangedFiles}"
                          Background="Transparent"
                          BorderThickness="0"
@@ -388,10 +1416,10 @@
                            Margin="12,8" />
             </Grid>
 
-            <Border Grid.Row="4" Background="{DynamicResource AppBorderBrush}" />
+            <Border Grid.Row="5" Background="{DynamicResource AppBorderBrush}" />
 
             <!-- File Tree Header -->
-            <Border Grid.Row="5" Padding="12,12,12,8">
+            <Border Grid.Row="6" Padding="12,12,12,8">
                 <StackPanel Orientation="Horizontal">
                     <ui:SymbolIcon Symbol="DocumentMultiple20"
                                    FontSize="14"
@@ -403,7 +1431,7 @@
             </Border>
 
             <!-- File TreeView -->
-            <Grid Grid.Row="6">
+            <Grid Grid.Row="7">
                 <TreeView x:Name="WorkspaceFileTree"
                           ItemsSource="{Binding FileTree}"
                           Background="Transparent"

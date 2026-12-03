@@ -1,3 +1,4 @@
+using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.Core.Workers;
 
@@ -96,5 +97,103 @@ internal sealed class FakeLocalApiInfo : ILocalApiInfo
     public void RaiseReady()
     {
         Ready?.Invoke(this, EventArgs.Empty);
+    }
+}
+
+internal sealed class FakeShellLauncherService : IShellLauncherService
+{
+    public bool NextResult { get; set; } = true;
+    public List<string> OpenedPaths { get; } = [];
+
+    public bool OpenFolder(string path)
+    {
+        OpenedPaths.Add(path);
+        return NextResult;
+    }
+}
+
+internal sealed class FakeGitService : IGitService
+{
+    public string CurrentBranch { get; set; } = "main";
+    public bool IsGitRepositoryResult { get; set; } = true;
+    public List<DiscoveredWorktree> Worktrees { get; set; } = [];
+    public List<GitBranchInfo> Branches { get; set; } = [new("main", IsCurrent: true, IsRemote: false)];
+    public GitOperationResult NextAddWorktreeResult { get; set; } = new(true, "ok");
+    public GitOperationResult NextCreateBranchResult { get; set; } = new(true, "ok");
+    public List<(string RepoPath, string TargetPath, string BranchName, bool CreateNewBranch, string? BaseBranch)> AddWorktreeCalls { get; } = [];
+    public List<(string RepoPath, string BranchName, string? BaseBranch, bool CheckoutAfterCreate)> CreateBranchCalls { get; } = [];
+
+    public Task<string> GetCurrentBranchAsync(string directoryPath, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(CurrentBranch);
+    }
+
+    public Task<IReadOnlyList<DiscoveredWorktree>> ListWorktreesAsync(string directoryPath, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<IReadOnlyList<DiscoveredWorktree>>(Worktrees.ToList());
+    }
+
+    public Task<IReadOnlyList<GitFileChange>> GetChangedFilesAsync(
+        string worktreeId,
+        string directoryPath,
+        bool isRealPath,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<IReadOnlyList<GitFileChange>>([]);
+    }
+
+    public Task<DiffPair> GetFileDiffContentsAsync(
+        GitFileChange change,
+        string rootPath,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(new DiffPair(string.Empty, string.Empty, change.StatusLabel));
+    }
+
+    public Task<bool> IsGitRepositoryAsync(string directoryPath, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(IsGitRepositoryResult);
+    }
+
+    public Task<IReadOnlyList<GitBranchInfo>> ListBranchesAsync(string directoryPath, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<IReadOnlyList<GitBranchInfo>>(Branches.ToList());
+    }
+
+    public Task<GitOperationResult> AddWorktreeAsync(
+        string repositoryPath,
+        string targetPath,
+        string branchName,
+        bool createNewBranch,
+        string? baseBranch = null,
+        CancellationToken cancellationToken = default)
+    {
+        AddWorktreeCalls.Add((repositoryPath, targetPath, branchName, createNewBranch, baseBranch));
+        var result = NextAddWorktreeResult.Succeeded
+            ? NextAddWorktreeResult with
+            {
+                CreatedPath = NextAddWorktreeResult.CreatedPath ?? targetPath,
+                BranchName = NextAddWorktreeResult.BranchName ?? branchName
+            }
+            : NextAddWorktreeResult;
+        return Task.FromResult(result);
+    }
+
+    public Task<GitOperationResult> CreateBranchAsync(
+        string repositoryPath,
+        string branchName,
+        string? baseBranch = null,
+        bool checkoutAfterCreate = true,
+        CancellationToken cancellationToken = default)
+    {
+        CreateBranchCalls.Add((repositoryPath, branchName, baseBranch, checkoutAfterCreate));
+        var result = NextCreateBranchResult.Succeeded
+            ? NextCreateBranchResult with
+            {
+                CreatedPath = NextCreateBranchResult.CreatedPath ?? repositoryPath,
+                BranchName = NextCreateBranchResult.BranchName ?? branchName
+            }
+            : NextCreateBranchResult;
+        return Task.FromResult(result);
     }
 }

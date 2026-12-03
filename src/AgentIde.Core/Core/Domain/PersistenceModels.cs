@@ -44,5 +44,5 @@ public sealed record AppPersistedState(
     List<BotProposalModel> BotProposals,
     AppUiState Ui)
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 }

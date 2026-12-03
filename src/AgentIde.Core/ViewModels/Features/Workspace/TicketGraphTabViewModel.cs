@@ -16,7 +16,7 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
 
     private readonly Action<string> _onApproveTicket;
     private readonly Action<string> _onWorktreeSelected;
-    private readonly Action<string> _onOpenAgentTerminal;
+    private readonly Action<string, string?> _onOpenAgentTerminal;
     private readonly Action<string, string> _onOpenPowerShell;
 
     public string TicketId { get; }
@@ -42,7 +42,7 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
         TicketGraphSnapshot snapshot,
         Action<string> onApproveTicket,
         Action<string> onWorktreeSelected,
-        Action<string> onOpenAgentTerminal,
+        Action<string, string?> onOpenAgentTerminal,
         Action<string, string> onOpenPowerShell)
         : base($"graph:{snapshot.TicketId}", WorkspaceTabKind.TicketGraph, $"티켓 그래프 · {snapshot.TicketTitle}", "신경망 오케스트레이션")
     {
@@ -138,9 +138,11 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
                 case "openAgentTerminal":
                 {
                     var botId = root.TryGetProperty("botId", out var b) ? b.GetString() : null;
+                    var worktreeId = root.TryGetProperty("worktreeId", out var w) ? w.GetString() : null;
                     if (!string.IsNullOrWhiteSpace(botId))
                     {
-                        _onOpenAgentTerminal(botId);
+                        var normalizedWorktreeId = string.IsNullOrWhiteSpace(worktreeId) ? null : worktreeId.Trim();
+                        _onOpenAgentTerminal(botId, normalizedWorktreeId);
                     }
 
                     break;

@@ -1,9 +1,24 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Input;
 using AgentIde.Core.ViewModels.Features.Sidebar;
 
 namespace AgentIde.App.Windows;
+
+public sealed class InverseBoolConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        return value is bool b && !b;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        return value is bool b && !b;
+    }
+}
 
 public partial class AddWorktreeDialogWindow : Window
 {
@@ -24,7 +39,7 @@ public partial class AddWorktreeDialogWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        WorktreeNameTextBox.Focus();
+        FocusActiveInput();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -32,7 +47,24 @@ public partial class AddWorktreeDialogWindow : Window
         if (e.PropertyName == nameof(LeftSidebarViewModel.IsAddWorktreeDialogOpen) && !_viewModel.IsAddWorktreeDialogOpen)
         {
             Dispatcher.Invoke(Close);
+            return;
         }
+
+        if (e.PropertyName == nameof(LeftSidebarViewModel.WorktreeDialogMode))
+        {
+            Dispatcher.BeginInvoke(FocusActiveInput);
+        }
+    }
+
+    private void FocusActiveInput()
+    {
+        if (_viewModel.IsNewBranchOnlyMode)
+        {
+            BranchOnlyNameTextBox.Focus();
+            return;
+        }
+
+        WorktreeNameTextBox.Focus();
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)

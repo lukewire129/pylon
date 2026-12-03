@@ -58,7 +58,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         TicketGraphSnapshot snapshot,
         Action<string> onApproveTicket,
         Action<string> onWorktreeSelected,
-        Action<string> onOpenAgentTerminal,
+        Action<string, string?> onOpenAgentTerminal,
         Action<string, string> onOpenPowerShell)
     {
         var key = $"graph:{snapshot.TicketId}";
@@ -96,17 +96,26 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     public TerminalTabViewModel OpenOrFocusAgentTerminal(
         BotModel bot,
         IReadOnlyList<ProjectModel> registeredProjects,
-        string workingDirectory)
+        string workingDirectory,
+        WorktreeModel? worktree = null)
     {
-        var key = $"agent-term:{bot.Id}";
+        var isWorktreeContext = worktree is not null;
+        var key = isWorktreeContext
+            ? $"agent-term:{bot.Id}@{worktree!.Id}"
+            : $"agent-term:{bot.Id}";
+
         if (FindTab<TerminalTabViewModel>(key) is { } existing)
         {
             ActiveTab = existing;
             return existing;
         }
 
-        var savedSession = _botSessionStore?.Load(bot);
-        var effectiveWorkingDir = ResolveBotWorkingDirectory(bot, savedSession, workingDirectory);
+        var savedSession = isWorktreeContext ? null : _botSessionStore?.Load(bot);
+        var effectiveWorkingDir = ResolveEffectiveAgentWorkingDirectory(
+            bot,
+            savedSession,
+            workingDirectory,
+            worktree);
 
         var projectSummary = string.Join(";", registeredProjects.Select(p => $"{p.Name}={p.RootPath}"));
         var apiUrl = string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl)
@@ -124,22 +133,44 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ["AGENTIDE_PROJECTS"] = projectSummary
         };
 
+        if (worktree is not null)
+        {
+            env["AGENTIDE_WORKTREE_ID"] = worktree.Id;
+            env["AGENTIDE_WORKTREE_NAME"] = worktree.Name;
+            env["AGENTIDE_WORKTREE_PATH"] = worktree.Path;
+            env["AGENTIDE_WORKTREE_BRANCH"] = worktree.BranchName;
+        }
+
+        var title = worktree is not null
+            ? $"봇 · {bot.Name} ({worktree.Name})"
+            : $"봇 · {bot.Name}";
+
+        var label = worktree is not null
+            ? $"{bot.Name} ({worktree.Name})"
+            : bot.Name;
+
+        var persistGlobalSession = !isWorktreeContext;
         var tab = new TerminalTabViewModel(
             key,
-            $"봇 · {bot.Name}",
+            title,
             effectiveWorkingDir,
             _sessionFactory,
             _dispatcher,
             env,
             bot,
-            label: bot.Name,
-            botSessionStore: _botSessionStore,
-            restoredSession: savedSession);
+            label: label,
+            botSessionStore: persistGlobalSession ? _botSessionStore : null,
+            restoredSession: savedSession,
+            worktreeId: worktree?.Id,
+            persistGlobalSession: persistGlobalSession);
 
-        tab.WorkingDirectoryChanged += (_, newDir) =>
+        if (persistGlobalSession)
         {
-            BotWorkingDirectoryChanged?.Invoke(this, (bot.Id, newDir));
-        };
+            tab.WorkingDirectoryChanged += (_, newDir) =>
+            {
+                BotWorkingDirectoryChanged?.Invoke(this, (bot.Id, newDir));
+            };
+        }
 
         Tabs.Add(tab);
         ActiveTab = tab;
@@ -341,6 +372,22 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
         Tabs.Clear();
         ActiveTab = null;
+    }
+
+    private string ResolveEffectiveAgentWorkingDirectory(
+        BotModel bot,
+        BotSessionState? savedSession,
+        string fallbackWorkingDirectory,
+        WorktreeModel? worktree)
+    {
+        if (worktree is not null &&
+            !string.IsNullOrWhiteSpace(worktree.Path) &&
+            Directory.Exists(worktree.Path))
+        {
+            return worktree.Path;
+        }
+
+        return ResolveBotWorkingDirectory(bot, savedSession, fallbackWorkingDirectory);
     }
 
     private string ResolveBotWorkingDirectory(

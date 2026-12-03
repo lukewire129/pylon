@@ -601,6 +601,156 @@ public sealed class ConPtyAndPersistenceTests
         }
     }
 
+    [Fact]
+    public void AppStatePersistence_MigratesV2WorktreesToV3ParticipantBotIds_AndNormalizesInvalidBotsOnLoad()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-v2v3-{Guid.NewGuid():N}");
+        var statePath = Path.Combine(tempRoot, "state.json");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            const string v2Json = """
+                {
+                  "schemaVersion": 2,
+                  "savedAt": "2026-12-02T10:00:00+09:00",
+                  "bots": [
+                    {
+                      "id": "bot-arch",
+                      "name": "아키텍트봇",
+                      "role": "도메인 설계",
+                      "agentType": "claude",
+                      "description": "기존 봇",
+                      "status": "idle",
+                      "currentActivity": "대기",
+                      "harnessPath": "",
+                      "rolePreset": "orchestrator",
+                      "lastWorkingDirectory": ""
+                    }
+                  ],
+                  "projectGroups": [
+                    {
+                      "id": "grp-company",
+                      "name": "회사 프로젝트",
+                      "isDefault": true
+                    }
+                  ],
+                  "projects": [
+                    {
+                      "id": "proj-checkout",
+                      "name": "CheckoutPlatform",
+                      "rootPath": "C:\\workspaces\\CheckoutPlatform",
+                      "defaultBranch": "main",
+                      "description": "결제 저장소",
+                      "isRealPath": false,
+                      "groupId": "grp-company"
+                    }
+                  ],
+                  "worktrees": [
+                    {
+                      "id": "wt-with-bot",
+                      "projectId": "proj-checkout",
+                      "ticketId": "ticket-1",
+                      "name": "wt-with-bot",
+                      "branchName": "feat/with-bot",
+                      "path": "C:\\workspaces\\CheckoutPlatform\\.wt\\with-bot",
+                      "assignedBotId": "bot-arch",
+                      "taskSummary": "할당 봇 있음",
+                      "status": "inProgress",
+                      "durationMinutes": 10,
+                      "changedFilesCount": 0,
+                      "isRealPath": false,
+                      "purpose": "v2 할당 봇 마이그레이션"
+                    },
+                    {
+                      "id": "wt-empty-bot",
+                      "projectId": "proj-checkout",
+                      "ticketId": "ticket-1",
+                      "name": "wt-empty-bot",
+                      "branchName": "feat/empty-bot",
+                      "path": "C:\\workspaces\\CheckoutPlatform\\.wt\\empty-bot",
+                      "assignedBotId": "",
+                      "taskSummary": "할당 봇 없음",
+                      "status": "planned",
+                      "durationMinutes": 5,
+                      "changedFilesCount": 0,
+                      "isRealPath": false,
+                      "purpose": "v2 빈 봇 마이그레이션"
+                    },
+                    {
+                      "id": "wt-stale-bot",
+                      "projectId": "proj-checkout",
+                      "ticketId": "ticket-1",
+                      "name": "wt-stale-bot",
+                      "branchName": "feat/stale-bot",
+                      "path": "C:\\workspaces\\CheckoutPlatform\\.wt\\stale-bot",
+                      "assignedBotId": "bot-deleted-ghost",
+                      "taskSummary": "삭제된 봇 잔존",
+                      "status": "planned",
+                      "durationMinutes": 5,
+                      "changedFilesCount": 0,
+                      "isRealPath": false,
+                      "purpose": "존재하지 않는 봇 정규화 확인"
+                    }
+                  ],
+                  "subtasks": [],
+                  "tickets": [
+                    {
+                      "id": "ticket-1",
+                      "title": "티켓 #1",
+                      "summary": "마이그레이션 테스트",
+                      "status": "inProgress",
+                      "isApprovalPending": false,
+                      "pendingApprovalNote": null,
+                      "participantBotIds": ["bot-arch"],
+                      "relatedProjectIds": ["proj-checkout"],
+                      "createdAt": "2026-12-02T09:00:00+09:00"
+                    }
+                  ],
+                  "a2AEvents": [],
+                  "botProposals": [],
+                  "ui": {
+                    "themeMode": "dark",
+                    "lastSelectedTicketId": "ticket-1",
+                    "isAllScope": false,
+                    "openTabs": [],
+                    "activeTabKey": null
+                  }
+                }
+                """;
+
+            File.WriteAllText(statePath, v2Json, Encoding.UTF8);
+
+            var store = new JsonAppStateStore(statePath);
+            var loaded = store.Load();
+            Assert.NotNull(loaded);
+            Assert.Equal(["bot-arch"], loaded.Worktrees.First(w => w.Id == "wt-with-bot").ParticipantBotIds);
+            Assert.Empty(loaded.Worktrees.First(w => w.Id == "wt-empty-bot").ParticipantBotIds!);
+
+            // WorkspaceStateService normalizes away non-existent bot IDs and saves as schema v3
+            var state = new WorkspaceStateService(new GitService(), seedData: null, new BotHarnessService(Path.Combine(tempRoot, "bots")), store);
+            Assert.Equal(["bot-arch"], state.GetWorktree("wt-with-bot")!.EffectiveParticipantBotIds);
+            Assert.Empty(state.GetWorktree("wt-empty-bot")!.EffectiveParticipantBotIds);
+            Assert.Empty(state.GetWorktree("wt-stale-bot")!.EffectiveParticipantBotIds);
+            Assert.Equal(string.Empty, state.GetWorktree("wt-stale-bot")!.AssignedBotId);
+
+            state.PersistState(loaded.Ui);
+            var savedJson = File.ReadAllText(statePath, Encoding.UTF8);
+            using var savedDoc = System.Text.Json.JsonDocument.Parse(savedJson);
+            Assert.Equal(3, savedDoc.RootElement.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(
+                "bot-arch",
+                savedDoc.RootElement.GetProperty("worktrees")[0].GetProperty("participantBotIds")[0].GetString());
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
     private static string StripAnsi(string input)
     {
         return Regex.Replace(

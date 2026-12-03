@@ -6,6 +6,16 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace AgentIde.Core.ViewModels.Features.Sidebar;
 
+public enum WorktreeCreationMode
+{
+    NewWorktree,
+    NewBranchOnly
+}
+
+public sealed record WorktreeBotLaunchRequest(
+    WorktreeModel Worktree,
+    BotModel Bot);
+
 public sealed partial class ProjectGroupNodeViewModel : ObservableObject
 {
     public ProjectGroupModel Group { get; }
@@ -41,6 +51,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private readonly IWorkspaceStateService _workspaceState;
     private readonly IFolderPickerService _folderPicker;
     private readonly IBotHarnessService _botHarnessService;
+    private readonly IGitService _gitService;
     private readonly Dictionary<string, bool> _groupExpandedStates = new(StringComparer.OrdinalIgnoreCase);
 
     private string? _activeTicketId;
@@ -48,12 +59,17 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private bool _isUpdatingHarnessProgrammatically;
     private bool _hasManualWorktreeBranch;
     private bool _isUpdatingWorktreeBranchProgrammatically;
+    private bool _hasManualWorktreePath;
+    private bool _isUpdatingWorktreePathProgrammatically;
+    private CancellationTokenSource? _branchLoadCts;
 
     public ObservableCollection<BotModel> Bots { get; } = [];
-    public ObservableCollection<BotModel> AvailableBotsForWorktree { get; } = [];
+    public ObservableCollection<BotModel> AllBots { get; } = [];
     public ObservableCollection<SidebarProjectGroup> ProjectGroups { get; } = [];
     public ObservableCollection<ProjectGroupNodeViewModel> GroupedProjects { get; } = [];
     public ObservableCollection<ProjectGroupModel> AvailableProjectGroups { get; } = [];
+    public ObservableCollection<GitBranchInfo> AvailableBaseBranches { get; } = [];
+    public ObservableCollection<string> AvailableLocalBranches { get; } = [];
 
     public IReadOnlyList<AgentType> AvailableAgentTypes { get; } =
     [
@@ -136,12 +152,27 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     [ObservableProperty]
     private string? _addProjectValidationError;
 
-    // Add Worktree Dialog state
+    // Add Worktree / Branch Dialog state
     [ObservableProperty]
     private bool _isAddWorktreeDialogOpen;
 
     [ObservableProperty]
     private ProjectModel? _targetProjectForNewWorktree;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNewWorktreeMode))]
+    [NotifyPropertyChangedFor(nameof(IsNewBranchOnlyMode))]
+    [NotifyPropertyChangedFor(nameof(WorktreeDialogConfirmButtonText))]
+    private WorktreeCreationMode _worktreeDialogMode = WorktreeCreationMode.NewWorktree;
+
+    [ObservableProperty]
+    private bool _isTargetProjectGitRepository = true;
+
+    [ObservableProperty]
+    private bool _isLoadingGitBranches;
+
+    [ObservableProperty]
+    private bool _useExistingBranchForWorktree;
 
     [ObservableProperty]
     private string _newWorktreeName = string.Empty;
@@ -150,31 +181,56 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private string _newWorktreeBranch = string.Empty;
 
     [ObservableProperty]
-    private BotModel? _newWorktreeAssignedBot;
+    private string? _selectedBaseBranch;
+
+    [ObservableProperty]
+    private string? _selectedExistingBranch;
+
+    [ObservableProperty]
+    private string _newWorktreePath = string.Empty;
 
     [ObservableProperty]
     private string _newWorktreePurpose = string.Empty;
 
     [ObservableProperty]
+    private bool _checkoutNewBranchImmediately = true;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmAddWorktreeCommand))]
+    private bool _isCreatingWorktreeOrBranch;
+
+    [ObservableProperty]
     private string? _addWorktreeValidationError;
 
     [ObservableProperty]
+    private string? _selectedBotId;
+
+    [ObservableProperty]
     private string? _selectedWorktreeId;
+
+    public bool IsNewWorktreeMode => WorktreeDialogMode == WorktreeCreationMode.NewWorktree;
+    public bool IsNewBranchOnlyMode => WorktreeDialogMode == WorktreeCreationMode.NewBranchOnly;
+    public string WorktreeDialogConfirmButtonText => IsNewWorktreeMode ? "워크트리 생성" : "브랜치 생성";
 
     public event EventHandler<BotModel>? BotClicked;
     public event EventHandler<(BotModel Bot, string FileName)>? BotHarnessFileRequested;
     public event EventHandler<ProjectModel>? ProjectClicked;
     public event EventHandler<WorktreeModel>? WorktreeClicked;
+    public event EventHandler<WorktreeModel>? WorktreeCreated;
+    public event EventHandler<(ProjectModel Project, string BranchName, bool CheckedOut)>? BranchCreated;
+    public event EventHandler<(WorktreeModel Worktree, BotModel Bot)>? WorktreeBotLaunchRequested;
     public event EventHandler<string>? StatusNotice;
 
     public LeftSidebarViewModel(
         IWorkspaceStateService workspaceState,
         IFolderPickerService folderPicker,
-        IBotHarnessService? botHarnessService = null)
+        IBotHarnessService? botHarnessService = null,
+        IGitService? gitService = null)
     {
         _workspaceState = workspaceState;
         _folderPicker = folderPicker;
         _botHarnessService = botHarnessService ?? new BotHarnessService();
+        _gitService = gitService ?? new GitService();
     }
 
     partial void OnNewBotNameChanged(string value)
@@ -209,13 +265,16 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
     partial void OnNewWorktreeNameChanged(string value)
     {
-        if (_hasManualWorktreeBranch)
+        if (!_hasManualWorktreeBranch && !UseExistingBranchForWorktree)
         {
-            return;
+            var slug = _botHarnessService.BuildSlug(value);
+            SetWorktreeBranchProgrammatically(string.IsNullOrWhiteSpace(value) ? string.Empty : $"feat/{slug}");
         }
 
-        var slug = _botHarnessService.BuildSlug(value);
-        SetWorktreeBranchProgrammatically(string.IsNullOrWhiteSpace(value) ? string.Empty : $"feat/{slug}");
+        if (!_hasManualWorktreePath)
+        {
+            SetWorktreePathProgrammatically(BuildSuggestedWorktreePath(TargetProjectForNewWorktree, value));
+        }
     }
 
     partial void OnNewWorktreeBranchChanged(string value)
@@ -229,6 +288,18 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             ? string.Empty
             : $"feat/{_botHarnessService.BuildSlug(NewWorktreeName)}";
         _hasManualWorktreeBranch = !string.IsNullOrWhiteSpace(value) &&
+            !string.Equals(value.Trim(), suggested, StringComparison.OrdinalIgnoreCase);
+    }
+
+    partial void OnNewWorktreePathChanged(string value)
+    {
+        if (_isUpdatingWorktreePathProgrammatically)
+        {
+            return;
+        }
+
+        var suggested = BuildSuggestedWorktreePath(TargetProjectForNewWorktree, NewWorktreeName);
+        _hasManualWorktreePath = !string.IsNullOrWhiteSpace(value) &&
             !string.Equals(value.Trim(), suggested, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -248,6 +319,12 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         foreach (var bot in _workspaceState.GetBotsForScope(ticketId))
         {
             Bots.Add(bot);
+        }
+
+        AllBots.Clear();
+        foreach (var bot in _workspaceState.GetAllBots())
+        {
+            AllBots.Add(bot);
         }
 
         HasNoBots = Bots.Count == 0;
@@ -284,6 +361,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             return;
         }
 
+        SelectedBotId = bot.Id;
+        SelectedWorktreeId = null;
         BotClicked?.Invoke(this, bot);
     }
 
@@ -319,6 +398,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             return;
         }
 
+        SelectedBotId = null;
+        SelectedWorktreeId = null;
         ProjectClicked?.Invoke(this, project);
     }
 
@@ -330,8 +411,42 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             return;
         }
 
+        SelectedBotId = null;
         SelectedWorktreeId = worktree.Id;
         WorktreeClicked?.Invoke(this, worktree);
+    }
+
+    [RelayCommand]
+    private void LaunchBotInWorktree(object? parameter)
+    {
+        if (parameter is WorktreeBotLaunchRequest request)
+        {
+            RequestLaunchBotInWorktree(request.Worktree, request.Bot);
+            return;
+        }
+
+        if (parameter is ValueTuple<WorktreeModel, BotModel> tuple)
+        {
+            RequestLaunchBotInWorktree(tuple.Item1, tuple.Item2);
+            return;
+        }
+
+        if (parameter is object?[] { Length: >= 2 } items &&
+            items[0] is WorktreeModel worktree &&
+            items[1] is BotModel bot)
+        {
+            RequestLaunchBotInWorktree(worktree, bot);
+        }
+    }
+
+    public void RequestLaunchBotInWorktree(WorktreeModel worktree, BotModel bot)
+    {
+        if (worktree is null || bot is null)
+        {
+            return;
+        }
+
+        WorktreeBotLaunchRequested?.Invoke(this, (worktree, bot));
     }
 
     [RelayCommand]
@@ -532,31 +647,144 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             return;
         }
 
-        AvailableBotsForWorktree.Clear();
-        foreach (var bot in _workspaceState.GetAllBots())
-        {
-            AvailableBotsForWorktree.Add(bot);
-        }
-
         _hasManualWorktreeBranch = false;
+        _hasManualWorktreePath = false;
         TargetProjectForNewWorktree = project;
+        WorktreeDialogMode = WorktreeCreationMode.NewWorktree;
+        UseExistingBranchForWorktree = false;
+        CheckoutNewBranchImmediately = true;
         NewWorktreeName = string.Empty;
         SetWorktreeBranchProgrammatically(string.Empty);
-        NewWorktreeAssignedBot = AvailableBotsForWorktree.FirstOrDefault();
+        SetWorktreePathProgrammatically(BuildSuggestedWorktreePath(project, string.Empty));
         NewWorktreePurpose = string.Empty;
+        AvailableBaseBranches.Clear();
+        AvailableLocalBranches.Clear();
+        SelectedBaseBranch = project.DefaultBranch;
+        SelectedExistingBranch = null;
+        IsTargetProjectGitRepository = true;
+        IsCreatingWorktreeOrBranch = false;
         AddWorktreeValidationError = null;
         IsAddWorktreeDialogOpen = true;
+
+        _ = LoadGitBranchesForTargetProjectAsync(project);
+    }
+
+    public async Task LoadGitBranchesForTargetProjectAsync(
+        ProjectModel project,
+        CancellationToken cancellationToken = default)
+    {
+        _branchLoadCts?.Cancel();
+        _branchLoadCts?.Dispose();
+        _branchLoadCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var ct = _branchLoadCts.Token;
+
+        IsLoadingGitBranches = true;
+        try
+        {
+            var isGitRepo = await _gitService.IsGitRepositoryAsync(project.RootPath, ct);
+            if (ct.IsCancellationRequested ||
+                TargetProjectForNewWorktree is null ||
+                !string.Equals(TargetProjectForNewWorktree.Id, project.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            IsTargetProjectGitRepository = isGitRepo;
+            AvailableBaseBranches.Clear();
+            AvailableLocalBranches.Clear();
+
+            if (!isGitRepo)
+            {
+                SelectedBaseBranch = null;
+                SelectedExistingBranch = null;
+                return;
+            }
+
+            var branches = await _gitService.ListBranchesAsync(project.RootPath, ct);
+            if (ct.IsCancellationRequested ||
+                TargetProjectForNewWorktree is null ||
+                !string.Equals(TargetProjectForNewWorktree.Id, project.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            foreach (var branch in branches)
+            {
+                AvailableBaseBranches.Add(branch);
+                if (!branch.IsRemote)
+                {
+                    AvailableLocalBranches.Add(branch.Name);
+                }
+            }
+
+            if (AvailableLocalBranches.Count == 0)
+            {
+                foreach (var branch in branches)
+                {
+                    AvailableLocalBranches.Add(branch.Name);
+                }
+            }
+
+            var currentBranch = branches.FirstOrDefault(b => b.IsCurrent)?.Name
+                ?? branches.FirstOrDefault()?.Name
+                ?? project.DefaultBranch;
+            SelectedBaseBranch = currentBranch;
+
+            SelectedExistingBranch = AvailableLocalBranches
+                .FirstOrDefault(name => !string.Equals(name, currentBranch, StringComparison.OrdinalIgnoreCase))
+                ?? AvailableLocalBranches.FirstOrDefault();
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore superseded branch load requests.
+        }
+        finally
+        {
+            IsLoadingGitBranches = false;
+        }
+    }
+
+    [RelayCommand]
+    private void SetWorktreeDialogMode(object? mode)
+    {
+        if (mode is WorktreeCreationMode typedMode)
+        {
+            WorktreeDialogMode = typedMode;
+            AddWorktreeValidationError = null;
+            return;
+        }
+
+        if (mode is string text && Enum.TryParse<WorktreeCreationMode>(text, ignoreCase: true, out var parsedMode))
+        {
+            WorktreeDialogMode = parsedMode;
+            AddWorktreeValidationError = null;
+        }
+    }
+
+    [RelayCommand]
+    private void BrowseNewWorktreePath()
+    {
+        var picked = _folderPicker.PickFolder("새 워크트리 생성 경로 선택");
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            return;
+        }
+
+        _hasManualWorktreePath = true;
+        SetWorktreePathProgrammatically(picked);
+        AddWorktreeValidationError = null;
     }
 
     [RelayCommand]
     private void CancelAddWorktree()
     {
+        _branchLoadCts?.Cancel();
         IsAddWorktreeDialogOpen = false;
         AddWorktreeValidationError = null;
     }
 
-    [RelayCommand]
-    private void ConfirmAddWorktree()
+    [RelayCommand(CanExecute = nameof(CanConfirmAddWorktree))]
+    private async Task ConfirmAddWorktreeAsync()
     {
         if (TargetProjectForNewWorktree is null)
         {
@@ -564,44 +792,137 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             return;
         }
 
+        var targetProject = TargetProjectForNewWorktree;
+        var isGitRepo = await _gitService.IsGitRepositoryAsync(targetProject.RootPath);
+        IsTargetProjectGitRepository = isGitRepo;
+        if (!isGitRepo)
+        {
+            AddWorktreeValidationError = "선택한 프로젝트 폴더가 Git 저장소가 아닙니다. 로컬 Git 저장소 프로젝트에서 생성해 주세요.";
+            return;
+        }
+
+        if (WorktreeDialogMode == WorktreeCreationMode.NewBranchOnly)
+        {
+            await ConfirmCreateBranchOnlyAsync(targetProject);
+            return;
+        }
+
+        await ConfirmCreateNewWorktreeAsync(targetProject);
+    }
+
+    private bool CanConfirmAddWorktree()
+    {
+        return !IsCreatingWorktreeOrBranch;
+    }
+
+    private async Task ConfirmCreateNewWorktreeAsync(ProjectModel targetProject)
+    {
         if (string.IsNullOrWhiteSpace(NewWorktreeName))
         {
             AddWorktreeValidationError = "워크트리 이름을 입력해 주세요.";
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(NewWorktreeBranch))
+        var effectiveBranch = UseExistingBranchForWorktree
+            ? SelectedExistingBranch?.Trim() ?? string.Empty
+            : NewWorktreeBranch.Trim();
+
+        if (string.IsNullOrWhiteSpace(effectiveBranch))
         {
-            AddWorktreeValidationError = "브랜치 이름을 입력해 주세요.";
+            AddWorktreeValidationError = UseExistingBranchForWorktree
+                ? "체크아웃할 기존 브랜치를 선택해 주세요."
+                : "브랜치 이름을 입력해 주세요.";
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(NewWorktreePurpose))
-        {
-            AddWorktreeValidationError = "워크트리 생성 목적(작업·디버깅 메모)을 입력해 주세요.";
-            return;
-        }
+        var targetPath = string.IsNullOrWhiteSpace(NewWorktreePath)
+            ? BuildSuggestedWorktreePath(targetProject, NewWorktreeName)
+            : NewWorktreePath.Trim();
+
+        IsCreatingWorktreeOrBranch = true;
+        AddWorktreeValidationError = null;
 
         try
         {
-            var created = _workspaceState.AddWorktree(new WorktreeCreateRequest(
-                TargetProjectForNewWorktree.Id,
-                NewWorktreeName,
-                NewWorktreeBranch,
-                Purpose: NewWorktreePurpose,
-                TicketId: _activeTicketId,
-                AssignedBotId: NewWorktreeAssignedBot?.Id));
+            var (created, gitResult) = await _workspaceState.CreateGitWorktreeAsync(
+                targetProject.Id,
+                NewWorktreeName.Trim(),
+                effectiveBranch,
+                createNewBranch: !UseExistingBranchForWorktree,
+                baseBranch: UseExistingBranchForWorktree ? null : SelectedBaseBranch,
+                targetPath: targetPath,
+                purpose: NewWorktreePurpose,
+                ticketId: _activeTicketId);
+
+            if (!gitResult.Succeeded || created is null)
+            {
+                AddWorktreeValidationError = string.IsNullOrWhiteSpace(gitResult.Message)
+                    ? "Git 워크트리를 생성하지 못했습니다."
+                    : gitResult.Message;
+                return;
+            }
 
             IsAddWorktreeDialogOpen = false;
             AddWorktreeValidationError = null;
             RefreshForScope(_activeTicketId);
+            SelectedBotId = null;
             SelectedWorktreeId = created.Id;
             StatusNotice?.Invoke(this, $"워크트리 '{created.Name}' ({created.BranchName}) 생성 완료");
+            WorktreeCreated?.Invoke(this, created);
             WorktreeClicked?.Invoke(this, created);
         }
         catch (Exception ex)
         {
             AddWorktreeValidationError = $"워크트리를 생성하지 못했습니다: {ex.Message}";
+        }
+        finally
+        {
+            IsCreatingWorktreeOrBranch = false;
+        }
+    }
+
+    private async Task ConfirmCreateBranchOnlyAsync(ProjectModel targetProject)
+    {
+        var branchName = NewWorktreeBranch.Trim();
+        if (string.IsNullOrWhiteSpace(branchName))
+        {
+            AddWorktreeValidationError = "새 브랜치 이름을 입력해 주세요.";
+            return;
+        }
+
+        IsCreatingWorktreeOrBranch = true;
+        AddWorktreeValidationError = null;
+
+        try
+        {
+            var gitResult = await _workspaceState.CreateGitBranchAsync(
+                targetProject.Id,
+                branchName,
+                SelectedBaseBranch,
+                CheckoutNewBranchImmediately);
+
+            if (!gitResult.Succeeded)
+            {
+                AddWorktreeValidationError = string.IsNullOrWhiteSpace(gitResult.Message)
+                    ? "Git 브랜치를 생성하지 못했습니다."
+                    : gitResult.Message;
+                return;
+            }
+
+            var createdBranch = gitResult.BranchName ?? branchName;
+            IsAddWorktreeDialogOpen = false;
+            AddWorktreeValidationError = null;
+            RefreshForScope(_activeTicketId);
+            StatusNotice?.Invoke(this, gitResult.Message);
+            BranchCreated?.Invoke(this, (targetProject, createdBranch, CheckoutNewBranchImmediately));
+        }
+        catch (Exception ex)
+        {
+            AddWorktreeValidationError = $"브랜치를 생성하지 못했습니다: {ex.Message}";
+        }
+        finally
+        {
+            IsCreatingWorktreeOrBranch = false;
         }
     }
 
@@ -627,6 +948,42 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         _isUpdatingWorktreeBranchProgrammatically = true;
         NewWorktreeBranch = branch;
         _isUpdatingWorktreeBranchProgrammatically = false;
+    }
+
+    private void SetWorktreePathProgrammatically(string path)
+    {
+        _isUpdatingWorktreePathProgrammatically = true;
+        NewWorktreePath = path;
+        _isUpdatingWorktreePathProgrammatically = false;
+    }
+
+    private string BuildSuggestedWorktreePath(ProjectModel? project, string worktreeName)
+    {
+        if (project is null || string.IsNullOrWhiteSpace(project.RootPath))
+        {
+            return string.Empty;
+        }
+
+        var slug = string.IsNullOrWhiteSpace(worktreeName)
+            ? "new-worktree"
+            : _botHarnessService.BuildSlug(worktreeName);
+
+        try
+        {
+            var fullRoot = Path.GetFullPath(project.RootPath.Trim())
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var parentDir = Path.GetDirectoryName(fullRoot);
+            if (!string.IsNullOrWhiteSpace(parentDir))
+            {
+                return Path.Combine(parentDir, ".worktrees", slug);
+            }
+
+            return Path.Combine(fullRoot, ".wt", slug);
+        }
+        catch
+        {
+            return Path.Combine(project.RootPath.Trim(), ".wt", slug);
+        }
     }
 
     private static bool IsPresetDefaultRole(string role)

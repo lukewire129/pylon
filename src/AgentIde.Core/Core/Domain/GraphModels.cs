@@ -38,7 +38,9 @@ public sealed record GraphNode(
     string? Path,
     string? TaskSummary,
     string? AgentBadge,
-    string? Purpose = null);
+    string? Purpose = null,
+    IReadOnlyList<string>? ParticipantBotIds = null,
+    IReadOnlyList<string>? ParticipantBotNames = null);
 
 public sealed record GraphEdge(
     string Id,

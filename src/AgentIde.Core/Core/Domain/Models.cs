@@ -258,10 +258,32 @@ public sealed record WorktreeModel(
     int DurationMinutes,
     int ChangedFilesCount,
     bool IsRealPath,
-    string Purpose = "")
+    string Purpose = "",
+    IReadOnlyList<string>? ParticipantBotIds = null)
 {
     public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
     public string EffectivePurpose => string.IsNullOrWhiteSpace(Purpose) ? TaskSummary : Purpose;
+
+    public IReadOnlyList<string> EffectiveParticipantBotIds
+    {
+        get
+        {
+            if (ParticipantBotIds is { Count: > 0 })
+            {
+                return ParticipantBotIds;
+            }
+
+            if (!string.IsNullOrWhiteSpace(AssignedBotId))
+            {
+                return [AssignedBotId];
+            }
+
+            return Array.Empty<string>();
+        }
+    }
+
+    public int ParticipantBotCount => EffectiveParticipantBotIds.Count;
+    public bool HasParticipantBots => ParticipantBotCount > 0;
 }
 
 public sealed record WorktreeCreateRequest(
@@ -272,13 +294,44 @@ public sealed record WorktreeCreateRequest(
     string? TicketId = null,
     string? AssignedBotId = null,
     string? Path = null,
-    string? TaskSummary = null);
+    string? TaskSummary = null,
+    IReadOnlyList<string>? ParticipantBotIds = null);
 
 public sealed record WorktreeUpdateRequest(
     string? Purpose = null,
     string? TaskSummary = null,
     WorkStatus? Status = null,
-    string? AssignedBotId = null);
+    string? AssignedBotId = null,
+    IReadOnlyList<string>? ParticipantBotIds = null);
+
+public sealed record BotPolicySnapshot(
+    bool RequireApprovalForCreate,
+    bool RequireApprovalForDelete,
+    bool SilentUpdate,
+    bool AutoReadSoulAndMemory);
+
+public sealed record BotHarnessDocumentStatus(
+    string FileName,
+    string FullPath,
+    bool Exists);
+
+public sealed record BotHarnessInfo(
+    string HarnessPath,
+    bool FolderExists,
+    IReadOnlyList<BotHarnessDocumentStatus> Documents,
+    BotPolicySnapshot? Policy,
+    string? PolicyErrorMessage);
+
+public sealed record GitBranchInfo(
+    string Name,
+    bool IsCurrent,
+    bool IsRemote);
+
+public sealed record GitOperationResult(
+    bool Succeeded,
+    string Message,
+    string? CreatedPath = null,
+    string? BranchName = null);
 
 public sealed record SubtaskModel(
     string Id,

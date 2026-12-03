@@ -73,4 +73,63 @@ public sealed class TicketGraphAndApprovalTests
         var psTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
         Assert.False(psTab.IsAgentTerminal);
     }
+
+    [Fact]
+    public async Task GraphBridge_OpenAgentTerminal_WithWorktreeId_OpensIndependentWorktreeTab_AndAutoJoinsBot()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-graph-wt-{Guid.NewGuid():N}");
+        var wtDir = Path.Combine(tempRoot, "wt-real");
+        Directory.CreateDirectory(wtDir);
+
+        try
+        {
+            var gitService = new FakeGitService();
+            var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create(tempRoot));
+            var freeWorktree = state.AddWorktree(new WorktreeCreateRequest(
+                ProjectId: "proj-checkout",
+                Name: "wt-graph-multi",
+                BranchName: "feat/graph-multi",
+                TicketId: SampleWorkspaceSeed.Ticket1Id,
+                Path: wtDir));
+
+            var sessionFactory = new FakePowerShellSessionFactory();
+            var dispatcher = new ImmediateUiDispatcher();
+            var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService(), gitService: gitService);
+            var workspace = new WorkspaceTabsViewModel(sessionFactory, dispatcher, new MarkdownRenderService(), new FakeLocalApiInfo());
+            var inspector = new RightInspectorViewModel(state, gitService, new FileSystemService(), new DiffService());
+            var shell = new MainShellViewModel(state, new FakeLocalApiInfo(), dispatcher, sidebar, workspace, inspector);
+
+            await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
+            var graphTab = Assert.IsType<TicketGraphTabViewModel>(shell.Workspace.ActiveTab);
+
+            // 1. Open agent terminal WITHOUT worktreeId -> standard bot tab
+            graphTab.HandleWebMessage("{\"type\":\"openAgentTerminal\",\"botId\":\"bot-ui\"}");
+            var globalTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            Assert.Equal("agent-term:bot-ui", globalTab.TabKey);
+            Assert.Null(globalTab.WorktreeId);
+
+            // 2. Open agent terminal WITH worktreeId -> independent worktree tab + env + auto-join
+            graphTab.HandleWebMessage($"{{\"type\":\"openAgentTerminal\",\"botId\":\"bot-ui\",\"worktreeId\":\"{freeWorktree.Id}\"}}");
+            var wtTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            Assert.Equal($"agent-term:bot-ui@{freeWorktree.Id}", wtTab.TabKey);
+            Assert.Equal(freeWorktree.Id, wtTab.WorktreeId);
+            Assert.Equal(wtDir, wtTab.WorkingDirectory);
+
+            var wtSession = sessionFactory.CreatedSessions.Last();
+            Assert.Equal(freeWorktree.Id, wtSession.Options.EnvironmentVariables["AGENTIDE_WORKTREE_ID"]);
+            Assert.Equal("wt-graph-multi", wtSession.Options.EnvironmentVariables["AGENTIDE_WORKTREE_NAME"]);
+            Assert.Equal(wtDir, wtSession.Options.EnvironmentVariables["AGENTIDE_WORKTREE_PATH"]);
+            Assert.Equal("feat/graph-multi", wtSession.Options.EnvironmentVariables["AGENTIDE_WORKTREE_BRANCH"]);
+
+            var updatedWorktree = state.GetWorktree(freeWorktree.Id)!;
+            Assert.Contains("bot-ui", updatedWorktree.EffectiveParticipantBotIds);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
 }
