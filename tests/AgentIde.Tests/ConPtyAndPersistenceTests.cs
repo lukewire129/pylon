@@ -95,7 +95,7 @@ public sealed class ConPtyAndPersistenceTests
             var harness1 = new BotHarnessService(botsRoot);
             var botSessionStore1 = new BotSessionStore(harness1);
             var git1 = new GitService();
-            var state1 = new WorkspaceStateService(git1, seedData: null, harness1, store1);
+            var state1 = new WorkspaceStateService(git1, SampleWorkspaceSeed.Create(botsRootDirectory: harness1.BaseBotsDirectory), harness1, store1);
             var theme1 = new ThemeService();
             var api1 = new FakeLocalApiInfo();
             var dispatcher = new ImmediateUiDispatcher();

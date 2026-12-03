@@ -208,7 +208,8 @@ public sealed class CoreServicesAndApiTests
 
             // 7. WorkspaceStateService.CreateGitWorktreeAsync & CreateGitBranchAsync end-to-end
             var store = new JsonAppStateStore(statePath);
-            var state = new WorkspaceStateService(git, seedData: null, new BotHarnessService(Path.Combine(tempRoot, "bots")), store);
+            var harness = new BotHarnessService(Path.Combine(tempRoot, "bots"));
+            var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create(botsRootDirectory: harness.BaseBotsDirectory), harness, store);
             var project = await state.RegisterLocalProjectAsync(repoDir, SampleWorkspaceSeed.Ticket1Id);
 
             // Project registration must NOT auto-assign any bot to discovered worktrees

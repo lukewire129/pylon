@@ -206,7 +206,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
             var store = new JsonAppStateStore(statePath);
             var harness = new BotHarnessService(botsRoot);
             var git = new FakeGitService();
-            var state = new WorkspaceStateService(git, seedData: null, harness, store);
+            var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create(botsRootDirectory: harness.BaseBotsDirectory), harness, store);
 
             var apiHost = new LocalApiHostService(state);
             using var cts = new CancellationTokenSource();
@@ -712,6 +712,48 @@ public sealed class ChiefWorkflowHarnessTicketTests
             Assert.DoesNotContain("임시전문봇", syncedMd);
 
             shell.Shutdown();
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void FirstRun_WithNullSeedAndEmptyStore_InitializesCleanWorkspaceWithChiefAndDefaultGroupsOnly()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-clean-init-{Guid.NewGuid():N}");
+        var statePath = Path.Combine(tempRoot, "state.json");
+        var botsRoot = Path.Combine(tempRoot, "bots");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var store = new JsonAppStateStore(statePath);
+            Assert.Null(store.Load());
+
+            var harness = new BotHarnessService(botsRoot);
+            var state = new WorkspaceStateService(new FakeGitService(), seedData: null, harness, store);
+
+            Assert.False(state.HasLoadedPersistedState);
+
+            var bots = state.GetAllBots();
+            var chief = Assert.Single(bots);
+            Assert.True(chief.IsChief);
+            Assert.Equal(DefaultBotIds.Chief, chief.Id);
+
+            var groups = state.GetProjectGroups();
+            Assert.Equal(2, groups.Count);
+            Assert.Contains(groups, g => g.Id == DefaultProjectGroupIds.Company);
+            Assert.Contains(groups, g => g.Id == DefaultProjectGroupIds.Personal);
+
+            Assert.Empty(state.GetAllProjects());
+            Assert.Empty(state.GetTickets());
+            Assert.Empty(state.GetAllWorktrees());
+            Assert.Empty(state.GetWorkflowRules());
         }
         finally
         {

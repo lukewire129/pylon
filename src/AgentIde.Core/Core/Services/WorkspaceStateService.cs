@@ -171,20 +171,34 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             return;
         }
 
-        var seed = seedData ?? SampleWorkspaceSeed.Create(botsRootDirectory: _botHarnessService.BaseBotsDirectory);
-        _bots = seed.Bots;
-        _projectGroups = seed.ProjectGroups is { Count: > 0 }
-            ? seed.ProjectGroups
-            : CreateDefaultProjectGroups();
-        _projects = seed.Projects;
-        _worktrees = seed.Worktrees;
-        _subtasks = seed.Subtasks;
-        _tickets = seed.Tickets;
-        _a2aEvents = seed.A2AEvents;
-        _botProposals = [];
-        _workflowRules = seed.WorkflowRules is not null
-            ? seed.WorkflowRules.ToList()
-            : SampleWorkspaceSeed.CreateDefaultWorkflowRules();
+        if (seedData is not null)
+        {
+            _bots = seedData.Bots;
+            _projectGroups = seedData.ProjectGroups is { Count: > 0 }
+                ? seedData.ProjectGroups
+                : CreateDefaultProjectGroups();
+            _projects = seedData.Projects;
+            _worktrees = seedData.Worktrees;
+            _subtasks = seedData.Subtasks;
+            _tickets = seedData.Tickets;
+            _a2aEvents = seedData.A2AEvents;
+            _botProposals = [];
+            _workflowRules = seedData.WorkflowRules is not null
+                ? seedData.WorkflowRules.ToList()
+                : SampleWorkspaceSeed.CreateDefaultWorkflowRules();
+        }
+        else
+        {
+            _bots = [SampleWorkspaceSeed.CreateDefaultChiefBot(_botHarnessService.GetDefaultHarnessPath("chief"))];
+            _projectGroups = CreateDefaultProjectGroups();
+            _projects = [];
+            _worktrees = [];
+            _subtasks = [];
+            _tickets = [];
+            _a2aEvents = [];
+            _botProposals = [];
+            _workflowRules = [];
+        }
         EnsureChiefBotLocked();
         NormalizeAllWorktreesLocked();
         NormalizeWorkflowRulesLocked();
@@ -1463,7 +1477,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             var targetTicketId = !string.IsNullOrWhiteSpace(request.TicketId) &&
                                  _tickets.Any(t => string.Equals(t.Id, request.TicketId, StringComparison.OrdinalIgnoreCase))
                 ? request.TicketId.Trim()
-                : _tickets.FirstOrDefault()?.Id ?? SampleWorkspaceSeed.Ticket1Id;
+                : _tickets.FirstOrDefault()?.Id ?? string.Empty;
 
             IReadOnlyList<string> participantBotIds;
             if (request.ParticipantBotIds is not null)

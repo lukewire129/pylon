@@ -51,7 +51,7 @@ public sealed class WorktreePurposeTests
             var git = new GitService();
             var fs = new FileSystemService();
             var harness = new BotHarnessService(Path.Combine(tempRoot, "bots"));
-            var state = new WorkspaceStateService(git, seedData: null, harness, store);
+            var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create(botsRootDirectory: harness.BaseBotsDirectory), harness, store);
             var api = new FakeLocalApiInfo();
             var dispatcher = new ImmediateUiDispatcher();
             var theme = new ThemeService();
@@ -157,7 +157,7 @@ public sealed class WorktreePurposeTests
                     new GitBranchInfo("develop", IsCurrent: false, IsRemote: false)
                 ]
             };
-            var state1 = new WorkspaceStateService(git, seedData: null, harness, store1);
+            var state1 = new WorkspaceStateService(git, SampleWorkspaceSeed.Create(botsRootDirectory: harness.BaseBotsDirectory), harness, store1);
             var dispatcher = new ImmediateUiDispatcher();
             var api = new FakeLocalApiInfo();
             var sidebar1 = new LeftSidebarViewModel(state1, new FakeFolderPickerService(), harness, git);
