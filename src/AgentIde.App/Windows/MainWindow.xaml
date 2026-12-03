@@ -215,8 +215,10 @@
                                    Margin="0,0,10,0" />
                         <TextBlock Visibility="{Binding HasNoActiveTicketOpenProjects, Converter={StaticResource BoolToVisibility}}"
                                    Text="이 티켓에 열려 있는 프로젝트가 없습니다 (좌측 사이드바에서 프로젝트를 연결하세요)"
+                                   ToolTip="이 티켓에 열려 있는 프로젝트가 없습니다 (좌측 사이드바에서 프로젝트를 연결하세요)"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource TextMutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center" />
                         <ScrollViewer HorizontalScrollBarVisibility="Auto"
                                       VerticalScrollBarVisibility="Disabled">

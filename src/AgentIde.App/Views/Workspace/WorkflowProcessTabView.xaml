@@ -2,7 +2,6 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-             xmlns:wsVm="clr-namespace:AgentIde.Core.ViewModels.Features.Workspace;assembly=AgentIde.Core"
              Background="{DynamicResource AppCanvasBrush}">
     <Grid>
         <Grid.RowDefinitions>
@@ -11,48 +10,47 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Top Header Bar -->
-        <Border Grid.Row="0"
+        <!-- Top Header Bar (Responsive: 2-column on wide, stacked wrapped actions on narrow widths) -->
+        <Border x:Name="HeaderBorder"
+                Grid.Row="0"
                 Background="{DynamicResource AppSurfaceBrush}"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="20,14">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center">
-                    <ui:Button Content="WORKFLOW.md 열기"
-                               Icon="{ui:SymbolIcon DocumentText20}"
-                               Appearance="Secondary"
-                               Padding="10,6"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Margin="0,0,8,0"
-                               Command="{Binding OpenWorkflowMarkdownCommand}"
-                               AutomationProperties.Name="WORKFLOW.md 문서 열기" />
-                    <ui:Button Content="새 위임 규칙 추가"
-                               Icon="{ui:SymbolIcon Add16}"
-                               Appearance="Primary"
-                               Padding="12,6"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Command="{Binding BeginCreateRuleCommand}"
-                               AutomationProperties.AutomationId="AddWorkflowRuleButton"
-                               AutomationProperties.Name="새 위임 규칙 추가" />
-                </StackPanel>
+                Padding="20,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="HeaderActionsCol" Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-                <StackPanel VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:SymbolIcon Symbol="Organization20"
-                                       FontSize="18"
+                <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ui:SymbolIcon Grid.Column="0"
+                                       Symbol="Organization20"
+                                       FontSize="17"
                                        Foreground="{DynamicResource AccentPrimaryBrush}"
                                        Margin="0,0,8,0"
                                        VerticalAlignment="Center" />
-                        <TextBlock Text="업무 프로세스 · 위임 규칙"
+                        <TextBlock Grid.Column="1"
+                                   Text="업무 프로세스 · 위임 규칙"
+                                   ToolTip="업무 프로세스 · 위임 규칙"
                                    FontSize="{StaticResource FontSizeTitle}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center" />
-                        <Border Style="{StaticResource AgentBadgeBorderStyle}"
-                                Margin="10,0,0,0"
+                        <Border Grid.Column="2"
+                                Style="{StaticResource AgentBadgeBorderStyle}"
+                                Margin="8,0,0,0"
                                 VerticalAlignment="Center">
                             <TextBlock FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="{StaticResource FontSizeCaption}"
@@ -64,49 +62,90 @@
                                 <Run Text="{Binding TotalRuleCount, Mode=OneWay}" />
                             </TextBlock>
                         </Border>
-                    </StackPanel>
+                    </Grid>
                     <TextBlock Text="상황별 전문 봇 위임 흐름을 관리합니다. 변경 사항은 state.json과 메인 비서 WORKFLOW.md에 즉시 동기화됩니다."
                                FontSize="{StaticResource FontSizeSmall}"
                                Foreground="{DynamicResource TextSecondaryBrush}"
-                               Margin="0,4,16,0"
+                               Margin="0,4,0,0"
                                TextWrapping="Wrap" />
                 </StackPanel>
-            </DockPanel>
+
+                <WrapPanel x:Name="HeaderActionsPanel"
+                           Grid.Row="0"
+                           Grid.Column="1"
+                           VerticalAlignment="Center"
+                           HorizontalAlignment="Right"
+                           Margin="12,0,0,0">
+                    <ui:Button Content="WORKFLOW.md 열기"
+                               Icon="{ui:SymbolIcon DocumentText20}"
+                               Appearance="Secondary"
+                               Padding="10,6"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Margin="0,0,8,4"
+                               Command="{Binding OpenWorkflowMarkdownCommand}"
+                               AutomationProperties.Name="WORKFLOW.md 문서 열기" />
+                    <ui:Button Content="새 위임 규칙 추가"
+                               Icon="{ui:SymbolIcon Add16}"
+                               Appearance="Primary"
+                               Padding="12,6"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Margin="0,0,0,4"
+                               Command="{Binding BeginCreateRuleCommand}"
+                               AutomationProperties.AutomationId="AddWorkflowRuleButton"
+                               AutomationProperties.Name="새 위임 규칙 추가" />
+                </WrapPanel>
+            </Grid>
         </Border>
 
         <!-- Pinned Interactive Flow Map: Owner -> Chief -> Step 1..N Specialist Bots -->
-        <Border Grid.Row="1"
+        <Border x:Name="FlowMapBorder"
+                Grid.Row="1"
                 Background="{DynamicResource AppSurfaceBrush}"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="20,14">
+                Padding="20,12">
             <StackPanel>
-                <DockPanel Margin="0,0,0,10">
-                    <TextBlock DockPanel.Dock="Right"
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0"
+                               Grid.Column="0"
+                               Text="위임 흐름 시각화"
+                               Style="{StaticResource SectionHeaderTextStyle}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="0"
+                               Grid.Column="1"
+                               Visibility="{Binding SelectedRule, Converter={StaticResource StringToVisibility}}"
+                               Text="{Binding SelectedRule.Condition, StringFormat=· {0}}"
+                               ToolTip="{Binding SelectedRule.Condition}"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Foreground="{DynamicResource AccentPrimaryBrush}"
+                               FontWeight="SemiBold"
+                               Margin="8,0,0,0"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="1"
+                               Grid.Column="0"
+                               Grid.ColumnSpan="2"
                                Text="노드를 클릭하면 해당 봇 터미널·설정으로 이동합니다"
                                FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource TextMutedBrush}"
-                               VerticalAlignment="Center" />
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="위임 흐름 시각화"
-                                   Style="{StaticResource SectionHeaderTextStyle}" />
-                        <TextBlock Visibility="{Binding SelectedRule, Converter={StaticResource StringToVisibility}}"
-                                   Text="{Binding SelectedRule.Condition, StringFormat=· {0}}"
-                                   FontSize="{StaticResource FontSizeSmall}"
-                                   Foreground="{DynamicResource AccentPrimaryBrush}"
-                                   FontWeight="SemiBold"
-                                   Margin="8,0,0,0"
-                                   TextTrimming="CharacterEllipsis"
-                                   MaxWidth="420" />
-                    </StackPanel>
-                </DockPanel>
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,2,0,0" />
+                </Grid>
 
                 <!-- Flow Pipeline Canvas -->
                 <Border Background="{DynamicResource AppCanvasBrush}"
                         BorderBrush="{DynamicResource AppBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="8"
-                        Padding="16,14">
+                        Padding="12,10">
                     <ScrollViewer HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollBarVisibility="Disabled">
                         <ScrollViewer.Resources>
@@ -118,10 +157,10 @@
                                     BorderBrush="{DynamicResource AppBorderStrongBrush}"
                                     BorderThickness="1"
                                     CornerRadius="8"
-                                    Padding="12,10"
-                                    MinWidth="112">
+                                    Padding="10,8"
+                                    MinWidth="104">
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
                                         <ui:SymbolIcon Symbol="Person20"
                                                        FontSize="14"
                                                        Foreground="{DynamicResource TextPrimaryBrush}"
@@ -138,8 +177,8 @@
                             </Border>
 
                             <!-- Arrow -->
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0">
-                                <Border Width="22" Height="2" Background="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
+                                <Border Width="18" Height="2" Background="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
                                 <ui:SymbolIcon Symbol="ChevronRight16"
                                                FontSize="14"
                                                Foreground="{DynamicResource AccentPrimaryBrush}"
@@ -150,14 +189,14 @@
                             <Button Style="{StaticResource SidebarItemButtonStyle}"
                                     Background="{DynamicResource AccentSubtleBrush}"
                                     BorderBrush="{DynamicResource AccentPrimaryBrush}"
-                                    Padding="12,10"
-                                    MinWidth="148"
+                                    Padding="10,8"
+                                    MinWidth="136"
                                     Command="{Binding OpenBotCommand}"
                                     CommandParameter="{Binding ChiefBot.Id}"
                                     ToolTip="메인 비서 터미널 및 설정 열기"
                                     AutomationProperties.Name="{Binding ChiefBot.Name}">
                                 <StackPanel>
-                                    <DockPanel Margin="0,0,0,4">
+                                    <DockPanel Margin="0,0,0,3">
                                         <Border DockPanel.Dock="Right"
                                                 Style="{StaticResource AgentBadgeBorderStyle}"
                                                 Margin="8,0,0,0">
@@ -193,8 +232,8 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0">
-                                                <Border Width="22" Height="2" Background="{DynamicResource AppBorderStrongBrush}" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
+                                                <Border Width="18" Height="2" Background="{DynamicResource AppBorderStrongBrush}" VerticalAlignment="Center" />
                                                 <ui:SymbolIcon Symbol="ChevronRight16"
                                                                FontSize="14"
                                                                Foreground="{DynamicResource TextSecondaryBrush}"
@@ -204,15 +243,15 @@
                                             <Button Style="{StaticResource SidebarItemButtonStyle}"
                                                     Background="{DynamicResource AppSurfaceBrush}"
                                                     BorderBrush="{DynamicResource AppBorderStrongBrush}"
-                                                    Padding="12,10"
-                                                    MinWidth="156"
-                                                    MaxWidth="220"
+                                                    Padding="10,8"
+                                                    MinWidth="144"
+                                                    MaxWidth="210"
                                                     Command="{Binding DataContext.OpenBotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding BotId}"
                                                     ToolTip="클릭하여 전문 봇 터미널 및 설정 열기"
                                                     AutomationProperties.Name="{Binding BotName}">
                                                 <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
+                                                    <DockPanel Margin="0,0,0,3">
                                                         <Border DockPanel.Dock="Right"
                                                                 Style="{StaticResource AgentBadgeBorderStyle}"
                                                                 Margin="8,0,0,0">
@@ -257,16 +296,21 @@
             </StackPanel>
         </Border>
 
-        <!-- Main Body: Rules List + Inline Editor -->
-        <Grid Grid.Row="2" Margin="20,16">
+        <!-- Main Body: Responsive 2-Column (Wide >= 760px) <-> 2-Row Stacked (Compact < 760px) -->
+        <Grid x:Name="BodyGrid" Grid.Row="2" Margin="20,16">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.25*" MinWidth="300" />
-                <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="*" MinWidth="280" />
+                <ColumnDefinition x:Name="BodyLeftCol" Width="1.25*" />
+                <ColumnDefinition x:Name="BodyGapCol" Width="16" />
+                <ColumnDefinition x:Name="BodyRightCol" Width="*" />
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="BodyTopRow" Height="*" />
+                <RowDefinition x:Name="BodyRowGap" Height="0" />
+                <RowDefinition x:Name="BodyBottomRow" Height="0" />
+            </Grid.RowDefinitions>
 
-            <!-- Left Column: Search + Delete Confirmation + Rules List -->
-            <Grid Grid.Column="0">
+            <!-- Rules List Pane -->
+            <Grid x:Name="RulesListPane" Grid.Row="0" Grid.Column="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -274,16 +318,19 @@
                 </Grid.RowDefinitions>
 
                 <!-- Search / Filter Bar -->
-                <Grid Grid.Row="0" Margin="0,0,0,12">
+                <Grid Grid.Row="0" Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox Grid.Column="0"
-                             Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                             FontSize="{StaticResource FontSizeSmall}"
-                             ToolTip="상황/조건, 봇 이름, 메모로 검색"
-                             AutomationProperties.Name="위임 규칙 검색" />
+                    <ui:TextBox Grid.Column="0"
+                                Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="상황·봇 이름·메모 검색..."
+                                ClearButtonEnabled="False"
+                                FontSize="{StaticResource FontSizeSmall}"
+                                ToolTip="상황/조건, 봇 이름, 메모로 검색"
+                                AutomationProperties.AutomationId="WorkflowSearchBox"
+                                AutomationProperties.Name="위임 규칙 검색" />
                     <ui:Button Grid.Column="1"
                                Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVisibility}}"
                                Content="검색 지우기"
@@ -302,12 +349,15 @@
                         BorderThickness="1"
                         CornerRadius="6"
                         Padding="12,10"
-                        Margin="0,0,0,12">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Right"
-                                    Orientation="Horizontal"
-                                    VerticalAlignment="Center"
-                                    Margin="12,0,0,0">
+                        Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="{Binding PendingDeleteMessage}"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Right">
                             <ui:Button Content="취소"
                                        Appearance="Secondary"
                                        Padding="10,4"
@@ -321,12 +371,7 @@
                                        Command="{Binding ConfirmDeleteRuleCommand}"
                                        AutomationProperties.AutomationId="ConfirmDeleteWorkflowRuleButton" />
                         </StackPanel>
-                        <TextBlock Text="{Binding PendingDeleteMessage}"
-                                   FontSize="{StaticResource FontSizeSmall}"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   TextWrapping="Wrap"
-                                   VerticalAlignment="Center" />
-                    </DockPanel>
+                    </StackPanel>
                 </Border>
 
                 <!-- Rules List -->
@@ -355,7 +400,7 @@
                                                 BorderBrush="{DynamicResource AppBorderBrush}"
                                                 BorderThickness="1"
                                                 CornerRadius="8"
-                                                Padding="14,12">
+                                                Padding="12,10">
                                             <ContentPresenter />
                                         </Border>
                                         <ControlTemplate.Triggers>
@@ -375,11 +420,59 @@
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <StackPanel>
-                                <DockPanel Margin="0,0,0,6">
+                                <!-- Title Row: 2-column Grid (Auto, *) so Condition wraps cleanly without clipping -->
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            Style="{StaticResource AgentBadgeBorderStyle}"
+                                            Margin="0,1,8,0"
+                                            VerticalAlignment="Top">
+                                        <TextBlock Text="{Binding EnabledStatusText}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   FontWeight="SemiBold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsEnabled}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Condition}"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+
+                                <TextBlock Text="{Binding RouteSummaryText}"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource AccentPrimaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,4" />
+
+                                <TextBlock Visibility="{Binding HasGuidance, Converter={StaticResource BoolToVisibility}}"
+                                           Text="{Binding Guidance}"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           LineHeight="18" />
+
+                                <!-- Action Footer Row: always fits cleanly even at narrow 440px center width -->
+                                <DockPanel Margin="0,8,0,0">
                                     <StackPanel DockPanel.Dock="Right"
                                                 Orientation="Horizontal"
-                                                VerticalAlignment="Center"
-                                                Margin="8,0,0,0">
+                                                VerticalAlignment="Center">
                                         <ui:Button Icon="{ui:SymbolIcon ArrowUp16}"
                                                    Appearance="Transparent"
                                                    MinWidth="26"
@@ -418,55 +511,16 @@
                                                    Command="{Binding DataContext.RequestDeleteRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                    CommandParameter="{Binding}"
                                                    AutomationProperties.Name="규칙 삭제" />
-                                        <ui:ToggleSwitch IsChecked="{Binding IsEnabled, Mode=OneWay}"
-                                                         Command="{Binding DataContext.ToggleRuleEnabledCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                         CommandParameter="{Binding}"
-                                                         Margin="6,0,0,0"
-                                                         ToolTip="활성/비활성 전환"
-                                                         AutomationProperties.Name="{Binding Condition, StringFormat={}{0} 활성 전환}" />
                                     </StackPanel>
 
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border Style="{StaticResource AgentBadgeBorderStyle}"
-                                                Margin="0,0,8,0"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding EnabledStatusText}"
-                                                       FontSize="{StaticResource FontSizeCaption}"
-                                                       FontWeight="SemiBold">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsEnabled}" Value="True">
-                                                                <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </Border>
-                                        <TextBlock Text="{Binding Condition}"
-                                                   FontSize="{StaticResource FontSizeBody}"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   TextWrapping="Wrap"
-                                                   VerticalAlignment="Center" />
-                                    </StackPanel>
+                                    <ui:ToggleSwitch HorizontalAlignment="Left"
+                                                     VerticalAlignment="Center"
+                                                     IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                                     Command="{Binding DataContext.ToggleRuleEnabledCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                     CommandParameter="{Binding}"
+                                                     ToolTip="활성/비활성 전환"
+                                                     AutomationProperties.Name="{Binding Condition, StringFormat={}{0} 활성 전환}" />
                                 </DockPanel>
-
-                                <TextBlock Text="{Binding RouteSummaryText}"
-                                           FontFamily="{DynamicResource MonoFontFamily}"
-                                           FontSize="{StaticResource FontSizeCaption}"
-                                           Foreground="{DynamicResource AccentPrimaryBrush}"
-                                           TextWrapping="Wrap"
-                                           Margin="0,0,0,4" />
-
-                                <TextBlock Visibility="{Binding HasGuidance, Converter={StaticResource BoolToVisibility}}"
-                                           Text="{Binding Guidance}"
-                                           FontSize="{StaticResource FontSizeSmall}"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           TextWrapping="Wrap"
-                                           LineHeight="18" />
                             </StackPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -479,7 +533,7 @@
                         BorderBrush="{DynamicResource AppBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="8"
-                        Padding="24"
+                        Padding="20"
                         VerticalAlignment="Top">
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="등록된 업무 프로세스 규칙이 없습니다"
@@ -507,13 +561,14 @@
                         BorderBrush="{DynamicResource AppBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="8"
-                        Padding="20"
+                        Padding="16"
                         VerticalAlignment="Top">
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="{Binding SearchQuery, StringFormat='&quot;{0}&quot;에 일치하는 규칙이 없습니다'}"
                                    FontSize="{StaticResource FontSizeBody}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextWrapping="Wrap"
                                    HorizontalAlignment="Center" />
                         <ui:Button Content="검색 지우기"
                                    Appearance="Secondary"
@@ -524,13 +579,15 @@
                 </Border>
             </Grid>
 
-            <!-- Right Column: Inline Rule Editor OR Selected Rule Details -->
-            <Border Grid.Column="2"
+            <!-- Detail / Inline Rule Editor Pane -->
+            <Border x:Name="DetailEditorPane"
+                    Grid.Row="0"
+                    Grid.Column="2"
                     Background="{DynamicResource AppSurfaceBrush}"
                     BorderBrush="{DynamicResource AppBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Padding="16">
+                    Padding="14">
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled">
                     <ScrollViewer.Resources>
@@ -539,7 +596,7 @@
                     <Grid>
                         <!-- Editor Mode -->
                         <StackPanel Visibility="{Binding IsEditing, Converter={StaticResource BoolToVisibility}}">
-                            <DockPanel Margin="0,0,0,12">
+                            <DockPanel Margin="0,0,0,10">
                                 <ui:Button DockPanel.Dock="Right"
                                            Icon="{ui:SymbolIcon Dismiss16}"
                                            Appearance="Transparent"
@@ -556,12 +613,14 @@
                             </DockPanel>
 
                             <TextBlock Text="상황 / 조건 (When)" Style="{StaticResource FormLabelTextStyle}" />
-                            <TextBox Text="{Binding DraftCondition, UpdateSourceTrigger=PropertyChanged}"
-                                     FontSize="{StaticResource FontSizeSmall}"
-                                     Margin="0,0,0,12"
-                                     ToolTip="예: API 스키마 변경 또는 신규 엔드포인트 추가 요청"
-                                     AutomationProperties.AutomationId="WorkflowDraftConditionBox"
-                                     AutomationProperties.Name="상황 또는 조건" />
+                            <ui:TextBox Text="{Binding DraftCondition, UpdateSourceTrigger=PropertyChanged}"
+                                        PlaceholderText="예: 새 기능 설계 또는 API 스키마 변경 요청"
+                                        ClearButtonEnabled="False"
+                                        FontSize="{StaticResource FontSizeSmall}"
+                                        Margin="0,0,0,12"
+                                        ToolTip="예: API 스키마 변경 또는 신규 엔드포인트 추가 요청"
+                                        AutomationProperties.AutomationId="WorkflowDraftConditionBox"
+                                        AutomationProperties.Name="상황 또는 조건" />
 
                             <DockPanel Margin="0,0,0,6">
                                 <ui:Button DockPanel.Dock="Right"
@@ -629,10 +688,12 @@
                                                                    CommandParameter="{Binding}" />
                                                     </StackPanel>
                                                 </Grid>
-                                                <TextBox Text="{Binding ActionNote, UpdateSourceTrigger=PropertyChanged}"
-                                                         FontSize="{StaticResource FontSizeCaption}"
-                                                         ToolTip="이 단계에서 수행할 역할/메모 (선택)"
-                                                         AutomationProperties.Name="단계 역할 메모" />
+                                                <ui:TextBox Text="{Binding ActionNote, UpdateSourceTrigger=PropertyChanged}"
+                                                            PlaceholderText="이 단계에서 수행할 역할/메모 (선택)"
+                                                            ClearButtonEnabled="False"
+                                                            FontSize="{StaticResource FontSizeCaption}"
+                                                            ToolTip="이 단계에서 수행할 역할/메모 (선택)"
+                                                            AutomationProperties.Name="단계 역할 메모" />
                                             </StackPanel>
                                         </Border>
                                     </DataTemplate>
@@ -640,15 +701,17 @@
                             </ItemsControl>
 
                             <TextBlock Text="원칙 / 메모 (Guidance)" Style="{StaticResource FormLabelTextStyle}" />
-                            <TextBox Text="{Binding DraftGuidance, UpdateSourceTrigger=PropertyChanged}"
-                                     AcceptsReturn="True"
-                                     TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto"
-                                     MinHeight="72"
-                                     MaxHeight="140"
-                                     FontSize="{StaticResource FontSizeSmall}"
-                                     Margin="0,0,0,10"
-                                     AutomationProperties.Name="원칙 또는 메모" />
+                            <ui:TextBox Text="{Binding DraftGuidance, UpdateSourceTrigger=PropertyChanged}"
+                                        PlaceholderText="위임 시 지킬 원칙이나 참고 메모를 입력하세요 (선택)"
+                                        ClearButtonEnabled="False"
+                                        AcceptsReturn="True"
+                                        TextWrapping="Wrap"
+                                        VerticalScrollBarVisibility="Auto"
+                                        MinHeight="68"
+                                        MaxHeight="140"
+                                        FontSize="{StaticResource FontSizeSmall}"
+                                        Margin="0,0,0,10"
+                                        AutomationProperties.Name="원칙 또는 메모" />
 
                             <DockPanel Margin="0,0,0,10">
                                 <ui:ToggleSwitch DockPanel.Dock="Right"
@@ -685,7 +748,7 @@
 
                         <!-- Read Detail Mode -->
                         <StackPanel Visibility="{Binding IsEditing, Converter={StaticResource InverseBoolToVisibility}}">
-                            <DockPanel Margin="0,0,0,12">
+                            <DockPanel Margin="0,0,0,10">
                                 <ui:Button DockPanel.Dock="Right"
                                            Content="수정"
                                            Icon="{ui:SymbolIcon Edit16}"
@@ -693,7 +756,8 @@
                                            Padding="10,4"
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Command="{Binding BeginEditRuleCommand}"
-                                           CommandParameter="{Binding SelectedRule}" />
+                                           CommandParameter="{Binding SelectedRule}"
+                                           AutomationProperties.AutomationId="EditSelectedWorkflowRuleButton" />
                                 <TextBlock Text="선택한 규칙 상세"
                                            FontSize="{StaticResource FontSizeSubtitle}"
                                            FontWeight="SemiBold"
@@ -711,7 +775,7 @@
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            TextWrapping="Wrap"
-                                           Margin="0,0,0,12" />
+                                           Margin="0,0,0,10" />
 
                                 <TextBlock Text="호출 흐름"
                                            FontSize="{StaticResource FontSizeCaption}"
@@ -722,7 +786,7 @@
                                            FontSize="{StaticResource FontSizeSmall}"
                                            Foreground="{DynamicResource AccentPrimaryBrush}"
                                            TextWrapping="Wrap"
-                                           Margin="0,0,0,12" />
+                                           Margin="0,0,0,10" />
 
                                 <TextBlock Text="원칙 / 메모"
                                            FontSize="{StaticResource FontSizeCaption}"
@@ -734,12 +798,12 @@
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            TextWrapping="Wrap"
                                            LineHeight="18"
-                                           Margin="0,0,0,16" />
+                                           Margin="0,0,0,12" />
                                 <TextBlock Visibility="{Binding SelectedRule.HasGuidance, Converter={StaticResource InverseBoolToVisibility}}"
                                            Text="추가 메모가 없습니다."
                                            FontSize="{StaticResource FontSizeSmall}"
                                            Foreground="{DynamicResource TextMutedBrush}"
-                                           Margin="0,0,0,16" />
+                                           Margin="0,0,0,12" />
 
                                 <Border Background="{DynamicResource AppCanvasBrush}"
                                         BorderBrush="{DynamicResource AppBorderBrush}"

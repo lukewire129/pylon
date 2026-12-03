@@ -707,21 +707,11 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <TextBlock Visibility="{Binding HasNoProjectGroups, Converter={StaticResource BoolToVisibility}}"
+            <TextBlock Visibility="{Binding ShowAllScopeEmptyProjectsHint, Converter={StaticResource BoolToVisibility}}"
                        Text="표시할 프로젝트가 없습니다."
                        FontSize="{StaticResource FontSizeSmall}"
                        Foreground="{DynamicResource TextMutedBrush}"
-                       Margin="12,8">
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding HasNoOpenTicketProjects}" Value="True">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </TextBlock.Style>
-            </TextBlock>
+                       Margin="12,8" />
         </Grid>
     </Grid>
 </UserControl>

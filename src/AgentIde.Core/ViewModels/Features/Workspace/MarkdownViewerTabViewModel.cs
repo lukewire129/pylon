@@ -11,9 +11,13 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
     private readonly IFileSystemService _fileSystem;
     private readonly string _baseFileName;
     private AppThemeMode _theme;
+    private bool _isForcedReadOnly;
+    private string _readOnlyReason;
 
     public string FilePath { get; }
     public bool IsVirtual { get; }
+    public bool IsReadOnly => IsVirtual || _isForcedReadOnly;
+    public string ReadOnlyReason => _readOnlyReason;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDirty))]
@@ -42,8 +46,8 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
     [ObservableProperty]
     private string _saveStatusMessage = string.Empty;
 
-    public bool IsDirty => !string.Equals(MarkdownContent, SavedContent, StringComparison.Ordinal);
-    public bool CanSave => !IsVirtual && IsDirty;
+    public bool IsDirty => !_isForcedReadOnly && !string.Equals(MarkdownContent, SavedContent, StringComparison.Ordinal);
+    public bool CanSave => !IsReadOnly && IsDirty;
 
     public bool IsEditMode => ViewMode == MarkdownViewMode.Edit;
     public bool IsSplitMode => ViewMode == MarkdownViewMode.Split;
@@ -62,13 +66,17 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
         bool isVirtual,
         IMarkdownRenderService markdownRenderer,
         IFileSystemService fileSystem,
-        AppThemeMode initialTheme = AppThemeMode.Dark)
+        AppThemeMode initialTheme = AppThemeMode.Dark,
+        bool isForcedReadOnly = false,
+        string? readOnlyReason = null)
         : base(tabKey, WorkspaceTabKind.MarkdownViewer, fileName, filePath)
     {
         _baseFileName = fileName;
         _markdownRenderer = markdownRenderer;
         _fileSystem = fileSystem;
         _theme = initialTheme;
+        _isForcedReadOnly = isForcedReadOnly;
+        _readOnlyReason = readOnlyReason ?? string.Empty;
 
         FilePath = filePath;
         IsVirtual = isVirtual;
@@ -89,12 +97,19 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
         RefreshDirtyTitle();
     }
 
-    public void ReloadFromDiskContent(string content)
+    public void ReloadFromDiskContent(string content, bool isForcedReadOnly = false, string? readOnlyReason = null)
     {
         if (IsDirty)
         {
             return;
         }
+
+        _isForcedReadOnly = isForcedReadOnly;
+        _readOnlyReason = readOnlyReason ?? string.Empty;
+        OnPropertyChanged(nameof(IsReadOnly));
+        OnPropertyChanged(nameof(ReadOnlyReason));
+        OnPropertyChanged(nameof(IsDirty));
+        OnPropertyChanged(nameof(CanSave));
 
         SavedContent = content;
         MarkdownContent = content;
@@ -129,6 +144,14 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
     [RelayCommand]
     public async Task SaveAsync()
     {
+        if (_isForcedReadOnly)
+        {
+            SaveStatusMessage = string.IsNullOrWhiteSpace(_readOnlyReason)
+                ? "읽기 전용 문서는 저장할 수 없습니다."
+                : _readOnlyReason;
+            return;
+        }
+
         if (IsVirtual)
         {
             SavedContent = MarkdownContent;

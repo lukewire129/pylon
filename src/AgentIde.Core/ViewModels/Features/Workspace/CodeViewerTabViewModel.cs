@@ -8,11 +8,18 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
 {
     private readonly IFileSystemService? _fileSystem;
     private readonly string _baseFileName;
+    private bool _isForcedReadOnly;
 
     public string FilePath { get; }
     public string Extension { get; }
     public bool IsVirtual { get; }
-    public bool IsReadOnly => IsVirtual || _fileSystem is null;
+    public bool IsReadOnly => IsVirtual || _isForcedReadOnly || _fileSystem is null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasReadOnlyReason))]
+    private string _readOnlyReason;
+
+    public bool HasReadOnlyReason => IsReadOnly && !string.IsNullOrWhiteSpace(ReadOnlyReason);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LineCount))]
@@ -32,7 +39,7 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
         ? 0
         : Content.Split('\n').Length;
 
-    public bool IsDirty => !string.Equals(Content, SavedContent, StringComparison.Ordinal);
+    public bool IsDirty => !IsReadOnly && !string.Equals(Content, SavedContent, StringComparison.Ordinal);
     public bool CanSave => !IsReadOnly && IsDirty;
 
     public event EventHandler<string>? FileSaved;
@@ -44,14 +51,18 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
         string extension,
         string content,
         bool isVirtual = true,
-        IFileSystemService? fileSystem = null)
+        IFileSystemService? fileSystem = null,
+        bool isForcedReadOnly = false,
+        string? readOnlyReason = null)
         : base(tabKey, WorkspaceTabKind.CodeViewer, fileName, filePath)
     {
         _baseFileName = fileName;
         _fileSystem = fileSystem;
+        _isForcedReadOnly = isForcedReadOnly;
         FilePath = filePath;
         Extension = extension;
         IsVirtual = isVirtual;
+        _readOnlyReason = readOnlyReason ?? string.Empty;
         _content = content ?? string.Empty;
         _savedContent = _content;
     }
@@ -66,12 +77,19 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
         RefreshDirtyTitle();
     }
 
-    public void ReloadFromDiskContent(string content)
+    public void ReloadFromDiskContent(string content, bool isForcedReadOnly = false, string? readOnlyReason = null)
     {
         if (IsDirty)
         {
             return;
         }
+
+        _isForcedReadOnly = isForcedReadOnly;
+        ReadOnlyReason = readOnlyReason ?? string.Empty;
+        OnPropertyChanged(nameof(IsReadOnly));
+        OnPropertyChanged(nameof(HasReadOnlyReason));
+        OnPropertyChanged(nameof(IsDirty));
+        OnPropertyChanged(nameof(CanSave));
 
         SavedContent = content ?? string.Empty;
         Content = SavedContent;
@@ -82,6 +100,9 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
     {
         if (IsReadOnly || _fileSystem is null)
         {
+            SaveStatusMessage = string.IsNullOrWhiteSpace(ReadOnlyReason)
+                ? "읽기 전용 파일은 저장할 수 없습니다."
+                : ReadOnlyReason;
             return;
         }
 

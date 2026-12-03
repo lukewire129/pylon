@@ -14,6 +14,14 @@ public interface IFileSystemService
         FileTreeNode node,
         CancellationToken cancellationToken = default);
 
+    async Task<FileReadResult> ReadFileAsync(
+        FileTreeNode node,
+        CancellationToken cancellationToken = default)
+    {
+        var content = await ReadFileContentAsync(node, cancellationToken);
+        return new FileReadResult(content, IsReadOnly: node.IsVirtual);
+    }
+
     Task WriteFileContentAsync(
         string fullPath,
         string content,
@@ -25,6 +33,7 @@ public sealed class FileSystemService : IFileSystemService
     private const int MaxDepth = 4;
     private const int MaxEntriesPerDirectory = 120;
     private const long MaxReadableFileBytes = 512 * 1024;
+    private const int BinaryProbeByteCount = 8192;
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -60,24 +69,70 @@ public sealed class FileSystemService : IFileSystemService
         FileTreeNode node,
         CancellationToken cancellationToken = default)
     {
+        var result = await ReadFileAsync(node, cancellationToken);
+        return result.Content;
+    }
+
+    public async Task<FileReadResult> ReadFileAsync(
+        FileTreeNode node,
+        CancellationToken cancellationToken = default)
+    {
         if (node.IsVirtual)
         {
             var entry = DemoFileRepository.FindFile(node.WorktreeId ?? string.Empty, node.RelativePath);
-            return entry?.CurrentContent ?? "// 가상 파일을 찾을 수 없습니다.";
+            var content = entry?.CurrentContent ?? "// 가상 파일을 찾을 수 없습니다.";
+            return new FileReadResult(content, IsReadOnly: true, ReadOnlyReason: "샘플 파일은 읽기 전용입니다.");
         }
 
         if (!File.Exists(node.FullPath))
         {
-            return "// 파일을 찾을 수 없습니다.";
+            return new FileReadResult(
+                "// 파일을 찾을 수 없습니다.",
+                IsReadOnly: true,
+                ReadOnlyReason: "파일이 디스크에 존재하지 않습니다.");
         }
 
         var fileInfo = new FileInfo(node.FullPath);
         if (fileInfo.Length > MaxReadableFileBytes)
         {
-            return $"// 파일 크기가 커서 미리보기를 생략했습니다 ({fileInfo.Length:N0} bytes).";
+            return new FileReadResult(
+                $"// 파일 크기가 커서 미리보기를 생략했습니다 ({fileInfo.Length:N0} bytes).",
+                IsReadOnly: true,
+                ReadOnlyReason: $"512 KB 초과 대용량 파일({fileInfo.Length:N0} bytes)은 원본 보호를 위해 읽기 전용으로 열립니다.");
         }
 
-        return await File.ReadAllTextAsync(node.FullPath, cancellationToken);
+        if (await ContainsBinaryNullByteAsync(node.FullPath, cancellationToken))
+        {
+            return new FileReadResult(
+                $"// 바이너리 파일은 텍스트 편집기에서 미리보기·편집할 수 없습니다 ({fileInfo.Length:N0} bytes).",
+                IsReadOnly: true,
+                ReadOnlyReason: "바이너리 파일은 원본 보호를 위해 읽기 전용으로 열립니다.");
+        }
+
+        var text = await File.ReadAllTextAsync(node.FullPath, cancellationToken);
+        return new FileReadResult(text, IsReadOnly: false, ReadOnlyReason: null);
+    }
+
+    private static async Task<bool> ContainsBinaryNullByteAsync(string fullPath, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[BinaryProbeByteCount];
+        await using var stream = new FileStream(
+            fullPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite,
+            bufferSize: BinaryProbeByteCount,
+            useAsync: true);
+        var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken);
+        for (var i = 0; i < bytesRead; i++)
+        {
+            if (buffer[i] == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public async Task WriteFileContentAsync(

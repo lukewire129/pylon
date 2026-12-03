@@ -396,8 +396,8 @@ public sealed partial class MainShellViewModel : ObservableObject
                 WorktreeId = $"harness:{args.Bot.Id}"
             };
 
-            var content = await _fileSystem.ReadFileContentAsync(node);
-            Workspace.OpenOrFocusFile(node, content);
+            var readResult = await _fileSystem.ReadFileAsync(node);
+            Workspace.OpenOrFocusFile(node, readResult.Content, readResult.IsReadOnly, readResult.ReadOnlyReason);
             StatusMessage = $"봇 하네스 파일 열기: {args.Bot.Name} · {args.FileName}";
         }
         catch (Exception ex)
@@ -464,9 +464,13 @@ public sealed partial class MainShellViewModel : ObservableObject
         SwitchScopeByTicketId(ticketId);
     }
 
-    private void OnFileOpenRequested(object? sender, (FileTreeNode Node, string Content) args)
+    private void OnFileOpenRequested(object? sender, (FileTreeNode Node, FileReadResult ReadResult) args)
     {
-        Workspace.OpenOrFocusFile(args.Node, args.Content);
+        Workspace.OpenOrFocusFile(
+            args.Node,
+            args.ReadResult.Content,
+            args.ReadResult.IsReadOnly,
+            args.ReadResult.ReadOnlyReason);
         StatusMessage = $"파일 열기: {args.Node.RelativePath}";
     }
 
@@ -481,7 +485,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         OpenWorkflowProcess();
     }
 
-    private void OnBotHarnessFileNodeOpened(object? sender, (BotModel Bot, HarnessTreeNode Node, string Content) args)
+    private void OnBotHarnessFileNodeOpened(object? sender, (BotModel Bot, HarnessTreeNode Node, FileReadResult ReadResult) args)
     {
         var fileTreeNode = new FileTreeNode
         {
@@ -494,7 +498,11 @@ public sealed partial class MainShellViewModel : ObservableObject
             WorktreeId = $"harness:{args.Bot.Id}"
         };
 
-        Workspace.OpenOrFocusFile(fileTreeNode, args.Content);
+        Workspace.OpenOrFocusFile(
+            fileTreeNode,
+            args.ReadResult.Content,
+            args.ReadResult.IsReadOnly,
+            args.ReadResult.ReadOnlyReason);
         StatusMessage = $"봇 하네스 파일 열기: {args.Bot.Name} · {args.Node.RelativePath}";
     }
 

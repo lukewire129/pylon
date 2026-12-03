@@ -242,7 +242,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return tab;
     }
 
-    public WorkspaceTabViewModel OpenOrFocusFile(FileTreeNode node, string content)
+    public WorkspaceTabViewModel OpenOrFocusFile(
+        FileTreeNode node,
+        string content,
+        bool isForcedReadOnly = false,
+        string? readOnlyReason = null)
     {
         var isMarkdown = string.Equals(node.Extension, ".md", StringComparison.OrdinalIgnoreCase);
         var key = $"{(isMarkdown ? "md" : "code")}:{node.WorktreeId}:{node.RelativePath}".ToLowerInvariant();
@@ -251,7 +255,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         {
             if (FindTab<MarkdownViewerTabViewModel>(key) is { } existingMd)
             {
-                existingMd.ReloadFromDiskContent(content);
+                existingMd.ReloadFromDiskContent(content, isForcedReadOnly, readOnlyReason);
                 ActiveTab = existingMd;
                 return existingMd;
             }
@@ -264,7 +268,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                 node.IsVirtual,
                 _markdownRenderer,
                 _fileSystem,
-                _themeService.CurrentTheme);
+                _themeService.CurrentTheme,
+                isForcedReadOnly,
+                readOnlyReason);
             mdTab.FileSaved += (_, savedPath) => FileSaved?.Invoke(this, savedPath);
             Tabs.Add(mdTab);
             ActiveTab = mdTab;
@@ -273,7 +279,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
         if (FindTab<CodeViewerTabViewModel>(key) is { } existingCode)
         {
-            existingCode.ReloadFromDiskContent(content);
+            existingCode.ReloadFromDiskContent(content, isForcedReadOnly, readOnlyReason);
             ActiveTab = existingCode;
             return existingCode;
         }
@@ -285,7 +291,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             node.Extension,
             content,
             node.IsVirtual,
-            _fileSystem);
+            _fileSystem,
+            isForcedReadOnly,
+            readOnlyReason);
         codeTab.FileSaved += (_, savedPath) => FileSaved?.Invoke(this, savedPath);
         Tabs.Add(codeTab);
         ActiveTab = codeTab;

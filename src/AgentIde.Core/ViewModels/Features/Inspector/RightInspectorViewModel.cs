@@ -54,7 +54,16 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public ObservableCollection<BotModel> ActiveWorktreeParticipants { get; } = [];
     public ObservableCollection<BotModel> AvailableBotsToJoinWorktree { get; } = [];
 
-    public IReadOnlyList<BotRolePreset> AvailableBotRolePresets { get; } =
+    private static readonly BotRolePreset[] SpecialistBotRolePresets =
+    [
+        BotRolePreset.Orchestrator,
+        BotRolePreset.Backend,
+        BotRolePreset.Frontend,
+        BotRolePreset.QA,
+        BotRolePreset.Custom
+    ];
+
+    private static readonly BotRolePreset[] ChiefBotRolePresets =
     [
         BotRolePreset.Chief,
         BotRolePreset.Orchestrator,
@@ -63,6 +72,9 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         BotRolePreset.QA,
         BotRolePreset.Custom
     ];
+
+    public ObservableCollection<BotRolePreset> AvailableBotRolePresets { get; } =
+        new(SpecialistBotRolePresets);
 
     public IReadOnlyList<AgentType> AvailableBotAgentTypes { get; } =
     [
@@ -325,10 +337,10 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     public event EventHandler<string>? TicketScopeRequested;
     public event EventHandler<string>? TicketOpenProjectSelected;
-    public event EventHandler<(FileTreeNode Node, string Content)>? FileOpenRequested;
+    public event EventHandler<(FileTreeNode Node, FileReadResult ReadResult)>? FileOpenRequested;
     public event EventHandler<(GitFileChange Change, DiffDocument Diff)>? DiffOpenRequested;
     public event EventHandler<(BotModel Bot, string FileName)>? BotHarnessDocumentRequested;
-    public event EventHandler<(BotModel Bot, HarnessTreeNode Node, string Content)>? BotHarnessFileNodeOpened;
+    public event EventHandler<(BotModel Bot, HarnessTreeNode Node, FileReadResult ReadResult)>? BotHarnessFileNodeOpened;
     public event EventHandler? WorkflowProcessRequested;
     public event EventHandler<BotModel>? BotTerminalFocusRequested;
     public event EventHandler<TicketModel>? BotTicketSelected;
@@ -1021,8 +1033,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                 WorktreeId = $"harness:{ActiveBot.Id}"
             };
 
-            var content = await _fileSystem.ReadFileContentAsync(fileNode);
-            BotHarnessFileNodeOpened?.Invoke(this, (ActiveBot, node, content));
+            var readResult = await _fileSystem.ReadFileAsync(fileNode);
+            BotHarnessFileNodeOpened?.Invoke(this, (ActiveBot, node, readResult));
         }
         catch (Exception ex)
         {
@@ -1250,8 +1262,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
         try
         {
-            var content = await _fileSystem.ReadFileContentAsync(node);
-            FileOpenRequested?.Invoke(this, (node, content));
+            var readResult = await _fileSystem.ReadFileAsync(node);
+            FileOpenRequested?.Invoke(this, (node, readResult));
         }
         catch (Exception ex)
         {
@@ -1564,6 +1576,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveBotId = bot.Id;
         ActiveBot = bot;
         BotInspectorErrorMessage = null;
+        SyncAvailableBotRolePresets(bot.IsChief);
 
         ActiveBotSession = LoadBotSession(bot);
         ActiveBotLaunchCommand = AgentTypeMetadata.GetDefaultLaunchCommand(
@@ -1663,6 +1676,21 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ChiefTotalWorkflowRuleCount = ChiefWorkflowRules.Count;
         ChiefActiveWorkflowRuleCount = ChiefWorkflowRules.Count(r => r.IsEnabled);
         HasNoChiefWorkflowRules = ChiefWorkflowRules.Count == 0;
+    }
+
+    private void SyncAvailableBotRolePresets(bool isChief)
+    {
+        var desired = isChief ? ChiefBotRolePresets : SpecialistBotRolePresets;
+        if (AvailableBotRolePresets.SequenceEqual(desired))
+        {
+            return;
+        }
+
+        AvailableBotRolePresets.Clear();
+        foreach (var preset in desired)
+        {
+            AvailableBotRolePresets.Add(preset);
+        }
     }
 
     private void PopulateEditBotDraft(BotModel bot)

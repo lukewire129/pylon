@@ -111,10 +111,11 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     ];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAllScopeEmptyProjectsHint))]
     private bool _isAllScope = true;
 
     [ObservableProperty]
-    private string _botsSectionSubtitle = "등록된 전체 봇";
+    private string _botsSectionSubtitle = "전체";
 
     [ObservableProperty]
     private string _projectsSectionSubtitle = "원본 프로젝트";
@@ -123,7 +124,10 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private bool _hasNoBots;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAllScopeEmptyProjectsHint))]
     private bool _hasNoProjectGroups;
+
+    public bool ShowAllScopeEmptyProjectsHint => IsAllScope && HasNoProjectGroups;
 
     // Add Bot Dialog state
     [ObservableProperty]
@@ -329,7 +333,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     {
         _activeTicketId = ticketId;
         IsAllScope = string.IsNullOrWhiteSpace(ticketId);
-        BotsSectionSubtitle = IsAllScope ? "전문 봇" : "티켓 참여";
+        BotsSectionSubtitle = IsAllScope ? "전체" : "티켓 참여";
         ProjectsSectionSubtitle = IsAllScope ? "전체 프로젝트" : "열린 프로젝트";
 
         foreach (var existing in GroupedProjects)

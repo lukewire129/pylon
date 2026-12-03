@@ -56,6 +56,11 @@ public sealed record DiffDocument(
     IReadOnlyList<DiffLineItem> UnifiedLines,
     IReadOnlyList<SideBySideDiffRow> SideBySideRows);
 
+public sealed record FileReadResult(
+    string Content,
+    bool IsReadOnly = false,
+    string? ReadOnlyReason = null);
+
 public enum HarnessTreeLoadState
 {
     Loaded,

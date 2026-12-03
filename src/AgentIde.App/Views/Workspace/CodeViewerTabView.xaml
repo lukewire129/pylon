@@ -8,6 +8,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -20,6 +21,15 @@
                 <StackPanel DockPanel.Dock="Right"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
+                    <Border Visibility="{Binding IsReadOnly, Converter={StaticResource BoolToVisibility}}"
+                            Style="{StaticResource AgentBadgeBorderStyle}"
+                            Margin="0,0,10,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="읽기 전용"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource StatusWarningBrush}" />
+                    </Border>
                     <TextBlock Visibility="{Binding SaveStatusMessage, Converter={StaticResource StringToVisibility}}"
                                Text="{Binding SaveStatusMessage}"
                                FontSize="{StaticResource FontSizeCaption}"
@@ -54,8 +64,35 @@
             </DockPanel>
         </Border>
 
+        <Border Grid.Row="1"
+                Visibility="{Binding HasReadOnlyReason, Converter={StaticResource BoolToVisibility}}"
+                Background="{DynamicResource StatusWarningSubtleBrush}"
+                BorderBrush="{DynamicResource StatusWarningBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,6"
+                AutomationProperties.AutomationId="CodeViewerReadOnlyBanner">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ui:SymbolIcon Grid.Column="0"
+                               Symbol="LockClosed16"
+                               FontSize="13"
+                               Foreground="{DynamicResource StatusWarningBrush}"
+                               Margin="0,0,6,0"
+                               VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding ReadOnlyReason}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
         <avalon:TextEditor x:Name="CodeEditor"
-                           Grid.Row="1"
+                           Grid.Row="2"
                            IsReadOnly="{Binding IsReadOnly}"
                            ShowLineNumbers="True"
                            WordWrap="False"

@@ -1278,6 +1278,11 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _botHarnessService.DeleteHarnessDirectory(removedBot?.HarnessPath ?? targetProposal.HarnessPath);
         }
 
+        if (_enableDiskHarnessSync)
+        {
+            SyncWorkflowDocumentSafe();
+        }
+
         PersistIfStoreConfigured();
         StateChanged?.Invoke(this, EventArgs.Empty);
         var diskNote = preserveOnDisk ? "하네스 폴더 보존" : "하네스 폴더 삭제";

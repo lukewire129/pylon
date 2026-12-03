@@ -547,4 +547,175 @@ public sealed class ChiefWorkflowHarnessTicketTests
 
         shell.Shutdown();
     }
+
+    [Fact]
+    public async Task LargeAndBinaryFiles_OpenAsForcedReadOnly_AndBlockSaveFromOverwritingOriginalContent()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-readonly-guard-{Guid.NewGuid():N}");
+        var botsRoot = Path.Combine(tempRoot, "bots");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var harness = new BotHarnessService(botsRoot);
+            var git = new FakeGitService();
+            var fs = new FileSystemService();
+            var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create(tempRoot, botsRoot), harness);
+            var chief = state.GetChiefBot();
+
+            var largeTxtPath = Path.Combine(chief.HarnessPath, "large-log.txt");
+            var largeOriginal = new string('A', 600 * 1024);
+            await File.WriteAllTextAsync(largeTxtPath, largeOriginal, Encoding.UTF8);
+            var largeOriginalByteLength = new FileInfo(largeTxtPath).Length;
+
+            var largeMdPath = Path.Combine(chief.HarnessPath, "large-doc.md");
+            var largeMdOriginal = "# Heading\n" + new string('B', 600 * 1024);
+            await File.WriteAllTextAsync(largeMdPath, largeMdOriginal, Encoding.UTF8);
+
+            var binaryPath = Path.Combine(chief.HarnessPath, "snapshot.bin");
+            var binaryOriginal = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x00, 0x01, 0x02, 0x03 };
+            await File.WriteAllBytesAsync(binaryPath, binaryOriginal);
+
+            var dispatcher = new ImmediateUiDispatcher();
+            var apiInfo = new FakeLocalApiInfo();
+            var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService(), harness, git);
+            var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), apiInfo, fs, botHarnessService: harness);
+            var inspector = new RightInspectorViewModel(state, git, fs, new DiffService(), harness);
+            var shell = new MainShellViewModel(state, apiInfo, dispatcher, sidebar, workspace, inspector, botHarnessService: harness, fileSystem: fs);
+
+            await shell.ApplyScopeAsync(TicketScopeOption.All);
+            await inspector.LoadBotAsync(chief);
+
+            // 1. >512KB text file opens read-only and blocks SaveAsync from overwriting original
+            var largeTxtNode = inspector.HarnessTree.First(n => n.Name == "large-log.txt");
+            await inspector.OpenHarnessFileNodeAsync(largeTxtNode);
+            var largeCodeTab = Assert.IsType<CodeViewerTabViewModel>(workspace.ActiveTab);
+            Assert.True(largeCodeTab.IsReadOnly);
+            Assert.True(largeCodeTab.HasReadOnlyReason);
+            Assert.False(largeCodeTab.CanSave);
+            largeCodeTab.Content = "corrupted overwrite attempt";
+            Assert.False(largeCodeTab.IsDirty);
+            await largeCodeTab.SaveAsync();
+            Assert.Equal(largeOriginalByteLength, new FileInfo(largeTxtPath).Length);
+            Assert.Equal(largeOriginal, await File.ReadAllTextAsync(largeTxtPath, Encoding.UTF8));
+
+            // 2. Binary file opens read-only and blocks SaveAsync from overwriting original bytes
+            var binNode = inspector.HarnessTree.First(n => n.Name == "snapshot.bin");
+            await inspector.OpenHarnessFileNodeAsync(binNode);
+            var binTab = Assert.IsType<CodeViewerTabViewModel>(workspace.ActiveTab);
+            Assert.True(binTab.IsReadOnly);
+            Assert.True(binTab.HasReadOnlyReason);
+            binTab.Content = "overwrite binary";
+            await binTab.SaveAsync();
+            Assert.Equal(binaryOriginal, await File.ReadAllBytesAsync(binaryPath));
+
+            // 3. >512KB Markdown file also opens read-only and blocks SaveAsync
+            var largeMdNode = inspector.HarnessTree.First(n => n.Name == "large-doc.md");
+            await inspector.OpenHarnessFileNodeAsync(largeMdNode);
+            var largeMdTab = Assert.IsType<MarkdownViewerTabViewModel>(workspace.ActiveTab);
+            Assert.True(largeMdTab.IsReadOnly);
+            Assert.False(largeMdTab.CanSave);
+            largeMdTab.MarkdownContent = "overwrite md";
+            await largeMdTab.SaveAsync();
+            Assert.Equal(largeMdOriginal, await File.ReadAllTextAsync(largeMdPath, Encoding.UTF8));
+
+            shell.Shutdown();
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SidebarEmptyHintAndSubtitles_RolePresetFiltering_AndBotDeleteWorkflowSync_BehaveCleanly()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-ux-reg-{Guid.NewGuid():N}");
+        var botsRoot = Path.Combine(tempRoot, "bots");
+        var statePath = Path.Combine(tempRoot, "state.json");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var harness = new BotHarnessService(botsRoot);
+            var store = new JsonAppStateStore(statePath);
+            var git = new FakeGitService();
+            var seed = SampleWorkspaceSeed.Create(tempRoot, botsRoot);
+            seed.Tickets.Add(new TicketModel(
+                "ticket-empty-check",
+                "티켓 #5 · 빈 티켓",
+                "프로젝트 미연결 티켓",
+                WorkStatus.Planned,
+                false,
+                null,
+                [],
+                [],
+                DateTimeOffset.Now));
+            var state = new WorkspaceStateService(git, seed, harness, store);
+
+            var dispatcher = new ImmediateUiDispatcher();
+            var apiInfo = new FakeLocalApiInfo();
+            var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService(), harness, git);
+            var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), apiInfo, botHarnessService: harness);
+            var inspector = new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService(), harness);
+            var shell = new MainShellViewModel(state, apiInfo, dispatcher, sidebar, workspace, inspector, botHarnessService: harness);
+
+            // 1. All scope subtitle must NOT repeat "전문 봇"
+            await shell.ApplyScopeAsync(TicketScopeOption.All);
+            Assert.Equal("전체", sidebar.BotsSectionSubtitle);
+            Assert.False(sidebar.ShowAllScopeEmptyProjectsHint);
+
+            // 2. Empty ticket scope must NOT show All-scope empty projects hint (prevents overlap)
+            var emptyScope = shell.ScopeOptions.First(s => s.TicketId == "ticket-empty-check");
+            await shell.ApplyScopeAsync(emptyScope);
+            Assert.True(sidebar.HasNoOpenTicketProjects);
+            Assert.False(sidebar.ShowAllScopeEmptyProjectsHint);
+
+            // 3. Role presets hide BotRolePreset.Chief for specialist bots and include it for Chief
+            var specialist = state.GetBot("bot-arch")!;
+            await inspector.LoadBotAsync(specialist);
+            Assert.DoesNotContain(BotRolePreset.Chief, inspector.AvailableBotRolePresets);
+
+            var chief = state.GetChiefBot();
+            await inspector.LoadBotAsync(chief);
+            Assert.Contains(BotRolePreset.Chief, inspector.AvailableBotRolePresets);
+
+            // 4. Approving a specialist bot deletion immediately re-syncs WORKFLOW.md
+            var removableBot = state.AddBot(
+                "임시전문봇",
+                "임시 테스트",
+                AgentType.Codex,
+                "삭제 후 WORKFLOW.md 동기화 테스트",
+                activeTicketId: null,
+                harnessPath: null,
+                rolePreset: BotRolePreset.Custom,
+                scaffoldHarness: true);
+            state.AddWorkflowRule(new WorkflowRuleCreateRequest(
+                "임시 전문 봇 위임 규칙",
+                [new WorkflowStepModel(removableBot.Id, "임시 실행")]));
+
+            var workflowMdPath = Path.Combine(chief.HarnessPath, BotHarnessService.WorkflowFileName);
+            Assert.Contains("임시전문봇", await File.ReadAllTextAsync(workflowMdPath, Encoding.UTF8));
+
+            var deleteProposal = state.SubmitDeleteBotProposal(removableBot.Id, "정리 테스트");
+            Assert.NotNull(deleteProposal);
+            var decision = state.ApproveBotProposal(deleteProposal.Id, preserveHarnessOnDiskOverride: true);
+            Assert.True(decision.Succeeded);
+
+            var syncedMd = await File.ReadAllTextAsync(workflowMdPath, Encoding.UTF8);
+            Assert.DoesNotContain("임시전문봇", syncedMd);
+
+            shell.Shutdown();
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
 }
