@@ -51,10 +51,10 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0">
-                        <TextBlock Text="역할 프리셋" Style="{StaticResource FormLabelTextStyle}" />
+                        <TextBlock Text="역할 템플릿 (선택)" Style="{StaticResource FormLabelTextStyle}" />
                         <ComboBox ItemsSource="{Binding AvailableRolePresets}"
                                   SelectedItem="{Binding NewBotRolePreset, Mode=TwoWay}"
-                                  AutomationProperties.Name="봇 역할 프리셋">
+                                  AutomationProperties.Name="봇 역할 템플릿">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate>
                                     <TextBlock Text="{Binding Converter={StaticResource BotRolePresetToDisplay}}" />
@@ -76,10 +76,10 @@
                     </StackPanel>
                 </Grid>
 
-                <TextBlock Text="세부 역할" Style="{StaticResource FormLabelTextStyle}" />
+                <TextBlock Text="담당 분야 / 메모 (선택)" Style="{StaticResource FormLabelTextStyle}" />
                 <TextBox Text="{Binding NewBotRole, UpdateSourceTrigger=PropertyChanged}"
                          Margin="0,0,0,12"
-                         AutomationProperties.Name="봇 세부 역할" />
+                         AutomationProperties.Name="봇 담당 분야" />
 
                 <TextBlock Text="하네스 폴더 (bot.json · SOUL.md · MEMORY.md · AGENTS.md 자동 생성)"
                            Style="{StaticResource FormLabelTextStyle}" />

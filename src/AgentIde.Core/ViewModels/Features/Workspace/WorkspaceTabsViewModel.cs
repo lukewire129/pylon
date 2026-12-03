@@ -81,6 +81,39 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return tab;
     }
 
+    public WorkflowProcessTabViewModel OpenOrFocusWorkflowProcess(
+        IWorkspaceStateService workspaceState,
+        Action<string> onOpenBot,
+        Action onOpenWorkflowDocument,
+        Action<string>? onStatusNotice = null)
+    {
+        if (FindTab<WorkflowProcessTabViewModel>(WorkflowProcessTabViewModel.DefaultTabKey) is { } existing)
+        {
+            existing.RefreshFromState();
+            ActiveTab = existing;
+            return existing;
+        }
+
+        var tab = new WorkflowProcessTabViewModel(
+            workspaceState,
+            onOpenBot,
+            onOpenWorkflowDocument,
+            onStatusNotice);
+
+        Tabs.Add(tab);
+        ActiveTab = tab;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return tab;
+    }
+
+    public void RefreshOpenWorkflowTabs()
+    {
+        foreach (var tab in Tabs.OfType<WorkflowProcessTabViewModel>())
+        {
+            tab.RefreshFromState();
+        }
+    }
+
     public void RefreshOpenTicketGraphs(Func<string, TicketGraphSnapshot?> snapshotLookup)
     {
         foreach (var tab in Tabs.OfType<TicketGraphTabViewModel>())
@@ -240,12 +273,20 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
         if (FindTab<CodeViewerTabViewModel>(key) is { } existingCode)
         {
-            existingCode.Content = content;
+            existingCode.ReloadFromDiskContent(content);
             ActiveTab = existingCode;
             return existingCode;
         }
 
-        var codeTab = new CodeViewerTabViewModel(key, node.Name, node.FullPath, node.Extension, content);
+        var codeTab = new CodeViewerTabViewModel(
+            key,
+            node.Name,
+            node.FullPath,
+            node.Extension,
+            content,
+            node.IsVirtual,
+            _fileSystem);
+        codeTab.FileSaved += (_, savedPath) => FileSaved?.Invoke(this, savedPath);
         Tabs.Add(codeTab);
         ActiveTab = codeTab;
         return codeTab;
@@ -349,6 +390,13 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                     PersistedTabKind.TicketGraph,
                     graphTab.Title,
                     TicketId: graphTab.TicketId));
+            }
+            else if (tab is WorkflowProcessTabViewModel workflowTab)
+            {
+                entries.Add(new PersistedTabEntry(
+                    workflowTab.TabKey,
+                    PersistedTabKind.WorkflowProcess,
+                    workflowTab.Title));
             }
         }
 

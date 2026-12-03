@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using AgentIde.App.Adapters;
 using AgentIde.Core.Core.Domain;
 using AgentIde.Core.ViewModels.Features.Workspace;
@@ -8,16 +10,21 @@ namespace AgentIde.App.Views.Workspace;
 
 public partial class CodeViewerTabView : UserControl
 {
+    private CodeViewerTabViewModel? _boundVm;
+    private bool _isSyncingText;
+
     public CodeViewerTabView()
     {
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        DataContextChanged += (_, _) => SyncEditor();
+        DataContextChanged += OnDataContextChanged;
+        CodeEditor.TextChanged += OnEditorTextChanged;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        AttachViewModel(DataContext as CodeViewerTabViewModel);
         if (App.ThemeService is not null)
         {
             App.ThemeService.ThemeChanged -= OnThemeChanged;
@@ -29,9 +36,73 @@ public partial class CodeViewerTabView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        DetachViewModel();
         if (App.ThemeService is not null)
         {
             App.ThemeService.ThemeChanged -= OnThemeChanged;
+        }
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        AttachViewModel(e.NewValue as CodeViewerTabViewModel);
+        SyncEditor();
+    }
+
+    private void AttachViewModel(CodeViewerTabViewModel? vm)
+    {
+        if (ReferenceEquals(_boundVm, vm))
+        {
+            return;
+        }
+
+        DetachViewModel();
+        _boundVm = vm;
+        if (_boundVm is not null)
+        {
+            _boundVm.PropertyChanged += OnViewModelPropertyChanged;
+        }
+    }
+
+    private void DetachViewModel()
+    {
+        if (_boundVm is not null)
+        {
+            _boundVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _boundVm = null;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CodeViewerTabViewModel.Content))
+        {
+            Dispatcher.Invoke(SyncEditorTextOnly);
+        }
+    }
+
+    private void OnEditorTextChanged(object? sender, EventArgs e)
+    {
+        if (_isSyncingText || _boundVm is null || _boundVm.IsReadOnly)
+        {
+            return;
+        }
+
+        if (!string.Equals(_boundVm.Content, CodeEditor.Text, StringComparison.Ordinal))
+        {
+            _boundVm.Content = CodeEditor.Text;
+        }
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            if (_boundVm is { CanSave: true })
+            {
+                _boundVm.SaveCommand.Execute(null);
+                e.Handled = true;
+            }
         }
     }
 
@@ -42,17 +113,29 @@ public partial class CodeViewerTabView : UserControl
 
     private void SyncEditor()
     {
-        if (DataContext is not CodeViewerTabViewModel vm)
+        SyncEditorTextOnly();
+        ApplyTheme();
+    }
+
+    private void SyncEditorTextOnly()
+    {
+        if (_boundVm is null)
         {
             return;
         }
 
-        if (!string.Equals(CodeEditor.Text, vm.Content, StringComparison.Ordinal))
+        if (!string.Equals(CodeEditor.Text, _boundVm.Content, StringComparison.Ordinal))
         {
-            CodeEditor.Text = vm.Content;
+            _isSyncingText = true;
+            try
+            {
+                CodeEditor.Text = _boundVm.Content;
+            }
+            finally
+            {
+                _isSyncingText = false;
+            }
         }
-
-        ApplyTheme();
     }
 
     private void ApplyTheme()

@@ -468,6 +468,7 @@ public sealed class PowerShellSession : IPowerShellSession
                 if (!proc.HasExited)
                 {
                     proc.Kill(entireProcessTree: true);
+                    proc.WaitForExit(1500);
                 }
             }
             catch

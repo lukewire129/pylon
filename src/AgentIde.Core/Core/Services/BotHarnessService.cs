@@ -12,20 +12,62 @@ public sealed record BotHarnessScaffoldResult(
 
 public interface IBotHarnessService
 {
+    string BaseBotsDirectory { get; }
     string BuildSlug(string botName);
     string GetDefaultHarnessPath(string botName);
     BotHarnessScaffoldResult ScaffoldHarness(BotModel bot);
     bool DeleteHarnessDirectory(string? harnessPath);
     string EnsureHarnessFile(BotModel bot, string fileName);
     BotHarnessInfo ReadHarnessInfo(BotModel bot);
+    string SyncWorkflowDocument(
+        BotModel chiefBot,
+        IReadOnlyList<WorkflowRuleModel> rules,
+        IReadOnlyList<BotModel> allBots);
+    Task<HarnessTreeLoadResult> LoadHarnessTreeAsync(
+        string? harnessPath,
+        bool includeSystemFiles = true,
+        CancellationToken cancellationToken = default);
+    HarnessEntryCreateResult CreateHarnessFile(
+        string harnessRootPath,
+        string? targetRelativeDirectory,
+        string fileName,
+        string? initialContent = null);
+    HarnessEntryCreateResult CreateHarnessDirectory(
+        string harnessRootPath,
+        string? targetRelativeDirectory,
+        string folderName);
 }
 
 public sealed class BotHarnessService : IBotHarnessService
 {
     public const string BotConfigFileName = "bot.json";
+    public const string SessionFileName = "session.json";
     public const string SoulFileName = "SOUL.md";
     public const string MemoryFileName = "MEMORY.md";
     public const string AgentsFileName = "AGENTS.md";
+    public const string WorkflowFileName = "WORKFLOW.md";
+
+    private const int MaxHarnessTreeDepth = 8;
+    private const int MaxHarnessEntriesPerDirectory = 200;
+
+    private static readonly HashSet<string> SystemRootFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        BotConfigFileName,
+        SessionFileName
+    };
+
+    private static readonly HashSet<string> CoreRootDocuments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        SoulFileName,
+        MemoryFileName,
+        AgentsFileName,
+        WorkflowFileName
+    };
+
+    private static readonly HashSet<string> IgnoredHarnessDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git"
+    };
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -37,6 +79,8 @@ public sealed class BotHarnessService : IBotHarnessService
         Path.GetInvalidFileNameChars().Concat(Path.GetInvalidPathChars()).ToHashSet();
 
     private readonly string _baseBotsDirectory;
+
+    public string BaseBotsDirectory => _baseBotsDirectory;
 
     public BotHarnessService(string? baseBotsDirectory = null)
     {
@@ -104,6 +148,15 @@ public sealed class BotHarnessService : IBotHarnessService
         WriteIfMissing(Path.Combine(harnessPath, MemoryFileName), BuildMemoryTemplate(bot), created, preserved);
         WriteIfMissing(Path.Combine(harnessPath, AgentsFileName), BuildAgentsTemplate(bot), created, preserved);
 
+        if (bot.IsChief)
+        {
+            WriteIfMissing(
+                Path.Combine(harnessPath, WorkflowFileName),
+                BuildWorkflowMarkdown(bot, [], []),
+                created,
+                preserved);
+        }
+
         return new BotHarnessScaffoldResult(harnessPath, created, preserved);
     }
 
@@ -134,7 +187,9 @@ public sealed class BotHarnessService : IBotHarnessService
     {
         var resolvedPath = TryNormalizeHarnessPath(bot.HarnessPath);
         var folderExists = !string.IsNullOrWhiteSpace(resolvedPath) && Directory.Exists(resolvedPath);
-        var documentNames = new[] { SoulFileName, MemoryFileName, AgentsFileName, BotConfigFileName };
+        var documentNames = bot.IsChief
+            ? new[] { SoulFileName, MemoryFileName, AgentsFileName, WorkflowFileName, BotConfigFileName }
+            : new[] { SoulFileName, MemoryFileName, AgentsFileName, BotConfigFileName };
 
         var documents = new List<BotHarnessDocumentStatus>(documentNames.Length);
         foreach (var fileName in documentNames)
@@ -217,6 +272,7 @@ public sealed class BotHarnessService : IBotHarnessService
             root["agentType"] = bot.AgentBadge;
             root["description"] = bot.Description;
             root["harnessPath"] = resolvedPath;
+            root["isChief"] = bot.IsChief;
 
             AtomicFileWriter.WriteAllText(botJsonPath, root.ToJsonString(JsonOptions));
         }
@@ -349,6 +405,499 @@ public sealed class BotHarnessService : IBotHarnessService
         created.Add(filePath);
     }
 
+    public string SyncWorkflowDocument(
+        BotModel chiefBot,
+        IReadOnlyList<WorkflowRuleModel> rules,
+        IReadOnlyList<BotModel> allBots)
+    {
+        var harnessPath = string.IsNullOrWhiteSpace(chiefBot.HarnessPath)
+            ? GetDefaultHarnessPath(chiefBot.IsChief ? "chief" : chiefBot.Name)
+            : Path.GetFullPath(chiefBot.HarnessPath.Trim());
+
+        Directory.CreateDirectory(harnessPath);
+        var workflowPath = Path.Combine(harnessPath, WorkflowFileName);
+        var markdown = BuildWorkflowMarkdown(chiefBot, rules, allBots);
+        AtomicFileWriter.WriteAllText(workflowPath, markdown);
+        return workflowPath;
+    }
+
+    public Task<HarnessTreeLoadResult> LoadHarnessTreeAsync(
+        string? harnessPath,
+        bool includeSystemFiles = true,
+        CancellationToken cancellationToken = default)
+    {
+        var resolvedPath = TryNormalizeHarnessPath(harnessPath);
+        if (string.IsNullOrWhiteSpace(resolvedPath))
+        {
+            return Task.FromResult(new HarnessTreeLoadResult(
+                string.Empty,
+                HarnessTreeLoadState.NotConfigured,
+                Array.Empty<HarnessTreeNode>(),
+                TotalFileCount: 0,
+                TotalDirectoryCount: 0));
+        }
+
+        if (!Directory.Exists(resolvedPath))
+        {
+            return Task.FromResult(new HarnessTreeLoadResult(
+                resolvedPath,
+                HarnessTreeLoadState.FolderNotFound,
+                Array.Empty<HarnessTreeNode>(),
+                TotalFileCount: 0,
+                TotalDirectoryCount: 0));
+        }
+
+        return Task.Run(() =>
+        {
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var totalFiles = 0;
+                var totalDirs = 0;
+                var nodes = ScanHarnessDirectory(
+                    resolvedPath,
+                    resolvedPath,
+                    depth: 0,
+                    includeSystemFiles,
+                    ref totalFiles,
+                    ref totalDirs,
+                    cancellationToken);
+
+                var state = nodes.Count == 0
+                    ? HarnessTreeLoadState.Empty
+                    : HarnessTreeLoadState.Loaded;
+
+                return new HarnessTreeLoadResult(
+                    resolvedPath,
+                    state,
+                    nodes,
+                    totalFiles,
+                    totalDirs);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return new HarnessTreeLoadResult(
+                    resolvedPath,
+                    HarnessTreeLoadState.Error,
+                    Array.Empty<HarnessTreeNode>(),
+                    TotalFileCount: 0,
+                    TotalDirectoryCount: 0,
+                    ErrorMessage: $"하네스 폴더를 읽지 못했습니다: {ex.Message}");
+            }
+        }, cancellationToken);
+    }
+
+    public HarnessEntryCreateResult CreateHarnessFile(
+        string harnessRootPath,
+        string? targetRelativeDirectory,
+        string fileName,
+        string? initialContent = null)
+    {
+        var validation = ResolveSafeChildPath(harnessRootPath, targetRelativeDirectory, fileName, isDirectory: false);
+        if (!validation.Succeeded)
+        {
+            return new HarnessEntryCreateResult(false, validation.ErrorMessage!);
+        }
+
+        var fullPath = validation.FullPath!;
+        if (File.Exists(fullPath) || Directory.Exists(fullPath))
+        {
+            return new HarnessEntryCreateResult(false, $"이미 같은 이름의 파일 또는 폴더가 존재합니다: {validation.RelativePath}");
+        }
+
+        try
+        {
+            var parentDir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrWhiteSpace(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            var content = initialContent ?? BuildStarterFileContent(Path.GetFileName(fullPath));
+            AtomicFileWriter.WriteAllText(fullPath, content);
+
+            var fileInfo = new FileInfo(fullPath);
+            var isRoot = !validation.RelativePath!.Contains('/');
+            var node = new HarnessTreeNode
+            {
+                Name = fileInfo.Name,
+                FullPath = fullPath,
+                RelativePath = validation.RelativePath,
+                IsDirectory = false,
+                Extension = fileInfo.Extension,
+                SizeBytes = fileInfo.Length,
+                IsSystemFile = isRoot && SystemRootFiles.Contains(fileInfo.Name),
+                IsCoreDocument = isRoot && CoreRootDocuments.Contains(fileInfo.Name)
+            };
+
+            return new HarnessEntryCreateResult(true, $"파일을 생성했습니다: {validation.RelativePath}", node);
+        }
+        catch (Exception ex)
+        {
+            return new HarnessEntryCreateResult(false, $"파일을 생성하지 못했습니다: {ex.Message}");
+        }
+    }
+
+    public HarnessEntryCreateResult CreateHarnessDirectory(
+        string harnessRootPath,
+        string? targetRelativeDirectory,
+        string folderName)
+    {
+        var validation = ResolveSafeChildPath(harnessRootPath, targetRelativeDirectory, folderName, isDirectory: true);
+        if (!validation.Succeeded)
+        {
+            return new HarnessEntryCreateResult(false, validation.ErrorMessage!);
+        }
+
+        var fullPath = validation.FullPath!;
+        if (Directory.Exists(fullPath) || File.Exists(fullPath))
+        {
+            return new HarnessEntryCreateResult(false, $"이미 같은 이름의 폴더 또는 파일이 존재합니다: {validation.RelativePath}");
+        }
+
+        try
+        {
+            Directory.CreateDirectory(fullPath);
+            var dirInfo = new DirectoryInfo(fullPath);
+            var node = new HarnessTreeNode
+            {
+                Name = dirInfo.Name,
+                FullPath = fullPath,
+                RelativePath = validation.RelativePath!,
+                IsDirectory = true
+            };
+
+            return new HarnessEntryCreateResult(true, $"폴더를 생성했습니다: {validation.RelativePath}", node);
+        }
+        catch (Exception ex)
+        {
+            return new HarnessEntryCreateResult(false, $"폴더를 생성하지 못했습니다: {ex.Message}");
+        }
+    }
+
+    private static List<HarnessTreeNode> ScanHarnessDirectory(
+        string rootPath,
+        string currentPath,
+        int depth,
+        bool includeSystemFiles,
+        ref int totalFiles,
+        ref int totalDirs,
+        CancellationToken cancellationToken)
+    {
+        var result = new List<HarnessTreeNode>();
+        if (depth > MaxHarnessTreeDepth)
+        {
+            return result;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var directories = Directory.GetDirectories(currentPath)
+            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .Take(MaxHarnessEntriesPerDirectory);
+
+        foreach (var dir in directories)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(dir);
+            if (IgnoredHarnessDirectories.Contains(name))
+            {
+                continue;
+            }
+
+            var relative = Path.GetRelativePath(rootPath, dir).Replace('\\', '/');
+            List<HarnessTreeNode> children;
+            try
+            {
+                children = ScanHarnessDirectory(
+                    rootPath,
+                    dir,
+                    depth + 1,
+                    includeSystemFiles,
+                    ref totalFiles,
+                    ref totalDirs,
+                    cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                children = [];
+            }
+
+            totalDirs++;
+            result.Add(new HarnessTreeNode
+            {
+                Name = name,
+                FullPath = dir,
+                RelativePath = relative,
+                IsDirectory = true,
+                Children = children
+            });
+        }
+
+        var files = Directory.GetFiles(currentPath)
+            .OrderBy(f => GetFileSortBucket(Path.GetFileName(f), depth == 0))
+            .ThenBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .Take(MaxHarnessEntriesPerDirectory);
+
+        foreach (var file in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(file);
+            var isRoot = depth == 0;
+            var isSystemFile = isRoot && SystemRootFiles.Contains(name);
+            if (isSystemFile && !includeSystemFiles)
+            {
+                continue;
+            }
+
+            long sizeBytes = 0;
+            try
+            {
+                sizeBytes = new FileInfo(file).Length;
+            }
+            catch
+            {
+                // Keep entry visible even if metadata query fails transiently.
+            }
+
+            var relative = Path.GetRelativePath(rootPath, file).Replace('\\', '/');
+            totalFiles++;
+            result.Add(new HarnessTreeNode
+            {
+                Name = name,
+                FullPath = file,
+                RelativePath = relative,
+                IsDirectory = false,
+                Extension = Path.GetExtension(file),
+                SizeBytes = sizeBytes,
+                IsSystemFile = isSystemFile,
+                IsCoreDocument = isRoot && CoreRootDocuments.Contains(name)
+            });
+        }
+
+        return result;
+    }
+
+    private static int GetFileSortBucket(string fileName, bool isRoot)
+    {
+        if (!isRoot)
+        {
+            return 1;
+        }
+
+        if (CoreRootDocuments.Contains(fileName))
+        {
+            return 0;
+        }
+
+        if (SystemRootFiles.Contains(fileName))
+        {
+            return 2;
+        }
+
+        return 1;
+    }
+
+    private static (bool Succeeded, string? FullPath, string? RelativePath, string? ErrorMessage) ResolveSafeChildPath(
+        string harnessRootPath,
+        string? targetRelativeDirectory,
+        string rawName,
+        bool isDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(harnessRootPath))
+        {
+            return (false, null, null, "하네스 경로가 설정되지 않았습니다.");
+        }
+
+        string resolvedRoot;
+        try
+        {
+            resolvedRoot = Path.GetFullPath(harnessRootPath.Trim())
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch (Exception ex)
+        {
+            return (false, null, null, $"유효하지 않은 하네스 경로입니다: {ex.Message}");
+        }
+
+        if (!Directory.Exists(resolvedRoot))
+        {
+            return (false, null, null, "하네스 폴더가 존재하지 않습니다. 먼저 하네스를 초기화해 주세요.");
+        }
+
+        var trimmedName = rawName?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedName))
+        {
+            return (false, null, null, isDirectory ? "새 폴더 이름을 입력해 주세요." : "새 파일 이름을 입력해 주세요.");
+        }
+
+        if (Path.IsPathRooted(trimmedName) || trimmedName.Contains(':'))
+        {
+            return (false, null, null, "하네스 폴더 외부 경로나 절대 경로는 사용할 수 없습니다.");
+        }
+
+        var normalizedBaseDir = resolvedRoot;
+        if (!string.IsNullOrWhiteSpace(targetRelativeDirectory))
+        {
+            var baseRel = targetRelativeDirectory.Trim().Replace('/', Path.DirectorySeparatorChar);
+            if (Path.IsPathRooted(baseRel) || baseRel.Contains(':'))
+            {
+                return (false, null, null, "기준 폴더 경로가 하네스 범위를 벗어납니다.");
+            }
+
+            var candidateBase = Path.GetFullPath(Path.Combine(resolvedRoot, baseRel))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!IsSameOrInsideRoot(resolvedRoot, candidateBase))
+            {
+                return (false, null, null, "기준 폴더가 하네스 폴더 외부에 있습니다.");
+            }
+
+            normalizedBaseDir = candidateBase;
+        }
+
+        var segments = trimmedName
+            .Replace('\\', '/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return (false, null, null, isDirectory ? "유효한 폴더 이름을 입력해 주세요." : "유효한 파일 이름을 입력해 주세요.");
+        }
+
+        var invalidFileChars = Path.GetInvalidFileNameChars().ToHashSet();
+        foreach (var segment in segments)
+        {
+            if (segment is "." or ".." || segment.Any(ch => invalidFileChars.Contains(ch)))
+            {
+                return (false, null, null, "하네스 폴더 외부 경로(..)나 잘못된 문자는 사용할 수 없습니다.");
+            }
+        }
+
+        var combined = Path.Combine(new[] { normalizedBaseDir }.Concat(segments).ToArray());
+        string resolvedTarget;
+        try
+        {
+            resolvedTarget = Path.GetFullPath(combined)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch (Exception ex)
+        {
+            return (false, null, null, $"유효하지 않은 경로입니다: {ex.Message}");
+        }
+
+        if (!IsStrictlyInsideRoot(resolvedRoot, resolvedTarget))
+        {
+            return (false, null, null, "하네스 폴더 외부 경로에는 생성할 수 없습니다.");
+        }
+
+        var relativePath = Path.GetRelativePath(resolvedRoot, resolvedTarget).Replace('\\', '/');
+        return (true, resolvedTarget, relativePath, null);
+    }
+
+    private static bool IsSameOrInsideRoot(string resolvedRoot, string candidatePath)
+    {
+        if (string.Equals(resolvedRoot, candidatePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return IsStrictlyInsideRoot(resolvedRoot, candidatePath);
+    }
+
+    private static bool IsStrictlyInsideRoot(string resolvedRoot, string candidatePath)
+    {
+        var rootWithSep = resolvedRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? resolvedRoot
+            : resolvedRoot + Path.DirectorySeparatorChar;
+        return candidatePath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(candidatePath, resolvedRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string BuildStarterFileContent(string fileName)
+    {
+        var ext = Path.GetExtension(fileName);
+        if (string.Equals(ext, ".md", StringComparison.OrdinalIgnoreCase))
+        {
+            var title = Path.GetFileNameWithoutExtension(fileName);
+            return $"# {title}\r\n\r\n";
+        }
+
+        if (string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
+        {
+            return "{\r\n}\r\n";
+        }
+
+        return string.Empty;
+    }
+
+    private static string BuildWorkflowMarkdown(
+        BotModel chiefBot,
+        IReadOnlyList<WorkflowRuleModel> rules,
+        IReadOnlyList<BotModel> allBots)
+    {
+        var botLookup = allBots.ToDictionary(b => b.Id, b => b, StringComparer.OrdinalIgnoreCase);
+        var orderedRules = rules.OrderBy(r => r.Order).ToList();
+        var activeCount = orderedRules.Count(r => r.IsEnabled);
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"# WORKFLOW — {chiefBot.Name} 업무 프로세스 (위임 규칙)");
+        sb.AppendLine();
+        sb.AppendLine("> 이 문서는 AgentIde `state.json`과 양방향 동기화되는 단일 진실 원천(SSoT) 요약본입니다.");
+        sb.AppendLine("> 대화 중 오너와 새 위임 규칙을 합의하면 `$AGENTIDE_API/api/workflows` (`GET`/`POST`/`PUT`/`DELETE`)로 즉시 반영할 수 있습니다.");
+        sb.AppendLine();
+        sb.AppendLine($"- **메인 비서:** {chiefBot.Name} (`{chiefBot.Id}` · `{chiefBot.AgentBadge}`)");
+        sb.AppendLine($"- **활성 규칙:** {activeCount} / 전체 {orderedRules.Count}");
+        sb.AppendLine();
+
+        if (orderedRules.Count == 0)
+        {
+            sb.AppendLine("## 등록된 위임 규칙 없음");
+            sb.AppendLine("- 아직 등록된 업무 프로세스 규칙이 없습니다. AgentIde 「업무 프로세스」 탭 또는 `/api/workflows`로 규칙을 추가하세요.");
+            return sb.ToString();
+        }
+
+        sb.AppendLine("## 위임 규칙 목록");
+        sb.AppendLine();
+
+        for (var i = 0; i < orderedRules.Count; i++)
+        {
+            var rule = orderedRules[i];
+            var stateBadge = rule.IsEnabled ? "활성" : "비활성";
+            sb.AppendLine($"### {i + 1}. [{stateBadge}] {rule.Condition}");
+            sb.AppendLine($"- **규칙 ID:** `{rule.Id}`");
+
+            var routeParts = new List<string> { "나", chiefBot.Name };
+            for (var s = 0; s < rule.Steps.Count; s++)
+            {
+                var step = rule.Steps[s];
+                var botName = botLookup.TryGetValue(step.BotId, out var matched)
+                    ? $"{matched.Name} (`{matched.AgentBadge}`)"
+                    : $"`{step.BotId}`";
+                var stepLabel = string.IsNullOrWhiteSpace(step.ActionNote)
+                    ? $"{s + 1}단계: {botName}"
+                    : $"{s + 1}단계: {botName} — {step.ActionNote}";
+                routeParts.Add(stepLabel);
+            }
+
+            sb.AppendLine($"- **흐름:** {string.Join(" → ", routeParts)}");
+            if (!string.IsNullOrWhiteSpace(rule.Guidance))
+            {
+                sb.AppendLine($"- **원칙/메모:** {rule.Guidance}");
+            }
+
+            sb.AppendLine();
+        }
+
+        return sb.ToString();
+    }
+
     private static string BuildBotJson(BotModel bot, string harnessPath)
     {
         var document = new
@@ -360,6 +909,7 @@ public sealed class BotHarnessService : IBotHarnessService
             agentType = bot.AgentBadge,
             description = bot.Description,
             harnessPath,
+            isChief = bot.IsChief,
             policy = new
             {
                 requireApprovalForCreate = true,
@@ -389,6 +939,10 @@ public sealed class BotHarnessService : IBotHarnessService
 
     private static string BuildAgentsTemplate(BotModel bot)
     {
+        var workflowLine = bot.IsChief
+            ? "3. `WORKFLOW.md` — 오너와 합의된 전문 봇 위임 규칙 확인 및 `/api/workflows` 동기화\r\n4. `skills/` — 프로젝트 전용 스킬 및 체크리스트 로드\r\n5. `bot.json` — 연결 에이전트(`" + bot.AgentBadge + "`)와 기본 승인 정책 확인"
+            : "3. `skills/` — 프로젝트 전용 스킬 및 체크리스트 로드\r\n4. `bot.json` — 연결 에이전트(`" + bot.AgentBadge + "`)와 기본 승인 정책 확인";
+
         return $"""
             # AGENTS — {bot.Name}
 
@@ -396,8 +950,7 @@ public sealed class BotHarnessService : IBotHarnessService
 
             1. `SOUL.md` — 봇의 정체성, 역할 프리셋(`{bot.RolePreset}`), 작업 원칙 확인
             2. `MEMORY.md` 및 `memory/` — 최근 결정 사항, 제약, 이어받을 작업 맥락 확인
-            3. `skills/` — 프로젝트 전용 스킬 및 체크리스트 로드
-            4. `bot.json` — 연결 에이전트(`{bot.AgentBadge}`)와 기본 승인 정책 확인
+            {workflowLine}
 
             ## 작업 규칙
             - 중요한 설계 결정이나 회귀 위험 요소는 작업 종료 전 `MEMORY.md`에 짧게 남깁니다.

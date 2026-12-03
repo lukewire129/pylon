@@ -19,6 +19,10 @@
         <wsViews:TicketGraphTabView />
     </DataTemplate>
 
+    <DataTemplate DataType="{x:Type wsVm:WorkflowProcessTabViewModel}">
+        <wsViews:WorkflowProcessTabView />
+    </DataTemplate>
+
     <DataTemplate DataType="{x:Type wsVm:TerminalTabViewModel}">
         <wsViews:TerminalTabView />
     </DataTemplate>

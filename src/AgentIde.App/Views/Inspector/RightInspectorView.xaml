@@ -69,8 +69,19 @@
             </Grid.RowDefinitions>
 
             <Border Grid.Row="0" Padding="12,12,12,8">
-                <TextBlock Text="전체 티켓 진행 현황"
-                           Style="{StaticResource SectionHeaderTextStyle}" />
+                <DockPanel>
+                    <ui:Button DockPanel.Dock="Right"
+                               Content="업무 프로세스"
+                               Icon="{ui:SymbolIcon Organization20}"
+                               Appearance="Secondary"
+                               Padding="8,4"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Command="{Binding OpenWorkflowProcessCommand}"
+                               AutomationProperties.Name="업무 프로세스 맵 열기" />
+                    <TextBlock Text="전체 티켓 진행 현황"
+                               Style="{StaticResource SectionHeaderTextStyle}"
+                               VerticalAlignment="Center" />
+                </DockPanel>
             </Border>
 
             <ListBox Grid.Row="1"
@@ -202,6 +213,21 @@
 
                     <DockPanel Margin="0,6,0,0"
                                DataContext="{Binding ActiveBot}">
+                        <Border DockPanel.Dock="Right"
+                                Visibility="{Binding IsChief, Converter={StaticResource BoolToVisibility}}"
+                                Background="{DynamicResource AccentSubtleBrush}"
+                                BorderBrush="{DynamicResource AccentPrimaryBrush}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="6,2"
+                                Margin="6,0,0,0"
+                                VerticalAlignment="Center"
+                                ToolTip="메인 비서는 기본 대화 창구로 삭제 보호됩니다">
+                            <TextBlock Text="메인 비서 · 삭제 보호"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentPrimaryBrush}" />
+                        </Border>
                         <StackPanel DockPanel.Dock="Left"
                                     Orientation="Horizontal"
                                     VerticalAlignment="Center">
@@ -243,7 +269,7 @@
                                    Appearance="Secondary"
                                    Padding="10,4"
                                    FontSize="{StaticResource FontSizeSmall}"
-                                   Margin="0,0,8,0"
+                                   Margin="0,0,8,4"
                                    Command="{Binding BeginEditBotSettingsCommand}"
                                    AutomationProperties.AutomationId="BeginEditBotSettingsButton"
                                    AutomationProperties.Name="봇 설정 편집" />
@@ -252,10 +278,21 @@
                                    Appearance="Secondary"
                                    Padding="10,4"
                                    FontSize="{StaticResource FontSizeSmall}"
+                                   Margin="0,0,8,4"
                                    ToolTip="봇 에이전트 터미널로 이동"
                                    Command="{Binding FocusActiveBotTerminalCommand}"
                                    AutomationProperties.AutomationId="FocusActiveBotTerminalButton"
                                    AutomationProperties.Name="봇 터미널 열기" />
+                        <ui:Button Visibility="{Binding IsActiveBotChief, Converter={StaticResource BoolToVisibility}}"
+                                   Content="프로세스 맵 열기"
+                                   Icon="{ui:SymbolIcon Organization20}"
+                                   Appearance="Primary"
+                                   Padding="10,4"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Margin="0,0,0,4"
+                                   Command="{Binding OpenWorkflowProcessCommand}"
+                                   AutomationProperties.AutomationId="ChiefOpenWorkflowMapButton"
+                                   AutomationProperties.Name="업무 프로세스 맵 열기" />
                     </WrapPanel>
                 </StackPanel>
             </Border>
@@ -302,6 +339,117 @@
                                        Command="{Binding RefreshBotInspectorCommand}" />
                         </StackPanel>
                     </Border>
+
+                    <!-- Chief-only Section: Workflow Process Summary & Quick Toggle -->
+                    <StackPanel Visibility="{Binding IsActiveBotChief, Converter={StaticResource BoolToVisibility}}"
+                                AutomationProperties.AutomationId="ChiefWorkflowSummarySection">
+                        <StackPanel Margin="12,16,12,16">
+                            <DockPanel Margin="0,0,0,8">
+                                <StackPanel DockPanel.Dock="Right"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center">
+                                    <Border Style="{StaticResource AgentBadgeBorderStyle}" Margin="0,0,6,0">
+                                        <TextBlock FontFamily="{DynamicResource MonoFontFamily}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   Typography.NumeralAlignment="Tabular"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}">
+                                            <Run Text="{Binding ChiefActiveWorkflowRuleCount, Mode=OneWay}" />
+                                            <Run Text="/" />
+                                            <Run Text="{Binding ChiefTotalWorkflowRuleCount, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </Border>
+                                    <ui:Button Content="맵 열기"
+                                               Appearance="Secondary"
+                                               Padding="8,3"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Command="{Binding OpenWorkflowProcessCommand}"
+                                               AutomationProperties.Name="프로세스 맵 열기" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon Symbol="Organization20"
+                                                   FontSize="14"
+                                                   Foreground="{DynamicResource AccentPrimaryBrush}"
+                                                   Margin="0,0,8,0" />
+                                    <TextBlock Text="업무 프로세스"
+                                               Style="{StaticResource SectionHeaderTextStyle}" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <ItemsControl ItemsSource="{Binding ChiefWorkflowRules}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="8,6"
+                                                Margin="0,0,0,6">
+                                            <StackPanel>
+                                                <DockPanel>
+                                                    <StackPanel DockPanel.Dock="Right"
+                                                                Orientation="Horizontal"
+                                                                VerticalAlignment="Center"
+                                                                Margin="6,0,0,0">
+                                                        <ui:Button Icon="{ui:SymbolIcon ArrowUp16}"
+                                                                   Appearance="Transparent"
+                                                                   MinWidth="22"
+                                                                   MinHeight="22"
+                                                                   Padding="2"
+                                                                   IsEnabled="{Binding CanMoveUp}"
+                                                                   ToolTip="위로 이동"
+                                                                   Command="{Binding DataContext.MoveChiefWorkflowRuleUpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                   CommandParameter="{Binding}" />
+                                                        <ui:Button Icon="{ui:SymbolIcon ArrowDown16}"
+                                                                   Appearance="Transparent"
+                                                                   MinWidth="22"
+                                                                   MinHeight="22"
+                                                                   Padding="2"
+                                                                   IsEnabled="{Binding CanMoveDown}"
+                                                                   ToolTip="아래로 이동"
+                                                                   Command="{Binding DataContext.MoveChiefWorkflowRuleDownCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                   CommandParameter="{Binding}" />
+                                                        <ui:ToggleSwitch IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                                                         Command="{Binding DataContext.ToggleChiefWorkflowRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                         CommandParameter="{Binding}"
+                                                                         Margin="4,0,0,0"
+                                                                         ToolTip="규칙 활성/비활성 전환" />
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding Condition}"
+                                                               FontSize="{StaticResource FontSizeSmall}"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               TextWrapping="Wrap"
+                                                               VerticalAlignment="Center" />
+                                                </DockPanel>
+                                                <TextBlock Text="{Binding RouteSummaryText}"
+                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource AccentPrimaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,4,0,0" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <StackPanel Visibility="{Binding HasNoChiefWorkflowRules, Converter={StaticResource BoolToVisibility}}"
+                                        Margin="0,4,0,0">
+                                <TextBlock Text="등록된 위임 규칙이 없습니다."
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="0,0,0,6" />
+                                <ui:Button Content="프로세스 맵에서 규칙 추가"
+                                           Appearance="Secondary"
+                                           HorizontalAlignment="Left"
+                                           Padding="10,4"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Command="{Binding OpenWorkflowProcessCommand}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+                    </StackPanel>
 
                     <!-- Section 1: Basic Settings (Read <-> Inline Edit) -->
                     <StackPanel Margin="12,16,12,16">
@@ -590,69 +738,289 @@
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,12" />
 
-                        <!-- Harness Documents Quick Open -->
-                        <TextBlock Text="문서 바로 열기"
-                                   FontSize="{StaticResource FontSizeCaption}"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   Margin="0,0,0,6" />
-                        <ItemsControl ItemsSource="{Binding ActiveBotHarnessInfo.Documents}"
-                                      Margin="0,0,0,12">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <ui:Button Appearance="Secondary"
+                        <!-- Harness Folder Tree Explorer (Full Recursive TreeView + Inline Create + 4-State Handling) -->
+                        <DockPanel Margin="0,0,0,6">
+                            <StackPanel DockPanel.Dock="Right"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center">
+                                <ui:Button Icon="{ui:SymbolIcon DocumentAdd16}"
+                                           Appearance="Transparent"
+                                           MinWidth="26"
+                                           MinHeight="26"
+                                           Padding="4"
+                                           ToolTip="선택 폴더(또는 루트)에 새 파일 만들기"
+                                           Command="{Binding BeginCreateHarnessFileCommand}"
+                                           AutomationProperties.AutomationId="CreateHarnessFileButton"
+                                           AutomationProperties.Name="하네스 새 파일 생성" />
+                                <ui:Button Icon="{ui:SymbolIcon FolderAdd20}"
+                                           Appearance="Transparent"
+                                           MinWidth="26"
+                                           MinHeight="26"
+                                           Padding="4"
+                                           ToolTip="선택 폴더(또는 루트)에 새 폴더 만들기"
+                                           Command="{Binding BeginCreateHarnessDirectoryCommand}"
+                                           AutomationProperties.AutomationId="CreateHarnessDirButton"
+                                           AutomationProperties.Name="하네스 새 폴더 생성" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="하네스 폴더 트리"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Typography.NumeralAlignment="Tabular"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="6,0,0,0"
+                                           VerticalAlignment="Center">
+                                    <Run Text="(" />
+                                    <Run Text="{Binding HarnessTotalDirectoryCount, Mode=OneWay}" />
+                                    <Run Text="폴더 · " />
+                                    <Run Text="{Binding HarnessTotalFileCount, Mode=OneWay}" />
+                                    <Run Text="파일)" />
+                                </TextBlock>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- System Files Filter Toggle & Selected Target Folder Indicator -->
+                        <DockPanel Margin="0,0,0,8">
+                            <CheckBox DockPanel.Dock="Right"
+                                      IsChecked="{Binding ShowHarnessSystemFiles, Mode=TwoWay}"
+                                      Content="시스템 파일"
+                                      FontSize="{StaticResource FontSizeCaption}"
+                                      Foreground="{DynamicResource TextSecondaryBrush}"
+                                      ToolTip="bot.json, session.json 표시 여부"
+                                      VerticalAlignment="Center"
+                                      AutomationProperties.Name="하네스 시스템 파일 표시" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="기준:"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="0,0,4,0"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding SelectedHarnessTargetLabel}"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource AccentPrimaryBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           MaxWidth="130"
+                                           VerticalAlignment="Center" />
+                                <ui:Button Visibility="{Binding HasSelectedHarnessSubfolder, Converter={StaticResource BoolToVisibility}}"
+                                           Content="루트"
+                                           Appearance="Transparent"
+                                           Padding="4,1"
+                                           Margin="4,0,0,0"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           ToolTip="생성 기준 위치를 하네스 루트로 초기화"
+                                           Command="{Binding ResetHarnessTargetToRootCommand}" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Inline Create File / Folder Form -->
+                        <Border Visibility="{Binding IsCreatingHarnessEntry, Converter={StaticResource BoolToVisibility}}"
+                                Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AccentPrimaryBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="10,8"
+                                Margin="0,0,0,10"
+                                AutomationProperties.AutomationId="CreateHarnessEntryPanel">
+                            <StackPanel>
+                                <TextBlock Text="{Binding NewHarnessEntryPromptLabel}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Margin="0,0,0,6" />
+                                <TextBox Text="{Binding NewHarnessEntryName, UpdateSourceTrigger=PropertyChanged}"
+                                         FontFamily="{DynamicResource MonoFontFamily}"
+                                         FontSize="{StaticResource FontSizeSmall}"
+                                         Margin="0,0,0,6"
+                                         AutomationProperties.AutomationId="NewHarnessEntryNameBox"
+                                         AutomationProperties.Name="새 하네스 파일 또는 폴더 이름" />
+                                <TextBlock Visibility="{Binding NewHarnessEntryValidationError, Converter={StaticResource StringToVisibility}}"
+                                           Text="{Binding NewHarnessEntryValidationError}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource StatusDangerBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,6" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <ui:Button Content="취소"
+                                               Appearance="Secondary"
+                                               Padding="8,3"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Margin="0,0,6,0"
+                                               Command="{Binding CancelCreateHarnessEntryCommand}" />
+                                    <ui:Button Content="{Binding NewHarnessEntryConfirmText}"
+                                               Appearance="Primary"
+                                               Padding="10,3"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Command="{Binding ConfirmCreateHarnessEntryCommand}"
+                                               AutomationProperties.AutomationId="ConfirmCreateHarnessEntryButton" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Harness Tree 4 States + Recursive TreeView -->
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="4"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <!-- State 1: Loading -->
+                                <TextBlock Visibility="{Binding IsLoadingHarnessTree, Converter={StaticResource BoolToVisibility}}"
+                                           Text="하네스 폴더 트리를 불러오는 중..."
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Padding="8,10" />
+
+                                <!-- State 2: Loaded TreeView -->
+                                <TreeView x:Name="HarnessFileTree"
+                                          Visibility="{Binding ShowHarnessTreeLoaded, Converter={StaticResource BoolToVisibility}}"
+                                          ItemsSource="{Binding HarnessTree}"
+                                          MaxHeight="260"
+                                          Background="Transparent"
+                                          BorderThickness="0"
+                                          Padding="2"
+                                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                          SelectedItemChanged="OnHarnessTreeSelectedItemChanged"
+                                          AutomationProperties.AutomationId="BotHarnessTreeView">
+                                    <TreeView.Resources>
+                                        <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                                        <HierarchicalDataTemplate DataType="{x:Type domain:HarnessTreeNode}"
+                                                                  ItemsSource="{Binding Children}">
+                                            <Grid Margin="0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <ui:SymbolIcon Grid.Column="0"
+                                                               FontSize="13"
+                                                               Margin="0,0,6,0"
+                                                               VerticalAlignment="Center">
+                                                    <ui:SymbolIcon.Style>
+                                                        <Style TargetType="ui:SymbolIcon">
+                                                            <Setter Property="Symbol" Value="Document20" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsDirectory}" Value="True">
+                                                                    <Setter Property="Symbol" Value="Folder20" />
+                                                                    <Setter Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsMarkdown}" Value="True">
+                                                                    <Setter Property="Symbol" Value="DocumentText20" />
+                                                                    <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsSystemFile}" Value="True">
+                                                                    <Setter Property="Symbol" Value="Settings20" />
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </ui:SymbolIcon.Style>
+                                                </ui:SymbolIcon>
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding Name}"
+                                                           ToolTip="{Binding RelativePath}"
+                                                           FontSize="{StaticResource FontSizeSmall}"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <Border Grid.Column="2"
+                                                        Visibility="{Binding HasBadge, Converter={StaticResource BoolToVisibility}}"
+                                                        Style="{StaticResource AgentBadgeBorderStyle}"
+                                                        Padding="4,0"
+                                                        Margin="6,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding BadgeText}"
+                                                               FontSize="10"
+                                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                                </Border>
+                                                <TextBlock Grid.Column="3"
+                                                           Text="{Binding SizeDisplayText}"
+                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                           FontSize="10"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           Margin="6,0,4,0"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </HierarchicalDataTemplate>
+                                    </TreeView.Resources>
+                                    <TreeView.ItemContainerStyle>
+                                        <Style TargetType="TreeViewItem">
+                                            <Setter Property="AutomationProperties.Name" Value="{Binding RelativePath}" />
+                                            <Setter Property="IsExpanded" Value="True" />
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                        </Style>
+                                    </TreeView.ItemContainerStyle>
+                                </TreeView>
+
+                                <!-- State 3a: Not Configured -->
+                                <StackPanel Visibility="{Binding ShowHarnessTreeNotConfigured, Converter={StaticResource BoolToVisibility}}"
+                                            Margin="8,10">
+                                    <TextBlock Text="하네스 경로가 지정되지 않았습니다."
+                                               FontSize="{StaticResource FontSizeSmall}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <!-- State 3b: Missing Folder -->
+                                <StackPanel Visibility="{Binding ShowHarnessTreeMissingFolder, Converter={StaticResource BoolToVisibility}}"
+                                            Margin="8,10">
+                                    <TextBlock Text="하네스 폴더가 디스크에 아직 없습니다."
+                                               FontSize="{StaticResource FontSizeSmall}"
+                                               Foreground="{DynamicResource StatusWarningBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,6" />
+                                    <ui:Button Content="하네스 폴더 초기화"
+                                               Icon="{ui:SymbolIcon FolderAdd20}"
+                                               Appearance="Secondary"
+                                               HorizontalAlignment="Left"
                                                Padding="8,4"
-                                               Margin="0,0,6,6"
-                                               ToolTip="{Binding FullPath}"
-                                               Command="{Binding DataContext.OpenBotHarnessDocumentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                               CommandParameter="{Binding FileName}"
-                                               AutomationProperties.Name="{Binding FileName, StringFormat={}{0} 열기}">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <ui:SymbolIcon FontSize="13"
-                                                           Margin="0,0,6,0"
-                                                           VerticalAlignment="Center">
-                                                <ui:SymbolIcon.Style>
-                                                    <Style TargetType="ui:SymbolIcon">
-                                                        <Setter Property="Symbol" Value="DocumentAdd16" />
-                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding Exists}" Value="True">
-                                                                <Setter Property="Symbol" Value="DocumentCheckmark16" />
-                                                                <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </ui:SymbolIcon.Style>
-                                            </ui:SymbolIcon>
-                                            <TextBlock Text="{Binding FileName}"
-                                                       FontFamily="{DynamicResource MonoFontFamily}"
-                                                       FontSize="{StaticResource FontSizeCaption}"
-                                                       VerticalAlignment="Center">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding Exists}" Value="True">
-                                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                            <TextBlock Visibility="{Binding Exists, Converter={StaticResource InverseBoolToVisibility}}"
-                                                       Text=" (미생성)"
-                                                       FontSize="{StaticResource FontSizeCaption}"
-                                                       Foreground="{DynamicResource TextMutedBrush}"
-                                                       VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </ui:Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Command="{Binding ScaffoldActiveBotHarnessCommand}" />
+                                </StackPanel>
+
+                                <!-- State 3c: Empty Folder -->
+                                <StackPanel Visibility="{Binding ShowHarnessTreeEmpty, Converter={StaticResource BoolToVisibility}}"
+                                            Margin="8,10">
+                                    <TextBlock Text="표시할 파일이나 폴더가 없습니다."
+                                               FontSize="{StaticResource FontSizeSmall}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="0,0,0,6" />
+                                    <ui:Button Content="새 파일 만들기"
+                                               Icon="{ui:SymbolIcon DocumentAdd16}"
+                                               Appearance="Secondary"
+                                               HorizontalAlignment="Left"
+                                               Padding="8,4"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Command="{Binding BeginCreateHarnessFileCommand}" />
+                                </StackPanel>
+
+                                <!-- State 4: Error -->
+                                <StackPanel Visibility="{Binding ShowHarnessTreeError, Converter={StaticResource BoolToVisibility}}"
+                                            Margin="8,10">
+                                    <TextBlock Text="{Binding HarnessTreeErrorMessage}"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource StatusDangerBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,6" />
+                                    <ui:Button Content="다시 읽기"
+                                               Icon="{ui:SymbolIcon ArrowClockwise16}"
+                                               Appearance="Secondary"
+                                               HorizontalAlignment="Left"
+                                               Padding="8,4"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Command="{Binding RefreshBotInspectorCommand}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
 
                         <!-- bot.json Policy Summary -->
                         <TextBlock Text="bot.json 정책"
@@ -1079,6 +1447,54 @@
                                Foreground="{DynamicResource TextMutedBrush}"
                                TextTrimming="CharacterEllipsis"
                                Margin="0,4,0,0" />
+
+                    <!-- Ticket-Scope Open Projects Chip Strip in Inspector -->
+                    <StackPanel Visibility="{Binding HasActiveTicketOpenProjects, Converter={StaticResource BoolToVisibility}}"
+                                Margin="0,8,0,0">
+                        <TextBlock Text="이 티켓에 열린 프로젝트"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Margin="0,0,0,4" />
+                        <ItemsControl ItemsSource="{Binding ActiveTicketOpenProjects}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource SidebarItemButtonStyle}"
+                                            Background="{DynamicResource AppElevatedBrush}"
+                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                            Padding="6,2"
+                                            MinHeight="22"
+                                            Margin="0,0,4,4"
+                                            Command="{Binding DataContext.SelectTicketOpenProjectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            ToolTip="{Binding RootPath}"
+                                            AutomationProperties.Name="{Binding ProjectName}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Ellipse Style="{StaticResource WorkStatusDotStyle}"
+                                                     Margin="0,0,5,0"
+                                                     VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding ProjectName}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding OpenWorktreeCount, StringFormat=· {0}}"
+                                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                                       FontSize="10"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Foreground="{DynamicResource AccentPrimaryBrush}"
+                                                       Margin="4,0,0,0"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
                     <TextBlock Visibility="{Binding ErrorMessage, Converter={StaticResource StringToVisibility}}"
                                Text="{Binding ErrorMessage}"
                                FontSize="{StaticResource FontSizeCaption}"

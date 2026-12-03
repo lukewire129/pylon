@@ -737,7 +737,7 @@ public sealed class ConPtyAndPersistenceTests
             state.PersistState(loaded.Ui);
             var savedJson = File.ReadAllText(statePath, Encoding.UTF8);
             using var savedDoc = System.Text.Json.JsonDocument.Parse(savedJson);
-            Assert.Equal(3, savedDoc.RootElement.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(AppPersistedState.CurrentSchemaVersion, savedDoc.RootElement.GetProperty("schemaVersion").GetInt32());
             Assert.Equal(
                 "bot-arch",
                 savedDoc.RootElement.GetProperty("worktrees")[0].GetProperty("participantBotIds")[0].GetString());

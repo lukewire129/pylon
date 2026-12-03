@@ -5,6 +5,7 @@ namespace AgentIde.Core.ViewModels.Features.Workspace;
 public enum WorkspaceTabKind
 {
     TicketGraph,
+    WorkflowProcess,
     AgentTerminal,
     PowerShellTerminal,
     CodeViewer,

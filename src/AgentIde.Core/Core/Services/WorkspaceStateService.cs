@@ -11,15 +11,26 @@ public interface IWorkspaceStateService
     bool HasLoadedPersistedState { get; }
 
     IReadOnlyList<BotModel> GetAllBots();
+    BotModel GetChiefBot();
+    IReadOnlyList<BotModel> GetSpecialistBots();
+    bool IsChiefBot(string botId);
     IReadOnlyList<BotModel> GetBotsForScope(string? ticketId);
     IReadOnlyList<ProjectGroupModel> GetProjectGroups();
     IReadOnlyList<ProjectModel> GetAllProjects();
     IReadOnlyList<SidebarProjectGroup> GetSidebarProjects(string? ticketId);
     IReadOnlyList<SidebarProjectCategory> GetSidebarProjectHierarchy(string? ticketId);
+    IReadOnlyList<TicketOpenProjectSummary> GetOpenProjectsForTicket(string ticketId);
+    bool AttachProjectToTicket(string ticketId, string projectId);
     IReadOnlyList<WorktreeModel> GetAllWorktrees();
     IReadOnlyList<WorktreeModel> GetWorktreesForTicket(string ticketId);
     IReadOnlyList<TicketModel> GetTickets();
     IReadOnlyList<A2AEvent> GetA2AEvents(string? ticketId = null);
+    IReadOnlyList<WorkflowRuleModel> GetWorkflowRules();
+    WorkflowRuleModel? GetWorkflowRule(string ruleId);
+    WorkflowRuleModel AddWorkflowRule(WorkflowRuleCreateRequest request);
+    WorkflowRuleModel? UpdateWorkflowRule(string ruleId, WorkflowRuleUpdateRequest request);
+    bool DeleteWorkflowRule(string ruleId);
+    bool MoveWorkflowRule(string ruleId, int delta);
 
     BotModel? GetBot(string botId);
     ProjectModel? GetProject(string projectId);
@@ -94,6 +105,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private readonly IGitService _gitService;
     private readonly IBotHarnessService _botHarnessService;
     private readonly IAppStateStore? _appStateStore;
+    private readonly bool _enableDiskHarnessSync;
     private readonly List<BotModel> _bots;
     private readonly List<ProjectGroupModel> _projectGroups;
     private readonly List<ProjectModel> _projects;
@@ -102,6 +114,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private readonly List<TicketModel> _tickets;
     private readonly List<A2AEvent> _a2aEvents;
     private readonly List<BotProposalModel> _botProposals;
+    private readonly List<WorkflowRuleModel> _workflowRules;
     private AppUiState _lastUiState;
 
     public event EventHandler? StateChanged;
@@ -117,6 +130,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         IAppStateStore? appStateStore = null)
     {
         _gitService = gitService;
+        _enableDiskHarnessSync = botHarnessService is not null || appStateStore is not null;
         _botHarnessService = botHarnessService ?? new BotHarnessService();
         _appStateStore = appStateStore;
 
@@ -136,11 +150,28 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _tickets = loaded.Tickets ?? [];
             _a2aEvents = loaded.A2AEvents ?? [];
             _botProposals = loaded.BotProposals ?? [];
+            _workflowRules = loaded.WorkflowRules is not null
+                ? loaded.WorkflowRules.ToList()
+                : [];
+            var migrated = loaded.SchemaVersion < AppPersistedState.CurrentSchemaVersion;
+            var chiefInserted = EnsureChiefBotLocked();
             NormalizeAllWorktreesLocked();
+            NormalizeWorkflowRulesLocked();
+
+            if (_enableDiskHarnessSync)
+            {
+                InitializeChiefHarnessAndWorkflowDoc();
+            }
+
+            if ((migrated || chiefInserted) && _appStateStore is not null)
+            {
+                PersistState(_lastUiState);
+            }
+
             return;
         }
 
-        var seed = seedData ?? SampleWorkspaceSeed.Create();
+        var seed = seedData ?? SampleWorkspaceSeed.Create(botsRootDirectory: _botHarnessService.BaseBotsDirectory);
         _bots = seed.Bots;
         _projectGroups = seed.ProjectGroups is { Count: > 0 }
             ? seed.ProjectGroups
@@ -151,12 +182,22 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         _tickets = seed.Tickets;
         _a2aEvents = seed.A2AEvents;
         _botProposals = [];
+        _workflowRules = seed.WorkflowRules is not null
+            ? seed.WorkflowRules.ToList()
+            : SampleWorkspaceSeed.CreateDefaultWorkflowRules();
+        EnsureChiefBotLocked();
         NormalizeAllWorktreesLocked();
+        NormalizeWorkflowRulesLocked();
+
+        if (_enableDiskHarnessSync)
+        {
+            InitializeChiefHarnessAndWorkflowDoc();
+        }
 
         var initialUi = new AppUiState(
             AppThemeMode.Dark,
-            SampleWorkspaceSeed.Ticket1Id,
-            IsAllScope: false,
+            LastSelectedTicketId: null,
+            IsAllScope: true,
             OpenTabs: [],
             ActiveTabKey: null);
         _lastUiState = initialUi;
@@ -181,6 +222,42 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         lock (_sync)
         {
             return _bots.ToList();
+        }
+    }
+
+    public BotModel GetChiefBot()
+    {
+        lock (_sync)
+        {
+            var chief = _bots.FirstOrDefault(b => b.IsChief);
+            if (chief is not null)
+            {
+                return chief;
+            }
+
+            EnsureChiefBotLocked();
+            return _bots[0];
+        }
+    }
+
+    public IReadOnlyList<BotModel> GetSpecialistBots()
+    {
+        lock (_sync)
+        {
+            return _bots.Where(b => !b.IsChief).ToList();
+        }
+    }
+
+    public bool IsChiefBot(string botId)
+    {
+        if (string.IsNullOrWhiteSpace(botId))
+        {
+            return false;
+        }
+
+        lock (_sync)
+        {
+            return _bots.Any(b => b.IsChief && string.Equals(b.Id, botId, StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -312,6 +389,14 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         var relatedIds = ticket.RelatedProjectIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var wt in _worktrees)
+        {
+            if (string.Equals(wt.TicketId, ticketId, StringComparison.OrdinalIgnoreCase))
+            {
+                relatedIds.Add(wt.ProjectId);
+            }
+        }
+
         var groups = new List<SidebarProjectGroup>();
 
         foreach (var project in _projects)
@@ -329,6 +414,108 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         return groups;
+    }
+
+    public IReadOnlyList<TicketOpenProjectSummary> GetOpenProjectsForTicket(string ticketId)
+    {
+        if (string.IsNullOrWhiteSpace(ticketId))
+        {
+            return [];
+        }
+
+        lock (_sync)
+        {
+            var ticket = _tickets.FirstOrDefault(t => string.Equals(t.Id, ticketId, StringComparison.OrdinalIgnoreCase));
+            if (ticket is null)
+            {
+                return [];
+            }
+
+            return BuildOpenProjectsForTicketLocked(ticket);
+        }
+    }
+
+    public bool AttachProjectToTicket(string ticketId, string projectId)
+    {
+        if (string.IsNullOrWhiteSpace(ticketId) || string.IsNullOrWhiteSpace(projectId))
+        {
+            return false;
+        }
+
+        var changed = false;
+        lock (_sync)
+        {
+            var ticketIndex = _tickets.FindIndex(t => string.Equals(t.Id, ticketId, StringComparison.OrdinalIgnoreCase));
+            var project = _projects.FirstOrDefault(p => string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            if (ticketIndex < 0 || project is null)
+            {
+                return false;
+            }
+
+            var ticket = _tickets[ticketIndex];
+            if (!ticket.RelatedProjectIds.Contains(project.Id, StringComparer.OrdinalIgnoreCase))
+            {
+                var updated = ticket.RelatedProjectIds.Append(project.Id).ToList();
+                _tickets[ticketIndex] = ticket with { RelatedProjectIds = updated };
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            PersistIfStoreConfigured();
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        return changed;
+    }
+
+    private List<TicketOpenProjectSummary> BuildOpenProjectsForTicketLocked(TicketModel ticket)
+    {
+        var sidebarGroups = BuildSidebarProjectItemsLocked(ticket.Id);
+        var summaries = new List<TicketOpenProjectSummary>(sidebarGroups.Count);
+
+        foreach (var group in sidebarGroups)
+        {
+            var status = ComputeAggregateProjectStatus(group.Worktrees, ticket.Status);
+            summaries.Add(new TicketOpenProjectSummary(
+                group.Project.Id,
+                group.Project.Name,
+                group.Project.RootPath,
+                group.Project.DefaultBranch,
+                group.Worktrees.Count,
+                status,
+                group.Project.IsRealPath));
+        }
+
+        return summaries;
+    }
+
+    private static WorkStatus ComputeAggregateProjectStatus(
+        IReadOnlyList<WorktreeModel> worktrees,
+        WorkStatus fallbackStatus)
+    {
+        if (worktrees.Count == 0)
+        {
+            return fallbackStatus;
+        }
+
+        if (worktrees.Any(w => w.Status == WorkStatus.PendingApproval))
+        {
+            return WorkStatus.PendingApproval;
+        }
+
+        if (worktrees.Any(w => w.Status == WorkStatus.InProgress))
+        {
+            return WorkStatus.InProgress;
+        }
+
+        if (worktrees.Any(w => w.Status == WorkStatus.Planned))
+        {
+            return WorkStatus.Planned;
+        }
+
+        return WorkStatus.Completed;
     }
 
     public IReadOnlyList<WorktreeModel> GetAllWorktrees()
@@ -641,6 +828,8 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 .Select(n => n with { ConnectionCount = degreeCounts.GetValueOrDefault(n.Id) })
                 .ToList();
 
+            var openProjects = BuildOpenProjectsForTicketLocked(ticket);
+
             return new TicketGraphSnapshot(
                 ticket.Id,
                 ticket.Title,
@@ -650,7 +839,8 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 ticket.PendingApprovalNote,
                 finalNodes,
                 edges,
-                ticketEvents.Count(e => e.IsActive));
+                ticketEvents.Count(e => e.IsActive),
+                openProjects);
         }
     }
 
@@ -749,13 +939,19 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 CurrentActivity = update.CurrentActivity is null ? current.CurrentActivity : update.CurrentActivity.Trim(),
                 HarnessPath = string.IsNullOrWhiteSpace(update.HarnessPath)
                     ? current.HarnessPath
-                    : Path.GetFullPath(update.HarnessPath.Trim())
+                    : Path.GetFullPath(update.HarnessPath.Trim()),
+                IsChief = current.IsChief
             };
 
             _bots[idx] = updated;
         }
 
         BotHarnessService.SyncBotMetadataIfExists(updated);
+        if (_enableDiskHarnessSync)
+        {
+            SyncWorkflowDocumentSafe();
+        }
+
         PersistIfStoreConfigured();
 
         // Silent update by owner decision: refresh state, never emit BotProposalSubmitted.
@@ -804,7 +1000,8 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 _tickets.ToList(),
                 _a2aEvents.ToList(),
                 _botProposals.ToList(),
-                uiState);
+                uiState,
+                _workflowRules.OrderBy(r => r.Order).ToList());
         }
     }
 
@@ -887,7 +1084,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         lock (_sync)
         {
             var target = _bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.OrdinalIgnoreCase));
-            if (target is null)
+            if (target is null || target.IsChief)
             {
                 return null;
             }
@@ -1018,6 +1215,14 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             var botIdx = _bots.FindIndex(b => string.Equals(b.Id, targetProposal.TargetBotId, StringComparison.OrdinalIgnoreCase));
             if (botIdx >= 0)
             {
+                if (_bots[botIdx].IsChief)
+                {
+                    return new BotProposalDecisionResult(
+                        false,
+                        "메인 비서(Chief)는 기본 진입 슬롯이므로 삭제할 수 없습니다.",
+                        targetProposal);
+                }
+
                 removedBot = _bots[botIdx];
                 _bots.RemoveAt(botIdx);
 
@@ -1697,6 +1902,361 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
         StateChanged?.Invoke(this, EventArgs.Empty);
         return evt;
+    }
+
+    public IReadOnlyList<WorkflowRuleModel> GetWorkflowRules()
+    {
+        lock (_sync)
+        {
+            return _workflowRules.OrderBy(r => r.Order).ToList();
+        }
+    }
+
+    public WorkflowRuleModel? GetWorkflowRule(string ruleId)
+    {
+        if (string.IsNullOrWhiteSpace(ruleId))
+        {
+            return null;
+        }
+
+        lock (_sync)
+        {
+            return _workflowRules.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public WorkflowRuleModel AddWorkflowRule(WorkflowRuleCreateRequest request)
+    {
+        var condition = request.Condition?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(condition))
+        {
+            throw new ArgumentException("상황/조건(When)을 입력해 주세요.", nameof(request));
+        }
+
+        WorkflowRuleModel created;
+        lock (_sync)
+        {
+            var steps = ResolveWorkflowStepsLocked(request.Steps, request.TargetBotIds);
+            if (steps.Count == 0)
+            {
+                throw new ArgumentException("최소 1개 이상의 대상 봇 단계를 지정해 주세요.", nameof(request));
+            }
+
+            created = new WorkflowRuleModel(
+                $"wf-{Guid.NewGuid().ToString("N")[..8]}",
+                condition,
+                steps,
+                request.Guidance?.Trim() ?? string.Empty,
+                request.IsEnabled,
+                Order: _workflowRules.Count);
+
+            _workflowRules.Add(created);
+            NormalizeWorkflowRulesLocked();
+            created = _workflowRules.First(r => r.Id == created.Id);
+        }
+
+        if (_enableDiskHarnessSync)
+        {
+            SyncWorkflowDocumentSafe();
+        }
+
+        PersistIfStoreConfigured();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return created;
+    }
+
+    public WorkflowRuleModel? UpdateWorkflowRule(string ruleId, WorkflowRuleUpdateRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(ruleId))
+        {
+            return null;
+        }
+
+        WorkflowRuleModel updated;
+        lock (_sync)
+        {
+            var idx = _workflowRules.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            var current = _workflowRules[idx];
+            var nextCondition = request.Condition is null ? current.Condition : request.Condition.Trim();
+            if (string.IsNullOrWhiteSpace(nextCondition))
+            {
+                throw new ArgumentException("상황/조건(When)을 입력해 주세요.", nameof(request));
+            }
+
+            IReadOnlyList<WorkflowStepModel> nextSteps;
+            if (request.Steps is not null || request.TargetBotIds is not null)
+            {
+                nextSteps = ResolveWorkflowStepsLocked(request.Steps, request.TargetBotIds);
+                if (nextSteps.Count == 0)
+                {
+                    throw new ArgumentException("최소 1개 이상의 대상 봇 단계를 지정해 주세요.", nameof(request));
+                }
+            }
+            else
+            {
+                nextSteps = current.Steps;
+            }
+
+            updated = current with
+            {
+                Condition = nextCondition,
+                Steps = nextSteps,
+                Guidance = request.Guidance is null ? current.Guidance : request.Guidance.Trim(),
+                IsEnabled = request.IsEnabled ?? current.IsEnabled,
+                Order = request.Order ?? current.Order
+            };
+
+            _workflowRules[idx] = updated;
+            if (request.Order.HasValue)
+            {
+                var clampedIndex = Math.Clamp(request.Order.Value, 0, _workflowRules.Count - 1);
+                _workflowRules.RemoveAt(idx);
+                _workflowRules.Insert(clampedIndex, updated);
+            }
+
+            NormalizeWorkflowRulesLocked();
+            updated = _workflowRules.First(r => string.Equals(r.Id, current.Id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (_enableDiskHarnessSync)
+        {
+            SyncWorkflowDocumentSafe();
+        }
+
+        PersistIfStoreConfigured();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return updated;
+    }
+
+    public bool DeleteWorkflowRule(string ruleId)
+    {
+        if (string.IsNullOrWhiteSpace(ruleId))
+        {
+            return false;
+        }
+
+        lock (_sync)
+        {
+            var idx = _workflowRules.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            _workflowRules.RemoveAt(idx);
+            NormalizeWorkflowRulesLocked();
+        }
+
+        if (_enableDiskHarnessSync)
+        {
+            SyncWorkflowDocumentSafe();
+        }
+
+        PersistIfStoreConfigured();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public bool MoveWorkflowRule(string ruleId, int delta)
+    {
+        if (string.IsNullOrWhiteSpace(ruleId) || delta == 0)
+        {
+            return false;
+        }
+
+        lock (_sync)
+        {
+            var ordered = _workflowRules.OrderBy(r => r.Order).ToList();
+            var idx = ordered.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            var targetIdx = Math.Clamp(idx + delta, 0, ordered.Count - 1);
+            if (targetIdx == idx)
+            {
+                return false;
+            }
+
+            var moving = ordered[idx];
+            ordered.RemoveAt(idx);
+            ordered.Insert(targetIdx, moving);
+
+            _workflowRules.Clear();
+            _workflowRules.AddRange(ordered);
+            NormalizeWorkflowRulesLocked();
+        }
+
+        if (_enableDiskHarnessSync)
+        {
+            SyncWorkflowDocumentSafe();
+        }
+
+        PersistIfStoreConfigured();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    private bool EnsureChiefBotLocked()
+    {
+        var chiefIdx = _bots.FindIndex(b => b.IsChief);
+        if (chiefIdx < 0)
+        {
+            chiefIdx = _bots.FindIndex(b => string.Equals(b.Id, DefaultBotIds.Chief, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var inserted = false;
+        BotModel chief;
+        if (chiefIdx >= 0)
+        {
+            var existing = _bots[chiefIdx];
+            var harnessPath = string.IsNullOrWhiteSpace(existing.HarnessPath)
+                ? _botHarnessService.GetDefaultHarnessPath("chief")
+                : existing.HarnessPath;
+            chief = existing with
+            {
+                IsChief = true,
+                HarnessPath = harnessPath
+            };
+            _bots.RemoveAt(chiefIdx);
+        }
+        else
+        {
+            chief = SampleWorkspaceSeed.CreateDefaultChiefBot(_botHarnessService.GetDefaultHarnessPath("chief"));
+            inserted = true;
+        }
+
+        // Enforce single Chief invariant and pin Chief at index 0.
+        for (var i = 0; i < _bots.Count; i++)
+        {
+            if (_bots[i].IsChief)
+            {
+                _bots[i] = _bots[i] with { IsChief = false };
+            }
+        }
+
+        var defaultUserChiefPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".agentide",
+            "bots",
+            "chief");
+        var configuredChiefPath = _botHarnessService.GetDefaultHarnessPath("chief");
+        if (_enableDiskHarnessSync &&
+            !PathsEqual(defaultUserChiefPath, configuredChiefPath) &&
+            PathsEqual(chief.HarnessPath, defaultUserChiefPath))
+        {
+            chief = chief with { HarnessPath = configuredChiefPath };
+        }
+
+        _bots.Insert(0, chief);
+        return inserted;
+    }
+
+    private void InitializeChiefHarnessAndWorkflowDoc()
+    {
+        try
+        {
+            BotModel chief;
+            List<WorkflowRuleModel> rulesSnapshot;
+            List<BotModel> botsSnapshot;
+            lock (_sync)
+            {
+                chief = _bots.First(b => b.IsChief);
+                rulesSnapshot = _workflowRules.OrderBy(r => r.Order).ToList();
+                botsSnapshot = _bots.ToList();
+            }
+
+            _botHarnessService.ScaffoldHarness(chief);
+            _botHarnessService.SyncWorkflowDocument(chief, rulesSnapshot, botsSnapshot);
+        }
+        catch
+        {
+            // Keep initialization resilient if harness path is temporarily inaccessible.
+        }
+    }
+
+    private void SyncWorkflowDocumentSafe()
+    {
+        try
+        {
+            BotModel? chief;
+            List<WorkflowRuleModel> rulesSnapshot;
+            List<BotModel> botsSnapshot;
+            lock (_sync)
+            {
+                chief = _bots.FirstOrDefault(b => b.IsChief);
+                rulesSnapshot = _workflowRules.OrderBy(r => r.Order).ToList();
+                botsSnapshot = _bots.ToList();
+            }
+
+            if (chief is null)
+            {
+                return;
+            }
+
+            _botHarnessService.SyncWorkflowDocument(chief, rulesSnapshot, botsSnapshot);
+        }
+        catch
+        {
+            // Keep state mutations resilient even if WORKFLOW.md is locked externally.
+        }
+    }
+
+    private IReadOnlyList<WorkflowStepModel> ResolveWorkflowStepsLocked(
+        IReadOnlyList<WorkflowStepModel>? rawSteps,
+        IReadOnlyList<string>? fallbackBotIds)
+    {
+        var steps = new List<WorkflowStepModel>();
+        if (rawSteps is { Count: > 0 })
+        {
+            foreach (var raw in rawSteps)
+            {
+                if (string.IsNullOrWhiteSpace(raw.BotId))
+                {
+                    continue;
+                }
+
+                var trimmedId = raw.BotId.Trim();
+                var matched = _bots.FirstOrDefault(b => string.Equals(b.Id, trimmedId, StringComparison.OrdinalIgnoreCase));
+                var canonicalId = matched?.Id ?? trimmedId;
+                steps.Add(new WorkflowStepModel(canonicalId, raw.ActionNote?.Trim() ?? string.Empty));
+            }
+        }
+        else if (fallbackBotIds is { Count: > 0 })
+        {
+            foreach (var rawId in fallbackBotIds)
+            {
+                if (string.IsNullOrWhiteSpace(rawId))
+                {
+                    continue;
+                }
+
+                var trimmedId = rawId.Trim();
+                var matched = _bots.FirstOrDefault(b => string.Equals(b.Id, trimmedId, StringComparison.OrdinalIgnoreCase));
+                var canonicalId = matched?.Id ?? trimmedId;
+                steps.Add(new WorkflowStepModel(canonicalId));
+            }
+        }
+
+        return steps;
+    }
+
+    private void NormalizeWorkflowRulesLocked()
+    {
+        for (var i = 0; i < _workflowRules.Count; i++)
+        {
+            var rule = _workflowRules[i];
+            if (rule.Order != i)
+            {
+                _workflowRules[i] = rule with { Order = i };
+            }
+        }
     }
 
     private void NormalizeAllWorktreesLocked()

@@ -40,7 +40,10 @@ public sealed class MainShellScopeAndTabTests
         await shell.ApplyScopeAsync(TicketScopeOption.All);
 
         Assert.True(shell.Sidebar.IsAllScope);
-        Assert.Equal(state.GetAllBots().Count, shell.Sidebar.Bots.Count);
+        Assert.NotNull(shell.Sidebar.ChiefBot);
+        Assert.True(shell.Sidebar.ChiefBot.IsChief);
+        Assert.Equal(state.GetSpecialistBots().Count, shell.Sidebar.Bots.Count);
+        Assert.Equal(state.GetAllBots().Count, shell.Sidebar.Bots.Count + 1);
         Assert.Equal(state.GetAllProjects().Count, shell.Sidebar.ProjectGroups.Count);
         Assert.All(shell.Sidebar.ProjectGroups, group =>
         {

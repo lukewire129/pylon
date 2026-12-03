@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
+using AgentIde.Core.ViewModels.Features.Workspace;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -36,13 +37,18 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private readonly HashSet<Task> _inFlightLoadTasks = [];
 
     private CancellationTokenSource? _targetLoadCts;
+    private CancellationTokenSource? _harnessLoadCts;
     private Task? _activeLoadTask;
     private string? _activeTargetId;
+    private string? _activeScopeTicketId;
     private bool _activeTargetIsRealPath;
 
     public ObservableCollection<TicketModel> Tickets { get; } = [];
+    public ObservableCollection<TicketOpenProjectSummary> ActiveTicketOpenProjects { get; } = [];
     public ObservableCollection<GitFileChange> ChangedFiles { get; } = [];
     public ObservableCollection<FileTreeNode> FileTree { get; } = [];
+    public ObservableCollection<HarnessTreeNode> HarnessTree { get; } = [];
+    public ObservableCollection<WorkflowRuleItemViewModel> ChiefWorkflowRules { get; } = [];
     public ObservableCollection<TicketModel> ActiveBotTickets { get; } = [];
     public ObservableCollection<WorktreeModel> ActiveBotWorktrees { get; } = [];
     public ObservableCollection<BotModel> ActiveWorktreeParticipants { get; } = [];
@@ -50,6 +56,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     public IReadOnlyList<BotRolePreset> AvailableBotRolePresets { get; } =
     [
+        BotRolePreset.Chief,
         BotRolePreset.Orchestrator,
         BotRolePreset.Backend,
         BotRolePreset.Frontend,
@@ -144,10 +151,72 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActiveBot))]
+    [NotifyPropertyChangedFor(nameof(IsActiveBotChief))]
     [NotifyPropertyChangedFor(nameof(HasActiveBotDescription))]
     [NotifyPropertyChangedFor(nameof(HasActiveBotActivity))]
     [NotifyPropertyChangedFor(nameof(ActiveBotRolePresetDisplayName))]
     private BotModel? _activeBot;
+
+    [ObservableProperty]
+    private int _chiefActiveWorkflowRuleCount;
+
+    [ObservableProperty]
+    private int _chiefTotalWorkflowRuleCount;
+
+    [ObservableProperty]
+    private bool _hasNoChiefWorkflowRules;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeLoaded))]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeNotConfigured))]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeMissingFolder))]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeEmpty))]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeError))]
+    private HarnessTreeLoadState _harnessTreeState = HarnessTreeLoadState.NotConfigured;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeLoaded))]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeNotConfigured))]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeMissingFolder))]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeEmpty))]
+    [NotifyPropertyChangedFor(nameof(ShowHarnessTreeError))]
+    private bool _isLoadingHarnessTree;
+
+    [ObservableProperty]
+    private string? _harnessTreeErrorMessage;
+
+    [ObservableProperty]
+    private int _harnessTotalFileCount;
+
+    [ObservableProperty]
+    private int _harnessTotalDirectoryCount;
+
+    [ObservableProperty]
+    private bool _showHarnessSystemFiles = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedHarnessTargetLabel))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedHarnessSubfolder))]
+    private string _selectedHarnessDirectoryRelativePath = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NewHarnessEntryPromptLabel))]
+    [NotifyPropertyChangedFor(nameof(NewHarnessEntryConfirmText))]
+    private bool _isCreatingHarnessEntry;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NewHarnessEntryPromptLabel))]
+    [NotifyPropertyChangedFor(nameof(NewHarnessEntryConfirmText))]
+    private bool _isCreatingHarnessDirectory;
+
+    [ObservableProperty]
+    private string _newHarnessEntryName = string.Empty;
+
+    [ObservableProperty]
+    private string? _newHarnessEntryValidationError;
+
+    [ObservableProperty]
+    private bool _hasActiveTicketOpenProjects;
 
     [ObservableProperty]
     private string _activeBotLaunchCommand = string.Empty;
@@ -224,6 +293,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public bool ShowWorktreePurposeEmptyHint => IsWorktreePurposeExpanded && !IsEditingWorktreePurpose && !HasWorktreePurpose;
 
     public bool HasActiveBot => ActiveBot is not null;
+    public bool IsActiveBotChief => ActiveBot?.IsChief == true;
     public bool HasActiveBotDescription => !string.IsNullOrWhiteSpace(ActiveBot?.Description);
     public bool HasActiveBotActivity => !string.IsNullOrWhiteSpace(ActiveBot?.CurrentActivity);
     public string ActiveBotRolePresetDisplayName => ActiveBot is null
@@ -239,10 +309,27 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         : ActiveBotSession.LastActiveAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
     public bool HasBotInspectorError => !string.IsNullOrWhiteSpace(BotInspectorErrorMessage);
 
+    public bool ShowHarnessTreeLoaded => !IsLoadingHarnessTree && HarnessTreeState == HarnessTreeLoadState.Loaded;
+    public bool ShowHarnessTreeNotConfigured => !IsLoadingHarnessTree && HarnessTreeState == HarnessTreeLoadState.NotConfigured;
+    public bool ShowHarnessTreeMissingFolder => !IsLoadingHarnessTree && HarnessTreeState == HarnessTreeLoadState.FolderNotFound;
+    public bool ShowHarnessTreeEmpty => !IsLoadingHarnessTree && HarnessTreeState == HarnessTreeLoadState.Empty;
+    public bool ShowHarnessTreeError => !IsLoadingHarnessTree && HarnessTreeState == HarnessTreeLoadState.Error;
+    public bool HasSelectedHarnessSubfolder => !string.IsNullOrWhiteSpace(SelectedHarnessDirectoryRelativePath);
+    public string SelectedHarnessTargetLabel => string.IsNullOrWhiteSpace(SelectedHarnessDirectoryRelativePath)
+        ? "하네스 루트 (/)"
+        : SelectedHarnessDirectoryRelativePath;
+    public string NewHarnessEntryPromptLabel => IsCreatingHarnessDirectory
+        ? "새 폴더 이름 (예: skills/custom)"
+        : "새 파일 이름 (예: notes.md 또는 memory/memo.md)";
+    public string NewHarnessEntryConfirmText => IsCreatingHarnessDirectory ? "폴더 생성" : "파일 생성";
+
     public event EventHandler<string>? TicketScopeRequested;
+    public event EventHandler<string>? TicketOpenProjectSelected;
     public event EventHandler<(FileTreeNode Node, string Content)>? FileOpenRequested;
     public event EventHandler<(GitFileChange Change, DiffDocument Diff)>? DiffOpenRequested;
     public event EventHandler<(BotModel Bot, string FileName)>? BotHarnessDocumentRequested;
+    public event EventHandler<(BotModel Bot, HarnessTreeNode Node, string Content)>? BotHarnessFileNodeOpened;
+    public event EventHandler? WorkflowProcessRequested;
     public event EventHandler<BotModel>? BotTerminalFocusRequested;
     public event EventHandler<TicketModel>? BotTicketSelected;
     public event EventHandler<WorktreeModel>? BotWorktreeSelected;
@@ -277,6 +364,14 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
     }
 
+    partial void OnShowHarnessSystemFilesChanged(bool value)
+    {
+        if (ActiveBot is not null && IsBotTarget)
+        {
+            _ = LoadHarnessTreeForActiveBotAsync(ActiveBot);
+        }
+    }
+
     public void RefreshTicketsList()
     {
         Tickets.Clear();
@@ -284,10 +379,30 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         {
             Tickets.Add(ticket);
         }
+
+        RefreshActiveTicketOpenProjects();
+    }
+
+    public void RefreshActiveTicketOpenProjects()
+    {
+        ActiveTicketOpenProjects.Clear();
+        if (string.IsNullOrWhiteSpace(_activeScopeTicketId))
+        {
+            HasActiveTicketOpenProjects = false;
+            return;
+        }
+
+        foreach (var summary in _workspaceState.GetOpenProjectsForTicket(_activeScopeTicketId))
+        {
+            ActiveTicketOpenProjects.Add(summary);
+        }
+
+        HasActiveTicketOpenProjects = ActiveTicketOpenProjects.Count > 0;
     }
 
     public async Task SetScopeAsync(string? ticketId)
     {
+        _activeScopeTicketId = ticketId;
         RefreshTicketsList();
         IsAllScope = string.IsNullOrWhiteSpace(ticketId);
 
@@ -313,11 +428,11 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ClearTarget("연결된 워크트리가 없습니다.");
     }
 
-    public Task LoadBotAsync(BotModel bot)
+    public async Task LoadBotAsync(BotModel bot)
     {
         if (bot is null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         CancelPendingOperations(waitTimeoutMs: 0);
@@ -326,6 +441,9 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveBotId = bot.Id;
         IsEditingBotSettings = false;
         BotEditValidationError = null;
+        IsCreatingHarnessEntry = false;
+        NewHarnessEntryValidationError = null;
+        SelectedHarnessDirectoryRelativePath = string.Empty;
 
         if (IsAllScope)
         {
@@ -334,7 +452,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
         var latest = _workspaceState.GetBot(bot.Id) ?? bot;
         PopulateBotDetails(latest);
-        return Task.CompletedTask;
+        await LoadHarnessTreeForActiveBotAsync(latest);
     }
 
     public async Task LoadWorktreeAsync(WorktreeModel worktree)
@@ -396,6 +514,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             }
 
             PopulateBotDetails(latestBot);
+            _ = LoadHarnessTreeForActiveBotAsync(latestBot);
             return;
         }
 
@@ -623,6 +742,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         IsEditingBotSettings = false;
         BotEditValidationError = null;
         PopulateBotDetails(updated);
+        _ = LoadHarnessTreeForActiveBotAsync(updated);
         StatusNotice?.Invoke(this, $"봇 '{updated.Name}' 설정을 저장했습니다.");
     }
 
@@ -694,6 +814,300 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
 
         PopulateBotDetails(latest);
+        _ = LoadHarnessTreeForActiveBotAsync(latest);
+    }
+
+    [RelayCommand]
+    private void OpenWorkflowProcess()
+    {
+        WorkflowProcessRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    private void ToggleChiefWorkflowRule(WorkflowRuleItemViewModel? item)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        var updated = _workspaceState.UpdateWorkflowRule(
+            item.Id,
+            new WorkflowRuleUpdateRequest(IsEnabled: !item.IsEnabled));
+        if (updated is not null)
+        {
+            RefreshChiefWorkflowSummary();
+            StatusNotice?.Invoke(this, updated.IsEnabled
+                ? $"위임 규칙 '{updated.Condition}' 활성화"
+                : $"위임 규칙 '{updated.Condition}' 비활성화");
+        }
+    }
+
+    [RelayCommand]
+    private void MoveChiefWorkflowRuleUp(WorkflowRuleItemViewModel? item)
+    {
+        if (item is null || !item.CanMoveUp)
+        {
+            return;
+        }
+
+        if (_workspaceState.MoveWorkflowRule(item.Id, -1))
+        {
+            RefreshChiefWorkflowSummary();
+        }
+    }
+
+    [RelayCommand]
+    private void MoveChiefWorkflowRuleDown(WorkflowRuleItemViewModel? item)
+    {
+        if (item is null || !item.CanMoveDown)
+        {
+            return;
+        }
+
+        if (_workspaceState.MoveWorkflowRule(item.Id, 1))
+        {
+            RefreshChiefWorkflowSummary();
+        }
+    }
+
+    [RelayCommand]
+    private void SelectTicketOpenProject(TicketOpenProjectSummary? summary)
+    {
+        if (summary is null)
+        {
+            return;
+        }
+
+        TicketOpenProjectSelected?.Invoke(this, summary.ProjectId);
+    }
+
+    [RelayCommand]
+    private void ResetHarnessTargetToRoot()
+    {
+        SelectedHarnessDirectoryRelativePath = string.Empty;
+    }
+
+    [RelayCommand]
+    private void BeginCreateHarnessFile()
+    {
+        IsCreatingHarnessDirectory = false;
+        NewHarnessEntryName = string.Empty;
+        NewHarnessEntryValidationError = null;
+        IsCreatingHarnessEntry = true;
+    }
+
+    [RelayCommand]
+    private void BeginCreateHarnessDirectory()
+    {
+        IsCreatingHarnessDirectory = true;
+        NewHarnessEntryName = string.Empty;
+        NewHarnessEntryValidationError = null;
+        IsCreatingHarnessEntry = true;
+    }
+
+    [RelayCommand]
+    private void CancelCreateHarnessEntry()
+    {
+        IsCreatingHarnessEntry = false;
+        NewHarnessEntryName = string.Empty;
+        NewHarnessEntryValidationError = null;
+    }
+
+    [RelayCommand]
+    public async Task ConfirmCreateHarnessEntryAsync()
+    {
+        if (ActiveBot is null)
+        {
+            return;
+        }
+
+        var rootPath = !string.IsNullOrWhiteSpace(ActiveBotHarnessInfo?.HarnessPath)
+            ? ActiveBotHarnessInfo.HarnessPath
+            : ActiveBot.HarnessPath;
+
+        var result = IsCreatingHarnessDirectory
+            ? _botHarnessService.CreateHarnessDirectory(rootPath, SelectedHarnessDirectoryRelativePath, NewHarnessEntryName)
+            : _botHarnessService.CreateHarnessFile(rootPath, SelectedHarnessDirectoryRelativePath, NewHarnessEntryName);
+
+        if (!result.Succeeded)
+        {
+            NewHarnessEntryValidationError = result.Message;
+            return;
+        }
+
+        IsCreatingHarnessEntry = false;
+        NewHarnessEntryName = string.Empty;
+        NewHarnessEntryValidationError = null;
+        StatusNotice?.Invoke(this, result.Message);
+
+        PopulateBotDetails(ActiveBot);
+        await LoadHarnessTreeForActiveBotAsync(ActiveBot);
+
+        if (result.CreatedNode is { IsDirectory: false } createdFile)
+        {
+            await OpenHarnessFileNodeAsync(createdFile);
+        }
+        else if (result.CreatedNode is { IsDirectory: true } createdDir)
+        {
+            SelectedHarnessDirectoryRelativePath = createdDir.RelativePath;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ScaffoldActiveBotHarnessAsync()
+    {
+        if (ActiveBot is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _botHarnessService.ScaffoldHarness(ActiveBot);
+            if (ActiveBot.IsChief)
+            {
+                _botHarnessService.SyncWorkflowDocument(
+                    ActiveBot,
+                    _workspaceState.GetWorkflowRules(),
+                    _workspaceState.GetAllBots());
+            }
+
+            PopulateBotDetails(ActiveBot);
+            await LoadHarnessTreeForActiveBotAsync(ActiveBot);
+            StatusNotice?.Invoke(this, $"'{ActiveBot.Name}' 하네스 폴더를 초기화했습니다.");
+        }
+        catch (Exception ex)
+        {
+            BotInspectorErrorMessage = $"하네스 폴더를 초기화하지 못했습니다: {ex.Message}";
+        }
+    }
+
+    public async Task HandleHarnessTreeNodeSelectedAsync(HarnessTreeNode? node)
+    {
+        if (node is null)
+        {
+            return;
+        }
+
+        if (node.IsDirectory)
+        {
+            SelectedHarnessDirectoryRelativePath = node.RelativePath;
+            return;
+        }
+
+        var parentDir = Path.GetDirectoryName(node.RelativePath)?.Replace('\\', '/') ?? string.Empty;
+        SelectedHarnessDirectoryRelativePath = parentDir;
+        await OpenHarnessFileNodeAsync(node);
+    }
+
+    public async Task OpenHarnessFileNodeAsync(HarnessTreeNode? node)
+    {
+        if (ActiveBot is null || node is null || node.IsDirectory)
+        {
+            return;
+        }
+
+        try
+        {
+            var fileNode = new FileTreeNode
+            {
+                Name = node.Name,
+                FullPath = node.FullPath,
+                RelativePath = node.RelativePath,
+                IsDirectory = false,
+                IsVirtual = false,
+                Extension = node.Extension,
+                WorktreeId = $"harness:{ActiveBot.Id}"
+            };
+
+            var content = await _fileSystem.ReadFileContentAsync(fileNode);
+            BotHarnessFileNodeOpened?.Invoke(this, (ActiveBot, node, content));
+        }
+        catch (Exception ex)
+        {
+            BotInspectorErrorMessage = $"하네스 파일을 열지 못했습니다: {ex.Message}";
+        }
+    }
+
+    public async Task LoadHarnessTreeForActiveBotAsync(BotModel bot)
+    {
+        CancellationTokenSource cts = new();
+        var token = cts.Token;
+        CancellationTokenSource? previousHarnessCts;
+        lock (_targetLoadSync)
+        {
+            previousHarnessCts = _harnessLoadCts;
+            _harnessLoadCts = cts;
+        }
+
+        CancelSafely(previousHarnessCts);
+        IsLoadingHarnessTree = true;
+        HarnessTreeErrorMessage = null;
+
+        try
+        {
+            var result = await _botHarnessService.LoadHarnessTreeAsync(
+                bot.HarnessPath,
+                ShowHarnessSystemFiles,
+                token);
+
+            if (token.IsCancellationRequested || !IsCurrentHarnessLoad(cts))
+            {
+                return;
+            }
+
+            HarnessTree.Clear();
+            foreach (var node in result.Nodes)
+            {
+                HarnessTree.Add(node);
+            }
+
+            HarnessTreeState = result.State;
+            HarnessTotalFileCount = result.TotalFileCount;
+            HarnessTotalDirectoryCount = result.TotalDirectoryCount;
+            HarnessTreeErrorMessage = result.ErrorMessage;
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore superseded or shutdown-canceled harness scans.
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested && IsCurrentHarnessLoad(cts))
+            {
+                HarnessTree.Clear();
+                HarnessTreeState = HarnessTreeLoadState.Error;
+                HarnessTreeErrorMessage = $"하네스 폴더를 탐색하지 못했습니다: {ex.Message}";
+            }
+        }
+        finally
+        {
+            var isCurrent = false;
+            lock (_targetLoadSync)
+            {
+                if (ReferenceEquals(_harnessLoadCts, cts))
+                {
+                    _harnessLoadCts = null;
+                    isCurrent = true;
+                }
+            }
+
+            if (isCurrent && !token.IsCancellationRequested)
+            {
+                IsLoadingHarnessTree = false;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private bool IsCurrentHarnessLoad(CancellationTokenSource cts)
+    {
+        lock (_targetLoadSync)
+        {
+            return ReferenceEquals(_harnessLoadCts, cts);
+        }
     }
 
     [RelayCommand]
@@ -863,12 +1277,15 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public void CancelPendingOperations(int waitTimeoutMs = DefaultCancelWaitTimeoutMs)
     {
         CancellationTokenSource? ctsToCancel;
+        CancellationTokenSource? harnessCtsToCancel;
         Task[] tasksToWait = [];
 
         lock (_targetLoadSync)
         {
             ctsToCancel = _targetLoadCts;
             _targetLoadCts = null;
+            harnessCtsToCancel = _harnessLoadCts;
+            _harnessLoadCts = null;
 
             if (waitTimeoutMs > 0)
             {
@@ -891,6 +1308,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
 
         CancelSafely(ctsToCancel);
+        CancelSafely(harnessCtsToCancel);
 
         if (waitTimeoutMs > 0 && tasksToWait.Length > 0)
         {
@@ -913,6 +1331,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         if (!hasActiveLoad)
         {
             IsLoading = false;
+            IsLoadingHarnessTree = false;
         }
     }
 
@@ -1183,6 +1602,67 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         {
             PopulateEditBotDraft(bot);
         }
+
+        RefreshChiefWorkflowSummary();
+    }
+
+    private void RefreshChiefWorkflowSummary()
+    {
+        ChiefWorkflowRules.Clear();
+        if (ActiveBot is null || !ActiveBot.IsChief)
+        {
+            ChiefActiveWorkflowRuleCount = 0;
+            ChiefTotalWorkflowRuleCount = 0;
+            HasNoChiefWorkflowRules = false;
+            return;
+        }
+
+        var allBots = _workspaceState.GetAllBots();
+        var botLookup = allBots.ToDictionary(b => b.Id, b => b, StringComparer.OrdinalIgnoreCase);
+        var rules = _workspaceState.GetWorkflowRules();
+
+        for (var i = 0; i < rules.Count; i++)
+        {
+            var rule = rules[i];
+            var steps = new List<WorkflowStepDisplayModel>(rule.Steps.Count);
+            for (var s = 0; s < rule.Steps.Count; s++)
+            {
+                var step = rule.Steps[s];
+                if (botLookup.TryGetValue(step.BotId, out var matched))
+                {
+                    steps.Add(new WorkflowStepDisplayModel(
+                        s + 1,
+                        matched.Id,
+                        matched.Name,
+                        matched.AgentBadge,
+                        step.ActionNote,
+                        matched.Status,
+                        IsKnownBot: true));
+                }
+                else
+                {
+                    steps.Add(new WorkflowStepDisplayModel(
+                        s + 1,
+                        step.BotId,
+                        step.BotId,
+                        "unknown",
+                        step.ActionNote,
+                        BotStatus.Offline,
+                        IsKnownBot: false));
+                }
+            }
+
+            ChiefWorkflowRules.Add(new WorkflowRuleItemViewModel(
+                rule,
+                steps,
+                ActiveBot.Name,
+                canMoveUp: i > 0,
+                canMoveDown: i < rules.Count - 1));
+        }
+
+        ChiefTotalWorkflowRuleCount = ChiefWorkflowRules.Count;
+        ChiefActiveWorkflowRuleCount = ChiefWorkflowRules.Count(r => r.IsEnabled);
+        HasNoChiefWorkflowRules = ChiefWorkflowRules.Count == 0;
     }
 
     private void PopulateEditBotDraft(BotModel bot)
@@ -1205,6 +1685,19 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         BotInspectorErrorMessage = null;
         ActiveBotTickets.Clear();
         ActiveBotWorktrees.Clear();
+        ChiefWorkflowRules.Clear();
+        HarnessTree.Clear();
+        HarnessTreeState = HarnessTreeLoadState.NotConfigured;
+        HarnessTreeErrorMessage = null;
+        HarnessTotalFileCount = 0;
+        HarnessTotalDirectoryCount = 0;
+        SelectedHarnessDirectoryRelativePath = string.Empty;
+        IsCreatingHarnessEntry = false;
+        NewHarnessEntryName = string.Empty;
+        NewHarnessEntryValidationError = null;
+        ChiefActiveWorkflowRuleCount = 0;
+        ChiefTotalWorkflowRuleCount = 0;
+        HasNoChiefWorkflowRules = false;
         HasActiveBotTickets = false;
         HasActiveBotWorktrees = false;
         IsEditingBotSettings = false;

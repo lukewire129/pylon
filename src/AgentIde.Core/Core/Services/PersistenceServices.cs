@@ -86,6 +86,23 @@ public sealed class JsonAppStateStore : IAppStateStore
     {
         MigratePropertyIfMissing(root, "tickets", LegacyTicketsKey);
 
+        MigrateArrayItems(root, "bots", item =>
+        {
+            if (!TryGetPropertyCaseInsensitive(item, "isChief", out _, out _))
+            {
+                var isChiefId = TryGetPropertyCaseInsensitive(item, "id", out _, out var idNode) &&
+                    idNode is JsonValue idVal &&
+                    idVal.TryGetValue<string>(out var idStr) &&
+                    string.Equals(idStr, DefaultBotIds.Chief, StringComparison.OrdinalIgnoreCase);
+                item["isChief"] = isChiefId;
+            }
+        });
+
+        if (!TryGetPropertyCaseInsensitive(root, "workflowRules", out _, out var rulesNode) || rulesNode is null)
+        {
+            root["workflowRules"] = new JsonArray();
+        }
+
         MigrateArrayItems(root, "worktrees", item =>
         {
             MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);

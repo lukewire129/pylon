@@ -107,6 +107,50 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         app.MapGet("/api/tickets", () => Results.Ok(_workspaceState.GetTickets()));
         app.MapGet("/api/bots", () => Results.Ok(_workspaceState.GetAllBots()));
 
+        app.MapGet("/api/workflows", () => Results.Ok(_workspaceState.GetWorkflowRules()));
+
+        app.MapPost("/api/workflows", (WorkflowRuleCreateRequest payload) =>
+        {
+            try
+            {
+                var created = _workspaceState.AddWorkflowRule(payload);
+                return Results.Created($"/api/workflows/{created.Id}", created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPut("/api/workflows/{id}", (string id, WorkflowRuleUpdateRequest payload) =>
+        {
+            try
+            {
+                var updated = _workspaceState.UpdateWorkflowRule(id, payload);
+                if (updated is null)
+                {
+                    return Results.NotFound(new { error = $"Workflow rule '{id}' not found." });
+                }
+
+                return Results.Ok(updated);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapDelete("/api/workflows/{id}", (string id) =>
+        {
+            var deleted = _workspaceState.DeleteWorkflowRule(id);
+            if (!deleted)
+            {
+                return Results.NotFound(new { error = $"Workflow rule '{id}' not found." });
+            }
+
+            return Results.Ok(new { deleted = true, id });
+        });
+
         app.MapGet("/api/worktrees", (HttpRequest request) =>
         {
             var ticketId = request.Query["ticketId"].FirstOrDefault();
@@ -299,6 +343,11 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
 
     private IResult HandleDeleteProposal(string botId, BotDeleteProposalPayload? payload)
     {
+        if (_workspaceState.IsChiefBot(botId))
+        {
+            return Results.Conflict(new { error = "메인 비서(Chief)는 기본 진입 슬롯이므로 삭제할 수 없습니다." });
+        }
+
         var proposal = _workspaceState.SubmitDeleteBotProposal(
             botId,
             payload?.Reason,

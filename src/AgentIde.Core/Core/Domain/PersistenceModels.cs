@@ -4,7 +4,8 @@ public enum PersistedTabKind
 {
     AgentTerminal,
     PowerShellTerminal,
-    TicketGraph
+    TicketGraph,
+    WorkflowProcess
 }
 
 public sealed record BotSessionState(
@@ -42,7 +43,8 @@ public sealed record AppPersistedState(
     List<TicketModel> Tickets,
     List<A2AEvent> A2AEvents,
     List<BotProposalModel> BotProposals,
-    AppUiState Ui)
+    AppUiState Ui,
+    List<WorkflowRuleModel>? WorkflowRules = null)
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 }

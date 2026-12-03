@@ -86,6 +86,28 @@
                                 VerticalAlignment="Center"
                                 Margin="0,0,8,0"
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <ui:Button x:Name="WorkflowShortcutButton"
+                                   Command="{Binding OpenWorkflowProcessCommand}"
+                                   Appearance="Transparent"
+                                   MinHeight="32"
+                                   Padding="8,4"
+                                   Margin="0,0,4,0"
+                                   shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                   ToolTip="업무 프로세스(위임 규칙) 탭 열기"
+                                   AutomationProperties.AutomationId="TitleBarWorkflowButton"
+                                   AutomationProperties.Name="업무 프로세스 탭 열기">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="Organization20"
+                                               FontSize="15"
+                                               Foreground="{DynamicResource AccentPrimaryBrush}"
+                                               Margin="0,0,5,0" />
+                                <TextBlock Text="프로세스"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </ui:Button>
+
                         <ui:Button x:Name="ThemeToggleButton"
                                    Command="{Binding ToggleThemeCommand}"
                                    Appearance="Transparent"
@@ -171,11 +193,86 @@
             <Grid Grid.Column="2" Background="{DynamicResource AppCanvasBrush}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <!-- Tab Strip -->
+                <!-- Ticket Scope Active Open Projects Context Strip -->
                 <Border Grid.Row="0"
+                        Visibility="{Binding IsTicketScopeActive, Converter={StaticResource BoolToVisibility}}"
+                        Background="{DynamicResource AppCanvasBrush}"
+                        BorderBrush="{DynamicResource AppBorderBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="12,6"
+                        AutomationProperties.AutomationId="TicketOpenProjectsBar">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Left"
+                                   Text="열린 프로젝트"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,10,0" />
+                        <TextBlock Visibility="{Binding HasNoActiveTicketOpenProjects, Converter={StaticResource BoolToVisibility}}"
+                                   Text="이 티켓에 열려 있는 프로젝트가 없습니다 (좌측 사이드바에서 프로젝트를 연결하세요)"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   VerticalAlignment="Center" />
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                      VerticalScrollBarVisibility="Disabled">
+                            <ScrollViewer.Resources>
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                            </ScrollViewer.Resources>
+                            <ItemsControl ItemsSource="{Binding ActiveTicketOpenProjects}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource SidebarItemButtonStyle}"
+                                                Background="{DynamicResource AppElevatedBrush}"
+                                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                                Padding="8,3"
+                                                MinHeight="24"
+                                                Margin="0,0,6,0"
+                                                Command="{Binding DataContext.SelectTicketOpenProjectCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="{Binding RootPath}"
+                                                AutomationProperties.Name="{Binding ProjectName}">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Ellipse Style="{StaticResource WorkStatusDotStyle}"
+                                                         Margin="0,0,6,0"
+                                                         VerticalAlignment="Center" />
+                                                <ui:SymbolIcon Symbol="Folder20"
+                                                               FontSize="12"
+                                                               Foreground="{DynamicResource AccentPrimaryBrush}"
+                                                               Margin="0,0,5,0"
+                                                               VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding ProjectName}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding WorktreeCountLabel, StringFormat=· {0}}"
+                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           Margin="5,0,0,0"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+
+                <!-- Tab Strip -->
+                <Border Grid.Row="1"
                         Background="{DynamicResource AppSurfaceBrush}"
                         BorderBrush="{DynamicResource AppBorderBrush}"
                         BorderThickness="0,0,0,1">
@@ -267,7 +364,7 @@
                 </Border>
 
                 <!-- Persistent Tab Content Host: each tab view stays alive via Visibility toggling -->
-                <ItemsControl Grid.Row="1"
+                <ItemsControl Grid.Row="2"
                               ItemsSource="{Binding Workspace.Tabs}"
                               Background="{DynamicResource AppCanvasBrush}">
                     <ItemsControl.ItemsPanel>
@@ -300,7 +397,7 @@
                 </ItemsControl>
 
                 <!-- Empty Workspace Prompt when all tabs closed -->
-                <Border Grid.Row="1"
+                <Border Grid.Row="2"
                         Background="{DynamicResource AppCanvasBrush}"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
@@ -547,23 +644,18 @@
                             Padding="12,8">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Left"
-                                       Text="로컬 API 시뮬레이션"
+                                       Text="승인 API"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <TextBlock Text="{Binding Notifications.ApiEndpointSummary}"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource TextMutedBrush}"
+                                       TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center" />
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <ui:Button Content="생성 제안 테스트"
-                                           Appearance="Secondary"
-                                           Padding="8,4"
-                                           FontSize="{StaticResource FontSizeCaption}"
-                                           Margin="0,0,8,0"
-                                           Command="{Binding Notifications.SimulateCreateProposalCommand}" />
-                                <ui:Button Content="삭제 제안 테스트"
-                                           Appearance="Secondary"
-                                           Padding="8,4"
-                                           FontSize="{StaticResource FontSizeCaption}"
-                                           Command="{Binding Notifications.SimulateDeleteProposalCommand}" />
-                            </StackPanel>
                         </DockPanel>
                     </Border>
                 </Grid>

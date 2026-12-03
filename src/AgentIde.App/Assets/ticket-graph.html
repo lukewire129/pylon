@@ -152,6 +152,47 @@
     color: var(--dim);
   }
 
+  .open-projects-wrap {
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .open-projects-label {
+    font-size: 11px;
+    color: var(--dim);
+    margin-right: 2px;
+  }
+
+  .project-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--elevated);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+
+  .project-chip:hover {
+    background: var(--hover);
+    border-color: var(--accent);
+  }
+
+  .project-chip-count {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    color: var(--accent);
+    font-size: 10px;
+  }
+
   #approval-banner {
     margin-top: 12px;
     padding: 8px 12px;
@@ -444,6 +485,7 @@
     </div>
     <div id="ticket-summary" class="ticket-desc"></div>
     <div id="ticket-meta" class="ticket-meta"></div>
+    <div id="ticket-open-projects" class="open-projects-wrap"></div>
     <div id="approval-banner">
       <div id="approval-text" class="approval-text"></div>
       <button id="btn-approve" class="btn btn-accent" type="button">승인</button>
@@ -849,8 +891,52 @@
 
     const wtCount = state.nodes.filter(n => n.kind === 'worktree').length;
     const botCount = state.nodes.filter(n => n.kind === 'bot').length;
+    const projList = Array.isArray(snap.openProjects) ? snap.openProjects : [];
     document.getElementById('ticket-meta').textContent =
-      `참여 봇 ${botCount} · 워크트리 ${wtCount} · 활성 A2A ${snap.activeA2ACount}`;
+      `열린 프로젝트 ${projList.length} · 참여 봇 ${botCount} · 워크트리 ${wtCount} · 활성 A2A ${snap.activeA2ACount}`;
+
+    const projectsHost = document.getElementById('ticket-open-projects');
+    if (projectsHost) {
+      projectsHost.innerHTML = '';
+      if (projList.length > 0) {
+        const lbl = document.createElement('span');
+        lbl.className = 'open-projects-label';
+        lbl.textContent = '열린 프로젝트:';
+        projectsHost.appendChild(lbl);
+
+        for (const p of projList) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'project-chip';
+          chip.title = p.rootPath || p.projectName;
+
+          const dot = document.createElement('span');
+          dot.className = 'status-dot';
+          dot.style.background = statusColor(p.status);
+          chip.appendChild(dot);
+
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = p.projectName;
+          chip.appendChild(nameSpan);
+
+          const countSpan = document.createElement('span');
+          countSpan.className = 'project-chip-count';
+          countSpan.textContent = `WT ${p.openWorktreeCount}`;
+          chip.appendChild(countSpan);
+
+          chip.addEventListener('click', () => {
+            const targetNodeId = `proj:${p.projectId}`;
+            const projNode = state.nodeMap.get(targetNodeId);
+            if (projNode) {
+              state.selectedNodeId = projNode.id;
+              updateNodeHud();
+              postToHost({ type: 'selectNode', nodeId: projNode.id });
+            }
+          });
+          projectsHost.appendChild(chip);
+        }
+      }
+    }
 
     const banner = document.getElementById('approval-banner');
     if (snap.isApprovalPending && snap.pendingApprovalNote) {

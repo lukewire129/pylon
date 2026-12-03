@@ -7,7 +7,8 @@ public sealed record SeedData(
     List<SubtaskModel> Subtasks,
     List<TicketModel> Tickets,
     List<A2AEvent> A2AEvents,
-    List<ProjectGroupModel>? ProjectGroups = null);
+    List<ProjectGroupModel>? ProjectGroups = null,
+    List<WorkflowRuleModel>? WorkflowRules = null);
 
 public static class SampleWorkspaceSeed
 {
@@ -15,18 +16,91 @@ public static class SampleWorkspaceSeed
     public const string Ticket2Id = "ticket-2";
     public const string Ticket3Id = "ticket-3";
 
-    public static SeedData Create(string? detectedRepoPath = null)
+    public static BotModel CreateDefaultChiefBot(string? harnessPath = null)
     {
-        var realRepoPath = ResolveRealRepoPath(detectedRepoPath);
-        var hasRealRepo = Directory.Exists(realRepoPath);
-
         var defaultBotsRoot = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             ".agentide",
             "bots");
+        var resolvedHarness = string.IsNullOrWhiteSpace(harnessPath)
+            ? Path.Combine(defaultBotsRoot, "chief")
+            : Path.GetFullPath(harnessPath.Trim());
+
+        return new BotModel(
+            DefaultBotIds.Chief,
+            "메인 비서",
+            "기본 대화 창구 · 업무 분류 · 전문 봇 위임",
+            AgentType.Claude,
+            "오너와 가장 먼저 대화하며 요구사항을 정리하고 업무 프로세스에 따라 전문 봇에게 작업을 위임합니다.",
+            BotStatus.Idle,
+            "대화 대기 중",
+            resolvedHarness,
+            BotRolePreset.Chief,
+            LastWorkingDirectory: string.Empty,
+            IsChief: true);
+    }
+
+    public static List<WorkflowRuleModel> CreateDefaultWorkflowRules()
+    {
+        return
+        [
+            new WorkflowRuleModel(
+                "wf-design-review",
+                "새 기능 설계 · 아키텍처 변경 요청",
+                [
+                    new WorkflowStepModel("bot-arch", "도메인 경계·API 계약 설계"),
+                    new WorkflowStepModel("bot-qa", "회귀 테스트 및 경계값 검증")
+                ],
+                "구현 전 인터페이스 계약을 먼저 합의하고, 완료 후 QA 검증을 거칩니다.",
+                IsEnabled: true,
+                Order: 0),
+            new WorkflowRuleModel(
+                "wf-ui-revamp",
+                "화면 레이아웃 · UI/UX 개선 요청",
+                [
+                    new WorkflowStepModel("bot-ui", "WPF·WebView2 화면 구현"),
+                    new WorkflowStepModel("bot-qa", "다크/라이트 테마·최소 폭 검증")
+                ],
+                "테마 토큰만 사용하고 로딩·빈 상태·오류·오래된 데이터 4상태를 포함합니다.",
+                IsEnabled: true,
+                Order: 1),
+            new WorkflowRuleModel(
+                "wf-security-check",
+                "인증 · 토큰 · 보안 정책 점검 요청",
+                [
+                    new WorkflowStepModel("bot-sec", "인증·토큰 보안 정책 점검"),
+                    new WorkflowStepModel("bot-qa", "실패·재사용 경계 시나리오 테스트")
+                ],
+                "인증·권한 변경은 보안봇 검토 후 승인 게이트를 통과해야 합니다.",
+                IsEnabled: true,
+                Order: 2),
+            new WorkflowRuleModel(
+                "wf-release-cleanup",
+                "작업 완료 · 빌드 확인 및 워크트리 정리",
+                [
+                    new WorkflowStepModel("bot-ci", "빌드 검증 및 완료 워크트리 정리")
+                ],
+                "단위 테스트 전량 통과 확인 후 완료된 워크트리를 안전하게 아카이브합니다.",
+                IsEnabled: true,
+                Order: 3)
+        ];
+    }
+
+    public static SeedData Create(string? detectedRepoPath = null, string? botsRootDirectory = null)
+    {
+        var realRepoPath = ResolveRealRepoPath(detectedRepoPath);
+        var hasRealRepo = Directory.Exists(realRepoPath);
+
+        var defaultBotsRoot = !string.IsNullOrWhiteSpace(botsRootDirectory)
+            ? Path.GetFullPath(botsRootDirectory.Trim())
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".agentide",
+                "bots");
 
         var bots = new List<BotModel>
         {
+            CreateDefaultChiefBot(Path.Combine(defaultBotsRoot, "chief")),
             new(
                 "bot-arch",
                 "아키텍트봇",
@@ -99,7 +173,7 @@ public static class SampleWorkspaceSeed
                 "proj-agentide",
                 "AgentIde",
                 realRepoPath,
-                "lukewire/agentide-mvp",
+                "main",
                 "멀티 봇 · Git Worktree 오케스트레이션 WPF IDE 저장소",
                 hasRealRepo,
                 DefaultProjectGroupIds.Personal),
@@ -163,8 +237,8 @@ public static class SampleWorkspaceSeed
                 "wt-ide-main",
                 "proj-agentide",
                 Ticket1Id,
-                "agentide-mvp",
-                "lukewire/agentide-mvp",
+                "agentide-main",
+                "main",
                 realRepoPath,
                 "bot-ui",
                 "실제 AgentIde 로컬 워크트리 — 실시간 파일 트리, Git Diff, PowerShell 연동",
@@ -172,7 +246,7 @@ public static class SampleWorkspaceSeed
                 19,
                 2,
                 hasRealRepo,
-                "타이틀바 클릭 히트테스트, ConPTY xterm.js 터미널 유지, 상태 영속 저장 및 워크트리 목적 표시 기능을 실환경에서 디버깅합니다."),
+                "메인 비서·업무 프로세스 연동, 하네스 폴더 트리 및 티켓 활성 프로젝트 표시 기능을 실환경에서 점검합니다."),
 
             // 티켓 #2: AuthGateway 아래 2개 워크트리 + AgentIde 1개
             new(
@@ -290,7 +364,9 @@ public static class SampleWorkspaceSeed
             new("a2a-3", Ticket2Id, "bot-sec", "bot-qa", "토큰 재사용 감지 401 에러 코드 확정", now.AddMinutes(-5), true)
         };
 
-        return new SeedData(bots, projects, worktrees, subtasks, tickets, a2aEvents, projectGroups);
+        var workflowRules = CreateDefaultWorkflowRules();
+
+        return new SeedData(bots, projects, worktrees, subtasks, tickets, a2aEvents, projectGroups, workflowRules);
     }
 
     private static string ResolveRealRepoPath(string? detectedRepoPath)

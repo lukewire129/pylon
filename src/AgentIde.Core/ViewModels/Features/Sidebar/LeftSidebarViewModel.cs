@@ -68,8 +68,29 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     public ObservableCollection<SidebarProjectGroup> ProjectGroups { get; } = [];
     public ObservableCollection<ProjectGroupNodeViewModel> GroupedProjects { get; } = [];
     public ObservableCollection<ProjectGroupModel> AvailableProjectGroups { get; } = [];
+    public ObservableCollection<TicketOpenProjectSummary> OpenTicketProjects { get; } = [];
+    public ObservableCollection<ProjectModel> UnattachedProjectsForTicket { get; } = [];
     public ObservableCollection<GitBranchInfo> AvailableBaseBranches { get; } = [];
     public ObservableCollection<string> AvailableLocalBranches { get; } = [];
+
+    [ObservableProperty]
+    private BotModel? _chiefBot;
+
+    [ObservableProperty]
+    private int _openTicketProjectCount;
+
+    [ObservableProperty]
+    private int _openTicketWorktreeCount;
+
+    [ObservableProperty]
+    private bool _hasNoOpenTicketProjects;
+
+    [ObservableProperty]
+    private bool _hasUnattachedProjectsForTicket;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(AttachSelectedProjectToTicketCommand))]
+    private ProjectModel? _selectedProjectToAttachToTicket;
 
     public IReadOnlyList<AgentType> AvailableAgentTypes { get; } =
     [
@@ -112,7 +133,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private string _newBotName = string.Empty;
 
     [ObservableProperty]
-    private BotRolePreset _newBotRolePreset = BotRolePreset.Backend;
+    private BotRolePreset _newBotRolePreset = BotRolePreset.Custom;
 
     [ObservableProperty]
     private string _newBotRole = string.Empty;
@@ -214,6 +235,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
     public event EventHandler<BotModel>? BotClicked;
     public event EventHandler<(BotModel Bot, string FileName)>? BotHarnessFileRequested;
+    public event EventHandler? WorkflowProcessRequested;
     public event EventHandler<ProjectModel>? ProjectClicked;
     public event EventHandler<WorktreeModel>? WorktreeClicked;
     public event EventHandler<WorktreeModel>? WorktreeCreated;
@@ -307,18 +329,23 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     {
         _activeTicketId = ticketId;
         IsAllScope = string.IsNullOrWhiteSpace(ticketId);
-        BotsSectionSubtitle = IsAllScope ? "전체" : "참여";
-        ProjectsSectionSubtitle = IsAllScope ? "원본" : "워크트리";
+        BotsSectionSubtitle = IsAllScope ? "전문 봇" : "티켓 참여";
+        ProjectsSectionSubtitle = IsAllScope ? "전체 프로젝트" : "열린 프로젝트";
 
         foreach (var existing in GroupedProjects)
         {
             _groupExpandedStates[existing.Group.Id] = existing.IsExpanded;
         }
 
+        ChiefBot = _workspaceState.GetChiefBot();
+
         Bots.Clear();
         foreach (var bot in _workspaceState.GetBotsForScope(ticketId))
         {
-            Bots.Add(bot);
+            if (!bot.IsChief)
+            {
+                Bots.Add(bot);
+            }
         }
 
         AllBots.Clear();
@@ -344,13 +371,96 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         GroupedProjects.Clear();
         foreach (var category in _workspaceState.GetSidebarProjectHierarchy(ticketId))
         {
-            var isExpanded = _groupExpandedStates.TryGetValue(category.Group.Id, out var saved)
-                ? saved
-                : true;
+            // In Ticket scope, auto-expand every group so opened projects and worktrees are immediately visible.
+            var isExpanded = !IsAllScope ||
+                (_groupExpandedStates.TryGetValue(category.Group.Id, out var saved) ? saved : true);
             GroupedProjects.Add(new ProjectGroupNodeViewModel(category.Group, category.Projects, isExpanded));
         }
 
         HasNoProjectGroups = GroupedProjects.Count == 0;
+
+        OpenTicketProjects.Clear();
+        UnattachedProjectsForTicket.Clear();
+        if (!IsAllScope && !string.IsNullOrWhiteSpace(ticketId))
+        {
+            var openProjects = _workspaceState.GetOpenProjectsForTicket(ticketId);
+            foreach (var openProject in openProjects)
+            {
+                OpenTicketProjects.Add(openProject);
+            }
+
+            OpenTicketProjectCount = OpenTicketProjects.Count;
+            OpenTicketWorktreeCount = OpenTicketProjects.Sum(p => p.OpenWorktreeCount);
+            HasNoOpenTicketProjects = OpenTicketProjects.Count == 0;
+
+            var attachedIds = openProjects
+                .Select(p => p.ProjectId)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var project in _workspaceState.GetAllProjects())
+            {
+                if (!attachedIds.Contains(project.Id))
+                {
+                    UnattachedProjectsForTicket.Add(project);
+                }
+            }
+
+            HasUnattachedProjectsForTicket = UnattachedProjectsForTicket.Count > 0;
+            SelectedProjectToAttachToTicket = UnattachedProjectsForTicket.FirstOrDefault();
+        }
+        else
+        {
+            OpenTicketProjectCount = 0;
+            OpenTicketWorktreeCount = 0;
+            HasNoOpenTicketProjects = false;
+            HasUnattachedProjectsForTicket = false;
+            SelectedProjectToAttachToTicket = null;
+        }
+    }
+
+    [RelayCommand]
+    private void SelectChiefBot()
+    {
+        if (ChiefBot is null)
+        {
+            ChiefBot = _workspaceState.GetChiefBot();
+        }
+
+        SelectBot(ChiefBot);
+    }
+
+    [RelayCommand]
+    private void OpenWorkflowProcess()
+    {
+        WorkflowProcessRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    private void OpenBotWorkflow(BotModel? bot)
+    {
+        RequestBotHarnessFile(bot ?? ChiefBot, BotHarnessService.WorkflowFileName);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanAttachSelectedProjectToTicket))]
+    private void AttachSelectedProjectToTicket()
+    {
+        if (string.IsNullOrWhiteSpace(_activeTicketId) || SelectedProjectToAttachToTicket is null)
+        {
+            return;
+        }
+
+        var targetProject = SelectedProjectToAttachToTicket;
+        if (_workspaceState.AttachProjectToTicket(_activeTicketId, targetProject.Id))
+        {
+            RefreshForScope(_activeTicketId);
+            StatusNotice?.Invoke(this, $"티켓에 프로젝트 '{targetProject.Name}'을(를) 연결했습니다.");
+        }
+    }
+
+    private bool CanAttachSelectedProjectToTicket()
+    {
+        return !IsAllScope &&
+               !string.IsNullOrWhiteSpace(_activeTicketId) &&
+               SelectedProjectToAttachToTicket is not null;
     }
 
     [RelayCommand]
@@ -454,8 +564,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     {
         _hasManualHarnessPath = false;
         NewBotName = string.Empty;
-        NewBotRolePreset = BotRolePreset.Backend;
-        NewBotRole = BotRolePresetMetadata.GetDefaultRoleSummary(BotRolePreset.Backend);
+        NewBotRolePreset = BotRolePreset.Custom;
+        NewBotRole = string.Empty;
         NewBotAgentType = AgentType.Claude;
         SetHarnessPathProgrammatically(_botHarnessService.GetDefaultHarnessPath("new-bot"));
         NewBotDescription = string.Empty;

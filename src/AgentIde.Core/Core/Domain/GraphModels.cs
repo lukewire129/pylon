@@ -60,4 +60,5 @@ public sealed record TicketGraphSnapshot(
     string? PendingApprovalNote,
     IReadOnlyList<GraphNode> Nodes,
     IReadOnlyList<GraphEdge> Edges,
-    int ActiveA2ACount);
+    int ActiveA2ACount,
+    IReadOnlyList<TicketOpenProjectSummary>? OpenProjects = null);

@@ -24,4 +24,17 @@ public partial class RightInspectorView : UserControl
             vm.OpenFileNodeCommand.Execute(fileNode);
         }
     }
+
+    private void OnHarnessTreeSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (DataContext is not RightInspectorViewModel vm)
+        {
+            return;
+        }
+
+        if (e.NewValue is HarnessTreeNode harnessNode)
+        {
+            _ = vm.HandleHarnessTreeNodeSelectedAsync(harnessNode);
+        }
+    }
 }

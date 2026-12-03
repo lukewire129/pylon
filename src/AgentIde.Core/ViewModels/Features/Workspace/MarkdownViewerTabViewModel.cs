@@ -132,7 +132,7 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
         if (IsVirtual)
         {
             SavedContent = MarkdownContent;
-            SaveStatusMessage = "가상 데모 문서 (메모리 반영)";
+            SaveStatusMessage = "샘플 문서 (읽기 전용 메모리 반영)";
             return;
         }
 

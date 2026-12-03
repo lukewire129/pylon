@@ -104,11 +104,17 @@ public enum MarkdownViewMode
 
 public enum BotRolePreset
 {
+    Chief,
     Orchestrator,
     Backend,
     Frontend,
     QA,
     Custom
+}
+
+public static class DefaultBotIds
+{
+    public const string Chief = "bot-chief";
 }
 
 public static class BotRolePresetMetadata
@@ -117,6 +123,7 @@ public static class BotRolePresetMetadata
     {
         return preset switch
         {
+            BotRolePreset.Chief => "Chief (메인 비서 · 조율·위임)",
             BotRolePreset.Orchestrator => "Orchestrator (조율·설계)",
             BotRolePreset.Backend => "Backend (API·데이터)",
             BotRolePreset.Frontend => "Frontend (UI·UX)",
@@ -130,12 +137,13 @@ public static class BotRolePresetMetadata
     {
         return preset switch
         {
+            BotRolePreset.Chief => "기본 대화 창구 · 업무 분류 · 전문 봇 위임",
             BotRolePreset.Orchestrator => "작업 분해 · 워크트리 조율 · 품질 게이트",
             BotRolePreset.Backend => "도메인 모델 · API 계약 · 영속 계층",
             BotRolePreset.Frontend => "화면 설계 · 인터랙션 · 접근성 검증",
             BotRolePreset.QA => "통합 테스트 · 경계값 검증 · 회귀 점검",
-            BotRolePreset.Custom => "커스텀 역할",
-            _ => "커스텀 역할"
+            BotRolePreset.Custom => "직접 지정 역할",
+            _ => "직접 지정 역할"
         };
     }
 
@@ -143,6 +151,17 @@ public static class BotRolePresetMetadata
     {
         var roleBlock = bot.RolePreset switch
         {
+            BotRolePreset.Chief => """
+                ## 핵심 책임
+                - 오너의 첫 대화 창구(메인 비서)로서 요청을 정리하고 적절한 티켓·워크트리·전문 봇으로 연결합니다.
+                - `WORKFLOW.md`에 정의된 업무 프로세스(위임 규칙)를 기준으로 전문 봇 호출 순서를 안내·조율합니다.
+                - 오너와 합의한 새 위임 규칙은 AgentIde 로컬 API(`/api/workflows`)로 즉시 반영합니다.
+
+                ## 작업 원칙
+                - 오너가 전문 봇이나 특정 티켓 탭으로 직접 대화하는 자유도를 존중합니다.
+                - 봇 생성·삭제 등 구조 변경은 승인 제안을 통해 오너 확인을 받습니다.
+                - 중요한 업무 흐름 합의 사항과 맥락은 `MEMORY.md`와 `WORKFLOW.md`에 일관되게 유지합니다.
+                """,
             BotRolePreset.Orchestrator => """
                 ## 핵심 책임
                 - 목표를 독립적인 워크트리 단위 작업으로 분해하고 담당 봇에 배분합니다.
@@ -224,7 +243,8 @@ public sealed record BotModel(
     string CurrentActivity,
     string HarnessPath = "",
     BotRolePreset RolePreset = BotRolePreset.Custom,
-    string LastWorkingDirectory = "")
+    string LastWorkingDirectory = "",
+    bool IsChief = false)
 {
     public string AgentBadge => AgentTypeMetadata.ToBadgeText(AgentType);
     public string StatusText => WorkStatusMetadata.ToBotStatusText(Status);
@@ -378,11 +398,59 @@ public sealed record TicketScopeOption(
 public sealed record SidebarProjectGroup(
     ProjectModel Project,
     IReadOnlyList<WorktreeModel> Worktrees,
-    bool ShowWorktrees);
+    bool ShowWorktrees)
+{
+    public int WorktreeCount => Worktrees.Count;
+    public bool HasWorktrees => Worktrees.Count > 0;
+    public bool ShowEmptyWorktreesHint => ShowWorktrees && Worktrees.Count == 0;
+    public string WorktreeCountBadgeText => Worktrees.Count == 0 ? "워크트리 없음" : $"워크트리 {Worktrees.Count}";
+}
 
 public sealed record SidebarProjectCategory(
     ProjectGroupModel Group,
     IReadOnlyList<SidebarProjectGroup> Projects);
+
+public sealed record TicketOpenProjectSummary(
+    string ProjectId,
+    string ProjectName,
+    string RootPath,
+    string DefaultBranch,
+    int OpenWorktreeCount,
+    WorkStatus Status,
+    bool IsRealPath)
+{
+    public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
+    public string WorktreeCountLabel => OpenWorktreeCount == 0
+        ? "워크트리 없음"
+        : $"워크트리 {OpenWorktreeCount}";
+}
+
+public sealed record WorkflowStepModel(
+    string BotId,
+    string ActionNote = "");
+
+public sealed record WorkflowRuleModel(
+    string Id,
+    string Condition,
+    IReadOnlyList<WorkflowStepModel> Steps,
+    string Guidance = "",
+    bool IsEnabled = true,
+    int Order = 0);
+
+public sealed record WorkflowRuleCreateRequest(
+    string Condition,
+    IReadOnlyList<WorkflowStepModel>? Steps = null,
+    string? Guidance = null,
+    bool IsEnabled = true,
+    IReadOnlyList<string>? TargetBotIds = null);
+
+public sealed record WorkflowRuleUpdateRequest(
+    string? Condition = null,
+    IReadOnlyList<WorkflowStepModel>? Steps = null,
+    string? Guidance = null,
+    bool? IsEnabled = null,
+    int? Order = null,
+    IReadOnlyList<string>? TargetBotIds = null);
 
 public enum BotProposalKind
 {

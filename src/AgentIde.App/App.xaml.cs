@@ -61,6 +61,7 @@ public partial class App : Application
             await Task.Delay(900);
             ThemeService.SetTheme(AppThemeMode.Dark);
             await Task.Delay(700);
+            _host.Services.GetRequiredService<MainShellViewModel>().Shutdown();
             Shutdown(_hasUnhandledException ? 1 : 0);
         }
     }
@@ -69,6 +70,15 @@ public partial class App : Application
     {
         if (_host is not null)
         {
+            try
+            {
+                _host.Services.GetRequiredService<MainShellViewModel>().Shutdown();
+            }
+            catch
+            {
+                // Ignore if already shut down.
+            }
+
             await _host.StopAsync();
             _host.Dispose();
         }
@@ -85,8 +95,13 @@ public partial class App : Application
     private static void ConfigureServices(IServiceCollection services, string? statePathOverride)
     {
         // Core Services
+        var isolatedBotsDir = !string.IsNullOrWhiteSpace(statePathOverride)
+            ? System.IO.Path.Combine(
+                System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(statePathOverride.Trim())) ?? System.IO.Path.GetTempPath(),
+                "bots")
+            : null;
         services.AddSingleton<IThemeService, ThemeService>();
-        services.AddSingleton<IBotHarnessService, BotHarnessService>();
+        services.AddSingleton<IBotHarnessService>(_ => new BotHarnessService(isolatedBotsDir));
         services.AddSingleton<IAppStateStore>(_ => new JsonAppStateStore(statePathOverride));
         services.AddSingleton<IBotSessionStore, BotSessionStore>();
         services.AddSingleton<IGitService, GitService>();

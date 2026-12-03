@@ -34,8 +34,17 @@ public sealed class StringNullOrEmptyToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
-        var text = value as string;
-        return string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
+        if (value is null)
+        {
+            return Visibility.Collapsed;
+        }
+
+        if (value is string text)
+        {
+            return string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        return Visibility.Visible;
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
@@ -99,6 +108,7 @@ public sealed class TabKindToSymbolConverter : IValueConverter
         return value switch
         {
             WorkspaceTabKind.TicketGraph => SymbolRegular.Share24,
+            WorkspaceTabKind.WorkflowProcess => SymbolRegular.Organization20,
             WorkspaceTabKind.AgentTerminal => SymbolRegular.Bot24,
             WorkspaceTabKind.PowerShellTerminal => SymbolRegular.WindowConsole20,
             WorkspaceTabKind.CodeViewer => SymbolRegular.Code24,

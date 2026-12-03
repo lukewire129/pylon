@@ -1,7 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Net.Http.Json;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.Core.Workers;
@@ -42,16 +39,9 @@ public sealed partial class BotProposalItemViewModel : ObservableObject
 
 public sealed partial class BotNotificationsViewModel : ObservableObject
 {
-    private static readonly JsonSerializerOptions ApiJsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-    };
-
     private readonly IWorkspaceStateService _workspaceState;
     private readonly ILocalApiInfo _localApiInfo;
     private readonly IUiDispatcher _dispatcher;
-    private int _simulationCounter;
 
     public ObservableCollection<BotProposalItemViewModel> PendingProposals { get; } = [];
 
@@ -72,6 +62,9 @@ public sealed partial class BotNotificationsViewModel : ObservableObject
     [ObservableProperty]
     private bool _isEmptyPending = true;
 
+    [ObservableProperty]
+    private string _apiEndpointSummary = "로컬 API 시작 중...";
+
     public bool HasPendingProposals => PendingCount > 0;
     public string BadgeText => PendingCount > 99 ? "99+" : PendingCount.ToString();
 
@@ -88,7 +81,9 @@ public sealed partial class BotNotificationsViewModel : ObservableObject
 
         _workspaceState.BotProposalSubmitted += OnBotProposalSubmitted;
         _workspaceState.StateChanged += OnWorkspaceStateChanged;
+        _localApiInfo.Ready += OnLocalApiReady;
 
+        UpdateApiSummary();
         RefreshPending();
     }
 
@@ -148,82 +143,6 @@ public sealed partial class BotNotificationsViewModel : ObservableObject
         StatusNotice?.Invoke(this, result.Message);
     }
 
-    [RelayCommand]
-    private async Task SimulateCreateProposalAsync()
-    {
-        var index = Interlocked.Increment(ref _simulationCounter);
-        var request = new BotCreateProposalRequest(
-            Name: $"제안봇-{index}",
-            Role: "코드 리뷰 · 보안 점검",
-            RolePreset: BotRolePreset.QA,
-            AgentType: AgentType.Codex,
-            Description: "로컬 Kestrel API를 통해 제출된 봇 생성 승인 테스트 제안입니다.",
-            RequestedBy: "agent-orchestrator",
-            Reason: "PR 자동 검증을 위한 전담 QA 봇 생성 요청");
-
-        if (_localApiInfo.IsRunning && !string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl))
-        {
-            try
-            {
-                using var http = CreateAuthorizedClient();
-                var response = await http.PostAsJsonAsync("/api/bots/proposals", request, ApiJsonOptions);
-                if (response.IsSuccessStatusCode)
-                {
-                    StatusNotice?.Invoke(this, $"로컬 API로 '{request.Name}' 생성 제안을 전송했습니다.");
-                    return;
-                }
-            }
-            catch
-            {
-                // Fall back to direct service call if loopback call fails transiently.
-            }
-        }
-
-        _workspaceState.SubmitCreateBotProposal(request);
-        StatusNotice?.Invoke(this, $"'{request.Name}' 생성 제안을 등록했습니다.");
-    }
-
-    [RelayCommand]
-    private async Task SimulateDeleteProposalAsync()
-    {
-        var targetBot = _workspaceState.GetAllBots().LastOrDefault();
-        if (targetBot is null)
-        {
-            StatusNotice?.Invoke(this, "삭제 제안을 보낼 등록된 봇이 없습니다.");
-            return;
-        }
-
-        var payload = new BotDeleteProposalPayload(
-            Reason: "유휴 에이전트 정리 제안 (디스크 하네스 기본 보존)",
-            RequestedBy: "agent-orchestrator",
-            PreserveHarnessOnDisk: true);
-
-        if (_localApiInfo.IsRunning && !string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl))
-        {
-            try
-            {
-                using var http = CreateAuthorizedClient();
-                var response = await http.PostAsJsonAsync(
-                    $"/api/bots/{Uri.EscapeDataString(targetBot.Id)}/delete-proposal",
-                    payload,
-                    ApiJsonOptions);
-
-                if (response.IsSuccessStatusCode)
-                {
-                    StatusNotice?.Invoke(this, $"로컬 API로 '{targetBot.Name}' 삭제 제안을 전송했습니다.");
-                    return;
-                }
-            }
-            catch
-            {
-                // Fall back to direct service call.
-            }
-        }
-
-        _workspaceState.SubmitDeleteBotProposal(targetBot.Id, payload.Reason, payload.RequestedBy, payload.PreserveHarnessOnDisk);
-        StatusNotice?.Invoke(this, $"'{targetBot.Name}' 삭제 제안을 등록했습니다.");
-    }
-
     public void RefreshPending()
     {
         var preserveStates = PendingProposals.ToDictionary(
@@ -273,14 +192,15 @@ public sealed partial class BotNotificationsViewModel : ObservableObject
         _dispatcher.Invoke(RefreshPending);
     }
 
-    private HttpClient CreateAuthorizedClient()
+    private void OnLocalApiReady(object? sender, EventArgs e)
     {
-        var http = new HttpClient
-        {
-            BaseAddress = new Uri(_localApiInfo.BaseUrl),
-            Timeout = TimeSpan.FromSeconds(4)
-        };
-        http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, _localApiInfo.SessionToken);
-        return http;
+        _dispatcher.Invoke(UpdateApiSummary);
+    }
+
+    private void UpdateApiSummary()
+    {
+        ApiEndpointSummary = _localApiInfo.IsRunning && !string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl)
+            ? $"{_localApiInfo.BaseUrl}/api/bots/proposals"
+            : "로컬 API 대기 중";
     }
 }
