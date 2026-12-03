@@ -13,8 +13,7 @@ public enum GraphEdgeKind
 {
     Contains,
     AssignedTo,
-    DependsOn,
-    A2ACommunication
+    DependsOn
 }
 
 public enum GraphSizeMode
@@ -39,8 +38,14 @@ public sealed record GraphNode(
     string? TaskSummary,
     string? AgentBadge,
     string? Purpose = null,
-    IReadOnlyList<string>? ParticipantBotIds = null,
-    IReadOnlyList<string>? ParticipantBotNames = null);
+    string? ProjectName = null,
+    WorktreeRunStatus? RunStatus = null,
+    string? RunStatusText = null,
+    string? RunSummary = null,
+    string? RunSessionId = null,
+    string? RunAgentBadge = null,
+    DateTimeOffset? RunStartedAt = null,
+    DateTimeOffset? RunCompletedAt = null);
 
 public sealed record GraphEdge(
     string Id,
@@ -60,5 +65,4 @@ public sealed record TicketGraphSnapshot(
     string? PendingApprovalNote,
     IReadOnlyList<GraphNode> Nodes,
     IReadOnlyList<GraphEdge> Edges,
-    int ActiveA2ACount,
     IReadOnlyList<TicketOpenProjectSummary>? OpenProjects = null);

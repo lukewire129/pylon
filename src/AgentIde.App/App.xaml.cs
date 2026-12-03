@@ -6,7 +6,6 @@ using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.Core.Workers;
 using AgentIde.Core.ViewModels.Features.Inspector;
-using AgentIde.Core.ViewModels.Features.Notifications;
 using AgentIde.Core.ViewModels.Features.Sidebar;
 using AgentIde.Core.ViewModels.Features.Workspace;
 using AgentIde.Core.ViewModels.Shell;
@@ -109,11 +108,15 @@ public partial class App : Application
         services.AddSingleton<IDiffService, DiffService>();
         services.AddSingleton<IMarkdownRenderService, MarkdownRenderService>();
         services.AddSingleton<IPowerShellSessionFactory, PowerShellSessionFactory>();
+        services.AddSingleton<IWorktreeAgentProcessFactory, SystemWorktreeAgentProcessFactory>();
         services.AddSingleton<IWorkspaceStateService>(sp => new WorkspaceStateService(
             sp.GetRequiredService<IGitService>(),
             seedData: null,
             botHarnessService: sp.GetRequiredService<IBotHarnessService>(),
             appStateStore: sp.GetRequiredService<IAppStateStore>()));
+        services.AddSingleton<IWorktreeAgentRunner>(sp => new WorktreeAgentRunner(
+            sp.GetRequiredService<IWorkspaceStateService>(),
+            sp.GetRequiredService<IWorktreeAgentProcessFactory>()));
 
         // Local Kestrel HTTP API BackgroundService
         services.AddSingleton<LocalApiHostService>();
@@ -131,7 +134,6 @@ public partial class App : Application
         services.AddSingleton<LeftSidebarViewModel>();
         services.AddSingleton<WorkspaceTabsViewModel>();
         services.AddSingleton<RightInspectorViewModel>();
-        services.AddSingleton<BotNotificationsViewModel>();
         services.AddSingleton<MainShellViewModel>();
 
         // Windows

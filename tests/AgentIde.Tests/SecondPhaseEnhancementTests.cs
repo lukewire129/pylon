@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -6,7 +6,6 @@ using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.Core.Workers;
 using AgentIde.Core.ViewModels.Features.Inspector;
-using AgentIde.Core.ViewModels.Features.Notifications;
 using AgentIde.Core.ViewModels.Features.Sidebar;
 using AgentIde.Core.ViewModels.Features.Workspace;
 using AgentIde.Core.ViewModels.Shell;
@@ -35,8 +34,7 @@ public sealed class SecondPhaseEnhancementTests
         var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService());
         var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, markdownService, apiInfo, fileSystem, themeService);
         var inspector = new RightInspectorViewModel(state, gitService, fileSystem, new DiffService());
-        var notifications = new BotNotificationsViewModel(state, apiInfo, dispatcher);
-        var shell = new MainShellViewModel(state, apiInfo, dispatcher, sidebar, workspace, inspector, themeService, notifications);
+        var shell = new MainShellViewModel(state, apiInfo, dispatcher, sidebar, workspace, inspector, themeService);
 
         Assert.True(shell.IsDarkTheme);
         Assert.Equal(AppThemeMode.Dark, themeService.CurrentTheme);
@@ -150,17 +148,13 @@ public sealed class SecondPhaseEnhancementTests
     }
 
     [Fact]
-    public async Task KestrelBotCrudApi_SilentUpdateVsApprovalForCreateAndDelete_WorksEndToEnd()
+    public async Task KestrelBotApi_SilentUpdate_AndServiceDeleteHonorsHarnessPreservation()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-api-bots-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
         var harnessService = new BotHarnessService(tempRoot);
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"), harnessService);
         var apiHost = new LocalApiHostService(state);
-        var notifications = new BotNotificationsViewModel(state, apiHost, new ImmediateUiDispatcher());
-
-        var proposalEvents = 0;
-        state.BotProposalSubmitted += (_, _) => proposalEvents++;
 
         using var cts = new CancellationTokenSource();
         var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -174,64 +168,19 @@ public sealed class SecondPhaseEnhancementTests
             using var http = new HttpClient { BaseAddress = new Uri(apiHost.BaseUrl) };
             http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, apiHost.SessionToken);
 
-            // 1. PUT /api/bots/{id} -> Silent immediate update (NO proposal, NO toast, NO event)
+            // PUT /api/bots/{id} applies immediately.
             var updateResp = await http.PutAsJsonAsync(
                 "/api/bots/bot-arch",
                 new BotUpdateRequest(Role: "API 게이트웨이 설계", CurrentActivity: "즉시 반영 업데이트 확인"),
                 ApiJsonOptions);
             Assert.Equal(HttpStatusCode.OK, updateResp.StatusCode);
             Assert.Equal("API 게이트웨이 설계", state.GetBot("bot-arch")!.Role);
-            Assert.Equal(0, proposalEvents);
-            Assert.Equal(0, notifications.PendingCount);
-            Assert.False(notifications.IsToastVisible);
 
-            // 2. POST /api/bots/proposals -> Queued pending + notifies UI (not yet in bot list)
-            var customHarness = Path.Combine(tempRoot, "api-created-bot");
-            var createResp = await http.PostAsJsonAsync(
-                "/api/bots/proposals",
-                new BotCreateProposalRequest(
-                    Name: "API제안봇",
-                    Role: "성능 프로파일링",
-                    RolePreset: BotRolePreset.Backend,
-                    AgentType: AgentType.Claude,
-                    HarnessPath: customHarness,
-                    Reason: "성능 점검 전담 봇 제안"),
-                ApiJsonOptions);
-            Assert.Equal(HttpStatusCode.Accepted, createResp.StatusCode);
-            var createProposal = await createResp.Content.ReadFromJsonAsync<BotProposalModel>(ApiJsonOptions);
-            Assert.NotNull(createProposal);
-            Assert.Equal(1, proposalEvents);
-            Assert.Equal(1, notifications.PendingCount);
-            Assert.True(notifications.IsToastVisible);
-            Assert.DoesNotContain(state.GetAllBots(), b => b.Name == "API제안봇");
+            // Removed proposal / A2A endpoints no longer exist.
+            Assert.True((await http.GetAsync("/api/bots/proposals")).StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync("/a2a", content: null)).StatusCode);
 
-            // Approve create proposal -> scaffolds harness & adds bot
-            var approveCreateResp = await http.PostAsync($"/api/bots/proposals/{createProposal.Id}/approve", content: null);
-            Assert.Equal(HttpStatusCode.OK, approveCreateResp.StatusCode);
-            var createdBot = state.GetAllBots().FirstOrDefault(b => b.Name == "API제안봇");
-            Assert.NotNull(createdBot);
-            Assert.True(File.Exists(Path.Combine(customHarness, "SOUL.md")));
-            Assert.Equal(0, notifications.PendingCount);
-
-            // 3. DELETE /api/bots/{id}/proposals -> Queued pending with PreserveHarnessOnDisk=true default
-            var delResp = await http.DeleteAsync($"/api/bots/{createdBot.Id}/proposals");
-            Assert.Equal(HttpStatusCode.Accepted, delResp.StatusCode);
-            var delProposal = await delResp.Content.ReadFromJsonAsync<BotProposalModel>(ApiJsonOptions);
-            Assert.NotNull(delProposal);
-            Assert.True(delProposal.PreserveHarnessOnDisk);
-            Assert.NotNull(state.GetBot(createdBot.Id));
-            Assert.Equal(1, notifications.PendingCount);
-
-            // Approve delete with default preserve=true -> removed from list, disk folder preserved!
-            var approveDelResp = await http.PostAsJsonAsync(
-                $"/api/bots/proposals/{delProposal.Id}/approve",
-                new BotProposalApprovePayload(PreserveHarnessOnDisk: true),
-                ApiJsonOptions);
-            Assert.Equal(HttpStatusCode.OK, approveDelResp.StatusCode);
-            Assert.Null(state.GetBot(createdBot.Id));
-            Assert.True(Directory.Exists(customHarness));
-
-            // 4. Delete with PreserveHarnessOnDisk=false -> removes disk folder too
+            // Service-level delete: remove harness folder when requested.
             var disposableHarness = Path.Combine(tempRoot, "disposable-bot");
             var disposableBot = state.AddBot(
                 "임시봇",
@@ -243,19 +192,7 @@ public sealed class SecondPhaseEnhancementTests
                 BotRolePreset.Custom,
                 scaffoldHarness: true);
             Assert.True(Directory.Exists(disposableHarness));
-
-            var delResp2 = await http.PostAsJsonAsync(
-                $"/api/bots/{disposableBot.Id}/delete-proposal",
-                new BotDeleteProposalPayload(Reason: "완전 삭제 테스트", PreserveHarnessOnDisk: true),
-                ApiJsonOptions);
-            var delProposal2 = await delResp2.Content.ReadFromJsonAsync<BotProposalModel>(ApiJsonOptions);
-            Assert.NotNull(delProposal2);
-
-            var approveDelResp2 = await http.PostAsJsonAsync(
-                $"/api/bots/proposals/{delProposal2.Id}/approve",
-                new BotProposalApprovePayload(PreserveHarnessOnDisk: false),
-                ApiJsonOptions);
-            Assert.Equal(HttpStatusCode.OK, approveDelResp2.StatusCode);
+            Assert.True(state.DeleteBot(disposableBot.Id, preserveHarnessOnDisk: false));
             Assert.Null(state.GetBot(disposableBot.Id));
             Assert.False(Directory.Exists(disposableHarness));
         }

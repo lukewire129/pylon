@@ -1,6 +1,5 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Windows;
-using AgentIde.Core.ViewModels.Features.Notifications;
 using AgentIde.Core.ViewModels.Features.Sidebar;
 using AgentIde.Core.ViewModels.Shell;
 using Wpf.Ui.Controls;
@@ -10,7 +9,6 @@ namespace AgentIde.App.Windows;
 public partial class MainWindow : FluentWindow
 {
     private readonly MainShellViewModel _viewModel;
-    private ApprovalToastWindow? _approvalToastWindow;
     private bool _isModalDialogActive;
 
     public MainWindow(MainShellViewModel viewModel)
@@ -20,19 +18,13 @@ public partial class MainWindow : FluentWindow
         DataContext = viewModel;
 
         Loaded += OnLoaded;
-        LocationChanged += OnWindowBoundsChanged;
-        SizeChanged += OnWindowBoundsChanged;
-        StateChanged += OnWindowStateChanged;
-
         _viewModel.Sidebar.PropertyChanged += OnSidebarPropertyChanged;
-        _viewModel.Notifications.PropertyChanged += OnNotificationsPropertyChanged;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
         await _viewModel.InitializeAsync();
-        SyncApprovalToastWindow();
     }
 
     private void OnSidebarPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -59,25 +51,6 @@ public partial class MainWindow : FluentWindow
         {
             ShowOwnedModal(() => new AddWorktreeDialogWindow(this, _viewModel.Sidebar));
         }
-    }
-
-    private void OnNotificationsPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(BotNotificationsViewModel.IsToastVisible) or nameof(BotNotificationsViewModel.ActiveToast))
-        {
-            Dispatcher.Invoke(SyncApprovalToastWindow);
-        }
-    }
-
-    private void OnWindowBoundsChanged(object? sender, EventArgs e)
-    {
-        SyncPopupAndToastPositions();
-    }
-
-    private void OnWindowStateChanged(object? sender, EventArgs e)
-    {
-        SyncApprovalToastWindow();
-        SyncPopupAndToastPositions();
     }
 
     private void ShowOwnedModal(Func<Window> dialogFactory)
@@ -107,56 +80,9 @@ public partial class MainWindow : FluentWindow
         });
     }
 
-    private void SyncApprovalToastWindow()
-    {
-        if (!IsLoaded)
-        {
-            return;
-        }
-
-        var shouldShow = _viewModel.Notifications.IsToastVisible &&
-                         _viewModel.Notifications.ActiveToast is not null &&
-                         WindowState != WindowState.Minimized;
-
-        if (!shouldShow)
-        {
-            _approvalToastWindow?.Hide();
-            return;
-        }
-
-        _approvalToastWindow ??= new ApprovalToastWindow(this, _viewModel.Notifications);
-        if (!_approvalToastWindow.IsVisible)
-        {
-            _approvalToastWindow.Show();
-        }
-
-        _approvalToastWindow.Reposition();
-    }
-
-    private void SyncPopupAndToastPositions()
-    {
-        _approvalToastWindow?.Reposition();
-
-        // Nudge WPF Popup offset to keep independent HWND locked to NotificationBellButton on window move/resize.
-        if (NotificationBellPopup.IsOpen)
-        {
-            var original = NotificationBellPopup.HorizontalOffset;
-            NotificationBellPopup.HorizontalOffset = original + 0.1;
-            NotificationBellPopup.HorizontalOffset = original;
-        }
-    }
-
     protected override void OnClosing(CancelEventArgs e)
     {
         _viewModel.Sidebar.PropertyChanged -= OnSidebarPropertyChanged;
-        _viewModel.Notifications.PropertyChanged -= OnNotificationsPropertyChanged;
-
-        if (_approvalToastWindow is not null)
-        {
-            _approvalToastWindow.Close();
-            _approvalToastWindow = null;
-        }
-
         _viewModel.Shutdown();
         base.OnClosing(e);
     }

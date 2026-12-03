@@ -6,7 +6,6 @@ public sealed record SeedData(
     List<WorktreeModel> Worktrees,
     List<SubtaskModel> Subtasks,
     List<TicketModel> Tickets,
-    List<A2AEvent> A2AEvents,
     List<ProjectGroupModel>? ProjectGroups = null,
     List<WorkflowRuleModel>? WorkflowRules = null);
 
@@ -357,16 +356,9 @@ public static class SampleWorkspaceSeed
                 now.AddDays(-1))
         };
 
-        var a2aEvents = new List<A2AEvent>
-        {
-            new("a2a-1", Ticket1Id, "bot-arch", "bot-ui", "PaymentIntentDto v2 스키마 공유 완료", now.AddMinutes(-8), true),
-            new("a2a-2", Ticket1Id, "bot-ui", "bot-qa", "결제 수단 전환 UI 테스트 셀렉터 전달", now.AddMinutes(-3), true),
-            new("a2a-3", Ticket2Id, "bot-sec", "bot-qa", "토큰 재사용 감지 401 에러 코드 확정", now.AddMinutes(-5), true)
-        };
-
         var workflowRules = CreateDefaultWorkflowRules();
 
-        return new SeedData(bots, projects, worktrees, subtasks, tickets, a2aEvents, projectGroups, workflowRules);
+        return new SeedData(bots, projects, worktrees, subtasks, tickets, projectGroups, workflowRules);
     }
 
     private static string ResolveRealRepoPath(string? detectedRepoPath)

@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -7,7 +7,6 @@ using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.Core.Workers;
 using AgentIde.Core.ViewModels.Features.Inspector;
-using AgentIde.Core.ViewModels.Features.Notifications;
 using AgentIde.Core.ViewModels.Features.Sidebar;
 using AgentIde.Core.ViewModels.Features.Workspace;
 using AgentIde.Core.ViewModels.Shell;
@@ -120,31 +119,12 @@ public sealed class ChiefWorkflowHarnessTicketTests
             // Saved state.json upgraded to schemaVersion 4
             using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(statePath, Encoding.UTF8)))
             {
-                Assert.Equal(4, doc.RootElement.GetProperty("schemaVersion").GetInt32());
+                Assert.Equal(AppPersistedState.CurrentSchemaVersion, doc.RootElement.GetProperty("schemaVersion").GetInt32());
                 Assert.True(doc.RootElement.TryGetProperty("workflowRules", out _));
             }
 
             // 2. Chief is protected from deletion both in service and in Kestrel API (409 Conflict)
-            Assert.Null(state.SubmitDeleteBotProposal(chief.Id, "삭제 시도"));
-
-            var apiHost = new LocalApiHostService(state);
-            using var cts = new CancellationTokenSource();
-            var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            apiHost.Ready += (_, _) => readyTcs.TrySetResult();
-            await apiHost.StartAsync(cts.Token);
-            await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-            try
-            {
-                using var http = new HttpClient { BaseAddress = new Uri(apiHost.BaseUrl) };
-                http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, apiHost.SessionToken);
-                var deleteResp = await http.DeleteAsync($"/api/bots/{chief.Id}/proposals");
-                Assert.Equal(HttpStatusCode.Conflict, deleteResp.StatusCode);
-            }
-            finally
-            {
-                await apiHost.StopAsync(CancellationToken.None);
-            }
+            Assert.False(state.DeleteBot(chief.Id, preserveHarnessOnDisk: true));
 
             // 3. Chief settings are editable while preserving IsChief == true
             var editedChief = state.UpdateBot(
@@ -703,10 +683,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
             var workflowMdPath = Path.Combine(chief.HarnessPath, BotHarnessService.WorkflowFileName);
             Assert.Contains("임시전문봇", await File.ReadAllTextAsync(workflowMdPath, Encoding.UTF8));
 
-            var deleteProposal = state.SubmitDeleteBotProposal(removableBot.Id, "정리 테스트");
-            Assert.NotNull(deleteProposal);
-            var decision = state.ApproveBotProposal(deleteProposal.Id, preserveHarnessOnDiskOverride: true);
-            Assert.True(decision.Succeeded);
+            Assert.True(state.DeleteBot(removableBot.Id, preserveHarnessOnDisk: true));
 
             var syncedMd = await File.ReadAllTextAsync(workflowMdPath, Encoding.UTF8);
             Assert.DoesNotContain("임시전문봇", syncedMd);

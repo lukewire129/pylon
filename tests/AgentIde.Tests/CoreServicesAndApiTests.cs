@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -64,7 +64,7 @@ public sealed class CoreServicesAndApiTests
     }
 
     [Fact]
-    public async Task LocalApiHostService_BindsLoopbackRandomPort_EnforcesToken_AndHandlesA2A()
+    public async Task LocalApiHostService_BindsLoopbackRandomPort_EnforcesToken_AndAndRejectsRemovedA2ARoute()
     {
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
         var apiHost = new LocalApiHostService(state);
@@ -99,13 +99,8 @@ public sealed class CoreServicesAndApiTests
             var ticketsResp = await http.GetAsync("/api/tickets");
             Assert.Equal(HttpStatusCode.OK, ticketsResp.StatusCode);
 
-            var a2aResp = await http.PostAsJsonAsync("/a2a", new A2ARequestPayload(
-                SampleWorkspaceSeed.Ticket1Id,
-                "bot-arch",
-                "bot-qa",
-                "단위 테스트 A2A 핑"));
-            Assert.Equal(HttpStatusCode.OK, a2aResp.StatusCode);
-            Assert.Contains(state.GetA2AEvents(SampleWorkspaceSeed.Ticket1Id), e => e.Message == "단위 테스트 A2A 핑");
+            var a2aResp = await http.PostAsync("/a2a", content: null);
+            Assert.Equal(HttpStatusCode.NotFound, a2aResp.StatusCode);
         }
         finally
         {
@@ -217,7 +212,6 @@ public sealed class CoreServicesAndApiTests
             Assert.NotEmpty(registeredWts);
             Assert.All(registeredWts, wt =>
             {
-                Assert.Empty(wt.EffectiveParticipantBotIds);
                 Assert.Equal(string.Empty, wt.AssignedBotId);
             });
 
@@ -235,7 +229,6 @@ public sealed class CoreServicesAndApiTests
             Assert.True(createWtGit.Succeeded, createWtGit.Message);
             Assert.NotNull(createdWt);
             Assert.True(createdWt.IsRealPath);
-            Assert.Empty(createdWt.EffectiveParticipantBotIds);
             Assert.Equal(string.Empty, createdWt.AssignedBotId);
             Assert.True(Directory.Exists(stateWtPath));
 

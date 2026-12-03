@@ -279,6 +279,41 @@
         </Style.Triggers>
     </Style>
 
+    <!-- Theme-reactive WorktreeRunStatus Dot & Text Styles -->
+    <Style x:Key="WorktreeRunStatusDotStyle" TargetType="Ellipse">
+        <Setter Property="Width" Value="6" />
+        <Setter Property="Height" Value="6" />
+        <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Running}">
+                <Setter Property="Fill" Value="{DynamicResource StatusInfoBrush}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Completed}">
+                <Setter Property="Fill" Value="{DynamicResource StatusSuccessBrush}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Failed}">
+                <Setter Property="Fill" Value="{DynamicResource StatusDangerBrush}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="WorktreeRunStatusTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Running}">
+                <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Completed}">
+                <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Failed}">
+                <Setter Property="Foreground" Value="{DynamicResource StatusDangerBrush}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- Theme-reactive Diff Line Background Styles -->
     <Style x:Key="DiffUnifiedRowBorderStyle" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource TransparentBrush}" />

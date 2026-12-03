@@ -1,9 +1,8 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.RegularExpressions;
 using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.ViewModels.Features.Inspector;
-using AgentIde.Core.ViewModels.Features.Notifications;
 using AgentIde.Core.ViewModels.Features.Sidebar;
 using AgentIde.Core.ViewModels.Features.Workspace;
 using AgentIde.Core.ViewModels.Shell;
@@ -115,7 +114,6 @@ public sealed class ConPtyAndPersistenceTests
                 botSessionStore1,
                 harness1);
             var inspector1 = new RightInspectorViewModel(state1, git1, new FileSystemService(), new DiffService());
-            var notifications1 = new BotNotificationsViewModel(state1, api1, dispatcher);
             var shell1 = new MainShellViewModel(
                 state1,
                 api1,
@@ -124,7 +122,6 @@ public sealed class ConPtyAndPersistenceTests
                 workspace1,
                 inspector1,
                 theme1,
-                notifications1,
                 harness1);
 
             await shell1.InitializeAsync();
@@ -182,7 +179,6 @@ public sealed class ConPtyAndPersistenceTests
                 botSessionStore2,
                 harness2);
             var inspector2 = new RightInspectorViewModel(state2, git2, new FileSystemService(), new DiffService());
-            var notifications2 = new BotNotificationsViewModel(state2, api2, dispatcher);
             var shell2 = new MainShellViewModel(
                 state2,
                 api2,
@@ -191,7 +187,6 @@ public sealed class ConPtyAndPersistenceTests
                 workspace2,
                 inspector2,
                 theme2,
-                notifications2,
                 harness2);
 
             await shell2.InitializeAsync();
@@ -455,8 +450,6 @@ public sealed class ConPtyAndPersistenceTests
             Assert.Equal("Job #1 · 결제 모듈 리팩토링 & UI 개편", loaded.Tickets[0].Title);
             Assert.Equal("job-1", loaded.Worktrees[0].TicketId);
             Assert.Equal("job-1", loaded.Subtasks[0].TicketId);
-            Assert.Equal("job-1", loaded.A2AEvents[0].TicketId);
-            Assert.Equal("job-1", loaded.BotProposals[0].ActiveTicketId);
             Assert.Equal("job-1", loaded.Ui.LastSelectedTicketId);
             Assert.Single(loaded.Ui.OpenTabs);
             Assert.Equal(PersistedTabKind.TicketGraph, loaded.Ui.OpenTabs[0].Kind);
@@ -488,7 +481,6 @@ public sealed class ConPtyAndPersistenceTests
                 workspace,
                 inspector,
                 theme,
-                new BotNotificationsViewModel(state, api, dispatcher),
                 harness);
 
             Assert.True(state.HasLoadedPersistedState);
@@ -511,8 +503,6 @@ public sealed class ConPtyAndPersistenceTests
             Assert.True(root.GetProperty("worktrees")[0].TryGetProperty("ticketId", out _));
             Assert.False(root.GetProperty("worktrees")[0].TryGetProperty("jobId", out _));
             Assert.True(root.GetProperty("subtasks")[0].TryGetProperty("ticketId", out _));
-            Assert.True(root.GetProperty("a2AEvents")[0].TryGetProperty("ticketId", out _));
-            Assert.True(root.GetProperty("botProposals")[0].TryGetProperty("activeTicketId", out _));
             Assert.True(root.GetProperty("ui").TryGetProperty("lastSelectedTicketId", out var selectedTicketProp));
             Assert.Equal("job-1", selectedTicketProp.GetString());
             Assert.False(root.GetProperty("ui").TryGetProperty("lastSelectedJobId", out _));
@@ -602,7 +592,7 @@ public sealed class ConPtyAndPersistenceTests
     }
 
     [Fact]
-    public void AppStatePersistence_MigratesV2WorktreesToV3ParticipantBotIds_AndNormalizesInvalidBotsOnLoad()
+    public void AppStatePersistence_MigratesV2Worktrees_DropsLegacyParticipantBotIds_AndNormalizesInvalidBotsOnLoad()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-v2v3-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
@@ -724,23 +714,18 @@ public sealed class ConPtyAndPersistenceTests
             var store = new JsonAppStateStore(statePath);
             var loaded = store.Load();
             Assert.NotNull(loaded);
-            Assert.Equal(["bot-arch"], loaded.Worktrees.First(w => w.Id == "wt-with-bot").ParticipantBotIds);
-            Assert.Empty(loaded.Worktrees.First(w => w.Id == "wt-empty-bot").ParticipantBotIds!);
+            Assert.Equal("bot-arch", loaded.Worktrees.First(w => w.Id == "wt-with-bot").AssignedBotId);
 
             // WorkspaceStateService normalizes away non-existent bot IDs and saves as schema v3
             var state = new WorkspaceStateService(new GitService(), seedData: null, new BotHarnessService(Path.Combine(tempRoot, "bots")), store);
-            Assert.Equal(["bot-arch"], state.GetWorktree("wt-with-bot")!.EffectiveParticipantBotIds);
-            Assert.Empty(state.GetWorktree("wt-empty-bot")!.EffectiveParticipantBotIds);
-            Assert.Empty(state.GetWorktree("wt-stale-bot")!.EffectiveParticipantBotIds);
+            Assert.Equal("bot-arch", state.GetWorktree("wt-with-bot")!.AssignedBotId);
             Assert.Equal(string.Empty, state.GetWorktree("wt-stale-bot")!.AssignedBotId);
 
             state.PersistState(loaded.Ui);
             var savedJson = File.ReadAllText(statePath, Encoding.UTF8);
             using var savedDoc = System.Text.Json.JsonDocument.Parse(savedJson);
             Assert.Equal(AppPersistedState.CurrentSchemaVersion, savedDoc.RootElement.GetProperty("schemaVersion").GetInt32());
-            Assert.Equal(
-                "bot-arch",
-                savedDoc.RootElement.GetProperty("worktrees")[0].GetProperty("participantBotIds")[0].GetString());
+            Assert.False(savedDoc.RootElement.GetProperty("worktrees")[0].TryGetProperty("participantBotIds", out _));
         }
         finally
         {

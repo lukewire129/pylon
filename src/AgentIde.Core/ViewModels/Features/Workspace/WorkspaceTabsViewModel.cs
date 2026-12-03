@@ -59,7 +59,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         Action<string> onApproveTicket,
         Action<string> onWorktreeSelected,
         Action<string, string?> onOpenAgentTerminal,
-        Action<string, string> onOpenPowerShell)
+        Action<string, string> onOpenPowerShell,
+        Action<string>? onResumeWorktreeTerminal = null)
     {
         var key = $"graph:{snapshot.TicketId}";
         if (FindTab<TicketGraphTabViewModel>(key) is { } existing)
@@ -74,7 +75,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             onApproveTicket,
             onWorktreeSelected,
             onOpenAgentTerminal,
-            onOpenPowerShell);
+            onOpenPowerShell,
+            onResumeWorktreeTerminal);
 
         Tabs.Add(tab);
         ActiveTab = tab;
@@ -204,6 +206,88 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                 BotWorkingDirectoryChanged?.Invoke(this, (bot.Id, newDir));
             };
         }
+
+        Tabs.Add(tab);
+        ActiveTab = tab;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return tab;
+    }
+
+    public TerminalTabViewModel OpenOrFocusWorktreeResumeTerminal(
+        WorktreeModel worktree,
+        AgentType agentType,
+        BotModel? bot,
+        IReadOnlyList<ProjectModel> registeredProjects,
+        string fallbackWorkingDirectory)
+    {
+        var launchCommand = AgentTypeMetadata.GetResumeLaunchCommand(agentType, worktree.RunSessionId);
+        var key = $"wt-resume:{worktree.Id}";
+
+        if (FindTab<TerminalTabViewModel>(key) is { } existing)
+        {
+            if (string.Equals(existing.AgentLaunchCommand, launchCommand, StringComparison.Ordinal))
+            {
+                ActiveTab = existing;
+                return existing;
+            }
+
+            CloseTab(existing);
+        }
+
+        var effectiveWorkingDir = !string.IsNullOrWhiteSpace(worktree.Path) && Directory.Exists(worktree.Path)
+            ? worktree.Path
+            : (Directory.Exists(fallbackWorkingDirectory)
+                ? fallbackWorkingDirectory
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+        var projectSummary = string.Join(";", registeredProjects.Select(p => $"{p.Name}={p.RootPath}"));
+        var apiUrl = string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl)
+            ? "http://127.0.0.1:0"
+            : _localApiInfo.BaseUrl;
+        var agentBadge = AgentTypeMetadata.ToBadgeText(agentType);
+
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["AGENTIDE_API"] = apiUrl,
+            ["AGENTIDE_TOKEN"] = _localApiInfo.SessionToken,
+            ["AGENTIDE_AGENT"] = agentBadge,
+            ["AGENTIDE_PROJECTS"] = projectSummary,
+            ["AGENTIDE_WORKTREE_ID"] = worktree.Id,
+            ["AGENTIDE_WORKTREE_NAME"] = worktree.Name,
+            ["AGENTIDE_WORKTREE_PATH"] = worktree.Path,
+            ["AGENTIDE_WORKTREE_BRANCH"] = worktree.BranchName,
+            ["AGENTIDE_TICKET_ID"] = worktree.TicketId
+        };
+
+        if (bot is not null)
+        {
+            env["AGENTIDE_BOT"] = bot.Id;
+            env["AGENTIDE_BOT_NAME"] = bot.Name;
+            env["AGENTIDE_BOT_HARNESS"] = bot.HarnessPath;
+        }
+
+        if (!string.IsNullOrWhiteSpace(worktree.RunSessionId))
+        {
+            env["AGENTIDE_SESSION_ID"] = worktree.RunSessionId;
+        }
+
+        var title = $"이어하기 · {worktree.Name} ({agentBadge})";
+        var tab = new TerminalTabViewModel(
+            key,
+            title,
+            effectiveWorkingDir,
+            _sessionFactory,
+            _dispatcher,
+            env,
+            bot: bot,
+            label: $"{worktree.Name} ({agentBadge})",
+            botSessionStore: null,
+            restoredSession: null,
+            worktreeId: worktree.Id,
+            persistGlobalSession: false,
+            overrideLaunchCommand: launchCommand,
+            overrideAgentBadge: agentBadge,
+            initialSessionId: worktree.RunSessionId);
 
         Tabs.Add(tab);
         ActiveTab = tab;

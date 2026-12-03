@@ -67,6 +67,10 @@ public sealed class StatusToBrushConverter : IValueConverter
             BotStatus.WaitingApproval => "StatusWarningBrush",
             BotStatus.Idle => "StatusSuccessBrush",
             BotStatus.Offline => "TextMutedBrush",
+            WorktreeRunStatus.Running => "StatusInfoBrush",
+            WorktreeRunStatus.Completed => "StatusSuccessBrush",
+            WorktreeRunStatus.Failed => "StatusDangerBrush",
+            WorktreeRunStatus.Idle => "TextMutedBrush",
             _ => "TextMutedBrush"
         };
 

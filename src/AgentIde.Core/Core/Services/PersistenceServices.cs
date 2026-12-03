@@ -24,7 +24,6 @@ public sealed class JsonAppStateStore : IAppStateStore
 {
     private const string LegacyTicketsKey = "jobs";
     private const string LegacyTicketIdKey = "jobId";
-    private const string LegacyActiveTicketIdKey = "activeJobId";
     private const string LegacyLastSelectedTicketIdKey = "lastSelectedJobId";
     private const string LegacySelectedTicketIdKey = "selectedJobId";
     private const string LegacyTicketGraphKind = "jobGraph";
@@ -106,7 +105,7 @@ public sealed class JsonAppStateStore : IAppStateStore
         MigrateArrayItems(root, "worktrees", item =>
         {
             MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);
-            MigrateWorktreeParticipantBotIds(item);
+            MigrateLegacyWorktreePrimaryBot(item);
         });
 
         MigrateArrayItems(root, "subtasks", item =>
@@ -114,15 +113,16 @@ public sealed class JsonAppStateStore : IAppStateStore
             MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);
         });
 
-        MigrateArrayItems(root, "a2AEvents", item =>
+        // Strip legacy removed collections cleanly on load.
+        if (TryGetPropertyCaseInsensitive(root, "a2AEvents", out var a2aKey, out _))
         {
-            MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);
-        });
+            root.Remove(a2aKey);
+        }
 
-        MigrateArrayItems(root, "botProposals", item =>
+        if (TryGetPropertyCaseInsensitive(root, "botProposals", out var propKey, out _))
         {
-            MigratePropertyIfMissing(item, "activeTicketId", LegacyActiveTicketIdKey);
-        });
+            root.Remove(propKey);
+        }
 
         if (TryGetPropertyCaseInsensitive(root, "ui", out _, out var uiNode) && uiNode is JsonObject uiObj)
         {
@@ -148,13 +148,25 @@ public sealed class JsonAppStateStore : IAppStateStore
         }
     }
 
-    private static void MigrateWorktreeParticipantBotIds(JsonObject item)
+    private static void MigrateLegacyWorktreePrimaryBot(JsonObject item)
     {
+        var hasAssigned = TryGetPropertyCaseInsensitive(item, "assignedBotId", out _, out var assignedNode) &&
+            assignedNode is JsonValue assignedVal &&
+            assignedVal.TryGetValue<string>(out var assignedStr) &&
+            !string.IsNullOrWhiteSpace(assignedStr);
+
         if (TryGetPropertyCaseInsensitive(item, "participantBotIds", out var existingKey, out var existingValue))
         {
-            if (existingValue is JsonArray)
+            if (!hasAssigned && existingValue is JsonArray array)
             {
-                return;
+                foreach (var elem in array)
+                {
+                    if (elem is JsonValue v && v.TryGetValue<string>(out var candidate) && !string.IsNullOrWhiteSpace(candidate))
+                    {
+                        item["assignedBotId"] = candidate.Trim();
+                        break;
+                    }
+                }
             }
 
             if (!string.IsNullOrEmpty(existingKey))
@@ -162,17 +174,6 @@ public sealed class JsonAppStateStore : IAppStateStore
                 item.Remove(existingKey);
             }
         }
-
-        if (TryGetPropertyCaseInsensitive(item, "assignedBotId", out _, out var assignedNode) &&
-            assignedNode is JsonValue assignedVal &&
-            assignedVal.TryGetValue<string>(out var assignedStr) &&
-            !string.IsNullOrWhiteSpace(assignedStr))
-        {
-            item["participantBotIds"] = new JsonArray(assignedStr.Trim());
-            return;
-        }
-
-        item["participantBotIds"] = new JsonArray();
     }
 
     private static void MigrateArrayItems(JsonObject parent, string arrayPropertyName, Action<JsonObject> migrateItem)

@@ -5,7 +5,6 @@ namespace AgentIde.Core.Core.Services;
 public interface IWorkspaceStateService
 {
     event EventHandler? StateChanged;
-    event EventHandler<BotProposalModel>? BotProposalSubmitted;
 
     AppUiState? InitialUiState { get; }
     bool HasLoadedPersistedState { get; }
@@ -24,7 +23,8 @@ public interface IWorkspaceStateService
     IReadOnlyList<WorktreeModel> GetAllWorktrees();
     IReadOnlyList<WorktreeModel> GetWorktreesForTicket(string ticketId);
     IReadOnlyList<TicketModel> GetTickets();
-    IReadOnlyList<A2AEvent> GetA2AEvents(string? ticketId = null);
+    TicketModel AddTicket(TicketCreateRequest request);
+    TicketModel? UpdateTicket(string ticketId, TicketUpdateRequest request);
     IReadOnlyList<WorkflowRuleModel> GetWorkflowRules();
     WorkflowRuleModel? GetWorkflowRule(string ruleId);
     WorkflowRuleModel AddWorkflowRule(WorkflowRuleCreateRequest request);
@@ -53,27 +53,29 @@ public interface IWorkspaceStateService
         bool scaffoldHarness = true);
 
     BotModel? UpdateBot(string botId, BotUpdateRequest update);
+    bool DeleteBot(string botId, bool preserveHarnessOnDisk = true);
     void UpdateBotLastWorkingDirectory(string botId, string workingDirectory);
-
-    BotProposalModel SubmitCreateBotProposal(BotCreateProposalRequest request);
-    BotProposalModel? SubmitDeleteBotProposal(
-        string botId,
-        string? reason = null,
-        string? requestedBy = null,
-        bool preserveHarnessOnDisk = true);
-    IReadOnlyList<BotProposalModel> GetBotProposals(bool pendingOnly = false);
-    BotProposalModel? GetBotProposal(string proposalId);
-    BotProposalDecisionResult ApproveBotProposal(string proposalId, bool? preserveHarnessOnDiskOverride = null);
-    BotProposalDecisionResult RejectBotProposal(string proposalId);
 
     Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeTicketId, CancellationToken cancellationToken = default);
     Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeTicketId, string? groupId, CancellationToken cancellationToken = default);
     WorktreeModel AddWorktree(WorktreeCreateRequest request);
     WorktreeModel? UpdateWorktreePurpose(string worktreeId, string purpose);
     WorktreeModel? UpdateWorktree(string worktreeId, WorktreeUpdateRequest request);
-    WorktreeModel? AddBotToWorktree(string worktreeId, string botId);
-    WorktreeModel? RemoveBotFromWorktree(string worktreeId, string botId);
-    WorktreeModel? SetWorktreeParticipants(string worktreeId, IReadOnlyList<string> botIds);
+    bool DeleteWorktree(string worktreeId);
+    WorktreeModel? UpdateWorktreeRunState(
+        string worktreeId,
+        WorktreeRunStatus runStatus,
+        AgentType? runAgentType = null,
+        string? runSessionId = null,
+        string? runPrompt = null,
+        string? runSummary = null,
+        DateTimeOffset? runStartedAt = null,
+        DateTimeOffset? runCompletedAt = null,
+        int? runExitCode = null,
+        WorkStatus? workStatus = null,
+        string? assignedBotId = null,
+        bool clearCompletedAt = false,
+        bool persist = true);
     IReadOnlyList<WorktreeModel> GetWorktreesForBot(string botId);
     IReadOnlyList<TicketModel> GetTicketsForBot(string botId);
     Task<(WorktreeModel? Worktree, GitOperationResult GitResult)> CreateGitWorktreeAsync(
@@ -93,7 +95,6 @@ public interface IWorkspaceStateService
         bool checkoutAfterCreate,
         CancellationToken cancellationToken = default);
     bool ApproveTicket(string ticketId);
-    A2AEvent RecordA2AEvent(string ticketId, string fromBotId, string toBotId, string message);
 
     AppPersistedState CreatePersistedSnapshot(AppUiState uiState);
     void PersistState(AppUiState uiState);
@@ -112,13 +113,10 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private readonly List<WorktreeModel> _worktrees;
     private readonly List<SubtaskModel> _subtasks;
     private readonly List<TicketModel> _tickets;
-    private readonly List<A2AEvent> _a2aEvents;
-    private readonly List<BotProposalModel> _botProposals;
     private readonly List<WorkflowRuleModel> _workflowRules;
     private AppUiState _lastUiState;
 
     public event EventHandler? StateChanged;
-    public event EventHandler<BotProposalModel>? BotProposalSubmitted;
 
     public AppUiState? InitialUiState { get; }
     public bool HasLoadedPersistedState { get; }
@@ -148,8 +146,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _worktrees = loaded.Worktrees ?? [];
             _subtasks = loaded.Subtasks ?? [];
             _tickets = loaded.Tickets ?? [];
-            _a2aEvents = loaded.A2AEvents ?? [];
-            _botProposals = loaded.BotProposals ?? [];
             _workflowRules = loaded.WorkflowRules is not null
                 ? loaded.WorkflowRules.ToList()
                 : [];
@@ -181,8 +177,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _worktrees = seedData.Worktrees;
             _subtasks = seedData.Subtasks;
             _tickets = seedData.Tickets;
-            _a2aEvents = seedData.A2AEvents;
-            _botProposals = [];
             _workflowRules = seedData.WorkflowRules is not null
                 ? seedData.WorkflowRules.ToList()
                 : SampleWorkspaceSeed.CreateDefaultWorkflowRules();
@@ -195,8 +189,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _worktrees = [];
             _subtasks = [];
             _tickets = [];
-            _a2aEvents = [];
-            _botProposals = [];
             _workflowRules = [];
         }
         EnsureChiefBotLocked();
@@ -556,17 +548,103 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
     }
 
-    public IReadOnlyList<A2AEvent> GetA2AEvents(string? ticketId = null)
+    public TicketModel AddTicket(TicketCreateRequest request)
     {
+        var title = request.Title?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            throw new ArgumentException("티켓 제목을 입력해 주세요.", nameof(request));
+        }
+
+        TicketModel created;
         lock (_sync)
         {
-            if (string.IsNullOrWhiteSpace(ticketId))
+            var relatedProjects = NormalizeProjectIdsLocked(request.RelatedProjectIds);
+            var participantBots = NormalizeBotIdsLocked(request.ParticipantBotIds);
+
+            created = new TicketModel(
+                $"ticket-{Guid.NewGuid().ToString("N")[..8]}",
+                title,
+                request.Summary?.Trim() ?? string.Empty,
+                request.Status,
+                request.IsApprovalPending,
+                string.IsNullOrWhiteSpace(request.PendingApprovalNote) ? null : request.PendingApprovalNote.Trim(),
+                participantBots,
+                relatedProjects,
+                DateTimeOffset.Now);
+
+            _tickets.Insert(0, created);
+        }
+
+        PersistIfStoreConfigured();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return created;
+    }
+
+    public TicketModel? UpdateTicket(string ticketId, TicketUpdateRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(ticketId))
+        {
+            return null;
+        }
+
+        TicketModel updated;
+        lock (_sync)
+        {
+            var idx = _tickets.FindIndex(t => string.Equals(t.Id, ticketId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
             {
-                return _a2aEvents.ToList();
+                return null;
             }
 
-            return _a2aEvents.Where(e => e.TicketId == ticketId).ToList();
+            var current = _tickets[idx];
+            var nextTitle = request.Title is null ? current.Title : request.Title.Trim();
+            if (string.IsNullOrWhiteSpace(nextTitle))
+            {
+                throw new ArgumentException("티켓 제목을 입력해 주세요.", nameof(request));
+            }
+
+            var nextRelatedProjects = request.RelatedProjectIds is not null
+                ? NormalizeProjectIdsLocked(request.RelatedProjectIds)
+                : current.RelatedProjectIds.ToList();
+
+            if (request.AddProjectIds is { Count: > 0 })
+            {
+                var merged = nextRelatedProjects.ToList();
+                foreach (var projectId in NormalizeProjectIdsLocked(request.AddProjectIds))
+                {
+                    if (!merged.Contains(projectId, StringComparer.OrdinalIgnoreCase))
+                    {
+                        merged.Add(projectId);
+                    }
+                }
+
+                nextRelatedProjects = merged;
+            }
+
+            var nextParticipantBots = request.ParticipantBotIds is not null
+                ? NormalizeBotIdsLocked(request.ParticipantBotIds)
+                : current.ParticipantBotIds;
+
+            updated = current with
+            {
+                Title = nextTitle,
+                Summary = request.Summary is null ? current.Summary : request.Summary.Trim(),
+                Status = request.Status ?? current.Status,
+                IsApprovalPending = request.IsApprovalPending ?? current.IsApprovalPending,
+                PendingApprovalNote = request.PendingApprovalNote is null
+                    ? current.PendingApprovalNote
+                    : (string.IsNullOrWhiteSpace(request.PendingApprovalNote) ? null : request.PendingApprovalNote.Trim()),
+                RelatedProjectIds = nextRelatedProjects,
+                ParticipantBotIds = nextParticipantBots
+            };
+
+            _tickets[idx] = updated;
         }
+
+        PersistIfStoreConfigured();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return updated;
     }
 
     public BotModel? GetBot(string botId)
@@ -623,11 +701,9 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             var ticketSubtasks = _subtasks
                 .Where(s => s.TicketId == ticketId)
                 .ToList();
-            var ticketEvents = _a2aEvents
-                .Where(e => e.TicketId == ticketId)
-                .ToList();
 
             var botNameLookup = _bots.ToDictionary(b => b.Id, b => b.Name, StringComparer.OrdinalIgnoreCase);
+            var projectNameLookup = _projects.ToDictionary(p => p.Id, p => p.Name, StringComparer.OrdinalIgnoreCase);
             var ticketBotIdSet = ticketBots
                 .Select(b => b.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -657,7 +733,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             {
                 var botNodeId = $"bot:{bot.Id}";
                 var botDuration = ticketWorktrees
-                    .Where(w => w.EffectiveParticipantBotIds.Contains(bot.Id, StringComparer.OrdinalIgnoreCase))
+                    .Where(w => string.Equals(w.AssignedBotId, bot.Id, StringComparison.OrdinalIgnoreCase))
                     .Sum(w => w.DurationMinutes);
                 var botWorkStatus = MapBotStatusToWorkStatus(bot.Status);
 
@@ -724,15 +800,11 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             {
                 var wtNodeId = $"wt:{wt.Id}";
                 var projNodeId = $"proj:{wt.ProjectId}";
-                var participantIds = wt.EffectiveParticipantBotIds
-                    .Where(id => botNameLookup.ContainsKey(id))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                var participantNames = participantIds
-                    .Select(id => botNameLookup[id])
-                    .ToList();
-                var primaryBotId = participantIds.Count > 0 ? participantIds[0] : null;
-                var primaryBotName = participantNames.Count > 0 ? participantNames[0] : null;
+                var primaryBotId = !string.IsNullOrWhiteSpace(wt.AssignedBotId) && botNameLookup.ContainsKey(wt.AssignedBotId)
+                    ? wt.AssignedBotId
+                    : null;
+                var primaryBotName = primaryBotId is not null ? botNameLookup[primaryBotId] : null;
+                projectNameLookup.TryGetValue(wt.ProjectId, out var projectName);
 
                 rawNodes.Add(new GraphNode(
                     wtNodeId,
@@ -748,10 +820,16 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     wt.ProjectId,
                     wt.Path,
                     wt.TaskSummary,
-                    null,
+                    wt.RunAgentBadge,
                     wt.EffectivePurpose,
-                    participantIds,
-                    participantNames));
+                    projectName,
+                    wt.RunStatus,
+                    wt.RunStatusText,
+                    wt.RunSummary,
+                    wt.RunSessionId,
+                    wt.RunAgentBadge,
+                    wt.RunStartedAt,
+                    wt.RunCompletedAt));
 
                 edges.Add(new GraphEdge(
                     $"edge:{projNodeId}->{wtNodeId}",
@@ -760,25 +838,19 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     GraphEdgeKind.Contains,
                     wt.Status,
                     null,
-                    wt.Status is WorkStatus.InProgress or WorkStatus.PendingApproval));
+                    wt.Status is WorkStatus.InProgress or WorkStatus.PendingApproval || wt.IsRunActive));
 
-                foreach (var participantBotId in participantIds)
+                if (primaryBotId is not null && ticketBotIdSet.Contains(primaryBotId))
                 {
-                    if (!ticketBotIdSet.Contains(participantBotId))
-                    {
-                        continue;
-                    }
-
-                    var botNodeId = $"bot:{participantBotId}";
-                    botNameLookup.TryGetValue(participantBotId, out var participantBotName);
+                    var botNodeId = $"bot:{primaryBotId}";
                     edges.Add(new GraphEdge(
                         $"edge:{botNodeId}->{wtNodeId}",
                         botNodeId,
                         wtNodeId,
                         GraphEdgeKind.AssignedTo,
                         wt.Status,
-                        participantBotName,
-                        wt.Status is WorkStatus.InProgress or WorkStatus.PendingApproval));
+                        primaryBotName,
+                        wt.Status is WorkStatus.InProgress or WorkStatus.PendingApproval || wt.IsRunActive));
                 }
             }
 
@@ -814,23 +886,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     sub.Status is WorkStatus.InProgress or WorkStatus.PendingApproval));
             }
 
-            foreach (var evt in ticketEvents)
-            {
-                var fromId = $"bot:{evt.FromBotId}";
-                var toId = $"bot:{evt.ToBotId}";
-                if (rawNodes.Any(n => n.Id == fromId) && rawNodes.Any(n => n.Id == toId))
-                {
-                    edges.Add(new GraphEdge(
-                        $"edge:a2a:{evt.Id}",
-                        fromId,
-                        toId,
-                        GraphEdgeKind.A2ACommunication,
-                        evt.IsActive ? WorkStatus.InProgress : WorkStatus.Completed,
-                        evt.Message,
-                        evt.IsActive));
-                }
-            }
-
             var degreeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var edge in edges)
             {
@@ -853,7 +908,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 ticket.PendingApprovalNote,
                 finalNodes,
                 edges,
-                ticketEvents.Count(e => e.IsActive),
                 openProjects);
         }
     }
@@ -967,10 +1021,70 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         PersistIfStoreConfigured();
-
-        // Silent update by owner decision: refresh state, never emit BotProposalSubmitted.
         StateChanged?.Invoke(this, EventArgs.Empty);
         return updated;
+    }
+
+    public bool DeleteBot(string botId, bool preserveHarnessOnDisk = true)
+    {
+        if (string.IsNullOrWhiteSpace(botId))
+        {
+            return false;
+        }
+
+        BotModel? removedBot;
+        lock (_sync)
+        {
+            var botIdx = _bots.FindIndex(b => string.Equals(b.Id, botId, StringComparison.OrdinalIgnoreCase));
+            if (botIdx < 0 || _bots[botIdx].IsChief)
+            {
+                return false;
+            }
+
+            removedBot = _bots[botIdx];
+            _bots.RemoveAt(botIdx);
+
+            for (var i = 0; i < _tickets.Count; i++)
+            {
+                if (_tickets[i].ParticipantBotIds.Contains(removedBot.Id, StringComparer.OrdinalIgnoreCase))
+                {
+                    var filtered = _tickets[i].ParticipantBotIds
+                        .Where(id => !string.Equals(id, removedBot.Id, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    _tickets[i] = _tickets[i] with { ParticipantBotIds = filtered };
+                }
+            }
+
+            for (var i = 0; i < _worktrees.Count; i++)
+            {
+                if (string.Equals(_worktrees[i].AssignedBotId, removedBot.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    _worktrees[i] = _worktrees[i] with { AssignedBotId = string.Empty };
+                }
+            }
+
+            for (var i = 0; i < _subtasks.Count; i++)
+            {
+                if (string.Equals(_subtasks[i].AssignedBotId, removedBot.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    _subtasks[i] = _subtasks[i] with { AssignedBotId = string.Empty };
+                }
+            }
+        }
+
+        if (!preserveHarnessOnDisk)
+        {
+            _botHarnessService.DeleteHarnessDirectory(removedBot.HarnessPath);
+        }
+
+        if (_enableDiskHarnessSync)
+        {
+            SyncWorkflowDocumentSafe();
+        }
+
+        PersistIfStoreConfigured();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     public void UpdateBotLastWorkingDirectory(string botId, string workingDirectory)
@@ -1012,8 +1126,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 _worktrees.ToList(),
                 _subtasks.ToList(),
                 _tickets.ToList(),
-                _a2aEvents.ToList(),
-                _botProposals.ToList(),
                 uiState,
                 _workflowRules.OrderBy(r => r.Order).ToList());
         }
@@ -1049,286 +1161,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         PersistState(uiSnapshot);
-    }
-
-    public BotProposalModel SubmitCreateBotProposal(BotCreateProposalRequest request)
-    {
-        var trimmedName = request.Name.Trim();
-        var effectiveRole = string.IsNullOrWhiteSpace(request.Role)
-            ? BotRolePresetMetadata.GetDefaultRoleSummary(request.RolePreset)
-            : request.Role.Trim();
-        var effectiveHarness = string.IsNullOrWhiteSpace(request.HarnessPath)
-            ? _botHarnessService.GetDefaultHarnessPath(trimmedName)
-            : Path.GetFullPath(request.HarnessPath.Trim());
-
-        var proposal = new BotProposalModel(
-            $"prop-{Guid.NewGuid().ToString("N")[..8]}",
-            BotProposalKind.Create,
-            BotProposalStatus.Pending,
-            DateTimeOffset.Now,
-            string.IsNullOrWhiteSpace(request.RequestedBy) ? "local-api" : request.RequestedBy.Trim(),
-            string.IsNullOrWhiteSpace(request.Reason) ? "외부/에이전트 봇 생성 요청" : request.Reason.Trim(),
-            TargetBotId: null,
-            BotName: trimmedName,
-            Role: effectiveRole,
-            RolePreset: request.RolePreset,
-            AgentType: request.AgentType,
-            Description: string.IsNullOrWhiteSpace(request.Description) ? "제안 승인으로 생성되는 에이전트 봇" : request.Description.Trim(),
-            HarnessPath: effectiveHarness,
-            ActiveTicketId: request.ActiveTicketId,
-            PreserveHarnessOnDisk: true);
-
-        lock (_sync)
-        {
-            _botProposals.Insert(0, proposal);
-        }
-
-        BotProposalSubmitted?.Invoke(this, proposal);
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        return proposal;
-    }
-
-    public BotProposalModel? SubmitDeleteBotProposal(
-        string botId,
-        string? reason = null,
-        string? requestedBy = null,
-        bool preserveHarnessOnDisk = true)
-    {
-        BotProposalModel? proposal;
-        lock (_sync)
-        {
-            var target = _bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.OrdinalIgnoreCase));
-            if (target is null || target.IsChief)
-            {
-                return null;
-            }
-
-            proposal = new BotProposalModel(
-                $"prop-{Guid.NewGuid().ToString("N")[..8]}",
-                BotProposalKind.Delete,
-                BotProposalStatus.Pending,
-                DateTimeOffset.Now,
-                string.IsNullOrWhiteSpace(requestedBy) ? "local-api" : requestedBy.Trim(),
-                string.IsNullOrWhiteSpace(reason) ? "외부/에이전트 봇 삭제 요청" : reason.Trim(),
-                TargetBotId: target.Id,
-                BotName: target.Name,
-                Role: target.Role,
-                RolePreset: target.RolePreset,
-                AgentType: target.AgentType,
-                Description: target.Description,
-                HarnessPath: target.HarnessPath,
-                ActiveTicketId: null,
-                PreserveHarnessOnDisk: preserveHarnessOnDisk);
-
-            _botProposals.Insert(0, proposal);
-        }
-
-        BotProposalSubmitted?.Invoke(this, proposal);
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        return proposal;
-    }
-
-    public IReadOnlyList<BotProposalModel> GetBotProposals(bool pendingOnly = false)
-    {
-        lock (_sync)
-        {
-            return pendingOnly
-                ? _botProposals.Where(p => p.IsPending).ToList()
-                : _botProposals.ToList();
-        }
-    }
-
-    public BotProposalModel? GetBotProposal(string proposalId)
-    {
-        lock (_sync)
-        {
-            return _botProposals.FirstOrDefault(p => string.Equals(p.Id, proposalId, StringComparison.OrdinalIgnoreCase));
-        }
-    }
-
-    public BotProposalDecisionResult ApproveBotProposal(string proposalId, bool? preserveHarnessOnDiskOverride = null)
-    {
-        BotProposalModel? targetProposal;
-        lock (_sync)
-        {
-            var idx = _botProposals.FindIndex(p => string.Equals(p.Id, proposalId, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0)
-            {
-                return new BotProposalDecisionResult(false, "제안을 찾을 수 없습니다.");
-            }
-
-            targetProposal = _botProposals[idx];
-            if (!targetProposal.IsPending)
-            {
-                return new BotProposalDecisionResult(false, "이미 처리된 제안입니다.", targetProposal);
-            }
-        }
-
-        if (targetProposal.IsCreate)
-        {
-            var createdBot = new BotModel(
-                $"bot-{Guid.NewGuid().ToString("N")[..8]}",
-                targetProposal.BotName,
-                targetProposal.Role,
-                targetProposal.AgentType,
-                targetProposal.Description,
-                BotStatus.Idle,
-                "승인 완료 · 세션 대기 중",
-                targetProposal.HarnessPath,
-                targetProposal.RolePreset);
-
-            _botHarnessService.ScaffoldHarness(createdBot);
-
-            BotProposalModel approvedProposal;
-            lock (_sync)
-            {
-                var idx = _botProposals.FindIndex(p => p.Id == targetProposal.Id);
-                if (idx < 0 || !_botProposals[idx].IsPending)
-                {
-                    return new BotProposalDecisionResult(false, "이미 처리된 제안입니다.");
-                }
-
-                _bots.Add(createdBot);
-
-                if (!string.IsNullOrWhiteSpace(targetProposal.ActiveTicketId))
-                {
-                    var ticketIdx = _tickets.FindIndex(t => t.Id == targetProposal.ActiveTicketId);
-                    if (ticketIdx >= 0)
-                    {
-                        var ticket = _tickets[ticketIdx];
-                        var participants = ticket.ParticipantBotIds.Append(createdBot.Id).Distinct().ToList();
-                        _tickets[ticketIdx] = ticket with { ParticipantBotIds = participants };
-                    }
-                }
-
-                approvedProposal = _botProposals[idx] with { Status = BotProposalStatus.Approved };
-                _botProposals[idx] = approvedProposal;
-            }
-
-            StateChanged?.Invoke(this, EventArgs.Empty);
-            return new BotProposalDecisionResult(
-                true,
-                $"봇 '{createdBot.Name}' 생성 승인 및 하네스 스캐폴딩을 완료했습니다.",
-                approvedProposal,
-                createdBot);
-        }
-
-        // Delete proposal approval
-        var preserveOnDisk = preserveHarnessOnDiskOverride ?? targetProposal.PreserveHarnessOnDisk;
-        BotModel? removedBot = null;
-        BotProposalModel approvedDelete;
-
-        lock (_sync)
-        {
-            var idx = _botProposals.FindIndex(p => p.Id == targetProposal.Id);
-            if (idx < 0 || !_botProposals[idx].IsPending)
-            {
-                return new BotProposalDecisionResult(false, "이미 처리된 제안입니다.");
-            }
-
-            var botIdx = _bots.FindIndex(b => string.Equals(b.Id, targetProposal.TargetBotId, StringComparison.OrdinalIgnoreCase));
-            if (botIdx >= 0)
-            {
-                if (_bots[botIdx].IsChief)
-                {
-                    return new BotProposalDecisionResult(
-                        false,
-                        "메인 비서(Chief)는 기본 진입 슬롯이므로 삭제할 수 없습니다.",
-                        targetProposal);
-                }
-
-                removedBot = _bots[botIdx];
-                _bots.RemoveAt(botIdx);
-
-                for (var i = 0; i < _tickets.Count; i++)
-                {
-                    if (_tickets[i].ParticipantBotIds.Contains(removedBot.Id, StringComparer.OrdinalIgnoreCase))
-                    {
-                        var filtered = _tickets[i].ParticipantBotIds
-                            .Where(id => !string.Equals(id, removedBot.Id, StringComparison.OrdinalIgnoreCase))
-                            .ToList();
-                        _tickets[i] = _tickets[i] with { ParticipantBotIds = filtered };
-                    }
-                }
-
-                for (var i = 0; i < _worktrees.Count; i++)
-                {
-                    var wt = _worktrees[i];
-                    var currentParticipants = wt.EffectiveParticipantBotIds;
-                    var hasRemovedInParticipants = currentParticipants.Contains(removedBot.Id, StringComparer.OrdinalIgnoreCase);
-                    var hasRemovedInAssigned = string.Equals(wt.AssignedBotId, removedBot.Id, StringComparison.OrdinalIgnoreCase);
-                    if (hasRemovedInParticipants || hasRemovedInAssigned)
-                    {
-                        var filteredParticipants = currentParticipants
-                            .Where(id => !string.Equals(id, removedBot.Id, StringComparison.OrdinalIgnoreCase))
-                            .ToList();
-                        _worktrees[i] = wt with
-                        {
-                            ParticipantBotIds = filteredParticipants,
-                            AssignedBotId = filteredParticipants.FirstOrDefault() ?? string.Empty
-                        };
-                    }
-                }
-
-                for (var i = 0; i < _subtasks.Count; i++)
-                {
-                    if (string.Equals(_subtasks[i].AssignedBotId, removedBot.Id, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _subtasks[i] = _subtasks[i] with { AssignedBotId = string.Empty };
-                    }
-                }
-            }
-
-            approvedDelete = _botProposals[idx] with
-            {
-                Status = BotProposalStatus.Approved,
-                PreserveHarnessOnDisk = preserveOnDisk
-            };
-            _botProposals[idx] = approvedDelete;
-        }
-
-        if (!preserveOnDisk)
-        {
-            _botHarnessService.DeleteHarnessDirectory(removedBot?.HarnessPath ?? targetProposal.HarnessPath);
-        }
-
-        if (_enableDiskHarnessSync)
-        {
-            SyncWorkflowDocumentSafe();
-        }
-
-        PersistIfStoreConfigured();
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        var diskNote = preserveOnDisk ? "하네스 폴더 보존" : "하네스 폴더 삭제";
-        return new BotProposalDecisionResult(
-            true,
-            $"봇 '{targetProposal.BotName}' 삭제를 승인했습니다 ({diskNote}).",
-            approvedDelete,
-            removedBot);
-    }
-
-    public BotProposalDecisionResult RejectBotProposal(string proposalId)
-    {
-        BotProposalModel rejected;
-        lock (_sync)
-        {
-            var idx = _botProposals.FindIndex(p => string.Equals(p.Id, proposalId, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0)
-            {
-                return new BotProposalDecisionResult(false, "제안을 찾을 수 없습니다.");
-            }
-
-            if (!_botProposals[idx].IsPending)
-            {
-                return new BotProposalDecisionResult(false, "이미 처리된 제안입니다.", _botProposals[idx]);
-            }
-
-            rejected = _botProposals[idx] with { Status = BotProposalStatus.Rejected };
-            _botProposals[idx] = rejected;
-        }
-
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        return new BotProposalDecisionResult(true, $"'{rejected.BotName}' {rejected.KindLabel}을 거절했습니다.", rejected);
     }
 
     public Task<ProjectModel> RegisterLocalProjectAsync(
@@ -1431,8 +1263,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                             10,
                             0,
                             Directory.Exists(wt.Path),
-                            Purpose: string.Empty,
-                            ParticipantBotIds: Array.Empty<string>()));
+                            Purpose: string.Empty));
                     }
                 }
             }
@@ -1479,21 +1310,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 ? request.TicketId.Trim()
                 : _tickets.FirstOrDefault()?.Id ?? string.Empty;
 
-            IReadOnlyList<string> participantBotIds;
-            if (request.ParticipantBotIds is not null)
-            {
-                participantBotIds = NormalizeBotIdsLocked(request.ParticipantBotIds);
-            }
-            else if (!string.IsNullOrWhiteSpace(request.AssignedBotId))
-            {
-                participantBotIds = NormalizeBotIdsLocked([request.AssignedBotId]);
-            }
-            else
-            {
-                participantBotIds = Array.Empty<string>();
-            }
-
-            var assignedBotId = participantBotIds.Count > 0 ? participantBotIds[0] : string.Empty;
+            var assignedBotId = ResolveSingleBotIdLocked(request.AssignedBotId);
 
             var effectivePath = !string.IsNullOrWhiteSpace(request.Path)
                 ? Path.GetFullPath(request.Path.Trim())
@@ -1518,8 +1335,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 DurationMinutes: 1,
                 ChangedFilesCount: 0,
                 IsRealPath: isRealPathOverride ?? Directory.Exists(effectivePath),
-                Purpose: trimmedPurpose,
-                ParticipantBotIds: participantBotIds);
+                Purpose: trimmedPurpose);
 
             _worktrees.Add(created);
 
@@ -1532,7 +1348,10 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     : ticket.RelatedProjectIds.Append(project.Id).ToList();
 
                 _tickets[ticketIndex] = ticket with { RelatedProjectIds = relatedProjects };
-                EnsureTicketIncludesBotsLocked(targetTicketId, participantBotIds);
+                if (!string.IsNullOrWhiteSpace(assignedBotId))
+                {
+                    EnsureTicketIncludesBotsLocked(targetTicketId, [assignedBotId]);
+                }
             }
         }
 
@@ -1564,36 +1383,23 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
             var current = _worktrees[idx];
             var nextPurpose = request.Purpose is null ? current.Purpose : request.Purpose.Trim();
-
-            IReadOnlyList<string> nextParticipants;
-            if (request.ParticipantBotIds is not null)
-            {
-                nextParticipants = NormalizeBotIdsLocked(request.ParticipantBotIds);
-            }
-            else if (request.AssignedBotId is not null)
-            {
-                nextParticipants = string.IsNullOrWhiteSpace(request.AssignedBotId)
-                    ? Array.Empty<string>()
-                    : NormalizeBotIdsLocked([request.AssignedBotId]);
-            }
-            else
-            {
-                nextParticipants = NormalizeBotIdsLocked(current.EffectiveParticipantBotIds);
-            }
-
-            var nextAssignedBotId = nextParticipants.Count > 0 ? nextParticipants[0] : string.Empty;
+            var nextAssignedBotId = request.AssignedBotId is null
+                ? ResolveSingleBotIdLocked(current.AssignedBotId)
+                : ResolveSingleBotIdLocked(request.AssignedBotId);
 
             updated = current with
             {
                 Purpose = nextPurpose,
                 TaskSummary = request.TaskSummary is null ? current.TaskSummary : request.TaskSummary.Trim(),
                 Status = request.Status ?? current.Status,
-                AssignedBotId = nextAssignedBotId,
-                ParticipantBotIds = nextParticipants
+                AssignedBotId = nextAssignedBotId
             };
 
             _worktrees[idx] = updated;
-            EnsureTicketIncludesBotsLocked(current.TicketId, nextParticipants);
+            if (!string.IsNullOrWhiteSpace(nextAssignedBotId))
+            {
+                EnsureTicketIncludesBotsLocked(current.TicketId, [nextAssignedBotId]);
+            }
         }
 
         PersistIfStoreConfigured();
@@ -1601,100 +1407,101 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return updated;
     }
 
-    public WorktreeModel? AddBotToWorktree(string worktreeId, string botId)
+    public bool DeleteWorktree(string worktreeId)
     {
-        if (string.IsNullOrWhiteSpace(worktreeId) || string.IsNullOrWhiteSpace(botId))
+        if (string.IsNullOrWhiteSpace(worktreeId))
         {
-            return null;
+            return false;
         }
 
-        WorktreeModel updated;
         lock (_sync)
         {
             var idx = _worktrees.FindIndex(w => string.Equals(w.Id, worktreeId, StringComparison.OrdinalIgnoreCase));
             if (idx < 0)
             {
-                return null;
+                return false;
             }
 
-            var bot = _bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.OrdinalIgnoreCase));
-            if (bot is null)
-            {
-                return null;
-            }
-
-            var current = _worktrees[idx];
-            var currentParticipants = NormalizeBotIdsLocked(current.EffectiveParticipantBotIds).ToList();
-            if (!currentParticipants.Contains(bot.Id, StringComparer.OrdinalIgnoreCase))
-            {
-                currentParticipants.Add(bot.Id);
-            }
-
-            updated = current with
-            {
-                ParticipantBotIds = currentParticipants,
-                AssignedBotId = currentParticipants.FirstOrDefault() ?? string.Empty
-            };
-
-            _worktrees[idx] = updated;
-            EnsureTicketIncludesBotsLocked(current.TicketId, [bot.Id]);
+            var removed = _worktrees[idx];
+            _worktrees.RemoveAt(idx);
+            _subtasks.RemoveAll(s => string.Equals(s.WorktreeId, removed.Id, StringComparison.OrdinalIgnoreCase));
         }
 
         PersistIfStoreConfigured();
         StateChanged?.Invoke(this, EventArgs.Empty);
-        return updated;
+        return true;
     }
 
-    public WorktreeModel? RemoveBotFromWorktree(string worktreeId, string botId)
-    {
-        if (string.IsNullOrWhiteSpace(worktreeId) || string.IsNullOrWhiteSpace(botId))
-        {
-            return null;
-        }
-
-        WorktreeModel updated;
-        lock (_sync)
-        {
-            var idx = _worktrees.FindIndex(w => string.Equals(w.Id, worktreeId, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0)
-            {
-                return null;
-            }
-
-            var current = _worktrees[idx];
-            var currentParticipants = NormalizeBotIdsLocked(current.EffectiveParticipantBotIds);
-            var filteredParticipants = currentParticipants
-                .Where(id => !string.Equals(id, botId, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            var isKnownBot = _bots.Any(b => string.Equals(b.Id, botId, StringComparison.OrdinalIgnoreCase));
-            if (filteredParticipants.Count == currentParticipants.Count && !isKnownBot)
-            {
-                return null;
-            }
-
-            updated = current with
-            {
-                ParticipantBotIds = filteredParticipants,
-                AssignedBotId = filteredParticipants.FirstOrDefault() ?? string.Empty
-            };
-
-            _worktrees[idx] = updated;
-        }
-
-        PersistIfStoreConfigured();
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        return updated;
-    }
-
-    public WorktreeModel? SetWorktreeParticipants(string worktreeId, IReadOnlyList<string> botIds)
+    public WorktreeModel? UpdateWorktreeRunState(
+        string worktreeId,
+        WorktreeRunStatus runStatus,
+        AgentType? runAgentType = null,
+        string? runSessionId = null,
+        string? runPrompt = null,
+        string? runSummary = null,
+        DateTimeOffset? runStartedAt = null,
+        DateTimeOffset? runCompletedAt = null,
+        int? runExitCode = null,
+        WorkStatus? workStatus = null,
+        string? assignedBotId = null,
+        bool clearCompletedAt = false,
+        bool persist = true)
     {
         if (string.IsNullOrWhiteSpace(worktreeId))
         {
             return null;
         }
 
-        return UpdateWorktree(worktreeId, new WorktreeUpdateRequest(ParticipantBotIds: botIds ?? Array.Empty<string>()));
+        WorktreeModel updated;
+        lock (_sync)
+        {
+            var idx = _worktrees.FindIndex(w => string.Equals(w.Id, worktreeId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            var current = _worktrees[idx];
+            var nextAssigned = assignedBotId is not null
+                ? ResolveSingleBotIdLocked(assignedBotId)
+                : current.AssignedBotId;
+            var nextStarted = runStartedAt ?? current.RunStartedAt;
+            var nextCompleted = clearCompletedAt ? null : (runCompletedAt ?? current.RunCompletedAt);
+            var nextDuration = current.DurationMinutes;
+            if (nextStarted.HasValue && nextCompleted.HasValue && nextCompleted.Value >= nextStarted.Value)
+            {
+                nextDuration = Math.Max(1, (int)Math.Ceiling((nextCompleted.Value - nextStarted.Value).TotalMinutes));
+            }
+
+            updated = current with
+            {
+                RunStatus = runStatus,
+                RunAgentType = runAgentType ?? current.RunAgentType,
+                RunSessionId = !string.IsNullOrWhiteSpace(runSessionId) ? runSessionId.Trim() : current.RunSessionId,
+                RunPrompt = runPrompt is not null ? runPrompt.Trim() : current.RunPrompt,
+                RunSummary = runSummary is not null ? runSummary.Trim() : current.RunSummary,
+                RunStartedAt = nextStarted,
+                RunCompletedAt = nextCompleted,
+                RunExitCode = clearCompletedAt ? null : (runExitCode ?? current.RunExitCode),
+                Status = workStatus ?? current.Status,
+                AssignedBotId = nextAssigned,
+                DurationMinutes = nextDuration
+            };
+
+            _worktrees[idx] = updated;
+            if (!string.IsNullOrWhiteSpace(nextAssigned))
+            {
+                EnsureTicketIncludesBotsLocked(current.TicketId, [nextAssigned]);
+            }
+        }
+
+        if (persist)
+        {
+            PersistIfStoreConfigured();
+        }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return updated;
     }
 
     public IReadOnlyList<WorktreeModel> GetWorktreesForBot(string botId)
@@ -1707,7 +1514,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         lock (_sync)
         {
             return _worktrees
-                .Where(w => w.EffectiveParticipantBotIds.Contains(botId, StringComparer.OrdinalIgnoreCase))
+                .Where(w => string.Equals(w.AssignedBotId, botId, StringComparison.OrdinalIgnoreCase))
                 .ToList();
         }
     }
@@ -1779,8 +1586,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 TicketId: ticketId,
                 AssignedBotId: null,
                 Path: gitResult.CreatedPath ?? resolvedTargetPath,
-                TaskSummary: null,
-                ParticipantBotIds: Array.Empty<string>()),
+                TaskSummary: null),
             isRealPathOverride: true);
 
         return (created, gitResult);
@@ -1901,26 +1707,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         return changed;
-    }
-
-    public A2AEvent RecordA2AEvent(string ticketId, string fromBotId, string toBotId, string message)
-    {
-        var evt = new A2AEvent(
-            $"a2a-{Guid.NewGuid().ToString("N")[..8]}",
-            ticketId,
-            fromBotId,
-            toBotId,
-            message,
-            DateTimeOffset.Now,
-            true);
-
-        lock (_sync)
-        {
-            _a2aEvents.Add(evt);
-        }
-
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        return evt;
     }
 
     public IReadOnlyList<WorkflowRuleModel> GetWorkflowRules()
@@ -2283,18 +2069,55 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         for (var i = 0; i < _worktrees.Count; i++)
         {
             var wt = _worktrees[i];
-            var sourceIds = wt.ParticipantBotIds is not null
-                ? wt.ParticipantBotIds
-                : (!string.IsNullOrWhiteSpace(wt.AssignedBotId) ? [wt.AssignedBotId] : Array.Empty<string>());
-            var normalizedIds = NormalizeBotIdsLocked(sourceIds);
-            var normalizedAssigned = normalizedIds.Count > 0 ? normalizedIds[0] : string.Empty;
+            var normalizedAssigned = ResolveSingleBotIdLocked(wt.AssignedBotId);
 
-            _worktrees[i] = wt with
+            if (!string.Equals(wt.AssignedBotId, normalizedAssigned, StringComparison.Ordinal))
             {
-                ParticipantBotIds = normalizedIds,
-                AssignedBotId = normalizedAssigned
-            };
+                _worktrees[i] = wt with { AssignedBotId = normalizedAssigned };
+            }
         }
+    }
+
+    private string ResolveSingleBotIdLocked(string? candidateId)
+    {
+        if (string.IsNullOrWhiteSpace(candidateId))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = candidateId.Trim();
+        var matchedBot = _bots.FirstOrDefault(b => string.Equals(b.Id, trimmed, StringComparison.OrdinalIgnoreCase));
+        return matchedBot?.Id ?? string.Empty;
+    }
+
+    private IReadOnlyList<string> NormalizeProjectIdsLocked(IEnumerable<string>? candidateIds)
+    {
+        if (candidateIds is null)
+        {
+            return Array.Empty<string>();
+        }
+
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rawId in candidateIds)
+        {
+            if (string.IsNullOrWhiteSpace(rawId))
+            {
+                continue;
+            }
+
+            var trimmed = rawId.Trim();
+            var matchedProject = _projects.FirstOrDefault(p => string.Equals(p.Id, trimmed, StringComparison.OrdinalIgnoreCase));
+            if (matchedProject is null || !seen.Add(matchedProject.Id))
+            {
+                continue;
+            }
+
+            result.Add(matchedProject.Id);
+        }
+
+        return result.Count == 0 ? Array.Empty<string>() : result;
     }
 
     private IReadOnlyList<string> NormalizeBotIdsLocked(IEnumerable<string>? candidateIds)

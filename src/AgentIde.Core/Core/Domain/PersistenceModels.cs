@@ -41,10 +41,8 @@ public sealed record AppPersistedState(
     List<WorktreeModel> Worktrees,
     List<SubtaskModel> Subtasks,
     List<TicketModel> Tickets,
-    List<A2AEvent> A2AEvents,
-    List<BotProposalModel> BotProposals,
     AppUiState Ui,
     List<WorkflowRuleModel>? WorkflowRules = null)
 {
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 }

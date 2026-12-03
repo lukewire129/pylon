@@ -18,6 +18,7 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
     private readonly Action<string> _onWorktreeSelected;
     private readonly Action<string, string?> _onOpenAgentTerminal;
     private readonly Action<string, string> _onOpenPowerShell;
+    private readonly Action<string>? _onResumeWorktreeTerminal;
 
     public string TicketId { get; }
 
@@ -43,8 +44,9 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
         Action<string> onApproveTicket,
         Action<string> onWorktreeSelected,
         Action<string, string?> onOpenAgentTerminal,
-        Action<string, string> onOpenPowerShell)
-        : base($"graph:{snapshot.TicketId}", WorkspaceTabKind.TicketGraph, $"티켓 그래프 · {snapshot.TicketTitle}", "신경망 오케스트레이션")
+        Action<string, string> onOpenPowerShell,
+        Action<string>? onResumeWorktreeTerminal = null)
+        : base($"graph:{snapshot.TicketId}", WorkspaceTabKind.TicketGraph, $"티켓 그래프 · {snapshot.TicketTitle}", "티켓 워크트리 현황")
     {
         TicketId = snapshot.TicketId;
         _snapshot = snapshot;
@@ -52,6 +54,7 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
         _onWorktreeSelected = onWorktreeSelected;
         _onOpenAgentTerminal = onOpenAgentTerminal;
         _onOpenPowerShell = onOpenPowerShell;
+        _onResumeWorktreeTerminal = onResumeWorktreeTerminal;
         _graphJson = SerializePayload(snapshot, _sizeMode, _isMotionPaused, _selectedNodeId);
     }
 
@@ -155,6 +158,17 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
                     if (!string.IsNullOrWhiteSpace(path))
                     {
                         _onOpenPowerShell(path, label ?? Path.GetFileName(path));
+                    }
+
+                    break;
+                }
+
+                case "resumeWorktreeTerminal":
+                {
+                    var worktreeId = root.TryGetProperty("worktreeId", out var w) ? w.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(worktreeId))
+                    {
+                        _onResumeWorktreeTerminal?.Invoke(worktreeId.Trim());
                     }
 
                     break;

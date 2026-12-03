@@ -1,4 +1,4 @@
-using AgentIde.Core.Core.Domain;
+﻿using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.ViewModels.Features.Inspector;
 using AgentIde.Core.ViewModels.Features.Sidebar;
@@ -417,21 +417,11 @@ public sealed class MainShellScopeAndTabTests
 
             await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
 
-            // 1. Worktree inspector multi-bot add / remove
+            // 1. Worktree inspector loads with no extra participants; launch bot in wt1 through shell
             await inspector.LoadWorktreeAsync(wt1);
-            Assert.False(inspector.HasActiveWorktreeParticipants);
             Assert.Equal(string.Empty, inspector.ActiveWorktreeAssignedBotName);
-            Assert.Contains(inspector.AvailableBotsToJoinWorktree, b => b.Id == bot.Id);
 
-            inspector.SelectedBotToJoinWorktree = inspector.AvailableBotsToJoinWorktree.First(b => b.Id == bot.Id);
-            inspector.AddBotToActiveWorktreeCommand.Execute(null);
-            Assert.True(inspector.HasActiveWorktreeParticipants);
-            Assert.Single(inspector.ActiveWorktreeParticipants);
-            Assert.Equal(bot.Name, inspector.ActiveWorktreeAssignedBotName);
-            Assert.DoesNotContain(inspector.AvailableBotsToJoinWorktree, b => b.Id == bot.Id);
-
-            // Launch from inspector in wt1
-            inspector.LaunchBotInActiveWorktreeCommand.Execute(bot);
+            shell.OpenAgentTerminal(bot, wt1);
             var wt1Tab = Assert.IsType<TerminalTabViewModel>(workspace.ActiveTab);
             Assert.Equal($"agent-term:{bot.Id}@{wt1.Id}", wt1Tab.TabKey);
             Assert.Equal($"봇 · {bot.Name} ({wt1.Name})", wt1Tab.Title);
@@ -444,13 +434,12 @@ public sealed class MainShellScopeAndTabTests
             Assert.Equal(wt1.Path, wt1Session.Options.EnvironmentVariables["AGENTIDE_WORKTREE_PATH"]);
             Assert.Equal(wt1.BranchName, wt1Session.Options.EnvironmentVariables["AGENTIDE_WORKTREE_BRANCH"]);
 
-            // 2. Launch same bot in wt2 via sidebar context action -> independent tab + auto-join wt2
-            sidebar.LaunchBotInWorktreeCommand.Execute(new WorktreeBotLaunchRequest(wt2, bot));
+            // 2. Same bot in wt2 -> independent tab
+            shell.OpenAgentTerminal(bot, wt2);
             var wt2Tab = Assert.IsType<TerminalTabViewModel>(workspace.ActiveTab);
             Assert.Equal($"agent-term:{bot.Id}@{wt2.Id}", wt2Tab.TabKey);
             Assert.Equal(wt2.Id, wt2Tab.WorktreeId);
             Assert.Equal(wt2Dir, wt2Tab.WorkingDirectory);
-            Assert.Contains(bot.Id, state.GetWorktree(wt2.Id)!.EffectiveParticipantBotIds);
 
             // 3. Launch global bot tab (no worktree) -> distinct tab using globalDir
             shell.Sidebar.SelectBotCommand.Execute(bot);
@@ -469,12 +458,6 @@ public sealed class MainShellScopeAndTabTests
             Assert.NotNull(storedSession);
             Assert.Equal(globalDir, storedSession.LastWorkingDirectory);
             Assert.Equal(globalDir, state.GetBot(bot.Id)!.LastWorkingDirectory);
-
-            // 4. Remove participant from wt1
-            await inspector.LoadWorktreeAsync(wt1);
-            inspector.RemoveBotFromActiveWorktreeCommand.Execute(bot);
-            Assert.False(inspector.HasActiveWorktreeParticipants);
-            Assert.Equal(string.Empty, inspector.ActiveWorktreeAssignedBotName);
         }
         finally
         {
@@ -534,7 +517,6 @@ public sealed class MainShellScopeAndTabTests
             await sidebar.ConfirmAddWorktreeCommand.ExecuteAsync(null);
             Assert.False(sidebar.IsAddWorktreeDialogOpen);
             Assert.NotNull(createdEventWt);
-            Assert.Empty(createdEventWt.EffectiveParticipantBotIds);
             Assert.Equal(string.Empty, createdEventWt.AssignedBotId);
             Assert.Single(gitService.AddWorktreeCalls);
 

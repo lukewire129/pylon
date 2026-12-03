@@ -24,6 +24,42 @@ public static class AgentTypeMetadata
         };
     }
 
+    public static bool TryParseAgentType(string? raw, out AgentType agentType)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            agentType = AgentType.Claude;
+            return false;
+        }
+
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "claude":
+                agentType = AgentType.Claude;
+                return true;
+            case "codex":
+                agentType = AgentType.Codex;
+                return true;
+            case "agy":
+                agentType = AgentType.Agy;
+                return true;
+            case "copilot":
+            case "gh-copilot":
+                agentType = AgentType.Copilot;
+                return true;
+            case "script-only":
+            case "scriptonly":
+            case "script":
+            case "pwsh":
+            case "powershell":
+                agentType = AgentType.ScriptOnly;
+                return true;
+            default:
+                agentType = AgentType.Claude;
+                return false;
+        }
+    }
+
     public static string? GetDefaultLaunchCommand(
         AgentType agentType,
         string botName,
@@ -38,10 +74,80 @@ public static class AgentTypeMetadata
             AgentType.Codex => !string.IsNullOrWhiteSpace(resumeSessionId)
                 ? $"codex resume {resumeSessionId}"
                 : "codex",
-            AgentType.Agy => "agy",
+            AgentType.Agy => !string.IsNullOrWhiteSpace(resumeSessionId)
+                ? $"agy --resume {resumeSessionId}"
+                : "agy",
             AgentType.Copilot => "gh copilot",
             AgentType.ScriptOnly => null,
             _ => null
+        };
+    }
+
+    public static string? GetResumeLaunchCommand(AgentType agentType, string? sessionId)
+    {
+        var trimmedSessionId = string.IsNullOrWhiteSpace(sessionId) ? null : sessionId.Trim();
+        return agentType switch
+        {
+            AgentType.Claude => trimmedSessionId is not null
+                ? $"claude --resume {trimmedSessionId}"
+                : "claude --continue",
+            AgentType.Codex => trimmedSessionId is not null
+                ? $"codex resume {trimmedSessionId}"
+                : "codex resume --last",
+            AgentType.Agy => trimmedSessionId is not null
+                ? $"agy --resume {trimmedSessionId}"
+                : "agy",
+            AgentType.Copilot => "gh copilot",
+            AgentType.ScriptOnly => null,
+            _ => null
+        };
+    }
+
+    public static (string Executable, IReadOnlyList<string> Arguments) BuildHeadlessCommand(
+        AgentType agentType,
+        string prompt,
+        string? resumeSessionId = null)
+    {
+        var trimmedPrompt = prompt.Trim();
+        var trimmedSessionId = string.IsNullOrWhiteSpace(resumeSessionId) ? null : resumeSessionId.Trim();
+
+        return agentType switch
+        {
+            AgentType.Claude => trimmedSessionId is not null
+                ? ("claude", ["--resume", trimmedSessionId, "-p", trimmedPrompt, "--output-format", "stream-json", "--verbose"])
+                : ("claude", ["-p", trimmedPrompt, "--output-format", "stream-json", "--verbose"]),
+            AgentType.Codex => trimmedSessionId is not null
+                ? ("codex", ["exec", "resume", trimmedSessionId, trimmedPrompt, "--json"])
+                : ("codex", ["exec", trimmedPrompt, "--json"]),
+            AgentType.Agy => trimmedSessionId is not null
+                ? ("agy", ["--resume", trimmedSessionId, "-p", trimmedPrompt])
+                : ("agy", ["-p", trimmedPrompt]),
+            AgentType.Copilot => ("gh", ["copilot", "suggest", trimmedPrompt]),
+            AgentType.ScriptOnly => ("pwsh", ["-NoProfile", "-Command", trimmedPrompt]),
+            _ => ("claude", ["-p", trimmedPrompt, "--output-format", "stream-json", "--verbose"])
+        };
+    }
+}
+
+public enum WorktreeRunStatus
+{
+    Idle,
+    Running,
+    Completed,
+    Failed
+}
+
+public static class WorktreeRunStatusMetadata
+{
+    public static string ToDisplayText(WorktreeRunStatus status)
+    {
+        return status switch
+        {
+            WorktreeRunStatus.Idle => "대기",
+            WorktreeRunStatus.Running => "실행 중",
+            WorktreeRunStatus.Completed => "완료",
+            WorktreeRunStatus.Failed => "실패",
+            _ => "대기"
         };
     }
 }
@@ -159,14 +265,14 @@ public static class BotRolePresetMetadata
 
                 ## 작업 원칙
                 - 오너가 전문 봇이나 특정 티켓 탭으로 직접 대화하는 자유도를 존중합니다.
-                - 봇 생성·삭제 등 구조 변경은 승인 제안을 통해 오너 확인을 받습니다.
+                - 작업 실행은 티켓·워크트리 단위 비대화형 실행(`/api/worktrees/{id}/run`)으로 위임하고 요약 결과를 기록합니다.
                 - 중요한 업무 흐름 합의 사항과 맥락은 `MEMORY.md`와 `WORKFLOW.md`에 일관되게 유지합니다.
                 """,
             BotRolePreset.Orchestrator => """
                 ## 핵심 책임
                 - 목표를 독립적인 워크트리 단위 작업으로 분해하고 담당 봇에 배분합니다.
                 - 병합 전 인터페이스 계약과 승인 게이트를 점검합니다.
-                - 봇 간(A2A) 합의 사항과 결정 배경을 `MEMORY.md`에 기록합니다.
+                - 주요 합의 사항과 결정 배경을 `MEMORY.md`에 기록합니다.
 
                 ## 작업 원칙
                 - 추측으로 진행하지 않고 요구사항과 제약을 먼저 확인합니다.
@@ -279,31 +385,24 @@ public sealed record WorktreeModel(
     int ChangedFilesCount,
     bool IsRealPath,
     string Purpose = "",
-    IReadOnlyList<string>? ParticipantBotIds = null)
+    WorktreeRunStatus RunStatus = WorktreeRunStatus.Idle,
+    AgentType? RunAgentType = null,
+    string? RunSessionId = null,
+    string RunPrompt = "",
+    string RunSummary = "",
+    DateTimeOffset? RunStartedAt = null,
+    DateTimeOffset? RunCompletedAt = null,
+    int? RunExitCode = null)
 {
     public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
+    public string RunStatusText => WorktreeRunStatusMetadata.ToDisplayText(RunStatus);
     public string EffectivePurpose => string.IsNullOrWhiteSpace(Purpose) ? TaskSummary : Purpose;
-
-    public IReadOnlyList<string> EffectiveParticipantBotIds
-    {
-        get
-        {
-            if (ParticipantBotIds is { Count: > 0 })
-            {
-                return ParticipantBotIds;
-            }
-
-            if (!string.IsNullOrWhiteSpace(AssignedBotId))
-            {
-                return [AssignedBotId];
-            }
-
-            return Array.Empty<string>();
-        }
-    }
-
-    public int ParticipantBotCount => EffectiveParticipantBotIds.Count;
-    public bool HasParticipantBots => ParticipantBotCount > 0;
+    public string RunAgentBadge => RunAgentType.HasValue ? AgentTypeMetadata.ToBadgeText(RunAgentType.Value) : string.Empty;
+    public bool HasRunSessionId => !string.IsNullOrWhiteSpace(RunSessionId);
+    public bool HasRunSummary => !string.IsNullOrWhiteSpace(RunSummary);
+    public bool HasRunActivity => RunStatus != WorktreeRunStatus.Idle || HasRunSummary || HasRunSessionId;
+    public bool IsRunActive => RunStatus == WorktreeRunStatus.Running;
+    public string EffectiveSummaryText => !string.IsNullOrWhiteSpace(RunSummary) ? RunSummary : EffectivePurpose;
 }
 
 public sealed record WorktreeCreateRequest(
@@ -314,15 +413,45 @@ public sealed record WorktreeCreateRequest(
     string? TicketId = null,
     string? AssignedBotId = null,
     string? Path = null,
-    string? TaskSummary = null,
-    IReadOnlyList<string>? ParticipantBotIds = null);
+    string? TaskSummary = null);
 
 public sealed record WorktreeUpdateRequest(
     string? Purpose = null,
     string? TaskSummary = null,
     WorkStatus? Status = null,
-    string? AssignedBotId = null,
-    IReadOnlyList<string>? ParticipantBotIds = null);
+    string? AssignedBotId = null);
+
+public sealed record WorktreeRunRequest(
+    string? Agent = null,
+    string Prompt = "",
+    string? BotId = null,
+    string? ResumeSessionId = null);
+
+public sealed record WorktreeRunStartResult(
+    bool Succeeded,
+    string Message,
+    WorktreeModel? Worktree = null,
+    bool IsConflict = false,
+    bool IsNotFound = false);
+
+public sealed record TicketCreateRequest(
+    string Title,
+    string? Summary = null,
+    WorkStatus Status = WorkStatus.InProgress,
+    IReadOnlyList<string>? RelatedProjectIds = null,
+    IReadOnlyList<string>? ParticipantBotIds = null,
+    bool IsApprovalPending = false,
+    string? PendingApprovalNote = null);
+
+public sealed record TicketUpdateRequest(
+    string? Title = null,
+    string? Summary = null,
+    WorkStatus? Status = null,
+    IReadOnlyList<string>? RelatedProjectIds = null,
+    IReadOnlyList<string>? AddProjectIds = null,
+    IReadOnlyList<string>? ParticipantBotIds = null,
+    bool? IsApprovalPending = null,
+    string? PendingApprovalNote = null);
 
 public sealed record BotPolicySnapshot(
     bool RequireApprovalForCreate,
@@ -376,15 +505,6 @@ public sealed record TicketModel(
 {
     public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
 }
-
-public sealed record A2AEvent(
-    string Id,
-    string TicketId,
-    string FromBotId,
-    string ToBotId,
-    string Message,
-    DateTimeOffset Timestamp,
-    bool IsActive);
 
 public sealed record TicketScopeOption(
     string Id,
@@ -452,55 +572,6 @@ public sealed record WorkflowRuleUpdateRequest(
     int? Order = null,
     IReadOnlyList<string>? TargetBotIds = null);
 
-public enum BotProposalKind
-{
-    Create,
-    Delete
-}
-
-public enum BotProposalStatus
-{
-    Pending,
-    Approved,
-    Rejected
-}
-
-public sealed record BotProposalModel(
-    string Id,
-    BotProposalKind Kind,
-    BotProposalStatus Status,
-    DateTimeOffset CreatedAt,
-    string RequestedBy,
-    string? Reason,
-    string? TargetBotId,
-    string BotName,
-    string Role,
-    BotRolePreset RolePreset,
-    AgentType AgentType,
-    string Description,
-    string HarnessPath,
-    string? ActiveTicketId,
-    bool PreserveHarnessOnDisk = true)
-{
-    public bool IsCreate => Kind == BotProposalKind.Create;
-    public bool IsDelete => Kind == BotProposalKind.Delete;
-    public bool IsPending => Status == BotProposalStatus.Pending;
-    public string KindLabel => IsCreate ? "봇 생성 제안" : "봇 삭제 제안";
-    public string AgentBadge => AgentTypeMetadata.ToBadgeText(AgentType);
-    public string CreatedTimeText => CreatedAt.ToLocalTime().ToString("HH:mm:ss");
-}
-
-public sealed record BotCreateProposalRequest(
-    string Name,
-    string? Role = null,
-    BotRolePreset RolePreset = BotRolePreset.Custom,
-    AgentType AgentType = AgentType.Claude,
-    string? Description = null,
-    string? HarnessPath = null,
-    string? ActiveTicketId = null,
-    string? RequestedBy = null,
-    string? Reason = null);
-
 public sealed record BotUpdateRequest(
     string? Name = null,
     string? Role = null,
@@ -510,9 +581,3 @@ public sealed record BotUpdateRequest(
     BotStatus? Status = null,
     string? CurrentActivity = null,
     string? HarnessPath = null);
-
-public sealed record BotProposalDecisionResult(
-    bool Succeeded,
-    string Message,
-    BotProposalModel? Proposal = null,
-    BotModel? AffectedBot = null);

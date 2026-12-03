@@ -3,7 +3,6 @@ using AgentIde.Core.Core.Domain;
 using AgentIde.Core.Core.Services;
 using AgentIde.Core.Core.Workers;
 using AgentIde.Core.ViewModels.Features.Inspector;
-using AgentIde.Core.ViewModels.Features.Notifications;
 using AgentIde.Core.ViewModels.Features.Sidebar;
 using AgentIde.Core.ViewModels.Features.Workspace;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -21,6 +20,7 @@ public sealed partial class MainShellViewModel : ObservableObject
     private readonly IThemeService _themeService;
     private readonly IBotHarnessService _botHarnessService;
     private readonly IFileSystemService _fileSystem;
+    private readonly IWorktreeAgentRunner? _worktreeAgentRunner;
     private bool _suppressScopeChange;
     private bool _isInitialized;
     private bool _isShuttingDown;
@@ -28,7 +28,6 @@ public sealed partial class MainShellViewModel : ObservableObject
     public LeftSidebarViewModel Sidebar { get; }
     public WorkspaceTabsViewModel Workspace { get; }
     public RightInspectorViewModel Inspector { get; }
-    public BotNotificationsViewModel Notifications { get; }
 
     public ObservableCollection<TicketScopeOption> ScopeOptions { get; } = [];
     public ObservableCollection<TicketOpenProjectSummary> ActiveTicketOpenProjects { get; } = [];
@@ -68,9 +67,9 @@ public sealed partial class MainShellViewModel : ObservableObject
         WorkspaceTabsViewModel workspace,
         RightInspectorViewModel inspector,
         IThemeService? themeService = null,
-        BotNotificationsViewModel? notifications = null,
         IBotHarnessService? botHarnessService = null,
-        IFileSystemService? fileSystem = null)
+        IFileSystemService? fileSystem = null,
+        IWorktreeAgentRunner? worktreeAgentRunner = null)
     {
         _workspaceState = workspaceState;
         _localApiInfo = localApiInfo;
@@ -78,11 +77,11 @@ public sealed partial class MainShellViewModel : ObservableObject
         _themeService = themeService ?? new ThemeService();
         _botHarnessService = botHarnessService ?? new BotHarnessService();
         _fileSystem = fileSystem ?? new FileSystemService();
+        _worktreeAgentRunner = worktreeAgentRunner;
 
         Sidebar = sidebar;
         Workspace = workspace;
         Inspector = inspector;
-        Notifications = notifications ?? new BotNotificationsViewModel(workspaceState, localApiInfo, dispatcher);
 
         if (_workspaceState.InitialUiState is { } savedUi)
         {
@@ -96,7 +95,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         Sidebar.WorkflowProcessRequested += OnWorkflowProcessRequested;
         Sidebar.ProjectClicked += OnProjectClicked;
         Sidebar.WorktreeClicked += OnWorktreeClicked;
-        Sidebar.WorktreeBotLaunchRequested += OnWorktreeBotLaunchRequested;
         Sidebar.BranchCreated += OnBranchCreated;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
 
@@ -111,12 +109,13 @@ public sealed partial class MainShellViewModel : ObservableObject
         Inspector.BotTicketSelected += OnBotTicketSelected;
         Inspector.BotWorktreeSelected += OnBotWorktreeSelected;
         Inspector.BotWorktreeLaunchRequested += OnBotWorktreeLaunchRequested;
+        Inspector.WorktreeResumeTerminalRequested += OnWorktreeResumeTerminalRequested;
+        Inspector.WorktreeRunCancelRequested += OnWorktreeRunCancelRequested;
         Inspector.StatusNotice += (_, msg) => StatusMessage = msg;
 
         Workspace.FileSaved += OnWorkspaceFileSaved;
         Workspace.TabsChanged += OnWorkspaceTabsChanged;
         Workspace.BotWorkingDirectoryChanged += OnBotWorkingDirectoryChanged;
-        Notifications.StatusNotice += (_, msg) => StatusMessage = msg;
 
         _workspaceState.StateChanged += OnWorkspaceStateChanged;
         _localApiInfo.Ready += OnLocalApiReady;
@@ -247,7 +246,8 @@ public sealed partial class MainShellViewModel : ObservableObject
                     ApproveTicketFromGraph,
                     SelectWorktreeFromGraph,
                     OpenAgentTerminalById,
-                    OpenPowerShellForPath);
+                    OpenPowerShellForPath,
+                    ResumeWorktreeInTerminal);
             }
 
             var firstWorktree = _workspaceState.GetWorktreesForTicket(scope.TicketId).FirstOrDefault();
@@ -289,6 +289,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
 
         _isShuttingDown = true;
+        _worktreeAgentRunner?.CancelAllRuns(InspectorShutdownWaitTimeoutMs);
         Workspace.PersistAllBotSessions();
         PersistAppState(force: true);
         Workspace.CloseAll();
@@ -422,11 +423,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         StatusMessage = $"워크트리 선택: {worktree.Name} ({worktree.BranchName})";
     }
 
-    private void OnWorktreeBotLaunchRequested(object? sender, (WorktreeModel Worktree, BotModel Bot) args)
-    {
-        OpenAgentTerminal(args.Bot, args.Worktree);
-    }
-
     private void OnBranchCreated(object? sender, (ProjectModel Project, string BranchName, bool CheckedOut) args)
     {
         Inspector.RefreshActiveState();
@@ -457,6 +453,50 @@ public sealed partial class MainShellViewModel : ObservableObject
     private void OnBotWorktreeLaunchRequested(object? sender, (BotModel Bot, WorktreeModel Worktree) args)
     {
         OpenAgentTerminal(args.Bot, args.Worktree);
+    }
+
+    private void OnWorktreeResumeTerminalRequested(object? sender, string worktreeId)
+    {
+        ResumeWorktreeInTerminal(worktreeId);
+    }
+
+    private void OnWorktreeRunCancelRequested(object? sender, string worktreeId)
+    {
+        if (_worktreeAgentRunner?.CancelRun(worktreeId) == true)
+        {
+            StatusMessage = "워크트리 에이전트 실행 중지를 요청했습니다.";
+        }
+    }
+
+    public void ResumeWorktreeInTerminal(string worktreeId)
+    {
+        var worktree = _workspaceState.GetWorktree(worktreeId);
+        if (worktree is null)
+        {
+            return;
+        }
+
+        var bot = !string.IsNullOrWhiteSpace(worktree.AssignedBotId)
+            ? _workspaceState.GetBot(worktree.AssignedBotId)
+            : null;
+        var agentType = worktree.RunAgentType ?? bot?.AgentType ?? AgentType.Claude;
+        var projects = _workspaceState.GetAllProjects();
+        var projectRoot = _workspaceState.GetProject(worktree.ProjectId)?.RootPath;
+        var fallbackDir = !string.IsNullOrWhiteSpace(projectRoot) && Directory.Exists(projectRoot)
+            ? projectRoot
+            : (projects.FirstOrDefault(p => p.IsRealPath)?.RootPath ?? Directory.GetCurrentDirectory());
+
+        var tab = Workspace.OpenOrFocusWorktreeResumeTerminal(
+            worktree,
+            agentType,
+            bot,
+            projects,
+            fallbackDir);
+
+        var sessionNote = !string.IsNullOrWhiteSpace(worktree.RunSessionId)
+            ? $"세션 {worktree.RunSessionId}"
+            : "최근 세션 이어하기";
+        StatusMessage = $"터미널에서 이어하기: {worktree.Name} ({tab.AgentLaunchCommand ?? "PowerShell"} · {sessionNote})";
     }
 
     private void OnTicketScopeRequested(object? sender, string ticketId)
@@ -615,31 +655,19 @@ public sealed partial class MainShellViewModel : ObservableObject
 
     public void OpenAgentTerminal(BotModel bot, WorktreeModel? worktree = null)
     {
-        var effectiveWorktree = worktree;
-        if (effectiveWorktree is not null)
-        {
-            var isAlreadyParticipant = effectiveWorktree.EffectiveParticipantBotIds
-                .Contains(bot.Id, StringComparer.OrdinalIgnoreCase);
-            if (!isAlreadyParticipant)
-            {
-                effectiveWorktree = _workspaceState.AddBotToWorktree(effectiveWorktree.Id, bot.Id)
-                    ?? effectiveWorktree;
-            }
-        }
-
         var projects = _workspaceState.GetAllProjects();
         var defaultDir = projects.FirstOrDefault(p => p.IsRealPath)?.RootPath
             ?? Directory.GetCurrentDirectory();
 
-        var tab = Workspace.OpenOrFocusAgentTerminal(bot, projects, defaultDir, effectiveWorktree);
-        if (effectiveWorktree is null)
+        var tab = Workspace.OpenOrFocusAgentTerminal(bot, projects, defaultDir, worktree);
+        if (worktree is null)
         {
             _workspaceState.UpdateBotLastWorkingDirectory(bot.Id, tab.WorkingDirectory);
             StatusMessage = $"에이전트 터미널 열기: {bot.Name} ({bot.AgentBadge})";
             return;
         }
 
-        StatusMessage = $"워크트리 에이전트 터미널 열기: {bot.Name} @ {effectiveWorktree.Name} ({effectiveWorktree.BranchName})";
+        StatusMessage = $"워크트리 에이전트 터미널 열기: {bot.Name} @ {worktree.Name} ({worktree.BranchName})";
     }
 
     private void OnWorkspaceTabsChanged(object? sender, EventArgs e)

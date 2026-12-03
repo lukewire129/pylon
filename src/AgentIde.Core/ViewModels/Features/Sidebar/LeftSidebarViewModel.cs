@@ -12,10 +12,6 @@ public enum WorktreeCreationMode
     NewBranchOnly
 }
 
-public sealed record WorktreeBotLaunchRequest(
-    WorktreeModel Worktree,
-    BotModel Bot);
-
 public sealed partial class ProjectGroupNodeViewModel : ObservableObject
 {
     public ProjectGroupModel Group { get; }
@@ -64,7 +60,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private CancellationTokenSource? _branchLoadCts;
 
     public ObservableCollection<BotModel> Bots { get; } = [];
-    public ObservableCollection<BotModel> AllBots { get; } = [];
     public ObservableCollection<SidebarProjectGroup> ProjectGroups { get; } = [];
     public ObservableCollection<ProjectGroupNodeViewModel> GroupedProjects { get; } = [];
     public ObservableCollection<ProjectGroupModel> AvailableProjectGroups { get; } = [];
@@ -244,7 +239,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     public event EventHandler<WorktreeModel>? WorktreeClicked;
     public event EventHandler<WorktreeModel>? WorktreeCreated;
     public event EventHandler<(ProjectModel Project, string BranchName, bool CheckedOut)>? BranchCreated;
-    public event EventHandler<(WorktreeModel Worktree, BotModel Bot)>? WorktreeBotLaunchRequested;
     public event EventHandler<string>? StatusNotice;
 
     public LeftSidebarViewModel(
@@ -350,12 +344,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             {
                 Bots.Add(bot);
             }
-        }
-
-        AllBots.Clear();
-        foreach (var bot in _workspaceState.GetAllBots())
-        {
-            AllBots.Add(bot);
         }
 
         HasNoBots = Bots.Count == 0;
@@ -528,39 +516,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         SelectedBotId = null;
         SelectedWorktreeId = worktree.Id;
         WorktreeClicked?.Invoke(this, worktree);
-    }
-
-    [RelayCommand]
-    private void LaunchBotInWorktree(object? parameter)
-    {
-        if (parameter is WorktreeBotLaunchRequest request)
-        {
-            RequestLaunchBotInWorktree(request.Worktree, request.Bot);
-            return;
-        }
-
-        if (parameter is ValueTuple<WorktreeModel, BotModel> tuple)
-        {
-            RequestLaunchBotInWorktree(tuple.Item1, tuple.Item2);
-            return;
-        }
-
-        if (parameter is object?[] { Length: >= 2 } items &&
-            items[0] is WorktreeModel worktree &&
-            items[1] is BotModel bot)
-        {
-            RequestLaunchBotInWorktree(worktree, bot);
-        }
-    }
-
-    public void RequestLaunchBotInWorktree(WorktreeModel worktree, BotModel bot)
-    {
-        if (worktree is null || bot is null)
-        {
-            return;
-        }
-
-        WorktreeBotLaunchRequested?.Invoke(this, (worktree, bot));
     }
 
     [RelayCommand]

@@ -1617,136 +1617,314 @@
                 </StackPanel>
             </Border>
 
-            <!-- Worktree Participant Bots Section (Shown ONLY for Worktrees) -->
+            <!-- Worktree Agent Run Status, Summary & Resume Section (Shown for Worktrees & Ticket Runs) -->
             <Border Grid.Row="2"
-                    Visibility="{Binding IsWorktreeTarget, Converter={StaticResource BoolToVisibility}}"
                     BorderBrush="{DynamicResource AppBorderBrush}"
                     BorderThickness="0,0,0,1"
-                    Padding="12,10"
-                    AutomationProperties.AutomationId="WorktreeParticipantsSection">
+                    AutomationProperties.AutomationId="WorktreeRunSummaryHost">
                 <StackPanel>
-                    <DockPanel Margin="0,0,0,8">
-                        <TextBlock DockPanel.Dock="Right"
-                                   Text="{Binding ActiveWorktreeParticipants.Count}"
-                                   FontFamily="{DynamicResource MonoFontFamily}"
-                                   FontSize="{StaticResource FontSizeCaption}"
-                                   Typography.NumeralAlignment="Tabular"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   VerticalAlignment="Center" />
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <ui:SymbolIcon Symbol="Bot20"
-                                           FontSize="14"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           Margin="0,0,8,0" />
-                            <TextBlock Text="참여 봇"
-                                       Style="{StaticResource SectionHeaderTextStyle}" />
-                        </StackPanel>
-                    </DockPanel>
+                    <!-- Selected Worktree Run & Summary Card -->
+                    <Border Visibility="{Binding ShowWorktreeRunCard, Converter={StaticResource BoolToVisibility}}"
+                            Padding="12,10"
+                            AutomationProperties.AutomationId="WorktreeRunSection">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0"
+                                        Style="{StaticResource SidebarItemButtonStyle}"
+                                        Padding="4,2"
+                                        MinHeight="24"
+                                        Command="{Binding ToggleWorktreeRunExpandedCommand}"
+                                        ToolTip="실행 요약 접기/펼치기"
+                                        AutomationProperties.Name="에이전트 실행 요약 접기 또는 펼치기">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:SymbolIcon Symbol="{Binding IsWorktreeRunExpanded, Converter={StaticResource BoolToChevron}}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       Margin="0,0,6,0" />
+                                        <ui:SymbolIcon Symbol="Bot20"
+                                                       FontSize="13"
+                                                       Foreground="{DynamicResource AccentPrimaryBrush}"
+                                                       Margin="0,0,6,0" />
+                                        <TextBlock Text="에이전트 실행 · 요약"
+                                                   FontSize="{StaticResource FontSizeSmall}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    </StackPanel>
+                                </Button>
 
-                    <ScrollViewer Visibility="{Binding HasActiveWorktreeParticipants, Converter={StaticResource BoolToVisibility}}"
-                                  MaxHeight="136"
-                                  VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled">
-                        <ScrollViewer.Resources>
-                            <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
-                        </ScrollViewer.Resources>
-                        <ItemsControl ItemsSource="{Binding ActiveWorktreeParticipants}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="{DynamicResource AppCanvasBrush}"
-                                            BorderBrush="{DynamicResource AppBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="6"
-                                            Padding="8,6"
-                                            Margin="0,0,0,6">
-                                        <DockPanel>
-                                            <StackPanel DockPanel.Dock="Right"
-                                                        Orientation="Horizontal"
-                                                        VerticalAlignment="Center"
-                                                        Margin="8,0,0,0">
-                                                <ui:Button Content="실행"
-                                                           Appearance="Secondary"
-                                                           Padding="8,3"
-                                                           FontSize="{StaticResource FontSizeCaption}"
-                                                           Margin="0,0,4,0"
-                                                           ToolTip="이 워크트리에서 봇 터미널 실행"
-                                                           Command="{Binding DataContext.LaunchBotInActiveWorktreeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                           CommandParameter="{Binding}"
-                                                           AutomationProperties.Name="{Binding Name, StringFormat={}{0} 터미널 실행}" />
-                                                <ui:Button Content="제외"
-                                                           Appearance="Transparent"
-                                                           Padding="6,3"
-                                                           FontSize="{StaticResource FontSizeCaption}"
-                                                           ToolTip="이 워크트리에서 봇 참여 제외"
-                                                           Command="{Binding DataContext.RemoveBotFromActiveWorktreeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                           CommandParameter="{Binding}"
-                                                           AutomationProperties.Name="{Binding Name, StringFormat={}{0} 제외}" />
-                                            </StackPanel>
-
-                                            <StackPanel VerticalAlignment="Center">
-                                                <DockPanel>
-                                                    <Border DockPanel.Dock="Right"
-                                                            Style="{StaticResource AgentBadgeBorderStyle}"
-                                                            Margin="6,0,0,0"
-                                                            VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding AgentBadge}"
-                                                                   FontFamily="{DynamicResource MonoFontFamily}"
-                                                                   FontSize="{StaticResource FontSizeCaption}"
-                                                                   Foreground="{DynamicResource AccentPrimaryBrush}" />
-                                                    </Border>
-                                                    <TextBlock Text="{Binding Name}"
-                                                               ToolTip="{Binding Name}"
-                                                               FontSize="{StaticResource FontSizeSmall}"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               VerticalAlignment="Center" />
-                                                </DockPanel>
-                                                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                                    <Ellipse Style="{StaticResource BotStatusDotStyle}"
-                                                             Margin="0,0,5,0"
-                                                             VerticalAlignment="Center" />
-                                                    <TextBlock Text="{Binding StatusText}"
-                                                               Style="{StaticResource BotStatusTextStyle}" />
-                                                </StackPanel>
-                                            </StackPanel>
-                                        </DockPanel>
+                                <StackPanel Grid.Column="1"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            Margin="6,0,0,0">
+                                    <Border Style="{StaticResource AgentBadgeBorderStyle}"
+                                            Padding="6,2"
+                                            Margin="0,0,4,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Ellipse Width="6"
+                                                     Height="6"
+                                                     Fill="{Binding ActiveWorktreeRunStatus, Converter={StaticResource StatusToBrush}}"
+                                                     Margin="0,0,5,0"
+                                                     VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding ActiveWorktreeRunStatusText}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{Binding ActiveWorktreeRunStatus, Converter={StaticResource StatusToBrush}}" />
+                                        </StackPanel>
                                     </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                                    <Border Visibility="{Binding HasActiveWorktreeRunAgentBadge, Converter={StaticResource BoolToVisibility}}"
+                                            Style="{StaticResource AgentBadgeBorderStyle}"
+                                            Padding="5,2">
+                                        <TextBlock Text="{Binding ActiveWorktreeRunAgentBadge}"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
 
-                    <TextBlock Visibility="{Binding HasActiveWorktreeParticipants, Converter={StaticResource InverseBoolToVisibility}}"
-                               Text="참여 중인 봇이 없습니다. 아래에서 봇을 참여시켜 보세요."
-                               FontSize="{StaticResource FontSizeCaption}"
-                               Foreground="{DynamicResource TextMutedBrush}"
-                               TextWrapping="Wrap"
-                               Margin="0,0,0,6" />
+                            <StackPanel Visibility="{Binding IsWorktreeRunExpanded, Converter={StaticResource BoolToVisibility}}"
+                                        Margin="0,8,0,0">
+                                <Grid Visibility="{Binding HasActiveWorktreeRunTimeText, Converter={StaticResource BoolToVisibility}}"
+                                      Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="실행 시각"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="0,0,8,0" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding ActiveWorktreeRunTimeText}"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Typography.NumeralAlignment="Tabular"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </Grid>
 
-                    <Grid Visibility="{Binding HasAvailableBotsToJoinWorktree, Converter={StaticResource BoolToVisibility}}"
-                          Margin="0,4,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="8" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ComboBox Grid.Column="0"
-                                  ItemsSource="{Binding AvailableBotsToJoinWorktree}"
-                                  SelectedItem="{Binding SelectedBotToJoinWorktree, Mode=TwoWay}"
-                                  DisplayMemberPath="Name"
-                                  FontSize="{StaticResource FontSizeSmall}"
-                                  AutomationProperties.AutomationId="JoinWorktreeBotComboBox"
-                                  AutomationProperties.Name="참여시킬 봇 선택" />
-                        <ui:Button Grid.Column="2"
-                                   Content="봇 참여"
-                                   Appearance="Secondary"
-                                   Padding="10,4"
-                                   FontSize="{StaticResource FontSizeSmall}"
-                                   Command="{Binding AddBotToActiveWorktreeCommand}"
-                                   AutomationProperties.AutomationId="AddBotToWorktreeButton"
-                                   AutomationProperties.Name="선택한 봇 참여" />
-                    </Grid>
+                                <Grid Visibility="{Binding HasActiveWorktreeRunSessionId, Converter={StaticResource BoolToVisibility}}"
+                                      Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="세션 ID"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="0,0,8,0" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding ActiveWorktreeRunSessionId}"
+                                               ToolTip="{Binding ActiveWorktreeRunSessionId}"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource AccentPrimaryBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Grid>
+
+                                <Border Background="{DynamicResource AppCanvasBrush}"
+                                        BorderBrush="{DynamicResource AppBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="8,6"
+                                        Margin="0,0,0,8">
+                                    <ScrollViewer MaxHeight="130"
+                                                  VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled">
+                                        <ScrollViewer.Resources>
+                                            <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                                        </ScrollViewer.Resources>
+                                        <Grid>
+                                            <TextBlock Visibility="{Binding HasActiveWorktreeRunSummary, Converter={StaticResource BoolToVisibility}}"
+                                                       Text="{Binding ActiveWorktreeRunSummary}"
+                                                       FontSize="{StaticResource FontSizeSmall}"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       LineHeight="18"
+                                                       AutomationProperties.AutomationId="ActiveWorktreeRunSummaryText" />
+                                            <TextBlock Visibility="{Binding HasActiveWorktreeRunSummary, Converter={StaticResource InverseBoolToVisibility}}"
+                                                       Text="아직 실행 요약이 없습니다. API(POST /api/worktrees/{id}/run)로 비대화형 작업을 실행하거나 터미널에서 바로 이어갈 수 있습니다."
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       TextWrapping="Wrap"
+                                                       LineHeight="17" />
+                                        </Grid>
+                                    </ScrollViewer>
+                                </Border>
+
+                                <WrapPanel>
+                                    <ui:Button Content="터미널에서 이어하기"
+                                               Icon="{ui:SymbolIcon WindowConsole20}"
+                                               Appearance="Primary"
+                                               Padding="10,4"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Margin="0,0,6,4"
+                                               ToolTip="{Binding ActiveWorktreeResumeCommandPreview}"
+                                               Command="{Binding ResumeActiveWorktreeInTerminalCommand}"
+                                               AutomationProperties.AutomationId="ResumeWorktreeTerminalButton"
+                                               AutomationProperties.Name="터미널에서 이어하기" />
+                                    <ui:Button Visibility="{Binding IsActiveWorktreeRunActive, Converter={StaticResource BoolToVisibility}}"
+                                               Content="실행 중지"
+                                               Icon="{ui:SymbolIcon Stop16}"
+                                               Appearance="Secondary"
+                                               Padding="8,4"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Margin="0,0,0,4"
+                                               Command="{Binding CancelWorktreeRunCommand}"
+                                               CommandParameter="{Binding ActiveWorktreeId}"
+                                               AutomationProperties.Name="워크트리 실행 중지" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- All Worktrees in Active Ticket: Expandable Progress/Summary List -->
+                    <Border Visibility="{Binding HasActiveTicketWorktreeRuns, Converter={StaticResource BoolToVisibility}}"
+                            BorderBrush="{DynamicResource AppBorderBrush}"
+                            BorderThickness="0,1,0,0"
+                            Padding="12,8,12,10"
+                            AutomationProperties.AutomationId="TicketWorktreeRunsSection">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0"
+                                        Style="{StaticResource SidebarItemButtonStyle}"
+                                        Padding="4,2"
+                                        MinHeight="24"
+                                        Command="{Binding ToggleTicketRunsSectionExpandedCommand}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:SymbolIcon Symbol="{Binding IsTicketRunsSectionExpanded, Converter={StaticResource BoolToChevron}}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       Margin="0,0,6,0" />
+                                        <TextBlock Text="티켓 워크트리 현황"
+                                                   Style="{StaticResource SectionHeaderTextStyle}" />
+                                    </StackPanel>
+                                </Button>
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding ActiveTicketWorktreeRuns.Count}"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Typography.NumeralAlignment="Tabular"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+
+                            <ScrollViewer Visibility="{Binding IsTicketRunsSectionExpanded, Converter={StaticResource BoolToVisibility}}"
+                                          MaxHeight="210"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ScrollViewer.Resources>
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                                </ScrollViewer.Resources>
+                                <ItemsControl ItemsSource="{Binding ActiveTicketWorktreeRuns}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource AppCanvasBrush}"
+                                                    BorderBrush="{DynamicResource AppBorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="8,6"
+                                                    Margin="0,0,0,6">
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button Grid.Column="0"
+                                                                Style="{StaticResource SidebarItemButtonStyle}"
+                                                                Padding="2,1"
+                                                                MinHeight="22"
+                                                                Command="{Binding ToggleExpandedCommand}"
+                                                                ToolTip="요약 펼치기/접기">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <ui:SymbolIcon Grid.Column="0"
+                                                                               Symbol="{Binding IsExpanded, Converter={StaticResource BoolToChevron}}"
+                                                                               FontSize="11"
+                                                                               Foreground="{DynamicResource TextMutedBrush}"
+                                                                               Margin="0,0,5,0"
+                                                                               VerticalAlignment="Center" />
+                                                                <StackPanel Grid.Column="1">
+                                                                    <TextBlock Text="{Binding WorktreeName}"
+                                                                               FontSize="{StaticResource FontSizeSmall}"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                    <TextBlock FontFamily="{DynamicResource MonoFontFamily}"
+                                                                               FontSize="10"
+                                                                               Foreground="{DynamicResource TextMutedBrush}"
+                                                                               TextTrimming="CharacterEllipsis">
+                                                                        <Run Text="{Binding ProjectName, Mode=OneWay}" />
+                                                                        <Run Text=" · " />
+                                                                        <Run Text="{Binding BranchName, Mode=OneWay}" />
+                                                                    </TextBlock>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </Button>
+
+                                                        <StackPanel Grid.Column="1"
+                                                                    Orientation="Horizontal"
+                                                                    VerticalAlignment="Center"
+                                                                    Margin="6,0,0,0">
+                                                            <Ellipse Style="{StaticResource WorktreeRunStatusDotStyle}"
+                                                                     Margin="0,0,4,0"
+                                                                     VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding RunStatusText}"
+                                                                       Style="{StaticResource WorktreeRunStatusTextStyle}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Grid>
+
+                                                    <StackPanel Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisibility}}"
+                                                                Margin="16,6,0,0">
+                                                        <TextBlock Visibility="{Binding HasSummaryText, Converter={StaticResource BoolToVisibility}}"
+                                                                   Text="{Binding SummaryText}"
+                                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                   TextWrapping="Wrap"
+                                                                   LineHeight="17"
+                                                                   Margin="0,0,0,6" />
+                                                        <WrapPanel>
+                                                            <ui:Button Content="터미널에서 이어하기"
+                                                                       Icon="{ui:SymbolIcon WindowConsole20}"
+                                                                       Appearance="Secondary"
+                                                                       Padding="8,3"
+                                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                                       Margin="0,0,6,2"
+                                                                       ToolTip="{Binding ResumeCommandPreview}"
+                                                                       Command="{Binding DataContext.ResumeWorktreeInTerminalCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                       CommandParameter="{Binding WorktreeId}" />
+                                                            <ui:Button Content="파일 보기"
+                                                                       Appearance="Transparent"
+                                                                       Padding="6,3"
+                                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                                       Margin="0,0,0,2"
+                                                                       Command="{Binding DataContext.SelectWorktreeFromRunItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                       CommandParameter="{Binding}" />
+                                                        </WrapPanel>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Border>
 

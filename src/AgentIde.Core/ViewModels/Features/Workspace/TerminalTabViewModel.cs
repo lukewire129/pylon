@@ -13,6 +13,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     private readonly IUiDispatcher _dispatcher;
     private readonly IBotSessionStore? _botSessionStore;
     private readonly BotModel? _bot;
+    private readonly string? _agentBadgeOverride;
     private readonly bool _persistGlobalSession;
     private readonly TerminalTranscriptBuffer _transcript = new();
     private readonly object _streamSync = new();
@@ -25,11 +26,11 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     private bool _hasUnsavedTranscript;
     private bool _closed;
 
-    public bool IsAgentTerminal => _bot is not null;
+    public bool IsAgentTerminal => _bot is not null || !string.IsNullOrWhiteSpace(_agentBadgeOverride);
     public string? BotId => _bot?.Id;
     public string? BotName => _bot?.Name;
     public string? BotRole => _bot?.Role;
-    public string? AgentBadge => _bot?.AgentBadge;
+    public string? AgentBadge => _bot?.AgentBadge ?? _agentBadgeOverride;
     public string? WorktreeId { get; }
     public string? AgentLaunchCommand { get; }
     public string Label { get; }
@@ -60,20 +61,36 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         IBotSessionStore? botSessionStore = null,
         BotSessionState? restoredSession = null,
         string? worktreeId = null,
-        bool persistGlobalSession = true)
+        bool persistGlobalSession = true,
+        string? overrideLaunchCommand = null,
+        string? overrideAgentBadge = null,
+        string? initialSessionId = null)
         : base(
             tabKey,
-            bot is not null ? WorkspaceTabKind.AgentTerminal : WorkspaceTabKind.PowerShellTerminal,
+            bot is not null || !string.IsNullOrWhiteSpace(overrideAgentBadge)
+                ? WorkspaceTabKind.AgentTerminal
+                : WorkspaceTabKind.PowerShellTerminal,
             title,
-            bot is not null ? $"{bot.Role} · {bot.AgentBadge}" : workingDirectory)
+            bot is not null
+                ? $"{bot.Role} · {bot.AgentBadge}"
+                : (!string.IsNullOrWhiteSpace(overrideAgentBadge)
+                    ? $"{overrideAgentBadge} · {workingDirectory}"
+                    : workingDirectory))
     {
         _dispatcher = dispatcher;
         _bot = bot;
+        _agentBadgeOverride = string.IsNullOrWhiteSpace(overrideAgentBadge) ? null : overrideAgentBadge.Trim();
         _botSessionStore = botSessionStore;
         _persistGlobalSession = persistGlobalSession;
         _workingDirectory = workingDirectory;
         WorktreeId = string.IsNullOrWhiteSpace(worktreeId) ? null : worktreeId.Trim();
         Label = label ?? title;
+
+        if (!string.IsNullOrWhiteSpace(initialSessionId))
+        {
+            LastAgentSessionId = initialSessionId.Trim();
+            ResumeOnReopen = true;
+        }
 
         if (restoredSession is not null)
         {
@@ -87,13 +104,15 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             }
         }
 
-        AgentLaunchCommand = bot is not null
-            ? AgentTypeMetadata.GetDefaultLaunchCommand(
-                bot.AgentType,
-                bot.Name,
-                LastAgentSessionId,
-                ResumeOnReopen)
-            : null;
+        AgentLaunchCommand = !string.IsNullOrWhiteSpace(overrideLaunchCommand)
+            ? overrideLaunchCommand.Trim()
+            : (bot is not null
+                ? AgentTypeMetadata.GetDefaultLaunchCommand(
+                    bot.AgentType,
+                    bot.Name,
+                    LastAgentSessionId,
+                    ResumeOnReopen)
+                : null);
 
         _session = sessionFactory.Create(new PowerShellSessionOptions(
             workingDirectory,

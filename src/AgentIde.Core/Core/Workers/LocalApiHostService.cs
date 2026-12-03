@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -23,31 +23,13 @@ public interface ILocalApiInfo
     event EventHandler? Ready;
 }
 
-public sealed record A2ARequestPayload(
-    string TicketId,
-    string FromBotId,
-    string ToBotId,
-    string Message);
-
-public sealed record BotDeleteProposalPayload(
-    string? Reason = null,
-    string? RequestedBy = null,
-    bool PreserveHarnessOnDisk = true);
-
-public sealed record BotProposalApprovePayload(
-    bool? PreserveHarnessOnDisk = null);
-
 public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
 {
     public const string TokenHeaderName = "X-AgentIde-Token";
 
-    private static readonly JsonSerializerOptions RequestJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-    };
-
     private readonly IWorkspaceStateService _workspaceState;
+    private readonly IWorktreeAgentRunner _worktreeAgentRunner;
+    private readonly bool _ownsRunner;
     private WebApplication? _webApp;
 
     public string BaseUrl { get; private set; } = string.Empty;
@@ -56,9 +38,25 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
 
     public event EventHandler? Ready;
 
-    public LocalApiHostService(IWorkspaceStateService workspaceState)
+    public LocalApiHostService(
+        IWorkspaceStateService workspaceState,
+        IWorktreeAgentRunner? worktreeAgentRunner = null)
     {
         _workspaceState = workspaceState;
+        if (worktreeAgentRunner is null)
+        {
+            _worktreeAgentRunner = new WorktreeAgentRunner(workspaceState, localApiInfo: this);
+            _ownsRunner = true;
+        }
+        else
+        {
+            _worktreeAgentRunner = worktreeAgentRunner;
+            _ownsRunner = false;
+            if (worktreeAgentRunner is WorktreeAgentRunner concreteRunner)
+            {
+                concreteRunner.AttachLocalApiInfo(this);
+            }
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -96,6 +94,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             await next();
         });
 
+        // Health
         app.MapGet("/health", () => Results.Ok(new
         {
             status = "ok",
@@ -103,10 +102,143 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             timestamp = DateTimeOffset.UtcNow
         }));
 
+        // Projects
         app.MapGet("/api/projects", () => Results.Ok(_workspaceState.GetAllProjects()));
-        app.MapGet("/api/tickets", () => Results.Ok(_workspaceState.GetTickets()));
-        app.MapGet("/api/bots", () => Results.Ok(_workspaceState.GetAllBots()));
 
+        // Tickets (GET / POST / PUT)
+        app.MapGet("/api/tickets", () => Results.Ok(_workspaceState.GetTickets()));
+
+        app.MapGet("/api/tickets/{id}", (string id) =>
+        {
+            var ticket = _workspaceState.GetTicket(id);
+            return ticket is null
+                ? Results.NotFound(new { error = $"Ticket '{id}' not found." })
+                : Results.Ok(ticket);
+        });
+
+        app.MapPost("/api/tickets", (TicketCreateRequest payload) =>
+        {
+            if (string.IsNullOrWhiteSpace(payload.Title))
+            {
+                return Results.BadRequest(new { error = "title is required." });
+            }
+
+            try
+            {
+                var created = _workspaceState.AddTicket(payload);
+                return Results.Created($"/api/tickets/{created.Id}", created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPut("/api/tickets/{id}", (string id, TicketUpdateRequest payload) =>
+        {
+            try
+            {
+                var updated = _workspaceState.UpdateTicket(id, payload);
+                if (updated is null)
+                {
+                    return Results.NotFound(new { error = $"Ticket '{id}' not found." });
+                }
+
+                return Results.Ok(updated);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        // Worktrees (GET / POST / PUT / DELETE / POST run)
+        app.MapGet("/api/worktrees", (HttpRequest request) =>
+        {
+            var ticketId = request.Query["ticketId"].FirstOrDefault();
+            var list = string.IsNullOrWhiteSpace(ticketId)
+                ? _workspaceState.GetAllWorktrees()
+                : _workspaceState.GetWorktreesForTicket(ticketId);
+            return Results.Ok(list);
+        });
+
+        app.MapGet("/api/worktrees/{id}", (string id) =>
+        {
+            var wt = _workspaceState.GetWorktree(id);
+            return wt is null
+                ? Results.NotFound(new { error = $"Worktree '{id}' not found." })
+                : Results.Ok(wt);
+        });
+
+        app.MapPost("/api/worktrees", (WorktreeCreateRequest payload) =>
+        {
+            if (string.IsNullOrWhiteSpace(payload.ProjectId) ||
+                string.IsNullOrWhiteSpace(payload.Name) ||
+                string.IsNullOrWhiteSpace(payload.BranchName))
+            {
+                return Results.BadRequest(new { error = "projectId, name, and branchName are required." });
+            }
+
+            try
+            {
+                var created = _workspaceState.AddWorktree(payload);
+                return Results.Created($"/api/worktrees/{created.Id}", created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+        });
+
+        app.MapPut("/api/worktrees/{id}", (string id, WorktreeUpdateRequest payload) =>
+        {
+            var updated = _workspaceState.UpdateWorktree(id, payload);
+            if (updated is null)
+            {
+                return Results.NotFound(new { error = $"Worktree '{id}' not found." });
+            }
+
+            return Results.Ok(updated);
+        });
+
+        app.MapDelete("/api/worktrees/{id}", (string id) =>
+        {
+            _worktreeAgentRunner.CancelRun(id);
+            var deleted = _workspaceState.DeleteWorktree(id);
+            if (!deleted)
+            {
+                return Results.NotFound(new { error = $"Worktree '{id}' not found." });
+            }
+
+            return Results.Ok(new { deleted = true, id });
+        });
+
+        app.MapPost("/api/worktrees/{id}/run", (string id, WorktreeRunRequest payload) =>
+        {
+            var startResult = _worktreeAgentRunner.StartRun(id, payload);
+            if (startResult.IsNotFound)
+            {
+                return Results.NotFound(new { error = startResult.Message });
+            }
+
+            if (startResult.IsConflict)
+            {
+                return Results.Conflict(new { error = startResult.Message, worktree = startResult.Worktree });
+            }
+
+            if (!startResult.Succeeded)
+            {
+                return Results.BadRequest(new { error = startResult.Message });
+            }
+
+            return Results.Accepted($"/api/worktrees/{id}", startResult.Worktree);
+        });
+
+        // Workflows (GET / POST / PUT / DELETE)
         app.MapGet("/api/workflows", () => Results.Ok(_workspaceState.GetWorkflowRules()));
 
         app.MapPost("/api/workflows", (WorkflowRuleCreateRequest payload) =>
@@ -151,73 +283,9 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             return Results.Ok(new { deleted = true, id });
         });
 
-        app.MapGet("/api/worktrees", (HttpRequest request) =>
-        {
-            var ticketId = request.Query["ticketId"].FirstOrDefault();
-            var list = string.IsNullOrWhiteSpace(ticketId)
-                ? _workspaceState.GetAllWorktrees()
-                : _workspaceState.GetWorktreesForTicket(ticketId);
-            return Results.Ok(list);
-        });
+        // Bots (GET / PUT)
+        app.MapGet("/api/bots", () => Results.Ok(_workspaceState.GetAllBots()));
 
-        app.MapPost("/api/worktrees", (WorktreeCreateRequest payload) =>
-        {
-            if (string.IsNullOrWhiteSpace(payload.ProjectId) ||
-                string.IsNullOrWhiteSpace(payload.Name) ||
-                string.IsNullOrWhiteSpace(payload.BranchName))
-            {
-                return Results.BadRequest(new { error = "projectId, name, and branchName are required." });
-            }
-
-            try
-            {
-                var created = _workspaceState.AddWorktree(payload);
-                return Results.Created($"/api/worktrees/{created.Id}", created);
-            }
-            catch (ArgumentException ex)
-            {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Results.NotFound(new { error = ex.Message });
-            }
-        });
-
-        app.MapPut("/api/worktrees/{id}", (string id, WorktreeUpdateRequest payload) =>
-        {
-            var updated = _workspaceState.UpdateWorktree(id, payload);
-            if (updated is null)
-            {
-                return Results.NotFound(new { error = $"Worktree '{id}' not found." });
-            }
-
-            return Results.Ok(updated);
-        });
-
-        app.MapPost("/api/worktrees/{id}/bots/{botId}", (string id, string botId) =>
-        {
-            var updated = _workspaceState.AddBotToWorktree(id, botId);
-            if (updated is null)
-            {
-                return Results.NotFound(new { error = $"Worktree '{id}' or bot '{botId}' not found." });
-            }
-
-            return Results.Ok(updated);
-        });
-
-        app.MapDelete("/api/worktrees/{id}/bots/{botId}", (string id, string botId) =>
-        {
-            var updated = _workspaceState.RemoveBotFromWorktree(id, botId);
-            if (updated is null)
-            {
-                return Results.NotFound(new { error = $"Worktree '{id}' or bot '{botId}' not found." });
-            }
-
-            return Results.Ok(updated);
-        });
-
-        // Bot Update: immediate & silent (no proposal, no owner notification).
         app.MapPut("/api/bots/{id}", (string id, BotUpdateRequest payload) =>
         {
             var updated = _workspaceState.UpdateBot(id, payload);
@@ -227,85 +295,6 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             }
 
             return Results.Ok(updated);
-        });
-
-        // Bot Create Proposal: queued as Pending + notifies UI for approval.
-        app.MapPost("/api/bots/proposals", (BotCreateProposalRequest payload) =>
-        {
-            if (string.IsNullOrWhiteSpace(payload.Name))
-            {
-                return Results.BadRequest(new { error = "Bot name is required." });
-            }
-
-            var proposal = _workspaceState.SubmitCreateBotProposal(payload);
-            return Results.Accepted($"/api/bots/proposals/{proposal.Id}", proposal);
-        });
-
-        // Bot Delete Proposal: supports both DELETE /api/bots/{id}/proposals and POST /api/bots/{id}/delete-proposal.
-        app.MapDelete("/api/bots/{id}/proposals", async (string id, HttpRequest request) =>
-        {
-            var payload = await TryReadOptionalJsonAsync<BotDeleteProposalPayload>(request);
-            return HandleDeleteProposal(id, payload);
-        });
-
-        app.MapPost("/api/bots/{id}/delete-proposal", async (string id, HttpRequest request) =>
-        {
-            var payload = await TryReadOptionalJsonAsync<BotDeleteProposalPayload>(request);
-            return HandleDeleteProposal(id, payload);
-        });
-
-        app.MapGet("/api/bots/proposals", (HttpRequest request) =>
-        {
-            var statusFilter = request.Query["status"].FirstOrDefault();
-            var pendingOnly = string.Equals(statusFilter, "pending", StringComparison.OrdinalIgnoreCase) ||
-                              string.Equals(request.Query["pendingOnly"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase);
-            return Results.Ok(_workspaceState.GetBotProposals(pendingOnly));
-        });
-
-        app.MapPost("/api/bots/proposals/{proposalId}/approve", async (string proposalId, HttpRequest request) =>
-        {
-            var payload = await TryReadOptionalJsonAsync<BotProposalApprovePayload>(request);
-            var result = _workspaceState.ApproveBotProposal(proposalId, payload?.PreserveHarnessOnDisk);
-            if (!result.Succeeded)
-            {
-                return result.Proposal is null
-                    ? Results.NotFound(new { error = result.Message })
-                    : Results.Conflict(new { error = result.Message, proposal = result.Proposal });
-            }
-
-            return Results.Ok(result);
-        });
-
-        app.MapPost("/api/bots/proposals/{proposalId}/reject", (string proposalId) =>
-        {
-            var result = _workspaceState.RejectBotProposal(proposalId);
-            if (!result.Succeeded)
-            {
-                return result.Proposal is null
-                    ? Results.NotFound(new { error = result.Message })
-                    : Results.Conflict(new { error = result.Message, proposal = result.Proposal });
-            }
-
-            return Results.Ok(result);
-        });
-
-        app.MapPost("/a2a", (A2ARequestPayload payload) =>
-        {
-            if (string.IsNullOrWhiteSpace(payload.TicketId) ||
-                string.IsNullOrWhiteSpace(payload.FromBotId) ||
-                string.IsNullOrWhiteSpace(payload.ToBotId) ||
-                string.IsNullOrWhiteSpace(payload.Message))
-            {
-                return Results.BadRequest(new { error = "ticketId, fromBotId, toBotId, and message are required." });
-            }
-
-            var recorded = _workspaceState.RecordA2AEvent(
-                payload.TicketId,
-                payload.FromBotId,
-                payload.ToBotId,
-                payload.Message);
-
-            return Results.Ok(recorded);
         });
 
         _webApp = app;
@@ -331,6 +320,11 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         IsRunning = false;
+        if (_ownsRunner)
+        {
+            _worktreeAgentRunner.CancelAllRuns();
+        }
+
         if (_webApp is not null)
         {
             await _webApp.StopAsync(cancellationToken);
@@ -339,43 +333,5 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         }
 
         await base.StopAsync(cancellationToken);
-    }
-
-    private IResult HandleDeleteProposal(string botId, BotDeleteProposalPayload? payload)
-    {
-        if (_workspaceState.IsChiefBot(botId))
-        {
-            return Results.Conflict(new { error = "메인 비서(Chief)는 기본 진입 슬롯이므로 삭제할 수 없습니다." });
-        }
-
-        var proposal = _workspaceState.SubmitDeleteBotProposal(
-            botId,
-            payload?.Reason,
-            payload?.RequestedBy,
-            payload?.PreserveHarnessOnDisk ?? true);
-
-        if (proposal is null)
-        {
-            return Results.NotFound(new { error = $"Bot '{botId}' not found." });
-        }
-
-        return Results.Accepted($"/api/bots/proposals/{proposal.Id}", proposal);
-    }
-
-    private static async Task<T?> TryReadOptionalJsonAsync<T>(HttpRequest request) where T : class
-    {
-        if (request.ContentLength is 0)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await JsonSerializer.DeserializeAsync<T>(request.Body, RequestJsonOptions);
-        }
-        catch
-        {
-            return null;
-        }
     }
 }

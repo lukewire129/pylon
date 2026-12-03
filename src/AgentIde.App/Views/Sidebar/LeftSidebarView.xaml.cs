@@ -1,9 +1,6 @@
-using System.Globalization;
-using System.Windows;
+﻿using System.Globalization;
 using System.Windows.Controls;
 using System.Windows.Data;
-using AgentIde.Core.Core.Domain;
-using AgentIde.Core.ViewModels.Features.Sidebar;
 
 namespace AgentIde.App.Views.Sidebar;
 
@@ -34,23 +31,5 @@ public partial class LeftSidebarView : UserControl
     public LeftSidebarView()
     {
         InitializeComponent();
-    }
-
-    private void OnLaunchBotInWorktreeMenuItemClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not MenuItem parentMenuItem ||
-            e.OriginalSource is not FrameworkElement { DataContext: BotModel bot } ||
-            parentMenuItem.Tag is not FrameworkElement { DataContext: WorktreeModel worktree } ||
-            DataContext is not LeftSidebarViewModel vm)
-        {
-            return;
-        }
-
-        var request = new WorktreeBotLaunchRequest(worktree, bot);
-        if (vm.LaunchBotInWorktreeCommand.CanExecute(request))
-        {
-            vm.LaunchBotInWorktreeCommand.Execute(request);
-            e.Handled = true;
-        }
     }
 }

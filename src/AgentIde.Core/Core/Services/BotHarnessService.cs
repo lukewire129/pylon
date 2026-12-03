@@ -954,7 +954,7 @@ public sealed class BotHarnessService : IBotHarnessService
 
             ## 작업 규칙
             - 중요한 설계 결정이나 회귀 위험 요소는 작업 종료 전 `MEMORY.md`에 짧게 남깁니다.
-            - 봇 생성·삭제 요청은 AgentIde 로컬 API의 승인 제안 엔드포인트를 통해 오너 확인을 받습니다.
+            - 티켓·워크트리 상태 변경 및 `-p` 비대화형 실행은 AgentIde 로컬 API(`/api/tickets`, `/api/worktrees`)를 통해 동기화합니다.
             """;
     }
 }

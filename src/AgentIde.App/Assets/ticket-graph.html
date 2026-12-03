@@ -26,6 +26,7 @@
     --warn-bg: rgba(245, 158, 11, 0.14);
     --warn-border: rgba(245, 158, 11, 0.45);
     --success: #22C55E;
+    --danger: #EF4444;
     --seg-bg: #0F131A;
     --seg-active: #242C3A;
     --metric-bg: #11141A;
@@ -52,6 +53,7 @@
     --warn-bg: #FEF3C7;
     --warn-border: #F59E0B;
     --success: #15803D;
+    --danger: #DC2626;
     --seg-bg: #E2E8F0;
     --seg-active: #FFFFFF;
     --metric-bg: #F8FAFC;
@@ -193,6 +195,88 @@
     font-size: 10px;
   }
 
+  .wt-runs-wrap {
+    margin-top: 10px;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    max-height: 240px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .wt-runs-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .wt-run-card {
+    background: var(--metric-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+  }
+
+  .wt-run-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+  }
+
+  .wt-run-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .wt-run-sub {
+    font-size: 10px;
+    color: var(--dim);
+    font-family: "Cascadia Mono", "Consolas", monospace;
+  }
+
+  .wt-run-body {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    display: none;
+  }
+
+  .wt-run-card.expanded .wt-run-body {
+    display: block;
+  }
+
+  .wt-run-summary {
+    font-size: 12px;
+    color: var(--text-body);
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: text;
+    margin-bottom: 6px;
+    max-height: 110px;
+    overflow-y: auto;
+  }
+
+  .wt-run-session {
+    font-size: 10px;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    color: var(--accent);
+    margin-bottom: 6px;
+    word-break: break-all;
+    user-select: text;
+  }
+
+  .wt-run-footer {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
   #approval-banner {
     margin-top: 12px;
     padding: 8px 12px;
@@ -323,6 +407,40 @@
     line-height: 1.45;
     white-space: pre-wrap;
     word-break: break-word;
+    user-select: text;
+  }
+
+  .hud-run-box {
+    display: none;
+    background: var(--metric-bg);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--success);
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 12px;
+  }
+
+  .hud-run-box.visible {
+    display: block;
+  }
+
+  .hud-run-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .hud-run-summary {
+    font-size: 12px;
+    color: var(--text-body);
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 140px;
+    overflow-y: auto;
+    user-select: text;
   }
 
   .metrics-grid {
@@ -486,6 +604,7 @@
     <div id="ticket-summary" class="ticket-desc"></div>
     <div id="ticket-meta" class="ticket-meta"></div>
     <div id="ticket-open-projects" class="open-projects-wrap"></div>
+    <div id="ticket-worktree-runs" class="wt-runs-wrap" style="display:none;"></div>
     <div id="approval-banner">
       <div id="approval-text" class="approval-text"></div>
       <button id="btn-approve" class="btn btn-accent" type="button">승인</button>
@@ -504,6 +623,17 @@
     <div id="hud-purpose-box" class="hud-purpose-box">
       <div class="hud-purpose-label">워크트리 목적</div>
       <div id="hud-purpose-text" class="hud-purpose-text"></div>
+    </div>
+    <div id="hud-run-box" class="hud-run-box">
+      <div class="hud-run-header">
+        <span class="hud-purpose-label" style="margin-bottom:0;">에이전트 실행 요약</span>
+        <span id="hud-run-status-pill" class="status-pill">
+          <span id="hud-run-status-dot" class="status-dot"></span>
+          <span id="hud-run-status-text">대기</span>
+        </span>
+      </div>
+      <div id="hud-run-session" class="wt-run-session" style="display:none;"></div>
+      <div id="hud-run-summary" class="hud-run-summary"></div>
     </div>
     <div id="hud-summary" class="node-summary"></div>
     <div class="metrics-grid">
@@ -555,6 +685,7 @@
       info: '#38BDF8',
       warn: '#F59E0B',
       success: '#22C55E',
+      danger: '#EF4444',
       planned: '#64748B',
       edgeCompleted: '#2E7D57',
       edgeDefault: '#3B485E',
@@ -576,6 +707,7 @@
       info: '#0284C7',
       warn: '#D97706',
       success: '#15803D',
+      danger: '#DC2626',
       planned: '#64748B',
       edgeCompleted: '#15803D',
       edgeDefault: '#94A3B8',
@@ -633,6 +765,28 @@
       window.chrome.webview.postMessage(JSON.stringify(payload));
     }
   }
+
+  function runStatusColor(runStatus) {
+    const p = currentPalette();
+    switch (runStatus) {
+      case 'running': return p.info;
+      case 'completed': return p.success;
+      case 'failed': return p.danger;
+      default: return p.planned;
+    }
+  }
+
+  function runStatusLabel(runStatus, fallbackText) {
+    if (fallbackText) return fallbackText;
+    switch (runStatus) {
+      case 'running': return '실행 중';
+      case 'completed': return '완료';
+      case 'failed': return '실패';
+      default: return '대기';
+    }
+  }
+
+  const expandedRunWorktrees = new Set();
 
   function statusColor(status) {
     const p = currentPalette();
@@ -889,11 +1043,13 @@
     document.getElementById('ticket-status-text').textContent = statusLabel(snap.ticketStatus);
     document.getElementById('ticket-status-dot').style.background = statusColor(snap.ticketStatus);
 
-    const wtCount = state.nodes.filter(n => n.kind === 'worktree').length;
-    const botCount = state.nodes.filter(n => n.kind === 'bot').length;
+    const wtNodes = state.nodes.filter(n => n.kind === 'worktree');
+    const wtCount = wtNodes.length;
+    const runningCount = wtNodes.filter(n => n.runStatus === 'running').length;
+    const completedCount = wtNodes.filter(n => n.runStatus === 'completed').length;
     const projList = Array.isArray(snap.openProjects) ? snap.openProjects : [];
     document.getElementById('ticket-meta').textContent =
-      `열린 프로젝트 ${projList.length} · 참여 봇 ${botCount} · 워크트리 ${wtCount} · 활성 A2A ${snap.activeA2ACount}`;
+      `열린 프로젝트 ${projList.length} · 워크트리 ${wtCount} · 실행 중 ${runningCount} · 완료 ${completedCount}`;
 
     const projectsHost = document.getElementById('ticket-open-projects');
     if (projectsHost) {
@@ -938,6 +1094,111 @@
       }
     }
 
+    const runsHost = document.getElementById('ticket-worktree-runs');
+    if (runsHost) {
+      runsHost.innerHTML = '';
+      if (wtNodes.length > 0) {
+        runsHost.style.display = 'flex';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'wt-runs-title';
+        titleEl.textContent = '워크트리 실행 현황 · 요약';
+        runsHost.appendChild(titleEl);
+
+        for (const wt of wtNodes) {
+          const hasActivity = wt.runStatus && wt.runStatus !== 'idle';
+          if (hasActivity && !expandedRunWorktrees.has(`closed:${wt.worktreeId}`)) {
+            expandedRunWorktrees.add(wt.worktreeId);
+          }
+
+          const card = document.createElement('div');
+          card.className = 'wt-run-card' + (expandedRunWorktrees.has(wt.worktreeId) ? ' expanded' : '');
+
+          const head = document.createElement('div');
+          head.className = 'wt-run-head';
+
+          const left = document.createElement('div');
+          const nameEl = document.createElement('div');
+          nameEl.className = 'wt-run-name';
+          nameEl.textContent = wt.projectName ? `${wt.projectName} / ${wt.label}` : wt.label;
+          const subEl = document.createElement('div');
+          subEl.className = 'wt-run-sub';
+          subEl.textContent = wt.runAgentBadge ? `${wt.subtitle} · ${wt.runAgentBadge}` : (wt.subtitle || '');
+          left.appendChild(nameEl);
+          left.appendChild(subEl);
+
+          const pill = document.createElement('span');
+          pill.className = 'status-pill';
+          const dot = document.createElement('span');
+          dot.className = 'status-dot';
+          dot.style.background = runStatusColor(wt.runStatus);
+          const pillText = document.createElement('span');
+          pillText.textContent = runStatusLabel(wt.runStatus, wt.runStatusText);
+          pill.appendChild(dot);
+          pill.appendChild(pillText);
+
+          head.appendChild(left);
+          head.appendChild(pill);
+          head.addEventListener('click', () => {
+            const isOpen = card.classList.toggle('expanded');
+            if (isOpen) {
+              expandedRunWorktrees.add(wt.worktreeId);
+              expandedRunWorktrees.delete(`closed:${wt.worktreeId}`);
+            } else {
+              expandedRunWorktrees.delete(wt.worktreeId);
+              expandedRunWorktrees.add(`closed:${wt.worktreeId}`);
+            }
+          });
+          card.appendChild(head);
+
+          const body = document.createElement('div');
+          body.className = 'wt-run-body';
+
+          if (wt.runSessionId) {
+            const sessEl = document.createElement('div');
+            sessEl.className = 'wt-run-session';
+            sessEl.textContent = `세션: ${wt.runSessionId}`;
+            body.appendChild(sessEl);
+          }
+
+          const sumEl = document.createElement('div');
+          sumEl.className = 'wt-run-summary';
+          sumEl.textContent = wt.runSummary || wt.purpose || wt.taskSummary || '실행 요약 없음';
+          body.appendChild(sumEl);
+
+          const footer = document.createElement('div');
+          footer.className = 'wt-run-footer';
+
+          const btnResume = document.createElement('button');
+          btnResume.type = 'button';
+          btnResume.className = 'btn btn-accent btn-compact';
+          btnResume.textContent = '터미널에서 이어하기';
+          btnResume.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            postToHost({ type: 'resumeWorktreeTerminal', worktreeId: wt.worktreeId });
+          });
+          footer.appendChild(btnResume);
+
+          const btnFocus = document.createElement('button');
+          btnFocus.type = 'button';
+          btnFocus.className = 'btn btn-compact';
+          btnFocus.textContent = '노드 선택';
+          btnFocus.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            state.selectedNodeId = wt.id;
+            updateNodeHud();
+            postToHost({ type: 'selectWorktree', nodeId: wt.id, worktreeId: wt.worktreeId });
+          });
+          footer.appendChild(btnFocus);
+
+          body.appendChild(footer);
+          card.appendChild(body);
+          runsHost.appendChild(card);
+        }
+      } else {
+        runsHost.style.display = 'none';
+      }
+    }
+
     const banner = document.getElementById('approval-banner');
     if (snap.isApprovalPending && snap.pendingApprovalNote) {
       document.getElementById('approval-text').textContent = `승인 대기 · ${snap.pendingApprovalNote}`;
@@ -970,35 +1231,39 @@
       purposeBox.classList.remove('visible');
     }
 
+    const runBox = document.getElementById('hud-run-box');
+    const runStatusText = document.getElementById('hud-run-status-text');
+    const runStatusDot = document.getElementById('hud-run-status-dot');
+    const runSessionEl = document.getElementById('hud-run-session');
+    const runSummaryEl = document.getElementById('hud-run-summary');
+    if (node.kind === 'worktree') {
+      runBox.classList.add('visible');
+      runBox.style.borderLeftColor = runStatusColor(node.runStatus);
+      runStatusText.textContent = runStatusLabel(node.runStatus, node.runStatusText);
+      runStatusDot.style.background = runStatusColor(node.runStatus);
+      if (node.runSessionId) {
+        runSessionEl.style.display = 'block';
+        runSessionEl.textContent = `세션 ID: ${node.runSessionId}`;
+      } else {
+        runSessionEl.style.display = 'none';
+        runSessionEl.textContent = '';
+      }
+      runSummaryEl.textContent = node.runSummary || '아직 비대화형 실행 요약이 없습니다.';
+    } else {
+      runBox.classList.remove('visible');
+    }
+
     document.getElementById('hud-duration').textContent = `${node.durationMinutes}분`;
     document.getElementById('hud-connections').textContent = `${node.connectionCount}개`;
 
     const botLabelEl = document.getElementById('hud-bot-label');
     if (botLabelEl) {
-      botLabelEl.textContent = node.kind === 'worktree' ? '참여 봇' : '담당 봇';
-    }
-
-    const participants = [];
-    if (Array.isArray(node.participantBotIds) && node.participantBotIds.length > 0) {
-      const names = Array.isArray(node.participantBotNames) ? node.participantBotNames : [];
-      node.participantBotIds.forEach((botId, idx) => {
-        if (!botId) return;
-        participants.push({
-          id: botId,
-          name: names[idx] || botId
-        });
-      });
-    } else if (node.assignedBotId) {
-      participants.push({
-        id: node.assignedBotId,
-        name: node.assignedBotName || node.assignedBotId
-      });
+      botLabelEl.textContent = node.kind === 'worktree' ? '주 에이전트' : '담당 봇';
     }
 
     if (node.kind === 'worktree') {
-      document.getElementById('hud-bot').textContent = participants.length > 0
-        ? participants.map(p => p.name).join(', ')
-        : '참여 봇 없음';
+      const agentLabel = node.assignedBotName || node.runAgentBadge || '-';
+      document.getElementById('hud-bot').textContent = agentLabel;
     } else {
       document.getElementById('hud-bot').textContent = node.assignedBotName || '-';
     }
@@ -1006,19 +1271,29 @@
     const actionsEl = document.getElementById('hud-actions');
     actionsEl.innerHTML = '';
 
-    if (node.kind === 'worktree') {
-      participants.forEach((bot, idx) => {
+    if (node.kind === 'worktree' && node.worktreeId) {
+      const btnResume = document.createElement('button');
+      btnResume.type = 'button';
+      btnResume.className = 'btn btn-accent';
+      btnResume.textContent = '터미널에서 이어하기';
+      btnResume.onclick = () => postToHost({
+        type: 'resumeWorktreeTerminal',
+        worktreeId: node.worktreeId
+      });
+      actionsEl.appendChild(btnResume);
+
+      if (node.assignedBotId) {
         const btnAgent = document.createElement('button');
         btnAgent.type = 'button';
-        btnAgent.className = idx === 0 ? 'btn btn-accent' : 'btn';
-        btnAgent.textContent = `${bot.name} 터미널 열기`;
+        btnAgent.className = 'btn';
+        btnAgent.textContent = `${node.assignedBotName || '봇'} 터미널 열기`;
         btnAgent.onclick = () => postToHost({
           type: 'openAgentTerminal',
-          botId: bot.id,
+          botId: node.assignedBotId,
           worktreeId: node.worktreeId
         });
         actionsEl.appendChild(btnAgent);
-      });
+      }
     } else if (node.assignedBotId) {
       const btnAgent = document.createElement('button');
       btnAgent.type = 'button';
@@ -1063,41 +1338,34 @@
     const my = (src.y + dst.y) / 2;
     const dx = dst.x - src.x;
     const dy = dst.y - src.y;
-    const curveFactor = edge.kind === 'a2ACommunication' ? 0.24 : 0.11;
-    const cx = mx - dy * curveFactor;
-    const cy = my + dx * curveFactor;
+    const cx = mx - dy * 0.11;
+    const cy = my + dx * 0.11;
 
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(src.x, src.y);
     ctx.quadraticCurveTo(cx, cy, dst.x, dst.y);
 
-    const isA2A = edge.kind === 'a2ACommunication';
     const isPlanned = edge.status === 'planned';
     if (isPlanned) {
       ctx.setLineDash([5, 5]);
-    } else if (isA2A) {
-      ctx.setLineDash([2, 3]);
     }
 
     const p = currentPalette();
-    const baseColor = isA2A
-      ? p.info
-      : edge.status === 'pendingApproval'
-        ? p.warn
-        : edge.status === 'completed'
-          ? p.edgeCompleted
-          : p.edgeDefault;
+    const baseColor = edge.status === 'pendingApproval'
+      ? p.warn
+      : edge.status === 'completed'
+        ? p.edgeCompleted
+        : p.edgeDefault;
 
     ctx.strokeStyle = baseColor;
-    ctx.globalAlpha = isDimmed ? 0.14 : (isA2A ? 0.82 : 0.62);
-    ctx.lineWidth = isA2A ? 2.0 : 1.4;
+    ctx.globalAlpha = isDimmed ? 0.14 : 0.62;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Animated synapse pulse dot
+    // Animated pulse dot
     if (edge.isAnimated && !isDimmed) {
-      const speed = isA2A ? 0.34 : 0.22;
-      const progress = (t * speed + ((src.x * 0.013 + dst.y * 0.017) % 1 + 1)) % 1;
+      const progress = (t * 0.22 + ((src.x * 0.013 + dst.y * 0.017) % 1 + 1)) % 1;
       const inv = 1 - progress;
       const px = inv * inv * src.x + 2 * inv * progress * cx + progress * progress * dst.x;
       const py = inv * inv * src.y + 2 * inv * progress * cy + progress * progress * dst.y;
@@ -1106,7 +1374,7 @@
       ctx.setLineDash([]);
       ctx.globalAlpha = 0.95;
       ctx.beginPath();
-      ctx.arc(px, py, isA2A ? 3.5 : 2.6, 0, Math.PI * 2);
+      ctx.arc(px, py, 2.6, 0, Math.PI * 2);
       ctx.fillStyle = dotColor;
       ctx.shadowColor = dotColor;
       ctx.shadowBlur = state.theme === 'light' ? 4 : 10;

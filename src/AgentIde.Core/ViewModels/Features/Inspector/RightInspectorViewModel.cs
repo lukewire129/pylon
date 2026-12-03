@@ -21,6 +21,75 @@ public enum InspectorTargetKind
     Bot
 }
 
+public sealed partial class WorktreeRunItemViewModel : ObservableObject
+{
+    public string WorktreeId { get; }
+    public string ProjectName { get; }
+    public string WorktreeName { get; }
+    public string BranchName { get; }
+    public WorktreeRunStatus RunStatus { get; }
+    public string RunStatusText { get; }
+    public string AgentBadge { get; }
+    public bool HasAgentBadge => !string.IsNullOrWhiteSpace(AgentBadge);
+    public string? RunSessionId { get; }
+    public bool HasSessionId => !string.IsNullOrWhiteSpace(RunSessionId);
+    public string SummaryText { get; }
+    public bool HasSummaryText => !string.IsNullOrWhiteSpace(SummaryText);
+    public string TimeText { get; }
+    public bool HasTimeText => !string.IsNullOrWhiteSpace(TimeText);
+    public bool IsRunActive => RunStatus == WorktreeRunStatus.Running;
+    public string ResumeCommandPreview { get; }
+
+    [ObservableProperty]
+    private bool _isExpanded;
+
+    public WorktreeRunItemViewModel(
+        WorktreeModel worktree,
+        string projectName,
+        AgentType effectiveAgentType,
+        bool isExpanded)
+    {
+        WorktreeId = worktree.Id;
+        ProjectName = projectName;
+        WorktreeName = worktree.Name;
+        BranchName = worktree.BranchName;
+        RunStatus = worktree.RunStatus;
+        RunStatusText = worktree.RunStatusText;
+        AgentBadge = worktree.RunAgentType.HasValue
+            ? worktree.RunAgentBadge
+            : AgentTypeMetadata.ToBadgeText(effectiveAgentType);
+        RunSessionId = worktree.RunSessionId;
+        SummaryText = worktree.EffectiveSummaryText;
+        TimeText = FormatRunTimeText(worktree.RunStartedAt, worktree.RunCompletedAt);
+        ResumeCommandPreview = AgentTypeMetadata.GetResumeLaunchCommand(effectiveAgentType, worktree.RunSessionId)
+            ?? "PowerShell";
+        _isExpanded = isExpanded;
+    }
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        IsExpanded = !IsExpanded;
+    }
+
+    internal static string FormatRunTimeText(DateTimeOffset? startedAt, DateTimeOffset? completedAt)
+    {
+        if (!startedAt.HasValue)
+        {
+            return string.Empty;
+        }
+
+        var startStr = startedAt.Value.ToLocalTime().ToString("HH:mm:ss");
+        if (!completedAt.HasValue)
+        {
+            return $"시작 {startStr}";
+        }
+
+        var endStr = completedAt.Value.ToLocalTime().ToString("HH:mm:ss");
+        return $"{startStr} → {endStr}";
+    }
+}
+
 public sealed partial class RightInspectorViewModel : ObservableObject
 {
     private const int DefaultCancelWaitTimeoutMs = 1500;
@@ -45,14 +114,14 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     public ObservableCollection<TicketModel> Tickets { get; } = [];
     public ObservableCollection<TicketOpenProjectSummary> ActiveTicketOpenProjects { get; } = [];
+    public ObservableCollection<WorktreeRunItemViewModel> ActiveTicketWorktreeRuns { get; } = [];
     public ObservableCollection<GitFileChange> ChangedFiles { get; } = [];
     public ObservableCollection<FileTreeNode> FileTree { get; } = [];
     public ObservableCollection<HarnessTreeNode> HarnessTree { get; } = [];
     public ObservableCollection<WorkflowRuleItemViewModel> ChiefWorkflowRules { get; } = [];
     public ObservableCollection<TicketModel> ActiveBotTickets { get; } = [];
     public ObservableCollection<WorktreeModel> ActiveBotWorktrees { get; } = [];
-    public ObservableCollection<BotModel> ActiveWorktreeParticipants { get; } = [];
-    public ObservableCollection<BotModel> AvailableBotsToJoinWorktree { get; } = [];
+    private readonly Dictionary<string, bool> _worktreeRunExpandedStates = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly BotRolePreset[] SpecialistBotRolePresets =
     [
@@ -118,11 +187,10 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowWorktreePurposeCard))]
-    [NotifyCanExecuteChangedFor(nameof(AddBotToActiveWorktreeCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowWorktreeRunCard))]
     private bool _isWorktreeTarget;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(AddBotToActiveWorktreeCommand))]
     private string? _activeWorktreeId;
 
     [ObservableProperty]
@@ -148,14 +216,37 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private string _worktreePurposeDraft = string.Empty;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(AddBotToActiveWorktreeCommand))]
-    private BotModel? _selectedBotToJoinWorktree;
+    [NotifyPropertyChangedFor(nameof(ActiveWorktreeRunStatusText))]
+    [NotifyPropertyChangedFor(nameof(IsActiveWorktreeRunActive))]
+    private WorktreeRunStatus _activeWorktreeRunStatus = WorktreeRunStatus.Idle;
 
     [ObservableProperty]
-    private bool _hasActiveWorktreeParticipants;
+    [NotifyPropertyChangedFor(nameof(HasActiveWorktreeRunAgentBadge))]
+    private string _activeWorktreeRunAgentBadge = string.Empty;
 
     [ObservableProperty]
-    private bool _hasAvailableBotsToJoinWorktree;
+    [NotifyPropertyChangedFor(nameof(HasActiveWorktreeRunSessionId))]
+    private string? _activeWorktreeRunSessionId;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveWorktreeRunSummary))]
+    private string _activeWorktreeRunSummary = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveWorktreeRunTimeText))]
+    private string _activeWorktreeRunTimeText = string.Empty;
+
+    [ObservableProperty]
+    private string _activeWorktreeResumeCommandPreview = "claude --continue";
+
+    [ObservableProperty]
+    private bool _isWorktreeRunExpanded = true;
+
+    [ObservableProperty]
+    private bool _hasActiveTicketWorktreeRuns;
+
+    [ObservableProperty]
+    private bool _isTicketRunsSectionExpanded = true;
 
     // Bot Inspector state
     [ObservableProperty]
@@ -300,9 +391,16 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public bool IsTicketStatusTabSelected => AllScopeTab == AllScopeInspectorTab.TicketStatus;
     public bool IsFilesTabSelected => AllScopeTab == AllScopeInspectorTab.FilesAndGit;
     public bool ShowWorktreePurposeCard => IsWorktreeTarget;
+    public bool ShowWorktreeRunCard => IsWorktreeTarget;
     public bool HasWorktreePurpose => !string.IsNullOrWhiteSpace(ActiveWorktreePurpose);
     public bool ShowWorktreePurposeBody => IsWorktreePurposeExpanded && !IsEditingWorktreePurpose && HasWorktreePurpose;
     public bool ShowWorktreePurposeEmptyHint => IsWorktreePurposeExpanded && !IsEditingWorktreePurpose && !HasWorktreePurpose;
+    public string ActiveWorktreeRunStatusText => WorktreeRunStatusMetadata.ToDisplayText(ActiveWorktreeRunStatus);
+    public bool IsActiveWorktreeRunActive => ActiveWorktreeRunStatus == WorktreeRunStatus.Running;
+    public bool HasActiveWorktreeRunAgentBadge => !string.IsNullOrWhiteSpace(ActiveWorktreeRunAgentBadge);
+    public bool HasActiveWorktreeRunSessionId => !string.IsNullOrWhiteSpace(ActiveWorktreeRunSessionId);
+    public bool HasActiveWorktreeRunSummary => !string.IsNullOrWhiteSpace(ActiveWorktreeRunSummary);
+    public bool HasActiveWorktreeRunTimeText => !string.IsNullOrWhiteSpace(ActiveWorktreeRunTimeText);
 
     public bool HasActiveBot => ActiveBot is not null;
     public bool IsActiveBotChief => ActiveBot?.IsChief == true;
@@ -346,6 +444,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public event EventHandler<TicketModel>? BotTicketSelected;
     public event EventHandler<WorktreeModel>? BotWorktreeSelected;
     public event EventHandler<(BotModel Bot, WorktreeModel Worktree)>? BotWorktreeLaunchRequested;
+    public event EventHandler<string>? WorktreeResumeTerminalRequested;
+    public event EventHandler<string>? WorktreeRunCancelRequested;
     public event EventHandler<string>? StatusNotice;
 
     public RightInspectorViewModel(
@@ -401,6 +501,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(_activeScopeTicketId))
         {
             HasActiveTicketOpenProjects = false;
+            ActiveTicketWorktreeRuns.Clear();
+            HasActiveTicketWorktreeRuns = false;
             return;
         }
 
@@ -410,6 +512,39 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
 
         HasActiveTicketOpenProjects = ActiveTicketOpenProjects.Count > 0;
+        RefreshActiveTicketWorktreeRuns();
+    }
+
+    public void RefreshActiveTicketWorktreeRuns()
+    {
+        foreach (var existing in ActiveTicketWorktreeRuns)
+        {
+            _worktreeRunExpandedStates[existing.WorktreeId] = existing.IsExpanded;
+        }
+
+        ActiveTicketWorktreeRuns.Clear();
+        if (string.IsNullOrWhiteSpace(_activeScopeTicketId))
+        {
+            HasActiveTicketWorktreeRuns = false;
+            return;
+        }
+
+        var projects = _workspaceState.GetAllProjects()
+            .ToDictionary(p => p.Id, p => p.Name, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var wt in _workspaceState.GetWorktreesForTicket(_activeScopeTicketId))
+        {
+            var projectName = projects.TryGetValue(wt.ProjectId, out var name) ? name : wt.ProjectId;
+            var effectiveAgent = ResolveEffectiveAgentType(wt);
+            var defaultExpanded = wt.HasRunActivity ||
+                                  string.Equals(wt.Id, ActiveWorktreeId, StringComparison.OrdinalIgnoreCase);
+            var isExpanded = _worktreeRunExpandedStates.TryGetValue(wt.Id, out var savedExpanded)
+                ? savedExpanded
+                : defaultExpanded;
+            ActiveTicketWorktreeRuns.Add(new WorktreeRunItemViewModel(wt, projectName, effectiveAgent, isExpanded));
+        }
+
+        HasActiveTicketWorktreeRuns = ActiveTicketWorktreeRuns.Count > 0;
     }
 
     public async Task SetScopeAsync(string? ticketId)
@@ -568,7 +703,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveTargetName = latest.Name;
         ActiveTargetBranch = latest.BranchName;
         ActiveTargetPath = latest.Path;
-        SyncWorktreeParticipants(latest);
+        SyncWorktreeRunSummary(latest);
 
         if (!IsEditingWorktreePurpose)
         {
@@ -620,65 +755,65 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         WorktreePurposeDraft = ActiveWorktreePurpose;
     }
 
-    [RelayCommand(CanExecute = nameof(CanAddBotToActiveWorktree))]
-    private void AddBotToActiveWorktree()
+    [RelayCommand]
+    private void ToggleWorktreeRunExpanded()
     {
-        if (!IsWorktreeTarget || string.IsNullOrWhiteSpace(ActiveWorktreeId) || SelectedBotToJoinWorktree is null)
-        {
-            return;
-        }
-
-        var bot = SelectedBotToJoinWorktree;
-        var updated = _workspaceState.AddBotToWorktree(ActiveWorktreeId, bot.Id);
-        if (updated is null)
-        {
-            return;
-        }
-
-        SyncWorktreeParticipants(updated);
-        StatusNotice?.Invoke(this, $"워크트리 '{updated.Name}'에 봇 '{bot.Name}'을(를) 참여시켰습니다.");
-    }
-
-    private bool CanAddBotToActiveWorktree()
-    {
-        return IsWorktreeTarget &&
-               !string.IsNullOrWhiteSpace(ActiveWorktreeId) &&
-               SelectedBotToJoinWorktree is not null;
+        IsWorktreeRunExpanded = !IsWorktreeRunExpanded;
     }
 
     [RelayCommand]
-    private void RemoveBotFromActiveWorktree(BotModel? bot)
+    private void ToggleTicketRunsSectionExpanded()
     {
-        if (!IsWorktreeTarget || string.IsNullOrWhiteSpace(ActiveWorktreeId) || bot is null)
-        {
-            return;
-        }
-
-        var updated = _workspaceState.RemoveBotFromWorktree(ActiveWorktreeId, bot.Id);
-        if (updated is null)
-        {
-            return;
-        }
-
-        SyncWorktreeParticipants(updated);
-        StatusNotice?.Invoke(this, $"워크트리 '{updated.Name}'에서 봇 '{bot.Name}'을(를) 제외했습니다.");
+        IsTicketRunsSectionExpanded = !IsTicketRunsSectionExpanded;
     }
 
     [RelayCommand]
-    private void LaunchBotInActiveWorktree(BotModel? bot)
+    private void ResumeActiveWorktreeInTerminal()
     {
-        if (!IsWorktreeTarget || string.IsNullOrWhiteSpace(ActiveWorktreeId) || bot is null)
+        if (!IsWorktreeTarget || string.IsNullOrWhiteSpace(ActiveWorktreeId))
         {
             return;
         }
 
-        var worktree = _workspaceState.GetWorktree(ActiveWorktreeId);
-        if (worktree is null)
+        WorktreeResumeTerminalRequested?.Invoke(this, ActiveWorktreeId);
+    }
+
+    [RelayCommand]
+    private void ResumeWorktreeInTerminal(string? worktreeId)
+    {
+        if (string.IsNullOrWhiteSpace(worktreeId))
         {
             return;
         }
 
-        BotWorktreeLaunchRequested?.Invoke(this, (bot, worktree));
+        WorktreeResumeTerminalRequested?.Invoke(this, worktreeId.Trim());
+    }
+
+    [RelayCommand]
+    private void CancelWorktreeRun(string? worktreeId)
+    {
+        var targetId = string.IsNullOrWhiteSpace(worktreeId) ? ActiveWorktreeId : worktreeId.Trim();
+        if (string.IsNullOrWhiteSpace(targetId))
+        {
+            return;
+        }
+
+        WorktreeRunCancelRequested?.Invoke(this, targetId);
+    }
+
+    [RelayCommand]
+    private async Task SelectWorktreeFromRunItemAsync(WorktreeRunItemViewModel? item)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        var wt = _workspaceState.GetWorktree(item.WorktreeId);
+        if (wt is not null)
+        {
+            await LoadWorktreeAsync(wt);
+        }
     }
 
     [RelayCommand]
@@ -1516,7 +1651,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveWorktreePurpose = worktree.EffectivePurpose;
         WorktreePurposeDraft = ActiveWorktreePurpose;
         IsEditingWorktreePurpose = false;
-        SyncWorktreeParticipants(worktree);
+        SyncWorktreeRunSummary(worktree);
     }
 
     private void ClearWorktreeMetadata()
@@ -1527,48 +1662,45 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveWorktreePurpose = string.Empty;
         WorktreePurposeDraft = string.Empty;
         IsEditingWorktreePurpose = false;
-        ActiveWorktreeParticipants.Clear();
-        AvailableBotsToJoinWorktree.Clear();
-        SelectedBotToJoinWorktree = null;
-        HasActiveWorktreeParticipants = false;
-        HasAvailableBotsToJoinWorktree = false;
+        ActiveWorktreeRunStatus = WorktreeRunStatus.Idle;
+        ActiveWorktreeRunAgentBadge = string.Empty;
+        ActiveWorktreeRunSessionId = null;
+        ActiveWorktreeRunSummary = string.Empty;
+        ActiveWorktreeRunTimeText = string.Empty;
+        ActiveWorktreeResumeCommandPreview = "claude --continue";
     }
 
-    private void SyncWorktreeParticipants(WorktreeModel worktree)
+    private void SyncWorktreeRunSummary(WorktreeModel worktree)
     {
-        var previousSelectedId = SelectedBotToJoinWorktree?.Id;
-        var participantIds = worktree.EffectiveParticipantBotIds;
-        var participantSet = new HashSet<string>(participantIds, StringComparer.OrdinalIgnoreCase);
+        var bot = !string.IsNullOrWhiteSpace(worktree.AssignedBotId)
+            ? _workspaceState.GetBot(worktree.AssignedBotId)
+            : null;
+        var effectiveAgent = ResolveEffectiveAgentType(worktree, bot);
 
-        ActiveWorktreeParticipants.Clear();
-        foreach (var botId in participantIds)
+        ActiveWorktreeAssignedBotName = bot?.Name ?? string.Empty;
+        ActiveWorktreeRunStatus = worktree.RunStatus;
+        ActiveWorktreeRunAgentBadge = worktree.RunAgentType.HasValue
+            ? worktree.RunAgentBadge
+            : AgentTypeMetadata.ToBadgeText(effectiveAgent);
+        ActiveWorktreeRunSessionId = worktree.RunSessionId;
+        ActiveWorktreeRunSummary = worktree.RunSummary;
+        ActiveWorktreeRunTimeText = WorktreeRunItemViewModel.FormatRunTimeText(worktree.RunStartedAt, worktree.RunCompletedAt);
+        ActiveWorktreeResumeCommandPreview = AgentTypeMetadata.GetResumeLaunchCommand(effectiveAgent, worktree.RunSessionId)
+            ?? "PowerShell";
+    }
+
+    private AgentType ResolveEffectiveAgentType(WorktreeModel worktree, BotModel? bot = null)
+    {
+        if (worktree.RunAgentType.HasValue)
         {
-            var bot = _workspaceState.GetBot(botId);
-            if (bot is not null)
-            {
-                ActiveWorktreeParticipants.Add(bot);
-            }
+            return worktree.RunAgentType.Value;
         }
 
-        AvailableBotsToJoinWorktree.Clear();
-        foreach (var bot in _workspaceState.GetAllBots())
-        {
-            if (!participantSet.Contains(bot.Id))
-            {
-                AvailableBotsToJoinWorktree.Add(bot);
-            }
-        }
+        bot ??= !string.IsNullOrWhiteSpace(worktree.AssignedBotId)
+            ? _workspaceState.GetBot(worktree.AssignedBotId)
+            : null;
 
-        HasActiveWorktreeParticipants = ActiveWorktreeParticipants.Count > 0;
-        HasAvailableBotsToJoinWorktree = AvailableBotsToJoinWorktree.Count > 0;
-
-        SelectedBotToJoinWorktree = !string.IsNullOrWhiteSpace(previousSelectedId)
-            ? AvailableBotsToJoinWorktree.FirstOrDefault(b =>
-                  string.Equals(b.Id, previousSelectedId, StringComparison.OrdinalIgnoreCase))
-              ?? AvailableBotsToJoinWorktree.FirstOrDefault()
-            : AvailableBotsToJoinWorktree.FirstOrDefault();
-
-        ActiveWorktreeAssignedBotName = FormatParticipantSummary(ActiveWorktreeParticipants);
+        return bot?.AgentType ?? AgentType.Claude;
     }
 
     private void PopulateBotDetails(BotModel bot)
@@ -1752,21 +1884,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         {
             return null;
         }
-    }
-
-    private static string FormatParticipantSummary(IReadOnlyList<BotModel> participants)
-    {
-        if (participants.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        if (participants.Count == 1)
-        {
-            return participants[0].Name;
-        }
-
-        return string.Join(", ", participants.Select(b => b.Name));
     }
 
     private static bool IsPresetDefaultRole(string role)
