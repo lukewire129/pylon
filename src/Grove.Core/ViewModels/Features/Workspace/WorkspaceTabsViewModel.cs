@@ -613,6 +613,13 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         var launchCommand = AgentTypeMetadata.GetWorktreeInteractiveLaunchCommand(agentType, worktree.RunSessionId);
         var key = $"wt-resume:{worktree.Id}";
 
+        // A terminal already open for this worktree (whatever opened it) is where its agent lives:
+        // show it instead of resuming the same conversation in a second process.
+        if ((FindTab<TerminalTabViewModel>(key) ?? FindTerminalForDirectory(worktree.Path)) is { } existing)
+        {
+            FocusExistingOrRestoreVisible(existing);
+            return existing;
+        }
 
         var effectiveWorkingDir = !string.IsNullOrWhiteSpace(worktree.Path) && Directory.Exists(worktree.Path)
             ? worktree.Path
