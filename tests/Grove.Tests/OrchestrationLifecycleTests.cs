@@ -42,7 +42,7 @@ public sealed class OrchestrationLifecycleTests
         Assert.Equal(1, result.RemovedWorktreeCount);
         Assert.Equal(WorkStatus.Completed, state.GetWork(work.Id)!.Status);
         Assert.Null(state.GetWorktree(wt.Id));
-        Assert.Contains(state.GetWork(work.Id)!.SafeActivityLog, a => a.Title == "티켓 완료");
+        Assert.Contains(state.GetWork(work.Id)!.SafeActivityLog, a => a.Title == "작업 완료");
     }
 
     [Fact]

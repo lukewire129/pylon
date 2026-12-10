@@ -188,7 +188,7 @@ public static class SampleWorkspaceSeed
 
         var worktrees = new List<WorktreeModel>
         {
-            // 티켓 #1: CheckoutPlatform 아래 3개 워크트리 (같은 프로젝트 아래 다중 워크트리 시연)
+            // 작업 #1: CheckoutPlatform 아래 3개 워크트리 (같은 프로젝트 아래 다중 워크트리 시연)
             new(
                 "wt-payment-core",
                 "proj-checkout",
@@ -231,7 +231,7 @@ public static class SampleWorkspaceSeed
                 2,
                 false,
                 "부분 환불 누적 금액 소수점 반올림 오차와 타임아웃 재시도 중복 호출 시나리오를 재현·디버깅하기 위한 테스트 전용 워크트리입니다."),
-            // 티켓 #1: 실제 디스크 레포에 연결된 워크트리
+            // 작업 #1: 실제 디스크 레포에 연결된 워크트리
             new(
                 "wt-ide-main",
                 "proj-agentide",
@@ -245,9 +245,9 @@ public static class SampleWorkspaceSeed
                 19,
                 2,
                 hasRealRepo,
-                "메인 비서·업무 프로세스 연동, 하네스 폴더 트리 및 티켓 활성 프로젝트 표시 기능을 실환경에서 점검합니다."),
+                "메인 비서·업무 프로세스 연동, 하네스 폴더 트리 및 작업 활성 프로젝트 표시 기능을 실환경에서 점검합니다."),
 
-            // 티켓 #2: AuthGateway 아래 2개 워크트리 + AgentIde 1개
+            // 작업 #2: AuthGateway 아래 2개 워크트리 + AgentIde 1개
             new(
                 "wt-token-rotation",
                 "proj-auth",
@@ -291,7 +291,7 @@ public static class SampleWorkspaceSeed
                 hasRealRepo,
                 "봇 터미널 실행 시 AGENTIDE_API·AGENTIDE_TOKEN 환경변수 주입과 로컬 Kestrel 인증 헤더 동작을 점검합니다."),
 
-            // 티켓 #3: 완료된 티켓
+            // 작업 #3: 완료된 작업
             new(
                 "wt-cli-cleanup",
                 "proj-agentide",
@@ -326,7 +326,7 @@ public static class SampleWorkspaceSeed
         {
             new(
                 Work1Id,
-                "티켓 #1 · 결제 모듈 리팩토링 & UI 개편",
+                "작업 #1 · 결제 모듈 리팩토링 & UI 개편",
                 "결제 코어 분리(3개 워크트리 병렬 진행) 및 AgentIde UI 연동을 동시 추진합니다.",
                 WorkStatus.PendingApproval,
                 true,
@@ -336,7 +336,7 @@ public static class SampleWorkspaceSeed
                 now.AddHours(-3)),
             new(
                 Work2Id,
-                "티켓 #2 · 로그인 토큰 갱신 & E2E 검증",
+                "작업 #2 · 로그인 토큰 갱신 & E2E 검증",
                 "OAuth 리프레시 토큰 회전 보안 강화와 동시성 E2E 회귀 검증을 수행합니다.",
                 WorkStatus.InProgress,
                 false,
@@ -346,7 +346,7 @@ public static class SampleWorkspaceSeed
                 now.AddHours(-1.5)),
             new(
                 Work3Id,
-                "티켓 #3 · 워크트리 자동 정리 및 CLI 연동",
+                "작업 #3 · 워크트리 자동 정리 및 CLI 연동",
                 "완료된 작업 워크트리를 안전하게 정리하고 CLI 훅을 표준화했습니다.",
                 WorkStatus.Completed,
                 false,

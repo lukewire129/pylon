@@ -445,7 +445,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     {
         _activeWorkId = workId;
         IsAllScope = string.IsNullOrWhiteSpace(workId);
-        BotsSectionSubtitle = IsAllScope ? "전체" : "티켓 참여";
+        BotsSectionSubtitle = IsAllScope ? "전체" : "작업 참여";
         ProjectsSectionSubtitle = IsAllScope ? "전체 작업공간" : "열린 작업공간";
 
         foreach (var existing in GroupedProjects)
@@ -842,7 +842,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         RefreshForScope(workId);
-        StatusNotice?.Invoke(this, $"티켓에 작업공간 '{targetProject.Name}' 연결 및 워크트리 준비 완료");
+        StatusNotice?.Invoke(this, $"작업에 작업공간 '{targetProject.Name}' 연결 및 워크트리 준비 완료");
     }
 
     private bool CanAttachSelectedProjectToWork()

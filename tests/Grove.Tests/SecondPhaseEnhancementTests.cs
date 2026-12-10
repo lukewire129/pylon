@@ -317,7 +317,7 @@ public sealed class SecondPhaseEnhancementTests
             var refreshedSide = sidebar.GroupedProjects.First(g => g.Group.Id == sideGroup.Id);
             Assert.Single(refreshedSide.Projects);
 
-            // 티켓 #1 scope: hides unrelated "사이드 프로젝트" group & shows worktrees under related projects
+            // 작업 #1 scope: hides unrelated "사이드 프로젝트" group & shows worktrees under related projects
             sidebar.RefreshForScope(SampleWorkspaceSeed.Work1Id);
             Assert.DoesNotContain(sidebar.GroupedProjects, g => g.Group.Id == sideGroup.Id);
 

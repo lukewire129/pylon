@@ -411,7 +411,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                 work.Id,
                 ChatMessageSenderKind.System,
                 "시스템",
-                $"@{matchedProject.Name} 프로젝트가 이 티켓방에 초대되었습니다. ({payload.Prompt.Trim()})",
+                $"@{matchedProject.Name} 프로젝트가 이 작업방에 초대되었습니다. ({payload.Prompt.Trim()})",
                 DateTimeOffset.Now,
                 WorktreeId: createdWt?.Id,
                 ProjectId: matchedProject.Id));

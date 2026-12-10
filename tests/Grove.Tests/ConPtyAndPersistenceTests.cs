@@ -386,7 +386,7 @@ public sealed class ConPtyAndPersistenceTests
                     {
                       "id": "job-1",
                       "title": "Job #1 · 결제 모듈 리팩토링 & UI 개편",
-                      "summary": "기존 저장된 샘플 티켓 데이터",
+                      "summary": "기존 저장된 샘플 작업 데이터",
                       "status": "pendingApproval",
                       "isApprovalPending": true,
                       "pendingApprovalNote": "마이그레이션 승인 대기 항목",
@@ -636,7 +636,7 @@ public sealed class ConPtyAndPersistenceTests
                   "tickets": [
                     {
                       "id": "ticket-new",
-                      "title": "티켓 #1 · 신규 스키마 우선",
+                      "title": "작업 #1 · 신규 스키마 우선",
                       "summary": "신규 키가 우선 적용됩니다.",
                       "status": "inProgress",
                       "isApprovalPending": false,
@@ -785,7 +785,7 @@ public sealed class ConPtyAndPersistenceTests
                   "tickets": [
                     {
                       "id": "ticket-1",
-                      "title": "티켓 #1",
+                      "title": "작업 #1",
                       "summary": "마이그레이션 테스트",
                       "status": "inProgress",
                       "isApprovalPending": false,

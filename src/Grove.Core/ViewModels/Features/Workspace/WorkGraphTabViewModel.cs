@@ -46,7 +46,7 @@ public sealed partial class WorkGraphTabViewModel : WorkspaceTabViewModel
         Action<string, string?> onOpenAgentTerminal,
         Action<string, string> onOpenPowerShell,
         Action<string>? onResumeWorktreeTerminal = null)
-        : base($"graph:{snapshot.WorkId}", WorkspaceTabKind.WorkGraph, $"티켓 그래프 · {snapshot.WorkTitle}", "티켓 워크트리 현황")
+        : base($"graph:{snapshot.WorkId}", WorkspaceTabKind.WorkGraph, $"작업 그래프 · {snapshot.WorkTitle}", "작업 워크트리 현황")
     {
         WorkId = snapshot.WorkId;
         _snapshot = snapshot;
@@ -61,7 +61,7 @@ public sealed partial class WorkGraphTabViewModel : WorkspaceTabViewModel
     public void UpdateSnapshot(WorkGraphSnapshot snapshot)
     {
         Snapshot = snapshot;
-        Title = $"티켓 그래프 · {snapshot.WorkTitle}";
+        Title = $"작업 그래프 · {snapshot.WorkTitle}";
         RebuildJson();
     }
 

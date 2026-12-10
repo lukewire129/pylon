@@ -900,7 +900,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         var workId = SelectedScope?.IsAll == false ? SelectedScope.WorkId : null;
         if (string.IsNullOrWhiteSpace(workId))
         {
-            StatusMessage = "티켓을 선택한 뒤 전체 검증을 실행할 수 있습니다.";
+            StatusMessage = "작업을 선택한 뒤 전체 검증을 실행할 수 있습니다.";
             return [];
         }
 
@@ -1029,7 +1029,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         var workId = SelectedScope?.IsAll == false ? SelectedScope.WorkId : null;
         if (string.IsNullOrWhiteSpace(workId))
         {
-            StatusMessage = "티켓 스코프를 선택한 뒤 티켓 그래프를 열 수 있습니다.";
+            StatusMessage = "작업 스코프를 선택한 뒤 작업 그래프를 열 수 있습니다.";
             return;
         }
 
@@ -1043,7 +1043,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                 OpenAgentTerminalById,
                 OpenPowerShellForPath,
                 ResumeWorktreeInTerminal);
-            StatusMessage = $"티켓 그래프 열기: {snapshot.WorkTitle}";
+            StatusMessage = $"작업 그래프 열기: {snapshot.WorkTitle}";
         }
     }
 
@@ -1060,7 +1060,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         Workspace.OpenOrFocusGroupChat(
             "general",
             "그룹챗 · #일반",
-            "메인 비서 · /ticket @작업공간 로 티켓방 생성",
+            "메인 비서 · /work @작업공간 로 작업방 생성",
             _workspaceState,
             CreateWorkRoomFromChatAsync,
             InviteProjectsToWorkRoomAsync,
@@ -1075,7 +1075,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         var title = work is not null ? $"그룹챗 · {work.Title}" : $"그룹챗 · {workId}";
         var subtitle = work is not null
             ? $"{work.StatusText} · 참여 작업공간 {work.RelatedProjectIds.Count}"
-            : "티켓 그룹챗";
+            : "작업 그룹챗";
 
         var tab = Workspace.OpenOrFocusGroupChat(
             workId,
@@ -1086,7 +1086,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             InviteProjectsToWorkRoomAsync,
             MentionWorktreeInWorkRoomAsync,
             SendToOrchestratorFromChatAsync);
-        StatusMessage = $"티켓 그룹챗 열기: {work?.Title ?? workId}";
+        StatusMessage = $"작업 그룹챗 열기: {work?.Title ?? workId}";
         return tab;
     }
 
@@ -1142,7 +1142,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             work.Id,
             ChatMessageSenderKind.System,
             "시스템",
-            $"티켓방이 생성되었습니다. 참여 작업공간: {string.Join(", ", matchedProjects.Select(p => "@" + p.Name))}\r\n업무: {trimmedPrompt}",
+            $"작업방이 생성되었습니다. 참여 작업공간: {string.Join(", ", matchedProjects.Select(p => "@" + p.Name))}\r\n업무: {trimmedPrompt}",
             DateTimeOffset.Now));
 
         await CreateAndDispatchWorktreesAsync(work.Id, matchedProjects, trimmedPrompt);
@@ -1152,7 +1152,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             "general",
             ChatMessageSenderKind.Orchestrator,
             _workspaceState.GetChiefBot().Name,
-            $"'{work.Title}' 티켓방을 생성하고 {string.Join(", ", matchedProjects.Select(p => "@" + p.Name))} 워크트리에 작업을 시작했습니다.",
+            $"'{work.Title}' 작업방을 생성하고 {string.Join(", ", matchedProjects.Select(p => "@" + p.Name))} 워크트리에 작업을 시작했습니다.",
             DateTimeOffset.Now));
 
         var scopeOption = new WorkScopeOption(work.Id, work.Title, false, work.Id);
@@ -1205,7 +1205,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             workId,
             ChatMessageSenderKind.System,
             "시스템",
-            $"{string.Join(", ", matchedProjects.Select(p => "@" + p.Name))} 작업공간이 티켓방에 초대되었습니다. ({trimmedPrompt})",
+            $"{string.Join(", ", matchedProjects.Select(p => "@" + p.Name))} 작업공간이 작업방에 초대되었습니다. ({trimmedPrompt})",
             DateTimeOffset.Now));
 
         await CreateAndDispatchWorktreesAsync(workId, matchedProjects, trimmedPrompt);
@@ -1515,7 +1515,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                 ResumeWorktreeInTerminal(firstWorktree.Id);
             }
 
-            StatusMessage = $"티켓 전환: {scope.DisplayName} ({ActiveWorkOpenProjectsSummary})";
+            StatusMessage = $"작업 전환: {scope.DisplayName} ({ActiveWorkOpenProjectsSummary})";
             PersistAppState();
             return;
         }
@@ -1527,7 +1527,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             OpenAgentTerminal(_workspaceState.GetChiefBot());
         }
 
-        StatusMessage = "전체 스코프 — 작업공간 · 전체 티켓 현황";
+        StatusMessage = "전체 스코프 — 작업공간 · 전체 작업 현황";
         PersistAppState();
     }
 
@@ -1907,13 +1907,13 @@ public sealed partial class MainShellViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(workId))
         {
-            return new WorkCompletionResult(false, "완료할 티켓 ID가 비어 있습니다.");
+            return new WorkCompletionResult(false, "완료할 작업 ID가 비어 있습니다.");
         }
 
         var work = _workspaceState.GetWork(workId);
         if (work is null)
         {
-            return new WorkCompletionResult(false, $"티켓 '{workId}'을(를) 찾을 수 없습니다.");
+            return new WorkCompletionResult(false, $"작업 '{workId}'을(를) 찾을 수 없습니다.");
         }
 
         var worktrees = _workspaceState.GetWorktreesForWork(workId);
@@ -1996,12 +1996,12 @@ public sealed partial class MainShellViewModel : ObservableObject
 
         var completed = _workspaceState.CompleteWork(workId, removedIds);
         var message = !completed
-            ? $"티켓 '{work.Title}' 완료 처리에 실패했습니다."
+            ? $"작업 '{work.Title}' 완료 처리에 실패했습니다."
             : removeWorktrees
                 ? (failedCount > 0
-                    ? $"티켓 '{work.Title}' 완료 (워크트리 {removedIds.Count}개 정리, {failedCount}개 실패: {lastFailureMessage})"
-                    : $"티켓 '{work.Title}' 완료 및 워크트리·브랜치 {removedIds.Count}개 정리 완료")
-                : $"티켓 '{work.Title}'을(를) 완료 처리했습니다.";
+                    ? $"작업 '{work.Title}' 완료 (워크트리 {removedIds.Count}개 정리, {failedCount}개 실패: {lastFailureMessage})"
+                    : $"작업 '{work.Title}' 완료 및 워크트리·브랜치 {removedIds.Count}개 정리 완료")
+                : $"작업 '{work.Title}'을(를) 완료 처리했습니다.";
 
         _dispatcher.Invoke(() => StatusMessage = message);
         return new WorkCompletionResult(completed, message, removedIds.Count, failedCount);
@@ -2515,7 +2515,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         Sidebar.SelectedBotId = null;
         Sidebar.SelectedWorktreeId = wt.Id;
         _ = Inspector.LoadWorktreeAsync(wt);
-        StatusMessage = $"티켓 그래프에서 워크트리 선택: {wt.Name}";
+        StatusMessage = $"작업 그래프에서 워크트리 선택: {wt.Name}";
     }
 
     public void OpenAgentTerminalById(string botId, string? worktreeId = null)

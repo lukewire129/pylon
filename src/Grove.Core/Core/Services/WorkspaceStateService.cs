@@ -899,15 +899,15 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             }
 
             var summaryBody = removedCount > 0
-                ? $"티켓이 완료 처리되었으며 연결된 워크트리 {removedCount}개를 정리했습니다."
-                : "티켓이 완료 처리되었습니다.";
+                ? $"작업이 완료 처리되었으며 연결된 워크트리 {removedCount}개를 정리했습니다."
+                : "작업이 완료 처리되었습니다.";
 
             log.Add(new WorkActivityEntry(
                 $"act-{Guid.NewGuid():N}",
                 workId,
                 null,
                 "system",
-                "티켓 완료",
+                "작업 완료",
                 summaryBody,
                 DateTimeOffset.Now));
 
@@ -1057,7 +1057,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             var nextTitle = request.Title is null ? current.Title : request.Title.Trim();
             if (string.IsNullOrWhiteSpace(nextTitle))
             {
-                throw new ArgumentException("티켓 제목을 입력해 주세요.", nameof(request));
+                throw new ArgumentException("작업 제목을 입력해 주세요.", nameof(request));
             }
 
             var nextRelatedProjects = request.RelatedProjectIds is not null

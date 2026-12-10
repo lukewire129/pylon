@@ -53,7 +53,7 @@ public partial class WorkGraphTabView : UserControl
             }
             else
             {
-                FallbackText.Text = $"티켓 그래프 리소스 파일을 찾을 수 없습니다: {htmlPath}";
+                FallbackText.Text = $"작업 그래프 리소스 파일을 찾을 수 없습니다: {htmlPath}";
                 FallbackBanner.Visibility = Visibility.Visible;
             }
 

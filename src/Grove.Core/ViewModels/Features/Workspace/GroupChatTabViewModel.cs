@@ -32,7 +32,9 @@ public static class GroupChatCommandParser
             return new ParsedGroupChatInput(GroupChatCommandKind.GeneralMessage, [], string.Empty);
         }
 
-        if (trimmed.StartsWith("/ticket", StringComparison.OrdinalIgnoreCase) ||
+        // "/ticket" and "/티켓" are the names used before 2026-12; still accepted out of habit.
+        if (FirstTokenIs(trimmed, "/work", "/작업") ||
+            trimmed.StartsWith("/ticket", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("/티켓", StringComparison.OrdinalIgnoreCase))
         {
             var body = StripLeadingToken(trimmed);
@@ -68,6 +70,14 @@ public static class GroupChatCommandParser
         }
 
         return new ParsedGroupChatInput(GroupChatCommandKind.GeneralMessage, [], trimmed);
+    }
+
+    // Whole first word only, so "/workflow ..." or "/작업공간 ..." stay plain messages.
+    private static bool FirstTokenIs(string text, params string[] commands)
+    {
+        var firstSpace = text.IndexOfAny([' ', '\t', '\r', '\n']);
+        var token = firstSpace < 0 ? text : text[..firstSpace];
+        return commands.Any(c => string.Equals(token, c, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string StripLeadingToken(string text)
@@ -198,10 +208,10 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
         _onSendToOrchestrator = onSendToOrchestrator;
 
         _helperHint = IsGeneralRoom
-            ? "작업공간을 선택하거나 /ticket @작업공간1 @작업공간2 업무내용 으로 티켓방을 바로 열 수 있습니다. 선택 없이 입력하면 비서와 일반 대화합니다."
+            ? "작업공간을 선택하거나 /work @작업공간1 @작업공간2 업무내용 으로 작업방을 바로 열 수 있습니다. 선택 없이 입력하면 비서와 일반 대화합니다."
             : "@작업공간명 지시내용 으로 해당 워커에게 바로 지시하거나, /invite @작업공간명 조사내용 으로 새 작업공간을 이 방에 초대할 수 있습니다.";
         _inputPlaceholder = IsGeneralRoom
-            ? "잡다한 질문은 바로 입력 · 티켓 시작은 작업공간 선택 또는 /ticket @LiveEdge @EdgeManager ..."
+            ? "잡다한 질문은 바로 입력 · 작업 시작은 작업공간 선택 또는 /work @LiveEdge @EdgeManager ..."
             : "비서에게 메시지 보내기 · @작업공간명 으로 워커 호출 · /invite @작업공간명 으로 초대";
 
         RefreshFromState();
@@ -317,7 +327,7 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
                         RoomId,
                         ChatMessageSenderKind.System,
                         "시스템",
-                        "티켓으로 묶을 작업공간을 하나 이상 선택하거나 `@작업공간명`으로 지정해 주세요.",
+                        "작업으로 묶을 작업공간을 하나 이상 선택하거나 `@작업공간명`으로 지정해 주세요.",
                         DateTimeOffset.Now,
                         IsError: true));
                     return;

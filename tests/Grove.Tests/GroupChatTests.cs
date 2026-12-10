@@ -16,10 +16,22 @@ public sealed class GroupChatTests
     [Fact]
     public void CommandParser_ParsesWorkInviteMentionAndGeneralMessages()
     {
-        var workCmd = GroupChatCommandParser.Parse("/ticket @LiveEdge @EdgeManager 연동 버그 조사해줘");
+        var workCmd = GroupChatCommandParser.Parse("/work @LiveEdge @EdgeManager 연동 버그 조사해줘");
         Assert.Equal(GroupChatCommandKind.CreateWork, workCmd.Kind);
         Assert.Equal(["LiveEdge", "EdgeManager"], workCmd.MentionedProjects);
         Assert.Equal("연동 버그 조사해줘", workCmd.Prompt);
+
+        // Korean name, and the names used before 2026-12, start a work too.
+        foreach (var command in new[] { "/작업", "/ticket", "/티켓" })
+        {
+            var cmd = GroupChatCommandParser.Parse($"{command} @LiveEdge 확인");
+            Assert.Equal(GroupChatCommandKind.CreateWork, cmd.Kind);
+            Assert.Equal("확인", cmd.Prompt);
+        }
+
+        // Only the whole first word counts as the command.
+        Assert.Equal(GroupChatCommandKind.GeneralMessage, GroupChatCommandParser.Parse("/workflow 규칙이 뭐야?").Kind);
+        Assert.Equal(GroupChatCommandKind.GeneralMessage, GroupChatCommandParser.Parse("/작업공간 목록 보여줘").Kind);
 
         var inviteCmd = GroupChatCommandParser.Parse("/invite @SharedProto 프로토콜 스키마 확인");
         Assert.Equal(GroupChatCommandKind.InviteProjects, inviteCmd.Kind);
@@ -106,7 +118,7 @@ public sealed class GroupChatTests
                 var generalChat = Assert.IsType<GroupChatTabViewModel>(shell.Workspace.ActiveTab);
                 Assert.True(generalChat.IsGeneralRoom);
 
-                generalChat.DraftInput = "/ticket @LiveEdge @EdgeManager 연동 버그 체크해줘";
+                generalChat.DraftInput = "/작업 @LiveEdge @EdgeManager 연동 버그 체크해줘";
                 await generalChat.SendAsync();
 
                 // Active tab switched to new work group chat room (or opened worktree terminals)

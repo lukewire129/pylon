@@ -71,8 +71,8 @@ public sealed class ChiefWorkflowHarnessWorkTests
               "tickets": [
                 {
                   "id": "ticket-1",
-                  "title": "티켓 #1",
-                  "summary": "기존 티켓",
+                  "title": "작업 #1",
+                  "summary": "기존 작업",
                   "status": "inProgress",
                   "isApprovalPending": false,
                   "pendingApprovalNote": null,
@@ -425,8 +425,8 @@ public sealed class ChiefWorkflowHarnessWorkTests
         var seed = SampleWorkspaceSeed.Create("C:\\nonexistent");
         var emptyWork = new WorkModel(
             "ticket-empty",
-            "티켓 #4 · 신규 프로젝트 연결 전",
-            "아직 프로젝트가 열리지 않은 티켓",
+            "작업 #4 · 신규 프로젝트 연결 전",
+            "아직 프로젝트가 열리지 않은 작업",
             WorkStatus.Planned,
             IsApprovalPending: false,
             PendingApprovalNote: null,
@@ -607,8 +607,8 @@ public sealed class ChiefWorkflowHarnessWorkTests
             var seed = SampleWorkspaceSeed.Create(tempRoot, botsRoot);
             seed.Works.Add(new WorkModel(
                 "ticket-empty-check",
-                "티켓 #5 · 빈 티켓",
-                "프로젝트 미연결 티켓",
+                "작업 #5 · 빈 작업",
+                "프로젝트 미연결 작업",
                 WorkStatus.Planned,
                 false,
                 null,
