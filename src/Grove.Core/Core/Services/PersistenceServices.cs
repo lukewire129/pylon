@@ -42,6 +42,12 @@ public sealed class JsonAppStateStore : IAppStateStore
 
     public string StateFilePath { get; }
 
+    /// <summary>
+    /// Set when a save was skipped because the file on disk was written by a newer Grove
+    /// (higher schema version). Writing it with this build's model would drop what it doesn't know.
+    /// </summary>
+    public int? SkippedSaveForNewerSchemaVersion { get; private set; }
+
     public JsonAppStateStore(string? stateFilePath = null)
     {
         if (!string.IsNullOrWhiteSpace(stateFilePath))
@@ -329,6 +335,44 @@ public sealed class JsonAppStateStore : IAppStateStore
         return false;
     }
 
+    /// <summary>The "schemaVersion" of a state file, or null when the file is missing or unreadable.</summary>
+    public static int? ReadSchemaVersion(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            return doc.RootElement.ValueKind == JsonValueKind.Object &&
+                   TryGetPropertyCaseInsensitive(doc.RootElement, "schemaVersion", out var v) &&
+                   v.TryGetInt32(out var version)
+                ? version
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TryGetPropertyCaseInsensitive(JsonElement obj, string name, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
     public void Save(AppPersistedState state)
     {
         WithCrossProcessLock(() =>
@@ -340,6 +384,12 @@ public sealed class JsonAppStateStore : IAppStateStore
 
     private void SaveUnlocked(AppPersistedState state)
     {
+        if (ReadSchemaVersion(StateFilePath) is { } onDisk && onDisk > AppPersistedState.CurrentSchemaVersion)
+        {
+            SkippedSaveForNewerSchemaVersion = onDisk;
+            return;
+        }
+
         var directory = Path.GetDirectoryName(StateFilePath);
         if (!string.IsNullOrWhiteSpace(directory))
         {

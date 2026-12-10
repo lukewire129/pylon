@@ -525,6 +525,40 @@ public sealed class ConPtyAndPersistenceTests
     }
 
     [Fact]
+    public void AppStatePersistence_NeverOverwritesAFileFromANewerGrove()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-newer-schema-{Guid.NewGuid():N}");
+        var statePath = Path.Combine(tempRoot, "state.json");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var store = new JsonAppStateStore(statePath);
+            var state = new AppPersistedState(
+                AppPersistedState.CurrentSchemaVersion, DateTimeOffset.UtcNow, [], [], [], [], [], [],
+                new AppUiState(AppThemeMode.Dark, null, true, [], null));
+
+            store.Save(state);
+            Assert.Equal(AppPersistedState.CurrentSchemaVersion, JsonAppStateStore.ReadSchemaVersion(statePath));
+            Assert.Null(store.SkippedSaveForNewerSchemaVersion);
+
+            var newer = $$"""{ "schemaVersion": {{AppPersistedState.CurrentSchemaVersion + 1}}, "somethingNew": [1, 2, 3] }""";
+            File.WriteAllText(statePath, newer);
+            store.Save(state);
+
+            Assert.Equal(newer, File.ReadAllText(statePath));
+            Assert.Equal(AppPersistedState.CurrentSchemaVersion + 1, store.SkippedSaveForNewerSchemaVersion);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void AppStatePersistence_PrefersNewWorkKeysOverLegacyKeys_AndSupportsSelectedJobIdFallback()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-pref-{Guid.NewGuid():N}");

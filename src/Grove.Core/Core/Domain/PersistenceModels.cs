@@ -50,5 +50,9 @@ public sealed record AppPersistedState(
     AppUiState Ui,
     List<WorkflowRuleModel>? WorkflowRules = null)
 {
-    public const int CurrentSchemaVersion = 5;
+    /// <summary>
+    /// 6: "tickets"/"ticketId" were renamed to "works"/"workId" (2026-12). Version 5 files written
+    /// before that rename use the old names, which this build no longer reads.
+    /// </summary>
+    public const int CurrentSchemaVersion = 6;
 }
