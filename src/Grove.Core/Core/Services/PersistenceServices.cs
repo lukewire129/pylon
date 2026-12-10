@@ -129,16 +129,7 @@ public sealed class JsonAppStateStore : IAppStateStore
         var sourcePath = StateFilePath;
         if (!File.Exists(sourcePath))
         {
-            // One-time fallback to legacy ~/.agentide/state.json when using default ~/.grove/state.json
-            if (string.Equals(sourcePath, GrovePaths.DefaultStateFilePath, StringComparison.OrdinalIgnoreCase) &&
-                File.Exists(GrovePaths.LegacyStateFilePath))
-            {
-                sourcePath = GrovePaths.LegacyStateFilePath;
-            }
-            else
-            {
-                return null;
-            }
+            return null;
         }
 
         for (var attempt = 0; attempt < 3; attempt++)

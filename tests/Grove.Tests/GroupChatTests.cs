@@ -77,7 +77,7 @@ public sealed class GroupChatTests
     [Fact]
     public async Task GroupChat_WorkCommandAndDynamicInvite_CreatesRoomPostsWorkerResultsAndInvitesExtraProject()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-chat-test-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-chat-test-{Guid.NewGuid():N}");
         var liveEdgeDir = Path.Combine(tempRoot, "LiveEdge");
         var edgeManagerDir = Path.Combine(tempRoot, "EdgeManager");
         var sharedProtoDir = Path.Combine(tempRoot, "SharedProto");

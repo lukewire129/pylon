@@ -347,7 +347,6 @@ internal static class GroveTuiApp
             if (boardKey is not null && boardKey.StartsWith("wt:", StringComparison.OrdinalIgnoreCase))
             {
                 env["GROVE_WORKTREE_ID"] = boardKey[3..];
-                env["AGENTIDE_WORKTREE_ID"] = boardKey[3..];
             }
 
             var session = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(

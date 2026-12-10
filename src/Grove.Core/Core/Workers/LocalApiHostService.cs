@@ -26,7 +26,6 @@ public interface ILocalApiInfo
 public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
 {
     public const string TokenHeaderName = "X-Grove-Token";
-    public const string LegacyTokenHeaderName = "X-AgentIde-Token";
 
     private readonly IWorkspaceStateService _workspaceState;
     private readonly IWorktreeContextService _worktreeContextService;
@@ -79,8 +78,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                 return;
             }
 
-            var providedToken = context.Request.Headers[TokenHeaderName].FirstOrDefault()
-                ?? context.Request.Headers[LegacyTokenHeaderName].FirstOrDefault();
+            var providedToken = context.Request.Headers[TokenHeaderName].FirstOrDefault();
             if (!string.Equals(providedToken, SessionToken, StringComparison.Ordinal))
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;

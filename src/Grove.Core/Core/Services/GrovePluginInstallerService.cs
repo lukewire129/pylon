@@ -525,7 +525,7 @@ $ErrorActionPreference = "SilentlyContinue"
 # Only sessions launched from a Grove terminal are tracked (resume target, run status, context handoff).
 # Agents started elsewhere (VS Code, Orca, a plain terminal) in a registered folder are left alone.
 $launchedByGrove = $false
-foreach ($name in @("GROVE_SESSION", "GROVE_WORKTREE_ID", "GROVE_PIPE_NAME", "GROVE_API_TOKEN", "AGENTIDE_TOKEN")) {
+foreach ($name in @("GROVE_SESSION", "GROVE_WORKTREE_ID", "GROVE_PIPE_NAME", "GROVE_API_TOKEN")) {
     if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { $launchedByGrove = $true; break }
 }
 if (-not $launchedByGrove) {
@@ -535,9 +535,6 @@ if (-not $launchedByGrove) {
 
 $pipeName = $env:GROVE_PIPE_NAME
 $token = $env:GROVE_API_TOKEN
-if ([string]::IsNullOrWhiteSpace($token)) {
-    $token = $env:AGENTIDE_TOKEN
-}
 if ([string]::IsNullOrWhiteSpace($pipeName) -or [string]::IsNullOrWhiteSpace($token)) {
     $rtPath = Join-Path $HOME ".grove\runtime.json"
     if (Test-Path $rtPath) {

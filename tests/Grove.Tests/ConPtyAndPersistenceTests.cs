@@ -14,7 +14,7 @@ public sealed class ConPtyAndPersistenceTests
     [Fact]
     public async Task ConPtySession_SupportsRawInput_Resize_AndRealWorkingDirectoryOutput()
     {
-        var tempDir = Path.Combine(Path.GetTempPath(), $"agentide-conpty-{Guid.NewGuid():N}");
+        var tempDir = Path.Combine(Path.GetTempPath(), $"grove-conpty-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
 
         try
@@ -25,7 +25,7 @@ public sealed class ConPtyAndPersistenceTests
 
             using var session = new PowerShellSession(new PowerShellSessionOptions(
                 tempDir,
-                new Dictionary<string, string> { ["AGENTIDE_TEST_KEY"] = "conpty-ok" },
+                new Dictionary<string, string> { ["GROVE_TEST_KEY"] = "conpty-ok" },
                 InitialCols: 100,
                 InitialRows: 28));
 
@@ -51,7 +51,7 @@ public sealed class ConPtyAndPersistenceTests
             // Resize pseudo console and verify interactive raw input works after resize.
             session.Resize(132, 36);
             await Task.Delay(500);
-            await session.SendInputAsync("Write-Output \"CONPTY_MARKER_42 VAL=$env:AGENTIDE_TEST_KEY\"\r");
+            await session.SendInputAsync("Write-Output \"CONPTY_MARKER_42 VAL=$env:GROVE_TEST_KEY\"\r");
 
             var completed = await Task.WhenAny(markerTcs.Task, Task.Delay(TimeSpan.FromSeconds(10)));
             if (completed != markerTcs.Task)
@@ -81,7 +81,7 @@ public sealed class ConPtyAndPersistenceTests
     [Fact]
     public async Task AppStatePersistence_FirstRunSeeds_ThenRoundTripsBotsGroupsProjectsThemeScopeAndTabs()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-rt-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-state-rt-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
         var botsRoot = Path.Combine(tempRoot, "bots");
         var projDir = Path.Combine(tempRoot, "my-real-proj");
@@ -228,7 +228,7 @@ public sealed class ConPtyAndPersistenceTests
     [Fact]
     public void BotSessionStore_SavesAndRestoresWorkingDirTranscriptAndResumeFlag_WhileReusingLiveTab()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-botsess-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-botsess-{Guid.NewGuid():N}");
         var harnessDir = Path.Combine(tempRoot, "my-bot");
         var customWorkDir = Path.Combine(tempRoot, "work-dir");
         Directory.CreateDirectory(harnessDir);
@@ -310,7 +310,7 @@ public sealed class ConPtyAndPersistenceTests
     [Fact]
     public async Task AppStatePersistence_MigratesLegacyJobsSchema_AndSavesAsNewWorkSchema()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-mig-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-state-mig-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
         var botsRoot = Path.Combine(tempRoot, "bots");
         Directory.CreateDirectory(tempRoot);
@@ -561,7 +561,7 @@ public sealed class ConPtyAndPersistenceTests
     [Fact]
     public void AppStatePersistence_PrefersNewWorkKeysOverLegacyKeys_AndSupportsSelectedJobIdFallback()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-pref-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-state-pref-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
         Directory.CreateDirectory(tempRoot);
 
@@ -635,7 +635,7 @@ public sealed class ConPtyAndPersistenceTests
     [Fact]
     public void AppStatePersistence_MigratesV2Worktrees_DropsLegacyParticipantBotIds_AndNormalizesInvalidBotsOnLoad()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-v2v3-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-state-v2v3-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
         Directory.CreateDirectory(tempRoot);
 

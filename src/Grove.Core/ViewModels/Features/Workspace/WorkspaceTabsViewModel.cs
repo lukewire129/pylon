@@ -549,21 +549,18 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ["GROVE_API_URL"] = apiUrl,
             ["GROVE_API_TOKEN"] = _localApiInfo.SessionToken,
             ["GROVE_BOT_ID"] = bot.Id,
-            ["AGENTIDE_API"] = apiUrl,
-            ["AGENTIDE_TOKEN"] = _localApiInfo.SessionToken,
-            ["AGENTIDE_BOT"] = bot.Id,
-            ["AGENTIDE_BOT_NAME"] = bot.Name,
-            ["AGENTIDE_AGENT"] = bot.AgentBadge,
-            ["AGENTIDE_BOT_HARNESS"] = bot.HarnessPath,
-            ["AGENTIDE_PROJECTS"] = projectSummary
+            ["GROVE_BOT_NAME"] = bot.Name,
+            ["GROVE_AGENT"] = bot.AgentBadge,
+            ["GROVE_BOT_HARNESS"] = bot.HarnessPath,
+            ["GROVE_PROJECTS"] = projectSummary
         };
 
         if (worktree is not null)
         {
-            env["AGENTIDE_WORKTREE_ID"] = worktree.Id;
-            env["AGENTIDE_WORKTREE_NAME"] = worktree.Name;
-            env["AGENTIDE_WORKTREE_PATH"] = worktree.Path;
-            env["AGENTIDE_WORKTREE_BRANCH"] = worktree.BranchName;
+            env["GROVE_WORKTREE_ID"] = worktree.Id;
+            env["GROVE_WORKTREE_NAME"] = worktree.Name;
+            env["GROVE_WORKTREE_PATH"] = worktree.Path;
+            env["GROVE_WORKTREE_BRANCH"] = worktree.BranchName;
         }
 
         var title = worktree is not null
@@ -645,29 +642,24 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ["GROVE_API_URL"] = apiUrl,
             ["GROVE_API_TOKEN"] = _localApiInfo.SessionToken,
             ["GROVE_WORKTREE_ID"] = worktree.Id,
+            ["GROVE_WORKTREE_NAME"] = worktree.Name,
+            ["GROVE_WORKTREE_PATH"] = worktree.Path,
+            ["GROVE_WORKTREE_BRANCH"] = worktree.BranchName,
             ["GROVE_WORK_ID"] = worktree.WorkId,
-            ["AGENTIDE_API"] = apiUrl,
-            ["AGENTIDE_TOKEN"] = _localApiInfo.SessionToken,
-            ["AGENTIDE_AGENT"] = agentBadge,
-            ["AGENTIDE_PROJECTS"] = projectSummary,
-            ["AGENTIDE_WORKTREE_ID"] = worktree.Id,
-            ["AGENTIDE_WORKTREE_NAME"] = worktree.Name,
-            ["AGENTIDE_WORKTREE_PATH"] = worktree.Path,
-            ["AGENTIDE_WORKTREE_BRANCH"] = worktree.BranchName,
-            ["AGENTIDE_WORK_ID"] = worktree.WorkId
+            ["GROVE_AGENT"] = agentBadge,
+            ["GROVE_PROJECTS"] = projectSummary
         };
 
         if (bot is not null)
         {
-            env["AGENTIDE_BOT"] = bot.Id;
-            env["AGENTIDE_BOT_NAME"] = bot.Name;
-            env["AGENTIDE_BOT_HARNESS"] = bot.HarnessPath;
+            env["GROVE_BOT_ID"] = bot.Id;
+            env["GROVE_BOT_NAME"] = bot.Name;
+            env["GROVE_BOT_HARNESS"] = bot.HarnessPath;
         }
 
         if (!string.IsNullOrWhiteSpace(worktree.RunSessionId))
         {
             env["GROVE_SESSION_ID"] = worktree.RunSessionId;
-            env["AGENTIDE_SESSION_ID"] = worktree.RunSessionId;
         }
 
         var title = $"{worktree.Name} ({agentBadge})";
@@ -757,8 +749,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ["GROVE_PIPE_NAME"] = ResolvePipeName(),
             ["GROVE_API_URL"] = apiUrl,
             ["GROVE_API_TOKEN"] = _localApiInfo.SessionToken,
-            ["GROVE_WORKDIR"] = normalized,
-            ["AGENTIDE_WORKDIR"] = normalized
+            ["GROVE_WORKDIR"] = normalized
         };
 
         if (!string.IsNullOrWhiteSpace(initialSessionId))

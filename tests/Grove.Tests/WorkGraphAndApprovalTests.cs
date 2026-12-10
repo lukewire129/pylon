@@ -77,7 +77,7 @@ public sealed class WorkGraphAndApprovalTests
     [Fact]
     public async Task GraphBridge_OpenAgentTerminal_WithWorktreeId_OpensIndependentWorktreeTab_AndAutoJoinsBot()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-graph-wt-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-graph-wt-{Guid.NewGuid():N}");
         var wtDir = Path.Combine(tempRoot, "wt-real");
         Directory.CreateDirectory(wtDir);
 
@@ -117,10 +117,10 @@ public sealed class WorkGraphAndApprovalTests
             Assert.Equal(wtDir, wtTab.WorkingDirectory);
 
             var wtSession = sessionFactory.CreatedSessions.Last();
-            Assert.Equal(freeWorktree.Id, wtSession.Options.EnvironmentVariables["AGENTIDE_WORKTREE_ID"]);
-            Assert.Equal("wt-graph-multi", wtSession.Options.EnvironmentVariables["AGENTIDE_WORKTREE_NAME"]);
-            Assert.Equal(wtDir, wtSession.Options.EnvironmentVariables["AGENTIDE_WORKTREE_PATH"]);
-            Assert.Equal("feat/graph-multi", wtSession.Options.EnvironmentVariables["AGENTIDE_WORKTREE_BRANCH"]);
+            Assert.Equal(freeWorktree.Id, wtSession.Options.EnvironmentVariables["GROVE_WORKTREE_ID"]);
+            Assert.Equal("wt-graph-multi", wtSession.Options.EnvironmentVariables["GROVE_WORKTREE_NAME"]);
+            Assert.Equal(wtDir, wtSession.Options.EnvironmentVariables["GROVE_WORKTREE_PATH"]);
+            Assert.Equal("feat/graph-multi", wtSession.Options.EnvironmentVariables["GROVE_WORKTREE_BRANCH"]);
 
             var updatedWorktree = state.GetWorktree(freeWorktree.Id)!;
             Assert.NotNull(updatedWorktree);

@@ -87,8 +87,8 @@ public class AgentTranscriptReaderTests
     public void FindTranscript_picks_the_newest_claude_file_for_the_folder()
     {
         var home = Directory.CreateTempSubdirectory("grove-home-");
-        var cwd = @"C:\Users\dm\orca\projects\AgentIde";
-        var projectDir = Directory.CreateDirectory(Path.Combine(home.FullName, ".claude", "projects", "C--Users-dm-orca-projects-AgentIde"));
+        var cwd = @"C:\repo\Grove";
+        var projectDir = Directory.CreateDirectory(Path.Combine(home.FullName, ".claude", "projects", "C--repo-Grove"));
         var old = Path.Combine(projectDir.FullName, "old.jsonl");
         var fresh = Path.Combine(projectDir.FullName, "fresh.jsonl");
         File.WriteAllText(old, "");

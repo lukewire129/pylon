@@ -24,7 +24,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
     [Fact]
     public async Task ChiefBot_MigratesFromV3ToV4_ScaffoldsHarness_IsEditable_IsProtectedFromDelete_AndOpensAsDefaultEntry()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-chief-v4-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-chief-v4-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
         var botsRoot = Path.Combine(tempRoot, "bots");
         var customChiefHarness = Path.Combine(tempRoot, "custom-chief");
@@ -176,7 +176,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
     [Fact]
     public async Task WorkflowProcess_CrudReorderToggle_SyncsWorkflowMd_AndSupportsKestrelApiEndToEnd()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-wf-e2e-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-wf-e2e-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
         var botsRoot = Path.Combine(tempRoot, "bots");
         Directory.CreateDirectory(tempRoot);
@@ -288,7 +288,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
     [Fact]
     public async Task HarnessTree_ExploresRecursively_FiltersSystemFiles_CreatesEntries_BlocksPathTraversal_AndSavesInCodeAndMarkdownEditors()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-htree-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-htree-{Guid.NewGuid():N}");
         var botsRoot = Path.Combine(tempRoot, "bots");
         var missingHarnessDir = Path.Combine(tempRoot, "missing-harness");
         var emptyHarnessDir = Path.Combine(tempRoot, "empty-harness");
@@ -459,7 +459,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
         Assert.True(shell.IsWorkScopeActive);
         Assert.Equal(2, shell.ActiveWorkOpenProjects.Count);
         Assert.Contains(shell.ActiveWorkOpenProjects, p => p.ProjectId == "proj-checkout" && p.OpenWorktreeCount == 3);
-        Assert.Contains(shell.ActiveWorkOpenProjects, p => p.ProjectId == "proj-agentide" && p.OpenWorktreeCount == 1);
+        Assert.Contains(shell.ActiveWorkOpenProjects, p => p.ProjectId == "proj-grove" && p.OpenWorktreeCount == 1);
 
         Assert.Equal(2, sidebar.OpenWorkProjectCount);
         Assert.Equal(4, sidebar.OpenWorkWorktreeCount);
@@ -475,11 +475,11 @@ public sealed class ChiefWorkflowHarnessWorkTests
         Assert.Equal(2, graphTab.Snapshot.OpenProjects.Count);
 
         // Clicking an open project chip focuses that project's worktree
-        var ideSummary = shell.ActiveWorkOpenProjects.First(p => p.ProjectId == "proj-agentide");
+        var ideSummary = shell.ActiveWorkOpenProjects.First(p => p.ProjectId == "proj-grove");
         shell.SelectWorkOpenProjectCommand.Execute(ideSummary);
         await Task.Delay(40);
         Assert.Equal("wt-ide-main", sidebar.SelectedWorktreeId);
-        Assert.Equal("agentide-main", inspector.ActiveTargetName);
+        Assert.Equal("grove-main", inspector.ActiveTargetName);
 
         // Switch to empty work -> shows empty-projects guidance & unattached project picker
         var emptyScope = shell.ScopeOptions.First(s => s.WorkId == emptyWork.Id);
@@ -509,7 +509,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
     [Fact]
     public async Task LargeAndBinaryFiles_OpenAsForcedReadOnly_AndBlockSaveFromOverwritingOriginalContent()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-readonly-guard-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-readonly-guard-{Guid.NewGuid():N}");
         var botsRoot = Path.Combine(tempRoot, "bots");
         Directory.CreateDirectory(tempRoot);
 
@@ -594,7 +594,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
     [Fact]
     public async Task SidebarEmptyHintAndSubtitles_RolePresetFiltering_AndBotDeleteWorkflowSync_BehaveCleanly()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-ux-reg-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-ux-reg-{Guid.NewGuid():N}");
         var botsRoot = Path.Combine(tempRoot, "bots");
         var statePath = Path.Combine(tempRoot, "state.json");
         Directory.CreateDirectory(tempRoot);
@@ -680,7 +680,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
     [Fact]
     public void FirstRun_WithNullSeedAndEmptyStore_InitializesCleanWorkspaceWithChiefAndDefaultGroupsOnly()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-clean-init-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-clean-init-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
         var botsRoot = Path.Combine(tempRoot, "bots");
         Directory.CreateDirectory(tempRoot);

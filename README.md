@@ -13,7 +13,7 @@ WPF + WebView2 기반 멀티 프로젝트 Git Worktree · 에이전트 세션 �
 
 ```text
 C:\Users\<사용자>\.grove\
-├── state.json                       # 앱 상태 (기존 ~/.agentide/state.json 자동 폴백 로드)
+├── state.json                       # 앱 상태
 ├── bots\                            # 봇 하네스 문서
 ├── hooks\grove-hook.ps1             # 에이전트 훅 릴레이 스크립트
 ├── contexts\<worktree-id>.md        # 워크트리별 크로스-에이전트 컨텍스트 스냅샷

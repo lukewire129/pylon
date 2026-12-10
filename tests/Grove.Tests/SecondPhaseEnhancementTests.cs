@@ -60,7 +60,7 @@ public sealed class SecondPhaseEnhancementTests
     [Fact]
     public void BotHarnessService_ScaffoldsAllDefaultFiles_AndPreservesExistingFiles()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-harness-test-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-harness-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
         try
         {
@@ -113,7 +113,7 @@ public sealed class SecondPhaseEnhancementTests
     [Fact]
     public void AddBotDialog_AutoUpdatesHarnessSlug_AndScaffoldsOnConfirm()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-addbot-test-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-addbot-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
         try
         {
@@ -150,7 +150,7 @@ public sealed class SecondPhaseEnhancementTests
     [Fact]
     public async Task KestrelBotApi_SilentUpdate_AndServiceDeleteHonorsHarnessPreservation()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-api-bots-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-api-bots-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
         var harnessService = new BotHarnessService(tempRoot);
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"), harnessService);
@@ -209,7 +209,7 @@ public sealed class SecondPhaseEnhancementTests
     [Fact]
     public async Task MarkdownTab_SupportsThreeModes_TracksDirty_AndSavesRealDiskFile()
     {
-        var tempFile = Path.Combine(Path.GetTempPath(), $"agentide-md-test-{Guid.NewGuid():N}.md");
+        var tempFile = Path.Combine(Path.GetTempPath(), $"grove-md-test-{Guid.NewGuid():N}.md");
         await File.WriteAllTextAsync(tempFile, "# 초기 제목\n\n초기 본문");
 
         try
@@ -305,7 +305,7 @@ public sealed class SecondPhaseEnhancementTests
         });
 
         // Register a project into the new group
-        var tempProjDir = Path.Combine(Path.GetTempPath(), $"agentide-grp-proj-{Guid.NewGuid():N}");
+        var tempProjDir = Path.Combine(Path.GetTempPath(), $"grove-grp-proj-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempProjDir);
         try
         {

@@ -13,7 +13,7 @@ public sealed class QuickWorkAndCrossRepoDiffTests
     [Fact]
     public async Task QuickNewWork_CreatesWorktrees_AggregatesCrossRepoDiff_AndRunsAutoDetectedVerifyAll()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-quick-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-quick-{Guid.NewGuid():N}");
         var liveEdgeDir = Path.Combine(tempRoot, "LiveEdge");
         var edgeManagerDir = Path.Combine(tempRoot, "EdgeManager");
         Directory.CreateDirectory(liveEdgeDir);
@@ -137,7 +137,7 @@ public sealed class QuickWorkAndCrossRepoDiffTests
     [Fact]
     public void DiscoverExternalReferencedGitRepos_FindsSiblingDxModulesRepoFromCsprojAndSlnx()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-extref-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-extref-{Guid.NewGuid():N}");
         var liveEdgeRoot = Path.Combine(tempRoot, "LiveEdge");
         var liveEdgeSrc = Path.Combine(liveEdgeRoot, "src");
         var dxModulesRoot = Path.Combine(tempRoot, "dx.modules");
@@ -177,7 +177,7 @@ public sealed class QuickWorkAndCrossRepoDiffTests
     [Fact]
     public async Task WorkspaceState_GroupRenameDelete_And_ProjectMoveDelete_WorkSafely()
     {
-        var tempDir = Path.Combine(Path.GetTempPath(), $"agentide-grp-{Guid.NewGuid():N}");
+        var tempDir = Path.Combine(Path.GetTempPath(), $"grove-grp-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
 
         try
@@ -261,7 +261,7 @@ public sealed class QuickWorkAndCrossRepoDiffTests
     [Fact]
     public void WorktreeBootstrap_CopiesDefaultConfigsAndWorktreeInclude_WithoutOverwritingTrackedFiles()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-boot-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-boot-{Guid.NewGuid():N}");
         var srcDir = Path.Combine(tempRoot, "repo");
         var wtDir = Path.Combine(tempRoot, "wt-1");
         Directory.CreateDirectory(Path.Combine(srcDir, "Api"));
@@ -297,7 +297,7 @@ public sealed class QuickWorkAndCrossRepoDiffTests
     [Fact]
     public async Task WorktreeCleanup_RemovesWorktreeDeletesMergedLocalBranchAndClosesTabs()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-clean-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-clean-{Guid.NewGuid():N}");
         var repoDir = Path.Combine(tempRoot, "MyRepo");
         var wtDir = Path.Combine(tempRoot, "MyRepo-wt1");
         Directory.CreateDirectory(repoDir);

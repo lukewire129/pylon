@@ -239,7 +239,7 @@ public sealed class GroveTerminalDaemonTests
             new MarkdownRenderService(),
             new DummyLocalApiInfo());
 
-        var tab = tabs.OpenOrFocusPowerShell(Environment.CurrentDirectory, "AgentIde");
+        var tab = tabs.OpenOrFocusPowerShell(Environment.CurrentDirectory, "Grove");
         tab.SplitHorizontal();
 
         Assert.Equal(2, factory.Sessions.Count);
@@ -511,7 +511,7 @@ public sealed class GroveTerminalDaemonTests
         Directory.CreateDirectory(dir);
         try
         {
-            var root = tabs.OpenOrFocusPowerShell(dir, "AgentIde");
+            var root = tabs.OpenOrFocusPowerShell(dir, "Grove");
             Assert.True(root.CanCloseSelf);
 
             root.SplitHorizontal();
@@ -572,14 +572,14 @@ public sealed class GroveTerminalDaemonTests
             WorktreeId = "wt-a"
         };
 
-        var docTab = tabs.OpenOrFocusDocument(fileA, "class A {}", "proj-a", "AgentIde");
+        var docTab = tabs.OpenOrFocusDocument(fileA, "class A {}", "proj-a", "Grove");
         Assert.Equal("Document", docTab.Title);
         Assert.False(docTab.ShowTabHeaderCloseButton);
         Assert.Equal("Program.cs", docTab.DocumentTitle);
         Assert.Single(tabs.Tabs);
 
         // Opening another file in split mode creates a nested split pane inside the same Document tab.
-        tabs.OpenOrFocusDocument(fileB, "# Readme", "proj-a", "AgentIde", openInSplit: true, splitOrientation: WorkspaceSplitOrientation.Horizontal);
+        tabs.OpenOrFocusDocument(fileB, "# Readme", "proj-a", "Grove", openInSplit: true, splitOrientation: WorkspaceSplitOrientation.Horizontal);
         Assert.Single(tabs.Tabs);
         Assert.True(docTab.HasSplitPane);
         var splitChild = docTab.SplitPaneDocument!;

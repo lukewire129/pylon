@@ -2672,19 +2672,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             }
         }
 
-        var defaultUserChiefPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".agentide",
-            "bots",
-            "chief");
-        var configuredChiefPath = _botHarnessService.GetDefaultHarnessPath("chief");
-        if (_enableDiskHarnessSync &&
-            !PathsEqual(defaultUserChiefPath, configuredChiefPath) &&
-            PathsEqual(chief.HarnessPath, defaultUserChiefPath))
-        {
-            chief = chief with { HarnessPath = configuredChiefPath };
-        }
-
         _bots.Insert(0, chief);
         return inserted;
     }

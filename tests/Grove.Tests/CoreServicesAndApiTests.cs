@@ -48,7 +48,7 @@ public sealed class CoreServicesAndApiTests
         var bot = state.AddBot("커스텀봇", "리팩토링 전담", AgentType.Codex, "테스트 추가 봇", SampleWorkspaceSeed.Work1Id);
         Assert.Contains(state.GetBotsForScope(SampleWorkspaceSeed.Work1Id), b => b.Id == bot.Id);
 
-        var tempDir = Path.Combine(Path.GetTempPath(), $"agentide-test-{Guid.NewGuid():N}");
+        var tempDir = Path.Combine(Path.GetTempPath(), $"grove-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         try
         {
@@ -129,7 +129,7 @@ public sealed class CoreServicesAndApiTests
 
         using var session = new PowerShellSession(new PowerShellSessionOptions(
             Directory.GetCurrentDirectory(),
-            new Dictionary<string, string> { ["AGENTIDE_BOT"] = "bot-smoke" }));
+            new Dictionary<string, string> { ["GROVE_BOT_ID"] = "bot-smoke" }));
 
         session.OutputReceived += (_, chunk) =>
         {
@@ -148,7 +148,7 @@ public sealed class CoreServicesAndApiTests
 
         session.Start();
         await Task.Delay(500);
-        await session.SendCommandAsync("Write-Output \"BOT_RESULT=$env:AGENTIDE_BOT\"");
+        await session.SendCommandAsync("Write-Output \"BOT_RESULT=$env:GROVE_BOT_ID\"");
 
         var matched = await outputTcs.Task.WaitAsync(TimeSpan.FromSeconds(12));
         Assert.Contains("BOT_RESULT=bot-smoke", matched);
@@ -157,7 +157,7 @@ public sealed class CoreServicesAndApiTests
     [Fact]
     public async Task GitService_RealTempRepository_ListsBranches_CreatesBranches_AndAddsWorktrees()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-git-real-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-git-real-{Guid.NewGuid():N}");
         var repoDir = Path.Combine(tempRoot, "sample-repo");
         var nonGitDir = Path.Combine(tempRoot, "not-a-repo");
         var newBranchWtDir = Path.Combine(tempRoot, "wt-parent", "wt-new-feature");
@@ -282,7 +282,7 @@ public sealed class CoreServicesAndApiTests
     [Fact]
     public void BotHarnessService_ReadHarnessInfo_AndUpdateBotSync_HandleValidMissingAndCorruptFilesSafely()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-harness-info-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-harness-info-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
 
         try
@@ -379,8 +379,8 @@ public sealed class CoreServicesAndApiTests
     private static async Task InitializeTempGitRepoAsync(string repoDir)
     {
         await RunGitTestCommandAsync(repoDir, "init", "-b", "main");
-        await RunGitTestCommandAsync(repoDir, "config", "user.name", "AgentIde Test");
-        await RunGitTestCommandAsync(repoDir, "config", "user.email", "test@agentide.local");
+        await RunGitTestCommandAsync(repoDir, "config", "user.name", "Grove Test");
+        await RunGitTestCommandAsync(repoDir, "config", "user.email", "test@grove.local");
         await File.WriteAllTextAsync(Path.Combine(repoDir, "README.md"), "# Temp Git Repo\n", Encoding.UTF8);
         await RunGitTestCommandAsync(repoDir, "add", "README.md");
         await RunGitTestCommandAsync(repoDir, "commit", "-m", "initial commit");

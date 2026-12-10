@@ -40,7 +40,7 @@ public sealed class WorktreePurposeTests
     [Fact]
     public async Task RightInspector_ShowsPurposeForWorktree_SupportsInlineEditAndCollapse_AndHidesForProject()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-wt-insp-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-wt-insp-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
         Directory.CreateDirectory(tempRoot);
 
@@ -139,7 +139,7 @@ public sealed class WorktreePurposeTests
     [Fact]
     public async Task AddWorktreeDialog_ValidatesCreatesWithPurpose_AndPersistsAcrossRestart()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-wt-dlg-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-wt-dlg-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
         Directory.CreateDirectory(tempRoot);
 

@@ -214,11 +214,6 @@ public static class WorktreeBootstrapService
                 return "& \".grove\\setup.ps1\"";
             }
 
-            var legacyScriptPath = Path.Combine(sourceRootPath, ".agentide", "setup.ps1");
-            if (File.Exists(legacyScriptPath))
-            {
-                return "& \".agentide\\setup.ps1\"";
-            }
         }
 
         return null;

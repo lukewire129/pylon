@@ -1,3 +1,4 @@
+using Grove.Core.Core.Services;
 namespace Grove.Core.Core.Domain;
 
 public sealed record SeedData(
@@ -92,10 +93,7 @@ public static class SampleWorkspaceSeed
 
         var defaultBotsRoot = !string.IsNullOrWhiteSpace(botsRootDirectory)
             ? Path.GetFullPath(botsRootDirectory.Trim())
-            : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".agentide",
-                "bots");
+            : GrovePaths.DefaultBotsDirectory;
 
         var bots = new List<BotModel>
         {
@@ -169,8 +167,8 @@ public static class SampleWorkspaceSeed
                 false,
                 DefaultProjectGroupIds.Company),
             new(
-                "proj-agentide",
-                "AgentIde",
+                "proj-grove",
+                "Grove",
                 realRepoPath,
                 "main",
                 "멀티 봇 · Git Worktree 오케스트레이션 WPF IDE 저장소",
@@ -234,20 +232,20 @@ public static class SampleWorkspaceSeed
             // 작업 #1: 실제 디스크 레포에 연결된 워크트리
             new(
                 "wt-ide-main",
-                "proj-agentide",
+                "proj-grove",
                 Work1Id,
-                "agentide-main",
+                "grove-main",
                 "main",
                 realRepoPath,
                 "bot-ui",
-                "실제 AgentIde 로컬 워크트리 — 실시간 파일 트리, Git Diff, PowerShell 연동",
+                "실제 Grove 로컬 워크트리 — 실시간 파일 트리, Git Diff, PowerShell 연동",
                 WorkStatus.InProgress,
                 19,
                 2,
                 hasRealRepo,
                 "메인 비서·업무 프로세스 연동, 하네스 폴더 트리 및 작업 활성 프로젝트 표시 기능을 실환경에서 점검합니다."),
 
-            // 작업 #2: AuthGateway 아래 2개 워크트리 + AgentIde 1개
+            // 작업 #2: AuthGateway 아래 2개 워크트리 + Grove 1개
             new(
                 "wt-token-rotation",
                 "proj-auth",
@@ -278,7 +276,7 @@ public static class SampleWorkspaceSeed
                 "다중 API 동시 401 만료 상황에서 단일 갱신 락이 데드락 없이 모든 대기 요청을 재시도하는지 E2E 검증했습니다."),
             new(
                 "wt-token-hooks",
-                "proj-agentide",
+                "proj-grove",
                 Work2Id,
                 "wt-token-hooks",
                 "feat/local-api-token",
@@ -289,12 +287,12 @@ public static class SampleWorkspaceSeed
                 8,
                 1,
                 hasRealRepo,
-                "봇 터미널 실행 시 AGENTIDE_API·AGENTIDE_TOKEN 환경변수 주입과 로컬 Kestrel 인증 헤더 동작을 점검합니다."),
+                "봇 터미널 실행 시 GROVE_API_URL·GROVE_API_TOKEN 환경변수 주입과 로컬 Kestrel 인증 헤더 동작을 점검합니다."),
 
             // 작업 #3: 완료된 작업
             new(
                 "wt-cli-cleanup",
-                "proj-agentide",
+                "proj-grove",
                 Work3Id,
                 "wt-cli-cleanup",
                 "chore/worktree-prune",
@@ -327,12 +325,12 @@ public static class SampleWorkspaceSeed
             new(
                 Work1Id,
                 "작업 #1 · 결제 모듈 리팩토링 & UI 개편",
-                "결제 코어 분리(3개 워크트리 병렬 진행) 및 AgentIde UI 연동을 동시 추진합니다.",
+                "결제 코어 분리(3개 워크트리 병렬 진행) 및 Grove UI 연동을 동시 추진합니다.",
                 WorkStatus.PendingApproval,
                 true,
                 "wt-payment-ui: 결제 카드 토큰 저장 스키마 마이그레이션 반영 승인 필요",
                 ["bot-arch", "bot-ui", "bot-qa"],
-                ["proj-checkout", "proj-agentide"],
+                ["proj-checkout", "proj-grove"],
                 now.AddHours(-3)),
             new(
                 Work2Id,
@@ -342,7 +340,7 @@ public static class SampleWorkspaceSeed
                 false,
                 null,
                 ["bot-sec", "bot-qa", "bot-ci"],
-                ["proj-auth", "proj-agentide"],
+                ["proj-auth", "proj-grove"],
                 now.AddHours(-1.5)),
             new(
                 Work3Id,
@@ -352,7 +350,7 @@ public static class SampleWorkspaceSeed
                 false,
                 null,
                 ["bot-arch", "bot-ci"],
-                ["proj-agentide"],
+                ["proj-grove"],
                 now.AddDays(-1))
         };
 

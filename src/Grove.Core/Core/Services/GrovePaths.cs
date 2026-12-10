@@ -8,16 +8,11 @@ namespace Grove.Core.Core.Services;
 public static partial class GrovePaths
 {
     public const string RootFolderName = ".grove";
-    public const string LegacyRootFolderName = ".agentide";
 
     public static string UserRootDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), RootFolderName);
 
-    public static string LegacyUserRootDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), LegacyRootFolderName);
-
     public static string DefaultStateFilePath => Path.Combine(UserRootDirectory, "state.json");
-    public static string LegacyStateFilePath => Path.Combine(LegacyUserRootDirectory, "state.json");
     public static string DefaultBotsDirectory => Path.Combine(UserRootDirectory, "bots");
     public static string DefaultWorksDirectory => Path.Combine(UserRootDirectory, "works");
     public static string DefaultContextsDirectory => Path.Combine(UserRootDirectory, "contexts");

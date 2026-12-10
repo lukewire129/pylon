@@ -121,9 +121,9 @@ public sealed class MainShellScopeAndTabTests
         Assert.Equal("claude", agentTab.AgentBadge);
 
         var agentSession = sessionFactory.CreatedSessions.Last();
-        Assert.Equal("http://127.0.0.1:54321", agentSession.Options.EnvironmentVariables["AGENTIDE_API"]);
-        Assert.Equal("bot-arch", agentSession.Options.EnvironmentVariables["AGENTIDE_BOT"]);
-        Assert.Contains("CheckoutPlatform=", agentSession.Options.EnvironmentVariables["AGENTIDE_PROJECTS"]);
+        Assert.Equal("http://127.0.0.1:54321", agentSession.Options.EnvironmentVariables["GROVE_API_URL"]);
+        Assert.Equal("bot-arch", agentSession.Options.EnvironmentVariables["GROVE_BOT_ID"]);
+        Assert.Contains("CheckoutPlatform=", agentSession.Options.EnvironmentVariables["GROVE_PROJECTS"]);
 
         shell.Sidebar.SelectBotCommand.Execute(bot);
         Assert.Equal(2, shell.Workspace.Tabs.Count);
@@ -221,7 +221,7 @@ public sealed class MainShellScopeAndTabTests
     [Fact]
     public async Task BotInspector_LoadsHarnessAndSession_EditsSettingsInline_AndOpensHarnessFolder()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-bot-insp-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-bot-insp-{Guid.NewGuid():N}");
         var botsRoot = Path.Combine(tempRoot, "bots");
         var customHarnessDir = Path.Combine(tempRoot, "custom-harness");
         Directory.CreateDirectory(tempRoot);
@@ -366,7 +366,7 @@ public sealed class MainShellScopeAndTabTests
     [Fact]
     public async Task WorktreeParticipantsAndContextTerminal_OpensIndependentTabs_InjectsEnv_AndProtectsGlobalSession()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-wt-ctx-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-wt-ctx-{Guid.NewGuid():N}");
         var botsRoot = Path.Combine(tempRoot, "bots");
         var globalDir = Path.Combine(tempRoot, "global-dir");
         var wt1Dir = Path.Combine(tempRoot, "wt-alpha");
@@ -450,10 +450,10 @@ public sealed class MainShellScopeAndTabTests
             Assert.Equal(wt1Dir, wt1Tab.WorkingDirectory);
 
             var wt1Session = sessionFactory.CreatedSessions.Last();
-            Assert.Equal(wt1.Id, wt1Session.Options.EnvironmentVariables["AGENTIDE_WORKTREE_ID"]);
-            Assert.Equal(wt1.Name, wt1Session.Options.EnvironmentVariables["AGENTIDE_WORKTREE_NAME"]);
-            Assert.Equal(wt1.Path, wt1Session.Options.EnvironmentVariables["AGENTIDE_WORKTREE_PATH"]);
-            Assert.Equal(wt1.BranchName, wt1Session.Options.EnvironmentVariables["AGENTIDE_WORKTREE_BRANCH"]);
+            Assert.Equal(wt1.Id, wt1Session.Options.EnvironmentVariables["GROVE_WORKTREE_ID"]);
+            Assert.Equal(wt1.Name, wt1Session.Options.EnvironmentVariables["GROVE_WORKTREE_NAME"]);
+            Assert.Equal(wt1.Path, wt1Session.Options.EnvironmentVariables["GROVE_WORKTREE_PATH"]);
+            Assert.Equal(wt1.BranchName, wt1Session.Options.EnvironmentVariables["GROVE_WORKTREE_BRANCH"]);
 
             // 2. Same bot in wt2 -> independent tab
             shell.OpenAgentTerminal(bot, wt2);
@@ -607,7 +607,7 @@ public sealed class MainShellScopeAndTabTests
     [Fact]
     public async Task WorktreeAndBranchDialog_SupportsTwoModes_OptionalPurpose_NoBotAssign_AndGitErrorReporting()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-wt-modes-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-wt-modes-{Guid.NewGuid():N}");
         var repoDir = Path.Combine(tempRoot, "my-repo");
         Directory.CreateDirectory(repoDir);
 

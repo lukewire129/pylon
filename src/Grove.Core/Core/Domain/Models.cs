@@ -303,7 +303,7 @@ public static class BotRolePresetMetadata
                 ## 핵심 책임
                 - 오너의 첫 대화 창구(메인 비서)로서 요청을 정리하고 적절한 작업·워크트리·전문 봇으로 연결합니다.
                 - `WORKFLOW.md`에 정의된 업무 프로세스(위임 규칙)를 기준으로 전문 봇 호출 순서를 안내·조율합니다.
-                - 오너와 합의한 새 위임 규칙은 AgentIde 로컬 API(`/api/workflows`)로 즉시 반영합니다.
+                - 오너와 합의한 새 위임 규칙은 Grove 로컬 API(`/api/workflows`)로 즉시 반영합니다.
 
                 ## 작업 원칙
                 - 오너가 전문 봇이나 특정 작업 탭으로 직접 대화하는 자유도를 존중합니다.

@@ -929,12 +929,12 @@ public sealed class GroveWorkAndPluginTests
         var sessionFactory = new FakePowerShellSessionFactory();
         var root = new Grove.Core.ViewModels.Features.Workspace.TerminalTabViewModel(
             "ps:focus-header",
-            "AgentIde",
+            "Grove",
             Path.GetTempPath(),
             sessionFactory,
             new ImmediateUiDispatcher(),
             new Dictionary<string, string>(),
-            label: "AgentIde");
+            label: "Grove");
 
         try
         {

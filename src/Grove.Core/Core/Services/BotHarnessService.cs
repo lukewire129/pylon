@@ -872,8 +872,8 @@ public sealed class BotHarnessService : IBotHarnessService
         var sb = new StringBuilder();
         sb.AppendLine($"# WORKFLOW — {chiefBot.Name} 업무 프로세스 (위임 규칙)");
         sb.AppendLine();
-        sb.AppendLine("> 이 문서는 AgentIde `state.json`과 양방향 동기화되는 단일 진실 원천(SSoT) 요약본입니다.");
-        sb.AppendLine("> 대화 중 오너와 새 위임 규칙을 합의하면 `$AGENTIDE_API/api/workflows` (`GET`/`POST`/`PUT`/`DELETE`)로 즉시 반영할 수 있습니다.");
+        sb.AppendLine("> 이 문서는 Grove `state.json`과 양방향 동기화되는 단일 진실 원천(SSoT) 요약본입니다.");
+        sb.AppendLine("> 대화 중 오너와 새 위임 규칙을 합의하면 `$GROVE_API_URL/api/workflows` (`GET`/`POST`/`PUT`/`DELETE`)로 즉시 반영할 수 있습니다.");
         sb.AppendLine();
         sb.AppendLine($"- **메인 비서:** {chiefBot.Name} (`{chiefBot.Id}` · `{chiefBot.AgentBadge}`)");
         sb.AppendLine($"- **활성 규칙:** {activeCount} / 전체 {orderedRules.Count}");
@@ -882,7 +882,7 @@ public sealed class BotHarnessService : IBotHarnessService
         if (orderedRules.Count == 0)
         {
             sb.AppendLine("## 등록된 위임 규칙 없음");
-            sb.AppendLine("- 아직 등록된 업무 프로세스 규칙이 없습니다. AgentIde 「업무 프로세스」 탭 또는 `/api/workflows`로 규칙을 추가하세요.");
+            sb.AppendLine("- 아직 등록된 업무 프로세스 규칙이 없습니다. Grove 「업무 프로세스」 탭 또는 `/api/workflows`로 규칙을 추가하세요.");
             return sb.ToString();
         }
 
@@ -977,20 +977,20 @@ public sealed class BotHarnessService : IBotHarnessService
 
             ## 작업 규칙
             - 중요한 설계 결정이나 회귀 위험 요소는 작업 종료 전 `MEMORY.md`에 짧게 남깁니다.
-            - 작업·워크트리 상태 변경 및 `-p` 비대화형 실행은 AgentIde 로컬 API(`/api/works`, `/api/worktrees`)를 통해 동기화합니다.
+            - 작업·워크트리 상태 변경 및 `-p` 비대화형 실행은 Grove 로컬 API(`/api/works`, `/api/worktrees`)를 통해 동기화합니다.
             """;
     }
 
     private static string BuildOrchestratorGuideMarkdown(BotModel bot, IReadOnlyList<ProjectModel> projects)
     {
         var projectLines = projects.Count == 0
-            ? "- (아직 등록된 프로젝트가 없습니다. `GET $env:AGENTIDE_API/api/projects`로 최신 목록을 조회하세요.)"
+            ? "- (아직 등록된 프로젝트가 없습니다. `GET $env:GROVE_API_URL/api/projects`로 최신 목록을 조회하세요.)"
             : string.Join("\r\n", projects.Select(p => $"- **{p.Name}** (`{p.Id}`): `{p.RootPath}` (기본 브랜치: `{p.DefaultBranch}`)"));
 
         return $$"""
-            # {{bot.Name}} — AgentIde 오케스트레이터 지침
+            # {{bot.Name}} — Grove 오케스트레이터 지침
 
-            당신은 AgentIde의 **메인 비서(오케스트레이터)**입니다.
+            당신은 Grove의 **메인 비서(오케스트레이터)**입니다.
             모든 요청에 무조건 작업이나 워크트리를 만들지 말고, 아래 **판단 기준**에 따라 유연하게 행동하세요.
 
             ## 1. 직접 답변할 때 (작업·워크트리 생성 금지)
@@ -1011,7 +1011,7 @@ public sealed class BotHarnessService : IBotHarnessService
             {{projectLines}}
 
             ## 멀티 프로젝트 조사/구현 실행 방법 (원샷 API)
-            환경변수 `$env:AGENTIDE_API`, `$env:AGENTIDE_TOKEN`이 자동으로 주입되어 있습니다.
+            환경변수 `$env:GROVE_API_URL`, `$env:GROVE_API_TOKEN`이 자동으로 주입되어 있습니다.
             위 2번 조건에 해당할 때만 PowerShell에서 아래처럼 호출해 **작업 생성 + 프로젝트별 실제 Git 워크트리 생성 + 워커 병렬 실행**을 시작하세요:
 
             ```powershell
@@ -1025,16 +1025,16 @@ public sealed class BotHarnessService : IBotHarnessService
               )
             } | ConvertTo-Json -Depth 5
 
-            Invoke-RestMethod -Method Post -Uri "$env:AGENTIDE_API/api/orchestrate" `
-              -Headers @{ "X-AgentIde-Token" = $env:AGENTIDE_TOKEN } `
+            Invoke-RestMethod -Method Post -Uri "$env:GROVE_API_URL/api/orchestrate" `
+              -Headers @{ "X-Grove-Token" = $env:GROVE_API_TOKEN } `
               -ContentType "application/json; charset=utf-8" `
               -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
             ```
 
             ## 결과 수신 및 동적 초대 규칙 (Zero-Protocol)
             - 워커 에이전트에게 별도 API 호출이나 JSON 규격을 강요하지 마세요. 워커는 각 워크트리에서 평소처럼 조사/코딩하고 자연어로 결과만 남기면 됩니다.
-            - 진행 중 다른 등록 프로젝트도 추가로 확인이 필요하면 `POST $env:AGENTIDE_API/api/works/{workId}/invite` (`{ project, prompt, autoRun: true }`)로 해당 프로젝트를 이 작업방에 바로 초대하세요.
-            - 모든 워크트리 워커가 종료되면 AgentIde가 자동으로 각 워크트리의 결과 요약을 이 대화창으로 전달(Wake-up)합니다.
+            - 진행 중 다른 등록 프로젝트도 추가로 확인이 필요하면 `POST $env:GROVE_API_URL/api/works/{workId}/invite` (`{ project, prompt, autoRun: true }`)로 해당 프로젝트를 이 작업방에 바로 초대하세요.
+            - 모든 워크트리 워커가 종료되면 Grove가 자동으로 각 워크트리의 결과 요약을 이 대화창으로 전달(Wake-up)합니다.
             - 전달받은 프로젝트별 결과를 교차 분석해 사용자에게 최종 결론과 수정 제안을 보고하세요.
             """;
     }
