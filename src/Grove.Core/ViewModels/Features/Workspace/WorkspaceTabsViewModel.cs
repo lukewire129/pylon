@@ -703,7 +703,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
     public TerminalTabViewModel? FindPowerShellTab(string workingDirectory)
     {
-        var key = BuildPowerShellTabKey(workingDirectory);
+        var key = TerminalSessionKey.ForFolder(workingDirectory);
         return FindTab<TerminalTabViewModel>(key);
     }
 
