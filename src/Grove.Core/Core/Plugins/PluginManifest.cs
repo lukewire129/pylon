@@ -7,6 +7,34 @@ public sealed record PluginRunSpec(string Command, IReadOnlyList<string> Args);
 
 public sealed record PluginCardSpec(string Title, string Entry);
 
+public enum PluginConfigFieldType
+{
+    String,
+    Number,
+    Select,
+    /// <summary>One value per line; stored as a JSON string array.</summary>
+    Lines
+}
+
+/// <summary>One input of the settings form Grove draws for a plugin. Values end up in &lt;data dir&gt;/config.json.</summary>
+public sealed record PluginConfigField(
+    string Key,
+    string Label,
+    string Description,
+    PluginConfigFieldType Type,
+    IReadOnlyList<string> Options,
+    string? Default,
+    double? Min,
+    bool Required,
+    string? ShowWhenKey,
+    string? ShowWhenValue);
+
+/// <summary>
+/// A command-line tool the plugin needs (only allow-listed names, see <see cref="PluginToolChecker"/>).
+/// It is required only while config[WhenKey] == WhenValue (always when WhenKey is null).
+/// </summary>
+public sealed record PluginToolRequirement(string Name, string? WhenKey, string? WhenValue, string? HostConfigKey);
+
 /// <summary>
 /// plugin.json of a Grove plugin. Plugins are out-of-process Node programs: Grove only starts/stops them.
 /// </summary>
@@ -17,7 +45,13 @@ public sealed record PluginManifest(
     string Description,
     PluginRunSpec Run,
     int MinNodeMajor,
-    PluginCardSpec? Card);
+    PluginCardSpec? Card,
+    IReadOnlyList<PluginConfigField>? Config = null,
+    IReadOnlyList<PluginToolRequirement>? Tools = null)
+{
+    public IReadOnlyList<PluginConfigField> ConfigFields => Config ?? [];
+    public IReadOnlyList<PluginToolRequirement> ToolRequirements => Tools ?? [];
+}
 
 public sealed record PluginManifestParseResult(PluginManifest? Manifest, string? Error)
 {
@@ -31,6 +65,9 @@ public static partial class PluginManifestParser
 
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,39}$", RegexOptions.Compiled)]
     private static partial Regex IdRegex();
+
+    [GeneratedRegex("^[A-Za-z][A-Za-z0-9_]{0,39}$", RegexOptions.Compiled)]
+    private static partial Regex KeyRegex();
 
     [GeneratedRegex(@"\d+", RegexOptions.Compiled)]
     private static partial Regex DigitsRegex();
@@ -140,6 +177,113 @@ public static partial class PluginManifestParser
                 }
             }
 
+            var tools = new List<PluginToolRequirement>();
+            if (root.TryGetProperty("requires", out var req2)
+                && req2.ValueKind == JsonValueKind.Object
+                && req2.TryGetProperty("tools", out var toolsEl)
+                && toolsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var t in toolsEl.EnumerateArray())
+                {
+                    var toolName = GetString(t, "name");
+                    if (toolName is null || !PluginToolChecker.AllowedTools.Contains(toolName))
+                    {
+                        return new(null, $"requires.tools에는 {string.Join(", ", PluginToolChecker.AllowedTools)}만 쓸 수 있습니다.");
+                    }
+
+                    string? whenKey = null, whenValue = null;
+                    if (t.TryGetProperty("when", out var when) && when.ValueKind == JsonValueKind.Object)
+                    {
+                        var first = when.EnumerateObject().FirstOrDefault();
+                        if (first.Value.ValueKind == JsonValueKind.String)
+                        {
+                            whenKey = first.Name;
+                            whenValue = first.Value.GetString();
+                        }
+                    }
+
+                    tools.Add(new PluginToolRequirement(toolName, whenKey, whenValue, GetString(t, "hostConfigKey")));
+                }
+            }
+
+            var configFields = new List<PluginConfigField>();
+            if (root.TryGetProperty("config", out var cfgEl) && cfgEl.ValueKind == JsonValueKind.Array)
+            {
+                var keys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var f in cfgEl.EnumerateArray())
+                {
+                    var key = GetString(f, "key");
+                    if (key is null || !KeyRegex().IsMatch(key))
+                    {
+                        return new(null, "config[].key는 영문, 숫자, '_'만 사용할 수 있습니다.");
+                    }
+
+                    if (!keys.Add(key))
+                    {
+                        return new(null, $"config key '{key}'가 중복됩니다.");
+                    }
+
+                    var type = (GetString(f, "type") ?? "string").ToLowerInvariant() switch
+                    {
+                        "string" => PluginConfigFieldType.String,
+                        "number" => PluginConfigFieldType.Number,
+                        "select" => PluginConfigFieldType.Select,
+                        "lines" => PluginConfigFieldType.Lines,
+                        _ => (PluginConfigFieldType?)null
+                    };
+                    if (type is null)
+                    {
+                        return new(null, $"config '{key}'의 type은 string, number, select, lines 중 하나여야 합니다.");
+                    }
+
+                    var options = new List<string>();
+                    if (f.TryGetProperty("options", out var optEl) && optEl.ValueKind == JsonValueKind.Array)
+                    {
+                        options.AddRange(optEl.EnumerateArray().Where(o => o.ValueKind == JsonValueKind.String).Select(o => o.GetString()!));
+                    }
+
+                    if (type == PluginConfigFieldType.Select && options.Count == 0)
+                    {
+                        return new(null, $"config '{key}'(select)에 options가 필요합니다.");
+                    }
+
+                    string? def = null;
+                    if (f.TryGetProperty("default", out var defEl))
+                    {
+                        def = defEl.ValueKind switch
+                        {
+                            JsonValueKind.String => defEl.GetString(),
+                            JsonValueKind.Number => defEl.GetRawText(),
+                            _ => null
+                        };
+                    }
+
+                    double? min = f.TryGetProperty("min", out var minEl) && minEl.ValueKind == JsonValueKind.Number ? minEl.GetDouble() : null;
+                    string? showKey = null, showValue = null;
+                    if (f.TryGetProperty("showWhen", out var sw) && sw.ValueKind == JsonValueKind.Object)
+                    {
+                        var first = sw.EnumerateObject().FirstOrDefault();
+                        if (first.Value.ValueKind == JsonValueKind.String)
+                        {
+                            showKey = first.Name;
+                            showValue = first.Value.GetString();
+                        }
+                    }
+
+                    configFields.Add(new PluginConfigField(
+                        key,
+                        GetString(f, "label") ?? key,
+                        GetString(f, "description") ?? string.Empty,
+                        type.Value,
+                        options,
+                        def,
+                        min,
+                        f.TryGetProperty("required", out var reqEl) && reqEl.ValueKind == JsonValueKind.True,
+                        showKey,
+                        showValue));
+                }
+            }
+
             PluginCardSpec? card = null;
             if (root.TryGetProperty("card", out var cardEl) && cardEl.ValueKind == JsonValueKind.Object)
             {
@@ -160,7 +304,9 @@ public static partial class PluginManifestParser
                     GetString(root, "description") ?? string.Empty,
                     new PluginRunSpec("node", args),
                     minNode,
-                    card),
+                    card,
+                    configFields,
+                    tools),
                 null);
         }
     }

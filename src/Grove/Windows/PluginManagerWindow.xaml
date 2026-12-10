@@ -4,7 +4,7 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="Grove 플러그인"
                  Width="780"
-                 Height="520"
+                 Height="640"
                  MinWidth="560"
                  MinHeight="360"
                  WindowStartupLocation="CenterOwner"
@@ -117,12 +117,18 @@
 
                 <StackPanel Grid.Row="0" DataContext="{Binding SelectedItem}">
                     <DockPanel>
-                        <ui:Button DockPanel.Dock="Right"
-                                   Content="{Binding ToggleToolTip}"
-                                   Appearance="Primary"
-                                   IsEnabled="{Binding CanToggle}"
-                                   Command="{Binding DataContext.ToggleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                   CommandParameter="{Binding}" />
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <ui:Button Content="카드 열기"
+                                       Margin="0,0,8,0"
+                                       Visibility="{Binding HasCard, Converter={StaticResource BoolToVisibility}}"
+                                       Command="{Binding DataContext.OpenCardCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                            <ui:Button Content="{Binding ToggleToolTip}"
+                                       Appearance="Primary"
+                                       IsEnabled="{Binding CanToggle}"
+                                       Command="{Binding DataContext.ToggleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                        </StackPanel>
                         <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
                         <TextBlock Text="{Binding VersionText}"
                                    Foreground="{DynamicResource TextMutedBrush}"
@@ -134,22 +140,91 @@
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                Margin="0,6,0,0" />
                     <TextBlock Text="{Binding Detail}"
+                               TextWrapping="Wrap"
                                Foreground="{DynamicResource TextMutedBrush}"
                                FontSize="{StaticResource FontSizeSmall}"
-                               Margin="0,6,0,8" />
-                    <TextBlock Text="로그" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,4,0,4" />
+                               Margin="0,6,0,0" />
+                    <TextBlock Text="{Binding ToolText}"
+                               Visibility="{Binding HasToolText, Converter={StaticResource BoolToVisibility}}"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Margin="0,2,0,0" />
                 </StackPanel>
 
-                <TextBox Grid.Row="1"
-                         x:Name="LogBox"
-                         Text="{Binding SelectedLogs, Mode=OneWay}"
-                         IsReadOnly="True"
-                         TextWrapping="NoWrap"
-                         FontFamily="{DynamicResource MonoFontFamily}"
-                         FontSize="12"
-                         VerticalScrollBarVisibility="Auto"
-                         HorizontalScrollBarVisibility="Auto"
-                         TextChanged="OnLogTextChanged" />
+                <TabControl Grid.Row="1" Margin="0,10,0,0" Background="Transparent">
+                    <TabItem Header="설정">
+                        <Grid>
+                            <TextBlock Text="이 플러그인은 설정이 없습니다."
+                                       Visibility="{Binding HasConfig, Converter={StaticResource InverseBoolToVisibility}}"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       Margin="4,12,0,0" />
+                            <Grid Visibility="{Binding HasConfig, Converter={StaticResource BoolToVisibility}}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="4,10,12,0">
+                                    <ItemsControl ItemsSource="{Binding ConfigFields}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="0,0,0,14"
+                                                            Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock Text="{Binding LabelText}" Style="{StaticResource FormLabelTextStyle}" />
+                                                    <TextBlock Text="{Binding Description}"
+                                                               Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="{DynamicResource TextMutedBrush}"
+                                                               FontSize="11"
+                                                               Margin="0,1,0,4" />
+                                                    <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                                             Visibility="{Binding IsPlainText, Converter={StaticResource BoolToVisibility}}" />
+                                                    <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                                             Visibility="{Binding IsLines, Converter={StaticResource BoolToVisibility}}"
+                                                             AcceptsReturn="True"
+                                                             TextWrapping="NoWrap"
+                                                             Height="84"
+                                                             VerticalScrollBarVisibility="Auto" />
+                                                    <ComboBox ItemsSource="{Binding Options}"
+                                                              SelectedItem="{Binding Value, Mode=TwoWay}"
+                                                              Visibility="{Binding IsSelect, Converter={StaticResource BoolToVisibility}}" />
+                                                    <TextBlock Text="{Binding Error}"
+                                                               Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}"
+                                                               Foreground="{DynamicResource StatusDangerBrush}"
+                                                               TextWrapping="Wrap"
+                                                               FontSize="{StaticResource FontSizeSmall}"
+                                                               Margin="0,4,0,0" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <DockPanel Grid.Row="1" Margin="4,6,0,0">
+                                    <ui:Button DockPanel.Dock="Left"
+                                               Content="저장"
+                                               Appearance="Primary"
+                                               Command="{Binding SaveConfigCommand}" />
+                                    <TextBlock Text="{Binding ConfigMessage}"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center"
+                                               TextWrapping="Wrap"
+                                               Margin="12,0,0,0" />
+                                </DockPanel>
+                            </Grid>
+                        </Grid>
+                    </TabItem>
+                    <TabItem Header="로그">
+                        <TextBox x:Name="LogBox"
+                                 Text="{Binding SelectedLogs, Mode=OneWay}"
+                                 IsReadOnly="True"
+                                 TextWrapping="NoWrap"
+                                 FontFamily="{DynamicResource MonoFontFamily}"
+                                 FontSize="12"
+                                 VerticalScrollBarVisibility="Auto"
+                                 HorizontalScrollBarVisibility="Auto"
+                                 TextChanged="OnLogTextChanged" />
+                    </TabItem>
+                </TabControl>
             </Grid>
         </Grid>
     </Grid>

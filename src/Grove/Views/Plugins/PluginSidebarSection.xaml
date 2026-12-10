@@ -24,6 +24,9 @@
                 <DataTrigger Binding="{Binding IsBusy}" Value="True">
                     <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding NeedsSetup}" Value="True">
+                    <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
+                </DataTrigger>
                 <DataTrigger Binding="{Binding IsProblem}" Value="True">
                     <Setter Property="Fill" Value="{DynamicResource StatusDangerBrush}" />
                 </DataTrigger>
@@ -109,6 +112,15 @@
                                         </Style>
                                     </ui:SymbolIcon.Style>
                                 </ui:SymbolIcon>
+                            </Button>
+                            <Button DockPanel.Dock="Right"
+                                    Style="{StaticResource PluginIconButtonStyle}"
+                                    Visibility="{Binding HasCard, Converter={StaticResource BoolToVisibility}}"
+                                    Command="{Binding DataContext.OpenCardCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}"
+                                    ToolTip="카드 열기"
+                                    AutomationProperties.Name="카드 열기">
+                                <ui:SymbolIcon Symbol="WindowNew20" FontSize="13" />
                             </Button>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                 <Ellipse Style="{StaticResource PluginStatusDotStyle}" />

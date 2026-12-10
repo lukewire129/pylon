@@ -13,8 +13,10 @@ public enum PluginStatus
     Starting,
     /// <summary>Switched on but keeps crashing; stopped until toggled again.</summary>
     Failed,
-    /// <summary>Cannot run: broken plugin.json or required Node.js missing.</summary>
-    Unavailable
+    /// <summary>Cannot run: broken plugin.json, Node.js or a required tool (gh/glab) missing.</summary>
+    Unavailable,
+    /// <summary>Installed but a required setting is still empty.</summary>
+    NeedsSetup
 }
 
 public sealed record PluginInfo(
@@ -26,9 +28,21 @@ public sealed record PluginInfo(
     PluginStatus Status,
     string Detail,
     bool HasCard,
-    string Directory)
+    string Directory,
+    IReadOnlyList<string> ToolLines)
 {
-    public bool CanToggle => Status != PluginStatus.Unavailable || IsEnabled;
+    public bool CanToggle => IsEnabled || Status is not (PluginStatus.Unavailable or PluginStatus.NeedsSetup);
+}
+
+public sealed record PluginConfigView(IReadOnlyList<PluginConfigField> Fields, IReadOnlyDictionary<string, string> Values);
+
+public sealed record PluginConfigSaveResult(bool Succeeded, IReadOnlyDictionary<string, string> Errors);
+
+/// <summary>What the card window needs: the page to show and the file the plugin writes its data to.</summary>
+public sealed record PluginCardInfo(string PluginId, string Title, string PluginDirectory, string Entry, string DataDirectory)
+{
+    public const string ItemsFileName = "items.json";
+    public string ItemsFilePath => Path.Combine(DataDirectory, ItemsFileName);
 }
 
 public interface IPluginService : IDisposable
@@ -44,6 +58,10 @@ public interface IPluginService : IDisposable
     void StartEnabled();
     bool SetEnabled(string id, bool enabled);
     IReadOnlyList<string> GetLogs(string id);
+    PluginConfigView? GetConfig(string id);
+    /// <summary>Validates and stores the settings, re-checks required tools and restarts the plugin if it is on.</summary>
+    PluginConfigSaveResult SaveConfig(string id, IReadOnlyDictionary<string, string> values);
+    PluginCardInfo? GetCard(string id);
     void StopAll();
 }
 
@@ -60,6 +78,7 @@ public sealed class PluginService : IPluginService
         public string Directory = "";
         public PluginManifest? Manifest;
         public string? ManifestError;
+        public Dictionary<string, string> Config = new(StringComparer.Ordinal);
         public IPluginProcess? Process;
         public int Generation;
         public int Failures;
@@ -81,6 +100,8 @@ public sealed class PluginService : IPluginService
     private readonly string _dataDirectory;
     private readonly string _stateFilePath;
     private readonly TimeSpan[] _backoff;
+    private readonly IPluginToolChecker _toolChecker;
+    private readonly Dictionary<string, PluginToolStatus> _toolStatus = new(StringComparer.Ordinal);
     private bool _disposed;
     private bool _started;
     private IReadOnlyList<PluginInfo> _snapshot = [];
@@ -97,8 +118,10 @@ public sealed class PluginService : IPluginService
         string? bundledDirectory = null,
         string? dataDirectory = null,
         string? stateFilePath = null,
-        TimeSpan[]? restartBackoff = null)
+        TimeSpan[]? restartBackoff = null,
+        IPluginToolChecker? toolChecker = null)
     {
+        _toolChecker = toolChecker ?? new PluginToolChecker();
         _backoff = restartBackoff is { Length: > 0 } ? restartBackoff : DefaultBackoff;
         _launcher = launcher;
         _nodeProbe = nodeProbe;
@@ -113,6 +136,7 @@ public sealed class PluginService : IPluginService
     {
         var node = _nodeProbe.Probe();
         List<Slot> removed = [];
+        List<(string Name, string? Host)> needed;
 
         lock (_gate)
         {
@@ -141,6 +165,9 @@ public sealed class PluginService : IPluginService
                     var parsed = PluginManifestParser.ParseFile(dir);
                     slot.Manifest = parsed.Manifest;
                     slot.ManifestError = parsed.Error;
+                    slot.Config = parsed.Manifest is null
+                        ? new Dictionary<string, string>(StringComparer.Ordinal)
+                        : PluginConfig.Load(parsed.Manifest, _dataDirectory);
                 }
             }
 
@@ -150,21 +177,36 @@ public sealed class PluginService : IPluginService
                 _slots.Remove(id);
             }
 
+            needed = _slots.Values.SelectMany(ActiveTools).ToList();
+        }
+
+        // `gh auth status` and friends start processes: never under the lock.
+        var results = RunToolChecks(needed);
+
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            foreach (var (key, status) in results)
+            {
+                _toolStatus[key] = status;
+            }
+
+            foreach (var slot in removed)
+            {
+                StopLocked(slot);
+            }
+
             foreach (var slot in _slots.Values)
             {
-                // A manifest that became invalid or a Node that disappeared must not keep a stale process alive.
+                // A manifest that became invalid or a Node/tool that disappeared must not keep a stale process alive.
                 if (slot.Process is not null && !CanRun(slot, out _))
                 {
                     StopLocked(slot);
                 }
-            }
-        }
-
-        lock (_gate)
-        {
-            foreach (var slot in removed)
-            {
-                StopLocked(slot);
             }
 
             // After startup, a rescan also (re)starts enabled plugins: Node just got installed, or a bundled update replaced files.
@@ -233,6 +275,104 @@ public sealed class PluginService : IPluginService
         return true;
     }
 
+    public PluginConfigView? GetConfig(string id)
+    {
+        lock (_gate)
+        {
+            if (!_slots.TryGetValue(id, out var slot) || slot.Manifest is null || slot.Manifest.ConfigFields.Count == 0)
+            {
+                return null;
+            }
+
+            return new PluginConfigView(slot.Manifest.ConfigFields, new Dictionary<string, string>(slot.Config, StringComparer.Ordinal));
+        }
+    }
+
+    public PluginConfigSaveResult SaveConfig(string id, IReadOnlyDictionary<string, string> values)
+    {
+        PluginManifest manifest;
+        lock (_gate)
+        {
+            if (_disposed || !_slots.TryGetValue(id, out var existing) || existing.Manifest is null)
+            {
+                return new PluginConfigSaveResult(false, new Dictionary<string, string> { [""] = "플러그인을 찾을 수 없습니다." });
+            }
+
+            manifest = existing.Manifest;
+        }
+
+        var errors = PluginConfig.Validate(manifest, values);
+        if (errors.Count > 0)
+        {
+            return new PluginConfigSaveResult(false, errors);
+        }
+
+        try
+        {
+            PluginConfig.Save(manifest, _dataDirectory, values);
+        }
+        catch (Exception ex)
+        {
+            return new PluginConfigSaveResult(false, new Dictionary<string, string> { [""] = $"설정을 저장할 수 없습니다: {ex.Message}" });
+        }
+
+        List<(string Name, string? Host)> needed;
+        lock (_gate)
+        {
+            if (!_slots.TryGetValue(id, out var slot))
+            {
+                return new PluginConfigSaveResult(false, new Dictionary<string, string> { [""] = "플러그인을 찾을 수 없습니다." });
+            }
+
+            slot.Config = PluginConfig.Load(manifest, _dataDirectory);
+            needed = ActiveTools(slot).ToList();
+        }
+
+        var results = RunToolChecks(needed);
+
+        lock (_gate)
+        {
+            if (!_disposed && _slots.TryGetValue(id, out var slot))
+            {
+                foreach (var (key, status) in results)
+                {
+                    _toolStatus[key] = status;
+                }
+
+                // New settings take effect through a restart; a plugin that can no longer run just stays stopped.
+                StopLocked(slot);
+                slot.Failures = 0;
+                slot.Failed = false;
+            }
+        }
+
+        DrainGraveyard(); // the old process must be gone before the new one starts
+
+        lock (_gate)
+        {
+            if (!_disposed && _slots.TryGetValue(id, out var slot) && _enabled.Contains(id))
+            {
+                StartLocked(slot);
+            }
+        }
+
+        PublishSnapshot();
+        return new PluginConfigSaveResult(true, new Dictionary<string, string>());
+    }
+
+    public PluginCardInfo? GetCard(string id)
+    {
+        lock (_gate)
+        {
+            if (!_slots.TryGetValue(id, out var slot) || slot.Manifest?.Card is not { } card)
+            {
+                return null;
+            }
+
+            return new PluginCardInfo(id, card.Title, slot.Directory, card.Entry, Path.Combine(_dataDirectory, id));
+        }
+    }
+
     public IReadOnlyList<string> GetLogs(string id)
     {
         lock (_gate)
@@ -275,8 +415,11 @@ public sealed class PluginService : IPluginService
 
     // ---- internals (all *Locked members require _gate) ----
 
-    private bool CanRun(Slot slot, out string reason)
+    private bool CanRun(Slot slot, out string reason) => CanRun(slot, out reason, out _);
+
+    private bool CanRun(Slot slot, out string reason, out bool needsSetup)
     {
+        needsSetup = false;
         if (slot.Manifest is null)
         {
             reason = slot.ManifestError ?? "plugin.json 오류";
@@ -295,8 +438,69 @@ public sealed class PluginService : IPluginService
             return false;
         }
 
+        if (PluginConfig.FirstMissingRequired(slot.Manifest, slot.Config) is { } missing)
+        {
+            reason = $"설정이 필요합니다: {missing.Label}";
+            needsSetup = true;
+            return false;
+        }
+
+        foreach (var (name, host) in ActiveTools(slot))
+        {
+            if (!_toolStatus.TryGetValue(ToolKey(name, host), out var tool))
+            {
+                reason = $"{name} 확인 중입니다.";
+                return false;
+            }
+
+            if (!tool.IsReady)
+            {
+                reason = tool.Detail;
+                return false;
+            }
+        }
+
         reason = string.Empty;
         return true;
+    }
+
+    private static string ToolKey(string name, string? host) => $"{name}|{host}";
+
+    /// <summary>Tools the plugin needs with its current settings (e.g. gh only while host == github).</summary>
+    private static IEnumerable<(string Name, string? Host)> ActiveTools(Slot slot)
+    {
+        if (slot.Manifest is null)
+        {
+            yield break;
+        }
+
+        foreach (var req in slot.Manifest.ToolRequirements)
+        {
+            if (req.WhenKey is not null
+                && !(slot.Config.TryGetValue(req.WhenKey, out var current) && string.Equals(current, req.WhenValue, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            string? host = null;
+            if (req.HostConfigKey is not null && slot.Config.TryGetValue(req.HostConfigKey, out var h) && !string.IsNullOrWhiteSpace(h))
+            {
+                host = h.Trim();
+            }
+
+            yield return (req.Name, host);
+        }
+    }
+
+    private List<(string Key, PluginToolStatus Status)> RunToolChecks(IEnumerable<(string Name, string? Host)> needed)
+    {
+        var results = new List<(string, PluginToolStatus)>();
+        foreach (var (name, host) in needed.Distinct())
+        {
+            results.Add((ToolKey(name, host), _toolChecker.Check(name, host)));
+        }
+
+        return results;
     }
 
     private void StartLocked(Slot slot)
@@ -492,9 +696,9 @@ public sealed class PluginService : IPluginService
 
         PluginStatus status;
         string detail;
-        if (!CanRun(slot, out var reason))
+        if (!CanRun(slot, out var reason, out var needsSetup))
         {
-            status = PluginStatus.Unavailable;
+            status = needsSetup ? PluginStatus.NeedsSetup : PluginStatus.Unavailable;
             detail = reason;
         }
         else if (!enabled)
@@ -518,7 +722,11 @@ public sealed class PluginService : IPluginService
             detail = slot.RestartPending ? "재시작 대기 중" : "시작 중";
         }
 
-        return new PluginInfo(slot.Id, name, version, description, enabled, status, detail, hasCard, slot.Directory);
+        var toolLines = ActiveTools(slot)
+            .Select(t => _toolStatus.TryGetValue(ToolKey(t.Name, t.Host), out var st) ? st.Detail : $"{t.Name} 확인 중…")
+            .ToList();
+
+        return new PluginInfo(slot.Id, name, version, description, enabled, status, detail, hasCard, slot.Directory, toolLines);
     }
 
     private void SyncBundledPlugins()

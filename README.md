@@ -63,3 +63,10 @@ dotnet run --project src/Grove
 - **외부 텍스트는 신뢰하지 않는다.** 이슈·PR 본문 등은 에이전트에게 넘기기 전에 사용자가 미리보기로 확인하고, 자동 시작은 하지 않습니다.
 - **Grove 토큰은 카드(웹 콘텐츠)에 노출하지 않는다.** Grove 기능 호출은 플러그인 프로세스만 합니다.
 - 플러그인은 `run.command`가 `node`인 것만 지원하며, 실행 스크립트는 플러그인 폴더 안에 있어야 합니다. Node 22 이상이 없으면 켤 수 없습니다.
+
+### 플러그인 설정·카드 계약
+
+- **설정**: `plugin.json`의 `config`(string/number/select/lines)로 입력 항목을 선언하면 Grove가 관리 창에 폼을 그리고, 저장하면 `~/.grove/plugin-data/<id>/config.json`에 쓴 뒤 플러그인을 재시작합니다.
+- **필요 도구**: `requires.tools`는 `gh`, `glab`만 허용하며, `when`으로 선택한 호스트에 따라 필요 여부가 정해집니다. Grove는 설치와 `auth status` 로그인만 확인합니다.
+- **데이터**: 플러그인은 결과를 `~/.grove/plugin-data/<id>/items.json`에 씁니다. 카드 창은 이 파일을 읽어 WebView2로 전달하고, 카드 페이지(`card.entry`)는 `window.grove.onData / open` 두 가지만 쓸 수 있습니다(외부 네트워크 차단).
+- **내장 플러그인**: `repo-watch`(GitHub/GitLab 열린 이슈·PR/MR 감시). 순수 함수 테스트는 `node --test tests/Plugins`.
