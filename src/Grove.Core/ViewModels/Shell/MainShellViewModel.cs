@@ -1788,8 +1788,13 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
     }
 
+    // Only the latest workspace click counts: a worktree click that first waits for a scope switch
+    // must not override a click made meanwhile.
+    private int _workspaceSelectRequest;
+
     private void OnProjectClicked(object? sender, ProjectModel project)
     {
+        ++_workspaceSelectRequest;
         Sidebar.SelectedBotId = null;
         Sidebar.SelectedProjectId = project.Id;
         Sidebar.SelectedWorktreeId = null;
@@ -1868,6 +1873,7 @@ public sealed partial class MainShellViewModel : ObservableObject
 
     private async Task HandleWorktreeClickedAsync(WorktreeModel worktree)
     {
+        var request = ++_workspaceSelectRequest;
         Sidebar.SelectedBotId = null;
 
         // If clicked from All scope (or another work) and this worktree belongs to a work, jump to that work scope first!
@@ -1884,6 +1890,11 @@ public sealed partial class MainShellViewModel : ObservableObject
         {
             // A worktree without a work lives under its project in the all view.
             await ApplyScopeAsync(WorkScopeOption.All, autoOpenFirstWorktree: false);
+        }
+
+        if (request != _workspaceSelectRequest)
+        {
+            return; // another workspace was clicked while the scope switched
         }
 
         Sidebar.SelectedWorktreeId = worktree.Id;
