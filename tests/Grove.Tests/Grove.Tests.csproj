@@ -20,8 +20,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Grove.Core\Grove.Core.csproj" />
-    <!-- Source link only: referencing the grove.exe project would drop grove.exe next to the tests. -->
-    <Compile Include="..\..\src\Grove.Cli\VtScreenBuffer.cs" Link="Linked\VtScreenBuffer.cs" />
   </ItemGroup>
 
 </Project>

@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using Grove.Cli;
+using Grove.Core.Core.Terminal;
 
 namespace Grove.Tests;
 

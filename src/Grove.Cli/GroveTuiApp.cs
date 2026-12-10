@@ -1,3 +1,4 @@
+using Grove.Core.Core.Terminal;
 using System.Runtime.InteropServices;
 using System.Text;
 using Grove.Core.Core.Domain;

@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Grove.Cli;
+namespace Grove.Core.Core.Terminal;
 
 /// <summary>
 /// Lightweight 2D VT100/ANSI screen buffer for rendering a ConPTY terminal inside a clipped TUI pane
@@ -8,7 +8,7 @@ namespace Grove.Cli;
 /// xterm-style deferred wrap, alternate screen save/restore, mouse-mode tracking and a local
 /// scrollback so each pane can be scrolled on its own.
 /// </summary>
-internal sealed class VtScreenBuffer
+public sealed class VtScreenBuffer
 {
     public const int MinCols = 8;
     public const int MinRows = 3;
