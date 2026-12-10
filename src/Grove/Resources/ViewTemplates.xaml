@@ -1,0 +1,50 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:wsVm="clr-namespace:Grove.Core.ViewModels.Features.Workspace;assembly=Grove.Core"
+                    xmlns:sidebarVm="clr-namespace:Grove.Core.ViewModels.Features.Sidebar;assembly=Grove.Core"
+                    xmlns:inspectorVm="clr-namespace:Grove.Core.ViewModels.Features.Inspector;assembly=Grove.Core"
+                    xmlns:wsViews="clr-namespace:Grove.Views.Workspace"
+                    xmlns:sidebarViews="clr-namespace:Grove.Views.Sidebar"
+                    xmlns:inspectorViews="clr-namespace:Grove.Views.Inspector">
+
+    <DataTemplate DataType="{x:Type sidebarVm:LeftSidebarViewModel}">
+        <sidebarViews:LeftSidebarView />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type inspectorVm:RightInspectorViewModel}">
+        <inspectorViews:RightInspectorView />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type wsVm:GroupChatTabViewModel}">
+        <wsViews:GroupChatTabView />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type wsVm:TicketGraphTabViewModel}">
+        <wsViews:TicketGraphTabView />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type wsVm:TerminalTabViewModel}">
+        <wsViews:TerminalTabView />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type wsVm:DocumentWorkspaceTabViewModel}">
+        <wsViews:DocumentWorkspaceTabView />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type wsVm:WorkspaceTileNode}">
+        <wsViews:WorkspaceTileNodeView />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type wsVm:CodeViewerTabViewModel}">
+        <wsViews:CodeViewerTabView />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type wsVm:MarkdownViewerTabViewModel}">
+        <wsViews:MarkdownViewerTabView />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type wsVm:GitDiffTabViewModel}">
+        <wsViews:GitDiffTabView />
+    </DataTemplate>
+
+</ResourceDictionary>

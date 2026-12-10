@@ -1,0 +1,354 @@
+<ui:FluentWindow x:Class="Grove.Windows.AddWorktreeDialogWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:local="clr-namespace:Grove.Windows"
+                 Title="워크트리 · 브랜치 생성"
+                 Width="540"
+                 Height="560"
+                 MinHeight="460"
+                 MaxHeight="680"
+                 WindowStartupLocation="CenterOwner"
+                 ResizeMode="NoResize"
+                 ShowInTaskbar="False"
+                 Background="{DynamicResource AppSurfaceBrush}"
+                 Foreground="{DynamicResource TextPrimaryBrush}"
+                 FontFamily="{DynamicResource UiFontFamily}"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="None"
+                 WindowCornerPreference="Round"
+                 PreviewKeyDown="OnPreviewKeyDown">
+    <ui:FluentWindow.Resources>
+        <local:InverseBoolConverter x:Key="InverseBool" />
+        <DataTemplate x:Key="BaseBranchItemTemplate">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding Name}"
+                           FontFamily="{DynamicResource MonoFontFamily}"
+                           VerticalAlignment="Center" />
+                <TextBlock Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVisibility}}"
+                           Text=" (현재)"
+                           FontFamily="{DynamicResource UiFontFamily}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource AccentPrimaryBrush}"
+                           Margin="4,0,0,0"
+                           VerticalAlignment="Center" />
+                <TextBlock Visibility="{Binding IsRemote, Converter={StaticResource BoolToVisibility}}"
+                           Text=" (원격)"
+                           FontFamily="{DynamicResource UiFontFamily}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           Margin="4,0,0,0"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
+    </ui:FluentWindow.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0"
+                     Title="워크트리 · 브랜치 생성"
+                     ShowMaximize="False"
+                     ShowMinimize="False"
+                     ShowClose="True" />
+
+        <Grid Grid.Row="1" Margin="20,8,20,20">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Target Project Subtitle -->
+            <TextBlock Grid.Row="0"
+                       Text="{Binding TargetProjectForNewWorktree.Name, StringFormat=대상 작업공간: {0}}"
+                       FontSize="{StaticResource FontSizeCaption}"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       Margin="0,0,0,10" />
+
+                <!-- 2-Mode Segment Switcher + Git Status Notices -->
+                <StackPanel Grid.Row="1" Margin="0,0,0,12">
+                    <Border Background="{DynamicResource AppCanvasBrush}"
+                            BorderBrush="{DynamicResource AppBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="2">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0"
+                                    Content="새 워크트리"
+                                    Command="{Binding SetWorktreeDialogModeCommand}"
+                                    CommandParameter="NewWorktree"
+                                    AutomationProperties.AutomationId="ModeNewWorktreeButton"
+                                    AutomationProperties.Name="새 워크트리 생성 모드">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsNewWorktreeMode}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Grid.Column="1"
+                                    Content="브랜치만 생성"
+                                    Command="{Binding SetWorktreeDialogModeCommand}"
+                                    CommandParameter="NewBranchOnly"
+                                    AutomationProperties.AutomationId="ModeNewBranchOnlyButton"
+                                    AutomationProperties.Name="브랜치만 생성 모드">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsNewBranchOnlyMode}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Non-Git Repository Warning -->
+                    <Border Visibility="{Binding IsTargetProjectGitRepository, Converter={StaticResource InverseBoolToVisibility}}"
+                            Background="{DynamicResource StatusWarningSubtleBrush}"
+                            BorderBrush="{DynamicResource StatusWarningBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,8"
+                            Margin="0,10,0,0"
+                            AutomationProperties.AutomationId="NonGitRepositoryWarning">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ui:SymbolIcon Grid.Column="0"
+                                           Symbol="Warning16"
+                                           FontSize="15"
+                                           Foreground="{DynamicResource StatusWarningBrush}"
+                                           Margin="0,1,8,0"
+                                           VerticalAlignment="Top" />
+                            <TextBlock Grid.Column="1"
+                                       Text="선택한 작업공간 폴더가 Git 저장소가 아닙니다. 로컬 Git 저장소에서만 워크트리나 브랜치를 생성할 수 있습니다."
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Branch Loading Indicator -->
+                    <StackPanel Visibility="{Binding IsLoadingGitBranches, Converter={StaticResource BoolToVisibility}}"
+                                Orientation="Horizontal"
+                                Margin="0,8,0,0">
+                        <ui:ProgressRing Width="14"
+                                         Height="14"
+                                         IsIndeterminate="{Binding IsLoadingGitBranches}"
+                                         Margin="0,0,8,0"
+                                         VerticalAlignment="Center" />
+                        <TextBlock Text="Git 브랜치 목록을 불러오는 중..."
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Scrollable Form Body -->
+                <ScrollViewer Grid.Row="2"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer.Resources>
+                        <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                    </ScrollViewer.Resources>
+                    <StackPanel>
+                        <!-- MODE 1: New Worktree (always creates a new branch from the selected base branch) -->
+                        <StackPanel Visibility="{Binding IsNewWorktreeMode, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="워크트리 이름" Style="{StaticResource FormLabelTextStyle}" />
+                                        <TextBox x:Name="WorktreeNameTextBox"
+                                                 Text="{Binding NewWorktreeName, UpdateSourceTrigger=PropertyChanged}"
+                                                 FontFamily="{DynamicResource MonoFontFamily}"
+                                                 FontSize="{StaticResource FontSizeSmall}"
+                                                 AutomationProperties.AutomationId="NewWorktreeNameBox"
+                                                 AutomationProperties.Name="워크트리 이름" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="기준 브랜치" Style="{StaticResource FormLabelTextStyle}" />
+                                        <ComboBox ItemsSource="{Binding AvailableBaseBranches}"
+                                                  SelectedValuePath="Name"
+                                                  SelectedValue="{Binding SelectedBaseBranch, Mode=TwoWay}"
+                                                  TextSearch.TextPath="Name"
+                                                  ItemTemplate="{StaticResource BaseBranchItemTemplate}"
+                                                  FontSize="{StaticResource FontSizeSmall}"
+                                                  AutomationProperties.AutomationId="BaseBranchComboBox"
+                                                  AutomationProperties.Name="기준 브랜치 선택" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Visibility="{Binding NewWorktreeBranch, Converter={StaticResource StringToVisibility}}"
+                                           Text="{Binding NewWorktreeBranch, StringFormat=생성될 브랜치: {0}}"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="2,6,0,0" />
+                            </StackPanel>
+
+                            <!-- Worktree Path (Auto-filled default, collapsible Expander) -->
+                            <Expander IsExpanded="False"
+                                      Margin="0,0,0,12"
+                                      AutomationProperties.Name="생성 경로 설정">
+                                <Expander.Header>
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left"
+                                                   Text="생성 경로"
+                                                   FontSize="{StaticResource FontSizeSmall}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   Margin="0,0,8,0"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding NewWorktreePath}"
+                                                   ToolTip="{Binding NewWorktreePath}"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxWidth="320"
+                                                   VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </Expander.Header>
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Text="{Binding NewWorktreePath, UpdateSourceTrigger=PropertyChanged}"
+                                             FontFamily="{DynamicResource MonoFontFamily}"
+                                             FontSize="{StaticResource FontSizeSmall}"
+                                             AutomationProperties.AutomationId="NewWorktreePathBox"
+                                             AutomationProperties.Name="워크트리 생성 경로" />
+                                    <ui:Button Grid.Column="2"
+                                               Content="변경"
+                                               Appearance="Secondary"
+                                               Command="{Binding BrowseNewWorktreePathCommand}"
+                                               AutomationProperties.Name="생성 경로 변경" />
+                                </Grid>
+                            </Expander>
+
+                            <TextBlock Text="목적 (선택)" Style="{StaticResource FormLabelTextStyle}" />
+                            <TextBox Text="{Binding NewWorktreePurpose, UpdateSourceTrigger=PropertyChanged}"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     MinHeight="64"
+                                     MaxHeight="110"
+                                     FontSize="{StaticResource FontSizeSmall}"
+                                     Margin="0,0,0,8"
+                                     AutomationProperties.AutomationId="NewWorktreePurposeBox"
+                                     AutomationProperties.Name="워크트리 생성 목적 선택 입력" />
+                        </StackPanel>
+
+                        <!-- MODE 2: Branch Only -->
+                        <StackPanel Visibility="{Binding IsNewBranchOnlyMode, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="새 브랜치 이름" Style="{StaticResource FormLabelTextStyle}" />
+                            <TextBox x:Name="BranchOnlyNameTextBox"
+                                     Text="{Binding NewWorktreeBranch, UpdateSourceTrigger=PropertyChanged}"
+                                     FontFamily="{DynamicResource MonoFontFamily}"
+                                     FontSize="{StaticResource FontSizeSmall}"
+                                     Margin="0,0,0,12"
+                                     AutomationProperties.AutomationId="NewBranchOnlyNameBox"
+                                     AutomationProperties.Name="새 브랜치 이름" />
+
+                            <TextBlock Text="기준 브랜치" Style="{StaticResource FormLabelTextStyle}" />
+                            <ComboBox ItemsSource="{Binding AvailableBaseBranches}"
+                                      SelectedValuePath="Name"
+                                      SelectedValue="{Binding SelectedBaseBranch, Mode=TwoWay}"
+                                      TextSearch.TextPath="Name"
+                                      ItemTemplate="{StaticResource BaseBranchItemTemplate}"
+                                      FontSize="{StaticResource FontSizeSmall}"
+                                      Margin="0,0,0,12"
+                                      AutomationProperties.AutomationId="BranchOnlyBaseComboBox"
+                                      AutomationProperties.Name="기준 브랜치 선택" />
+
+                            <CheckBox Content="생성 후 바로 전환 (체크아웃)"
+                                      IsChecked="{Binding CheckoutNewBranchImmediately, Mode=TwoWay}"
+                                      FontSize="{StaticResource FontSizeSmall}"
+                                      Foreground="{DynamicResource TextPrimaryBrush}"
+                                      Margin="0,0,0,8"
+                                      AutomationProperties.AutomationId="CheckoutImmediatelyCheckBox" />
+                        </StackPanel>
+
+                        <!-- Validation / Git Error -->
+                        <TextBlock Visibility="{Binding AddWorktreeValidationError, Converter={StaticResource StringToVisibility}}"
+                                   Text="{Binding AddWorktreeValidationError}"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{DynamicResource StatusDangerBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,4,0,8"
+                                   AutomationProperties.AutomationId="AddWorktreeValidationErrorText" />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Footer Actions -->
+                <DockPanel Grid.Row="3" Margin="0,12,0,0">
+                    <StackPanel DockPanel.Dock="Right"
+                                Orientation="Horizontal">
+                        <ui:Button Content="취소"
+                                   Appearance="Secondary"
+                                   Command="{Binding CancelAddWorktreeCommand}"
+                                   Margin="0,0,8,0" />
+                        <ui:Button Content="{Binding WorktreeDialogConfirmButtonText}"
+                                   Appearance="Primary"
+                                   Command="{Binding ConfirmAddWorktreeCommand}"
+                                   AutomationProperties.AutomationId="ConfirmAddWorktreeButton">
+                            <ui:Button.Style>
+                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsTargetProjectGitRepository}" Value="False">
+                                            <Setter Property="IsEnabled" Value="False" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsCreatingWorktreeOrBranch}" Value="True">
+                                            <Setter Property="IsEnabled" Value="False" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:Button.Style>
+                        </ui:Button>
+                    </StackPanel>
+
+                    <StackPanel Visibility="{Binding IsCreatingWorktreeOrBranch, Converter={StaticResource BoolToVisibility}}"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <ui:ProgressRing Width="14"
+                                         Height="14"
+                                         IsIndeterminate="{Binding IsCreatingWorktreeOrBranch}"
+                                         Margin="0,0,8,0"
+                                         VerticalAlignment="Center" />
+                        <TextBlock Text="Git 작업 실행 중..."
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Grid>
+    </Grid>
+</ui:FluentWindow>

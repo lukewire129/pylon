@@ -1,0 +1,693 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text.Json;
+
+namespace Grove.Core.Core.Services;
+
+/// <summary>
+/// Control-plane helper for querying and controlling a running <see cref="GroveTerminalDaemonServer"/>.
+/// </summary>
+public static class GroveTerminalDaemonClient
+{
+    public static async Task<DaemonPingResult?> PingAsync(
+        string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 400,
+        CancellationToken cancellationToken = default)
+    {
+        var resp = await SendOneShotAsync(pipeName, new DaemonClientMessage("ping"), timeoutMs, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (resp is null || !string.Equals(resp.Type, "pong", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return new DaemonPingResult(
+            resp.Pid ?? 0,
+            resp.Version ?? string.Empty,
+            resp.SessionCount ?? 0);
+    }
+
+    public static async Task<IReadOnlyList<DaemonSessionInfo>> ListSessionsAsync(
+        string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 1000,
+        CancellationToken cancellationToken = default)
+    {
+        var resp = await SendOneShotAsync(pipeName, new DaemonClientMessage("list"), timeoutMs, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (resp?.Sessions is null)
+        {
+            return Array.Empty<DaemonSessionInfo>();
+        }
+
+        return resp.Sessions;
+    }
+
+    public static async Task<bool> StopDaemonAsync(
+        string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 1000,
+        CancellationToken cancellationToken = default)
+    {
+        var resp = await SendOneShotAsync(pipeName, new DaemonClientMessage("stop"), timeoutMs, cancellationToken)
+            .ConfigureAwait(false);
+
+        return resp is not null && string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static async Task<bool> KillSessionAsync(
+        string sessionKey,
+        string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 1000,
+        CancellationToken cancellationToken = default)
+    {
+        var resp = await SendOneShotAsync(
+            pipeName,
+            new DaemonClientMessage("kill", SessionKey: sessionKey),
+            timeoutMs,
+            cancellationToken).ConfigureAwait(false);
+
+        return resp is not null && string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static async Task<bool> EnqueueBufferedHookAsync(
+        string rawHookJson,
+        string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 500,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(rawHookJson))
+        {
+            return false;
+        }
+
+        var resp = await SendOneShotAsync(
+            pipeName,
+            new DaemonClientMessage("hook_enqueue", Data: rawHookJson),
+            timeoutMs,
+            cancellationToken).ConfigureAwait(false);
+
+        return resp is not null && string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static async Task<IReadOnlyList<string>> DrainBufferedHooksAsync(
+        string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 1000,
+        CancellationToken cancellationToken = default)
+    {
+        var resp = await SendOneShotAsync(
+            pipeName,
+            new DaemonClientMessage("hook_drain"),
+            timeoutMs,
+            cancellationToken).ConfigureAwait(false);
+
+        if (resp?.Hooks is null)
+        {
+            return Array.Empty<string>();
+        }
+
+        return resp.Hooks;
+    }
+
+    private static async Task<DaemonServerMessage?> SendOneShotAsync(
+        string pipeName,
+        DaemonClientMessage message,
+        int timeoutMs,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(Math.Clamp(timeoutMs, 100, 10_000));
+
+            await pipe.ConnectAsync(timeoutCts.Token).ConfigureAwait(false);
+
+            using var writer = new StreamWriter(pipe, GroveTerminalDaemonProtocol.Utf8NoBom, bufferSize: 4096, leaveOpen: true)
+            {
+                AutoFlush = true,
+                NewLine = "\n"
+            };
+            using var reader = new StreamReader(pipe, GroveTerminalDaemonProtocol.Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
+
+            var payload = JsonSerializer.Serialize(message, GroveTerminalDaemonProtocol.JsonOptions);
+            await writer.WriteLineAsync(payload.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
+
+            var line = await reader.ReadLineAsync(timeoutCts.Token).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                return null;
+            }
+
+            return JsonSerializer.Deserialize<DaemonServerMessage>(line, GroveTerminalDaemonProtocol.JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>
+/// <see cref="IPowerShellSessionFactory"/> that attaches terminal tabs to the persistent
+/// out-of-process <see cref="GroveTerminalDaemonServer"/>, auto-launching it on demand and
+/// transparently falling back to an in-process <see cref="PowerShellSession"/> if unavailable.
+/// </summary>
+public sealed class DaemonPowerShellSessionFactory : IPowerShellSessionFactory
+{
+    private readonly string _pipeName;
+    private readonly Func<bool>? _launchDaemon;
+    private readonly IPowerShellSessionFactory? _fallbackFactory;
+    private readonly SemaphoreSlim _launchLock = new(1, 1);
+    private readonly int _connectTimeoutMs;
+    private long _lastLaunchFailedTick;
+
+    public DaemonPowerShellSessionFactory(
+        string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
+        Func<bool>? launchDaemon = null,
+        IPowerShellSessionFactory? fallbackFactory = null,
+        int connectTimeoutMs = 3000)
+    {
+        _pipeName = string.IsNullOrWhiteSpace(pipeName) ? GroveTerminalDaemonProtocol.DefaultPipeName : pipeName.Trim();
+        _launchDaemon = launchDaemon ?? LaunchDefaultDaemonProcess;
+        _fallbackFactory = fallbackFactory ?? new PowerShellSessionFactory();
+        _connectTimeoutMs = Math.Clamp(connectTimeoutMs, 500, 15_000);
+    }
+
+    public IPowerShellSession Create(PowerShellSessionOptions options)
+    {
+        return new DaemonPowerShellSession(
+            options,
+            _pipeName,
+            EnsureDaemonRunningAsync,
+            _fallbackFactory);
+    }
+
+    private async Task<bool> EnsureDaemonRunningAsync(CancellationToken cancellationToken)
+    {
+        var ping = await GroveTerminalDaemonClient.PingAsync(_pipeName, timeoutMs: 250, cancellationToken).ConfigureAwait(false);
+        if (ping is not null)
+        {
+            return true;
+        }
+
+        await _launchLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ping = await GroveTerminalDaemonClient.PingAsync(_pipeName, timeoutMs: 250, cancellationToken).ConfigureAwait(false);
+            if (ping is not null)
+            {
+                return true;
+            }
+
+            if (_lastLaunchFailedTick > 0 && Environment.TickCount64 - _lastLaunchFailedTick < 10_000)
+            {
+                return false;
+            }
+
+            if (_launchDaemon is null || !_launchDaemon())
+            {
+                _lastLaunchFailedTick = Environment.TickCount64;
+                return false;
+            }
+
+            var deadline = Environment.TickCount64 + _connectTimeoutMs;
+            while (Environment.TickCount64 < deadline && !cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+                ping = await GroveTerminalDaemonClient.PingAsync(_pipeName, timeoutMs: 250, cancellationToken).ConfigureAwait(false);
+                if (ping is not null)
+                {
+                    _lastLaunchFailedTick = 0;
+                    return true;
+                }
+            }
+
+            _lastLaunchFailedTick = Environment.TickCount64;
+            return false;
+        }
+        finally
+        {
+            _launchLock.Release();
+        }
+    }
+
+    private static bool LaunchDefaultDaemonProcess()
+    {
+        try
+        {
+            var daemonExe = ResolveDaemonExecutable();
+            if (string.IsNullOrWhiteSpace(daemonExe) || !File.Exists(daemonExe))
+            {
+                return false;
+            }
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = daemonExe,
+                Arguments = "--daemon",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+
+            return Process.Start(psi) is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? ResolveDaemonExecutable()
+    {
+        var currentExe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(currentExe) || !File.Exists(currentExe))
+        {
+            return null;
+        }
+
+        // If already running from grove.exe (CLI), use it directly.
+        if (string.Equals(Path.GetFileName(currentExe), "grove.exe", StringComparison.Ordinal))
+        {
+            return currentExe;
+        }
+
+        // Prefer lightweight grove.exe over heavy WPF Grove.exe so the UI binary stays unlocked and uses minimal RAM.
+        var dir = Path.GetDirectoryName(currentExe);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            var sibling = Path.Combine(dir, "grove.exe");
+            if (File.Exists(sibling) && !string.Equals(sibling, currentExe, StringComparison.OrdinalIgnoreCase))
+            {
+                return sibling;
+            }
+
+            // Installed layout: {app}\app\Grove.exe -> {app}\cli\grove.exe
+            var installedCli = Path.GetFullPath(Path.Combine(dir, "..", "cli", "grove.exe"));
+            if (File.Exists(installedCli))
+            {
+                return installedCli;
+            }
+
+            // Dev repo layout: src/Grove/bin/{Debug|Release}/net9.0-windows/Grove.exe -> src/Grove.Cli/bin/{Debug|Release}/net9.0/grove.exe
+            foreach (var cfg in new[] { "Debug", "Release" })
+            {
+                var devCli = Path.GetFullPath(Path.Combine(dir, "..", "..", "..", "..", "Grove.Cli", "bin", cfg, "net9.0", "grove.exe"));
+                if (File.Exists(devCli))
+                {
+                    return devCli;
+                }
+            }
+        }
+
+        return currentExe;
+    }
+}
+
+/// <summary>
+/// <see cref="IPowerShellSession"/> client backed by <see cref="GroveTerminalDaemonServer"/>.
+/// <see cref="Detach"/> disconnects without terminating the ConPTY session (used on UI shutdown),
+/// while <see cref="Dispose"/> kills the daemon session (used when closing a terminal tab).
+/// </summary>
+public sealed class DaemonPowerShellSession : IPowerShellSession
+{
+    private readonly PowerShellSessionOptions _options;
+    private readonly string _pipeName;
+    private readonly Func<CancellationToken, Task<bool>> _ensureDaemonRunning;
+    private readonly IPowerShellSessionFactory? _fallbackFactory;
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly object _sync = new();
+
+    private NamedPipeClientStream? _pipe;
+    private StreamWriter? _writer;
+    private StreamReader? _reader;
+    private CancellationTokenSource? _readCts;
+    private IPowerShellSession? _fallbackSession;
+    private volatile bool _isRunning;
+    private bool _closed;
+
+    public event EventHandler<string>? OutputReceived;
+    public event EventHandler<int>? Exited;
+
+    public bool IsRunning => _fallbackSession is not null ? _fallbackSession.IsRunning : _isRunning;
+    public string ShellDisplayName { get; private set; } = "PowerShell";
+    public bool WasReattached { get; private set; }
+    public string SessionKey { get; }
+
+    public DaemonPowerShellSession(
+        PowerShellSessionOptions options,
+        string pipeName,
+        Func<CancellationToken, Task<bool>> ensureDaemonRunning,
+        IPowerShellSessionFactory? fallbackFactory = null)
+    {
+        _options = options;
+        _pipeName = pipeName;
+        _ensureDaemonRunning = ensureDaemonRunning;
+        _fallbackFactory = fallbackFactory;
+        SessionKey = string.IsNullOrWhiteSpace(options.SessionKey)
+            ? $"term:{Guid.NewGuid():N}"
+            : options.SessionKey.Trim();
+    }
+
+    public void Start()
+    {
+        lock (_sync)
+        {
+            if (_closed || _isRunning || _fallbackSession is not null)
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            var ready = _ensureDaemonRunning(CancellationToken.None).GetAwaiter().GetResult();
+            if (!ready)
+            {
+                StartFallbackSession();
+                return;
+            }
+
+            var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            pipe.Connect(3000);
+
+            var writer = new StreamWriter(pipe, GroveTerminalDaemonProtocol.Utf8NoBom, bufferSize: 4096, leaveOpen: true)
+            {
+                AutoFlush = true,
+                NewLine = "\n"
+            };
+            var reader = new StreamReader(pipe, GroveTerminalDaemonProtocol.Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
+
+            var attachReq = new DaemonClientMessage(
+                "attach_or_create",
+                SessionKey: SessionKey,
+                WorkingDirectory: _options.WorkingDirectory,
+                EnvironmentVariables: new Dictionary<string, string>(_options.EnvironmentVariables, StringComparer.OrdinalIgnoreCase),
+                StartupCommand: _options.StartupCommand,
+                Cols: _options.InitialCols,
+                Rows: _options.InitialRows);
+
+            writer.WriteLine(JsonSerializer.Serialize(attachReq, GroveTerminalDaemonProtocol.JsonOptions));
+
+            var responseLine = reader.ReadLine();
+            if (string.IsNullOrWhiteSpace(responseLine))
+            {
+                pipe.Dispose();
+                StartFallbackSession();
+                return;
+            }
+
+            var response = JsonSerializer.Deserialize<DaemonServerMessage>(responseLine, GroveTerminalDaemonProtocol.JsonOptions);
+            if (response is null || !string.Equals(response.Type, "attached", StringComparison.OrdinalIgnoreCase))
+            {
+                pipe.Dispose();
+                StartFallbackSession();
+                return;
+            }
+
+            CancellationToken readToken;
+            lock (_sync)
+            {
+                if (_closed)
+                {
+                    pipe.Dispose();
+                    return;
+                }
+
+                _pipe = pipe;
+                _writer = writer;
+                _reader = reader;
+                _readCts = new CancellationTokenSource();
+                readToken = _readCts.Token;
+                _isRunning = response.IsRunning ?? true;
+                WasReattached = response.Reattached ?? false;
+                if (!string.IsNullOrWhiteSpace(response.ShellDisplayName))
+                {
+                    ShellDisplayName = response.ShellDisplayName;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(response.Replay))
+            {
+                OutputReceived?.Invoke(this, response.Replay);
+            }
+
+            _ = Task.Run(() => ReadLoopAsync(reader, readToken), CancellationToken.None);
+        }
+        catch
+        {
+            StartFallbackSession();
+        }
+    }
+
+    public async Task SendInputAsync(string data)
+    {
+        if (string.IsNullOrEmpty(data))
+        {
+            return;
+        }
+
+        if (_fallbackSession is not null)
+        {
+            await _fallbackSession.SendInputAsync(data).ConfigureAwait(false);
+            return;
+        }
+
+        await SendDaemonMessageAsync(new DaemonClientMessage("input", SessionKey: SessionKey, Data: data))
+            .ConfigureAwait(false);
+    }
+
+    public Task SendCommandAsync(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return Task.CompletedTask;
+        }
+
+        if (_fallbackSession is not null)
+        {
+            return _fallbackSession.SendCommandAsync(command);
+        }
+
+        return SendInputAsync(command.TrimEnd('\r', '\n') + "\r");
+    }
+
+    public void Resize(int cols, int rows)
+    {
+        if (_fallbackSession is not null)
+        {
+            _fallbackSession.Resize(cols, rows);
+            return;
+        }
+
+        _ = SendDaemonMessageAsync(new DaemonClientMessage("resize", SessionKey: SessionKey, Cols: cols, Rows: rows));
+    }
+
+    public void Restart()
+    {
+        if (_fallbackSession is not null)
+        {
+            _fallbackSession.Restart();
+            return;
+        }
+
+        _ = SendDaemonMessageAsync(new DaemonClientMessage("restart", SessionKey: SessionKey));
+    }
+
+    public void Detach()
+    {
+        CloseClient(terminateRemoteSession: false);
+    }
+
+    public void Dispose()
+    {
+        CloseClient(terminateRemoteSession: true);
+    }
+
+    private void CloseClient(bool terminateRemoteSession)
+    {
+        NamedPipeClientStream? pipe;
+        StreamWriter? writer;
+        CancellationTokenSource? readCts;
+        IPowerShellSession? fallback;
+
+        lock (_sync)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            _closed = true;
+            _isRunning = false;
+            pipe = _pipe;
+            writer = _writer;
+            readCts = _readCts;
+            fallback = _fallbackSession;
+
+            _pipe = null;
+            _writer = null;
+            _reader = null;
+            _readCts = null;
+            _fallbackSession = null;
+        }
+
+        if (fallback is not null)
+        {
+            fallback.OutputReceived -= OnFallbackOutput;
+            fallback.Exited -= OnFallbackExited;
+            fallback.Dispose();
+            return;
+        }
+
+        if (writer is not null && pipe is { IsConnected: true })
+        {
+            try
+            {
+                var cmd = terminateRemoteSession ? "kill" : "detach";
+                var json = JsonSerializer.Serialize(new DaemonClientMessage(cmd, SessionKey: SessionKey), GroveTerminalDaemonProtocol.JsonOptions);
+                writer.WriteLine(json);
+                writer.Flush();
+            }
+            catch
+            {
+                // Best-effort control message before closing pipe.
+            }
+        }
+
+        try { readCts?.Cancel(); } catch { }
+        try { readCts?.Dispose(); } catch { }
+        try { writer?.Dispose(); } catch { }
+        try { pipe?.Dispose(); } catch { }
+        _writeLock.Dispose();
+    }
+
+    private async Task SendDaemonMessageAsync(DaemonClientMessage message)
+    {
+        StreamWriter? writer;
+        NamedPipeClientStream? pipe;
+        lock (_sync)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            writer = _writer;
+            pipe = _pipe;
+        }
+
+        if (writer is null || pipe is null || !pipe.IsConnected)
+        {
+            return;
+        }
+
+        var json = JsonSerializer.Serialize(message, GroveTerminalDaemonProtocol.JsonOptions);
+        try
+        {
+            await _writeLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!_closed && pipe.IsConnected)
+                {
+                    await writer.WriteLineAsync(json).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+        }
+        catch
+        {
+            // Pipe closed concurrently.
+        }
+    }
+
+    private async Task ReadLoopAsync(StreamReader reader, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                if (line is null)
+                {
+                    break;
+                }
+
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                DaemonServerMessage? msg;
+                try
+                {
+                    msg = JsonSerializer.Deserialize<DaemonServerMessage>(line, GroveTerminalDaemonProtocol.JsonOptions);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (msg is null || string.IsNullOrWhiteSpace(msg.Type))
+                {
+                    continue;
+                }
+
+                switch (msg.Type.Trim().ToLowerInvariant())
+                {
+                    case "output":
+                        if (!string.IsNullOrEmpty(msg.Data))
+                        {
+                            OutputReceived?.Invoke(this, msg.Data);
+                        }
+                        break;
+
+                    case "exited":
+                        _isRunning = false;
+                        Exited?.Invoke(this, msg.ExitCode ?? 0);
+                        return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on detach/dispose.
+        }
+        catch
+        {
+            // Pipe disconnected.
+        }
+    }
+
+    private void StartFallbackSession()
+    {
+        if (_fallbackFactory is null)
+        {
+            throw new InvalidOperationException("Grove terminal daemon is unavailable and no fallback factory is configured.");
+        }
+
+        IPowerShellSession fallback;
+        lock (_sync)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            fallback = _fallbackFactory.Create(_options);
+            fallback.OutputReceived += OnFallbackOutput;
+            fallback.Exited += OnFallbackExited;
+            _fallbackSession = fallback;
+        }
+
+        fallback.Start();
+        ShellDisplayName = fallback.ShellDisplayName;
+    }
+
+    private void OnFallbackOutput(object? sender, string chunk) => OutputReceived?.Invoke(this, chunk);
+    private void OnFallbackExited(object? sender, int exitCode) => Exited?.Invoke(this, exitCode);
+}

@@ -1,0 +1,65 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Dark Theme: Monochrome Obsidian (Simple-of-Best Minimal Palette) -->
+    <Color x:Key="AppCanvasColor">#0B0B0D</Color>
+    <Color x:Key="AppSurfaceColor">#101013</Color>
+    <Color x:Key="AppElevatedColor">#17171B</Color>
+    <Color x:Key="AppHoverColor">#1D1D22</Color>
+    <Color x:Key="AppBorderColor">#1E1E24</Color>
+    <Color x:Key="AppBorderStrongColor">#2D2D35</Color>
+
+    <Color x:Key="TextPrimaryColor">#F2F2F5</Color>
+    <Color x:Key="TextSecondaryColor">#93939E</Color>
+    <Color x:Key="TextMutedColor">#5E5E69</Color>
+    <Color x:Key="TextOnAccentColor">#0B0B0D</Color>
+
+    <!-- Restrained Platinum Accent + Semantic Status Colors -->
+    <Color x:Key="AccentPrimaryColor">#E4E4E7</Color>
+    <Color x:Key="AccentSubtleColor">#1AFFFFFF</Color>
+    <Color x:Key="StatusInfoColor">#38BDF8</Color>
+    <Color x:Key="StatusWarningColor">#F59E0B</Color>
+    <Color x:Key="StatusWarningSubtleColor">#1FF59E0B</Color>
+    <Color x:Key="StatusSuccessColor">#22C55E</Color>
+    <Color x:Key="StatusDangerColor">#EF4444</Color>
+    <Color x:Key="StatusDangerSubtleColor">#1FEF4444</Color>
+
+    <!-- Diff & Editor Tints -->
+    <Color x:Key="DiffInsertedBgColor">#1A22C55E</Color>
+    <Color x:Key="DiffDeletedBgColor">#1AEF4444</Color>
+    <Color x:Key="DiffModifiedBgColor">#1AF59E0B</Color>
+    <Color x:Key="DiffImaginaryBgColor">#101013</Color>
+    <Color x:Key="EditorSelectionColor">#2EFFFFFF</Color>
+    <Color x:Key="OverlayBackdropColor">#99080A0E</Color>
+    <Color x:Key="ToastShadowColor">#88000000</Color>
+
+    <SolidColorBrush x:Key="AppCanvasBrush" Color="{StaticResource AppCanvasColor}" />
+    <SolidColorBrush x:Key="AppSurfaceBrush" Color="{StaticResource AppSurfaceColor}" />
+    <SolidColorBrush x:Key="AppElevatedBrush" Color="{StaticResource AppElevatedColor}" />
+    <SolidColorBrush x:Key="AppHoverBrush" Color="{StaticResource AppHoverColor}" />
+    <SolidColorBrush x:Key="AppBorderBrush" Color="{StaticResource AppBorderColor}" />
+    <SolidColorBrush x:Key="AppBorderStrongBrush" Color="{StaticResource AppBorderStrongColor}" />
+    <SolidColorBrush x:Key="TransparentBrush" Color="Transparent" />
+
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}" />
+    <SolidColorBrush x:Key="TextOnAccentBrush" Color="{StaticResource TextOnAccentColor}" />
+
+    <SolidColorBrush x:Key="AccentPrimaryBrush" Color="{StaticResource AccentPrimaryColor}" />
+    <SolidColorBrush x:Key="AccentSubtleBrush" Color="{StaticResource AccentSubtleColor}" />
+    <SolidColorBrush x:Key="StatusInfoBrush" Color="{StaticResource StatusInfoColor}" />
+    <SolidColorBrush x:Key="StatusWarningBrush" Color="{StaticResource StatusWarningColor}" />
+    <SolidColorBrush x:Key="StatusWarningSubtleBrush" Color="{StaticResource StatusWarningSubtleColor}" />
+    <SolidColorBrush x:Key="StatusSuccessBrush" Color="{StaticResource StatusSuccessColor}" />
+    <SolidColorBrush x:Key="StatusDangerBrush" Color="{StaticResource StatusDangerColor}" />
+    <SolidColorBrush x:Key="StatusDangerSubtleBrush" Color="{StaticResource StatusDangerSubtleColor}" />
+
+    <SolidColorBrush x:Key="DiffInsertedBgBrush" Color="{StaticResource DiffInsertedBgColor}" />
+    <SolidColorBrush x:Key="DiffDeletedBgBrush" Color="{StaticResource DiffDeletedBgColor}" />
+    <SolidColorBrush x:Key="DiffModifiedBgBrush" Color="{StaticResource DiffModifiedBgColor}" />
+    <SolidColorBrush x:Key="DiffImaginaryBgBrush" Color="{StaticResource DiffImaginaryBgColor}" />
+    <SolidColorBrush x:Key="EditorSelectionBrush" Color="{StaticResource EditorSelectionColor}" />
+    <SolidColorBrush x:Key="OverlayBackdropBrush" Color="{StaticResource OverlayBackdropColor}" />
+
+</ResourceDictionary>

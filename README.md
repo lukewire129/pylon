@@ -1,28 +1,53 @@
-# AgentIde
+# Grove
 
-WPF + WebView2 기반 멀티 봇 · Git Worktree 오케스트레이션 Agent IDE 1차 실행 가능 프로토타입(MVP).
+WPF + WebView2 기반 멀티 프로젝트 Git Worktree · 에이전트 세션 오케스트레이션 데스크톱 워크벤치.
 
 ## 프로젝트 구조
 
-- `src/AgentIde.Core`: 도메인 모델(Ticket, Bot, Project, Worktree, Subtask, GraphNode/Edge, A2AEvent), Git/Worktree·파일시스템·DiffPlex·Markdig·PowerShell 세션 서비스, 경량 Kestrel 로컬 HTTP API 백그라운드 서비스(`127.0.0.1:0` + 랜덤 세션 토큰), UI 비의존 ViewModel 계층(`CommunityToolkit.Mvvm`).
-- `src/AgentIde.App`: WPF 데스크톱 앱(`Microsoft.Extensions.Hosting` DI, `WPF-UI`, `WebView2`, `AvalonEdit`, `DataTemplate` ViewModel-First 바인딩, 100% 오프라인 신경망 티켓 그래프).
-- `tests/AgentIde.Tests`: 전역 티켓 스코프 전환, 5종 워크스페이스 탭 생성/재사용/닫기, 티켓 그래프 브리지·승인 전환, Diff/Markdown/로컬 Kestrel API/PowerShell 세션/상태 마이그레이션 단위 테스트.
+- `src/Grove.Core`: 도메인 모델(작업/Work, 프로젝트, 워크트리, 봇, 워크플로우, 훅/컨텍스트 DTO), Git/Worktree·파일시스템·DiffPlex·Markdig·PowerShell ConPTY 세션 서비스, Grove 경로·폴더명 규칙(`GrovePaths`), 워크트리 크로스-에이전트 컨텍스트 공유(`WorktreeContextService`), 에이전트 훅 인스톨러(`GrovePluginInstallerService`), 경량 Kestrel 로컬 HTTP API(`127.0.0.1:0` + `X-Grove-Token`), UI 비의존 ViewModel 계층.
+- `src/Grove`: WPF 데스크톱 앱(`Microsoft.Extensions.Hosting` DI, `WPF-UI`, `WebView2`, `AvalonEdit`, 오프라인 작업 그래프 및 xterm.js ConPTY 터미널).
+- `src/Grove.Cli`: `grove` CLI (`grove install claude | codex | agy | all`, `grove status`, `grove uninstall <target>`).
+- `tests/Grove.Tests`: 전역 작업 스코프, 5종 워크스페이스 탭, 작업 폴더 규칙, `~/.grove/works/` 경로, `grove install` 훅 인스톨러, 크로스-에이전트 컨텍스트 핸드오프 및 로컬 API 단위 테스트.
+
+## 데이터 · 워크트리 폴더 구조 (`~/.grove/`)
+
+```text
+C:\Users\<사용자>\.grove\
+├── state.json                       # 앱 상태 (기존 ~/.agentide/state.json 자동 폴백 로드)
+├── bots\                            # 봇 하네스 문서
+├── hooks\grove-hook.ps1             # 에이전트 훅 릴레이 스크립트
+├── contexts\<worktree-id>.md        # 워크트리별 크로스-에이전트 컨텍스트 스냅샷
+└── works\<작업폴더>\<프로젝트>\<워크트리>\
+```
+
+- **작업 폴더명 규칙**: 영문(`a-z`, `A-Z`), 숫자(`0-9`), `-`, `_`만 허용 (한글·공백·특수문자·Windows 예약어 차단). 비워두면 `yyyyMMddHHmmssfff` (년월일시분초밀리초 3자리)로 자동 생성됩니다.
+
+## 에이전트 플러그인(훅) 설치
+
+```powershell
+# 설치 (Claude Code, Codex CLI, Antigravity CLI)
+dotnet run --project src/Grove.Cli -- install all
+dotnet run --project src/Grove.Cli -- install claude
+dotnet run --project src/Grove.Cli -- install codex
+dotnet run --project src/Grove.Cli -- install agy
+
+# 상태 확인 및 제거
+dotnet run --project src/Grove.Cli -- status
+dotnet run --project src/Grove.Cli -- uninstall all
+```
+
+- **토큰 0 상태/세션 추적**: Grove 터미널 세션(`GROVE_API_URL`, `GROVE_API_TOKEN`)에서 실행된 에이전트의 `session_id`, `transcript_path`, 실시간 상태(`Running` / `Waiting` / `Completed`)를 `/api/hooks/agent`로 자동 보고합니다.
+- **크로스-에이전트 컨텍스트 이어받기**: `--resume` 시에는 추가 토큰 없이 네이티브 세션을 복구하고, 같은 워크트리에서 새 세션이나 다른 에이전트(`claude` → `codex`/`agy`)를 열 때 직전 에이전트의 로컬 transcript 핵심 요약을 `SessionStart`에 자동 연결합니다.
 
 ## 빌드 · 테스트 · 실행
 
 ```powershell
 # 솔루션 빌드
-dotnet build AgentIde.sln
+dotnet build Grove.sln
 
 # 단위 테스트 실행
-dotnet test AgentIde.sln
+dotnet test Grove.sln
 
 # WPF 데스크톱 앱 실행
-dotnet run --project src/AgentIde.App
+dotnet run --project src/Grove
 ```
-
-## 주요 기능
-
-- **상단 타이틀바 전역 티켓 스코프 ComboBox**: `전체` 선택 시 전체 봇 + 원본 프로젝트(워크트리 숨김) + 오른쪽 `티켓 현황` 리스트(`[티켓 현황 | 파일·Git]` 전환). 특정 `티켓` 선택 시 참여 봇 + 프로젝트별 다중 워크트리 트리 + 가운데 `티켓 그래프` 자동 오픈 + 오른쪽 워크트리 Git Diff·파일 트리 연동.
-- **오프라인 WebView2 신경망 `티켓 그래프`**: 작업 시간 ↔ 연결 수 노드 크기 전환, 활성 A2A 시냅스 애니메이션 & `움직임 멈추기` 토글, 호버 스포트라이트, 드래그/줌/팬, 좌상단 승인 대기 배너 `[승인]` 버튼, 우상단 노드 상세 HUD에서 `에이전트 터미널 열기` / `PowerShell 열기` 양방향 브리지.
-- **통합 멀티 탭 워크스페이스 (5종)**: `티켓 그래프`(WebView2), `터미널`(실제 PowerShell / 컨텍스트 환경변수가 주입된 에이전트 터미널), `코드 뷰어`(AvalonEdit), `마크다운`(Markdig → WebView2 오프라인 HTML), `Git Diff`(DiffPlex Unified / Side-by-Side 전환).
