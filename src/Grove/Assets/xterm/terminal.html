@@ -31,9 +31,12 @@
       background-color: var(--canvas-bg);
     }
 
+    /* content-box on purpose: the fit addon sizes the terminal from this element's computed width/height,
+       which under border-box would include the padding (columns then run under the scrollbar). */
     #terminal-root {
-      width: 100%;
-      height: 100%;
+      box-sizing: content-box;
+      width: calc(100% - 18px);
+      height: calc(100% - 12px);
       padding: 6px 8px 6px 10px;
       background-color: var(--canvas-bg);
     }
