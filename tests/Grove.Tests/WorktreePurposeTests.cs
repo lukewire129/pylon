@@ -21,7 +21,7 @@ public sealed class WorktreePurposeTests
     };
 
     [Fact]
-    public void SampleSeedWorktrees_HaveConcretePurpose_AndExposePurposeInTicketGraphNodes()
+    public void SampleSeedWorktrees_HaveConcretePurpose_AndExposePurposeInWorkGraphNodes()
     {
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
         var worktrees = state.GetAllWorktrees();
@@ -29,7 +29,7 @@ public sealed class WorktreePurposeTests
         Assert.NotEmpty(worktrees);
         Assert.All(worktrees, wt => Assert.False(string.IsNullOrWhiteSpace(wt.Purpose)));
 
-        var snapshot = state.BuildTicketGraph(SampleWorkspaceSeed.Ticket1Id);
+        var snapshot = state.BuildWorkGraph(SampleWorkspaceSeed.Work1Id);
         Assert.NotNull(snapshot);
 
         var wtNodes = snapshot.Nodes.Where(n => n.Kind == GraphNodeKind.Worktree).ToList();
@@ -74,9 +74,9 @@ public sealed class WorktreePurposeTests
                 theme,
                 harness);
 
-            await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
+            await shell.InitializeAsync(SampleWorkspaceSeed.Work1Id);
 
-            // Ticket scope defaults to first worktree -> purpose card visible with assigned bot & purpose
+            // Work scope defaults to first worktree -> purpose card visible with assigned bot & purpose
             Assert.True(inspector.ShowWorktreePurposeCard);
             Assert.Equal("아키텍트봇", inspector.ActiveWorktreeAssignedBotName);
             Assert.False(string.IsNullOrWhiteSpace(inspector.ActiveWorktreePurpose));
@@ -89,7 +89,7 @@ public sealed class WorktreePurposeTests
             inspector.ToggleWorktreePurposeExpandedCommand.Execute(null);
             Assert.True(inspector.IsWorktreePurposeExpanded);
 
-            // Inline edit -> saves to WorkspaceStateService, persists state.json, updates open TicketGraph HUD JSON
+            // Inline edit -> saves to WorkspaceStateService, persists state.json, updates open WorkGraph HUD JSON
             inspector.BeginEditWorktreePurposeCommand.Execute(null);
             Assert.True(inspector.IsEditingWorktreePurpose);
             inspector.WorktreePurposeDraft = "결제 승인 타임아웃 재시도 멱등키 브레이크포인트 추적";
@@ -99,8 +99,8 @@ public sealed class WorktreePurposeTests
             Assert.Equal("결제 승인 타임아웃 재시도 멱등키 브레이크포인트 추적", inspector.ActiveWorktreePurpose);
             Assert.Equal("결제 승인 타임아웃 재시도 멱등키 브레이크포인트 추적", state.GetWorktree("wt-payment-core")!.Purpose);
 
-            shell.OpenActiveTicketGraph();
-            var graphTab = Assert.IsType<TicketGraphTabViewModel>(workspace.ActiveTab);
+            shell.OpenActiveWorkGraph();
+            var graphTab = Assert.IsType<WorkGraphTabViewModel>(workspace.ActiveTab);
             var wtNode = graphTab.Snapshot.Nodes.First(n => n.WorktreeId == "wt-payment-core");
             Assert.Equal("결제 승인 타임아웃 재시도 멱등키 브레이크포인트 추적", wtNode.Purpose);
 
@@ -168,7 +168,7 @@ public sealed class WorktreePurposeTests
             var inspector1 = new RightInspectorViewModel(state1, git, new FileSystemService(), new DiffService(), harness);
             var shell1 = new MainShellViewModel(state1, api, dispatcher, sidebar1, workspace1, inspector1);
 
-            await shell1.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
+            await shell1.InitializeAsync(SampleWorkspaceSeed.Work1Id);
 
             var checkoutProject = state1.GetProject("proj-checkout")!;
             sidebar1.OpenAddWorktreeDialogCommand.Execute(checkoutProject);
@@ -238,7 +238,7 @@ public sealed class WorktreePurposeTests
                     Name: "wt-api-debug",
                     BranchName: "fix/api-debug",
                     Purpose: "외부 API에서 기록한 디버깅 목적",
-                    TicketId: SampleWorkspaceSeed.Ticket1Id,
+                    WorkId: SampleWorkspaceSeed.Work1Id,
                     AssignedBotId: "bot-qa"),
                 ApiJsonOptions);
 
@@ -259,7 +259,7 @@ public sealed class WorktreePurposeTests
             Assert.Equal("업데이트된 디버깅 메모", state.GetWorktree(created.Id)!.Purpose);
 
             var listResp = await http.GetFromJsonAsync<List<WorktreeModel>>(
-                $"/api/worktrees?ticketId={SampleWorkspaceSeed.Ticket1Id}",
+                $"/api/worktrees?ticketId={SampleWorkspaceSeed.Work1Id}",
                 ApiJsonOptions);
             Assert.NotNull(listResp);
             Assert.Contains(listResp, w => w.Id == created.Id && w.Purpose == "업데이트된 디버깅 메모");
@@ -281,12 +281,12 @@ public sealed class WorktreePurposeTests
             Name: "wt-no-bot",
             BranchName: "feat/no-bot",
             Purpose: "봇 없이 생성한 일반 워크트리",
-            TicketId: SampleWorkspaceSeed.Ticket1Id));
+            WorkId: SampleWorkspaceSeed.Work1Id));
 
         Assert.Equal(string.Empty, freeWorktree.AssignedBotId);
         Assert.Equal(WorktreeRunStatus.Idle, freeWorktree.RunStatus);
 
-        var graphZero = state.BuildTicketGraph(SampleWorkspaceSeed.Ticket1Id)!;
+        var graphZero = state.BuildWorkGraph(SampleWorkspaceSeed.Work1Id)!;
         var zeroNode = graphZero.Nodes.First(n => n.WorktreeId == freeWorktree.Id);
         Assert.Null(zeroNode.AssignedBotId);
         Assert.DoesNotContain(graphZero.Edges, e => e.TargetId == $"wt:{freeWorktree.Id}" && e.Kind == GraphEdgeKind.AssignedTo);
@@ -298,7 +298,7 @@ public sealed class WorktreePurposeTests
         Assert.Equal("bot-qa", assigned.AssignedBotId);
         Assert.Contains(state.GetWorktreesForBot("bot-qa"), w => w.Id == freeWorktree.Id);
 
-        var graphAssigned = state.BuildTicketGraph(SampleWorkspaceSeed.Ticket1Id)!;
+        var graphAssigned = state.BuildWorkGraph(SampleWorkspaceSeed.Work1Id)!;
         Assert.Contains(graphAssigned.Edges, e => e.SourceId == "bot:bot-qa" && e.TargetId == $"wt:{freeWorktree.Id}" && e.Kind == GraphEdgeKind.AssignedTo);
 
         // 3. Deleting the bot clears worktree assignment & subtasks
@@ -307,7 +307,7 @@ public sealed class WorktreePurposeTests
         var cleanedWorktree = state.GetWorktree(freeWorktree.Id)!;
         Assert.Equal(string.Empty, cleanedWorktree.AssignedBotId);
         Assert.All(state.GetAllWorktrees(), wt => Assert.NotEqual("bot-qa", wt.AssignedBotId));
-        var snapshotAfterDelete = state.BuildTicketGraph(SampleWorkspaceSeed.Ticket1Id)!;
+        var snapshotAfterDelete = state.BuildWorkGraph(SampleWorkspaceSeed.Work1Id)!;
         Assert.All(
             snapshotAfterDelete.Nodes.Where(n => n.Kind == GraphNodeKind.Subtask),
             sub => Assert.NotEqual("bot-qa", sub.AssignedBotId));
@@ -337,7 +337,7 @@ public sealed class WorktreePurposeTests
                     ProjectId: "proj-checkout",
                     Name: "wt-api-single",
                     BranchName: "feat/api-single",
-                    TicketId: SampleWorkspaceSeed.Ticket1Id),
+                    WorkId: SampleWorkspaceSeed.Work1Id),
                 ApiJsonOptions);
             Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
             var created = await createResp.Content.ReadFromJsonAsync<WorktreeModel>(ApiJsonOptions);

@@ -233,7 +233,7 @@ public sealed class WorktreeContextService : IWorktreeContextService
                 sb.AppendLine();
             }
 
-            sb.AppendLine($"[Grove Work: {workTitle ?? worktree.TicketId}] Sibling worktrees:");
+            sb.AppendLine($"[Grove Work: {workTitle ?? worktree.WorkId}] Sibling worktrees:");
             foreach (var (projectName, wt) in siblingWorktrees)
             {
                 var marker = string.Equals(wt.Id, worktree.Id, StringComparison.OrdinalIgnoreCase) ? " (current)" : string.Empty;

@@ -5,15 +5,15 @@ public sealed record SeedData(
     List<ProjectModel> Projects,
     List<WorktreeModel> Worktrees,
     List<SubtaskModel> Subtasks,
-    List<TicketModel> Tickets,
+    List<WorkModel> Works,
     List<ProjectGroupModel>? ProjectGroups = null,
     List<WorkflowRuleModel>? WorkflowRules = null);
 
 public static class SampleWorkspaceSeed
 {
-    public const string Ticket1Id = "ticket-1";
-    public const string Ticket2Id = "ticket-2";
-    public const string Ticket3Id = "ticket-3";
+    public const string Work1Id = "ticket-1";
+    public const string Work2Id = "ticket-2";
+    public const string Work3Id = "ticket-3";
 
     public static BotModel CreateDefaultChiefBot(string? harnessPath = null)
     {
@@ -192,7 +192,7 @@ public static class SampleWorkspaceSeed
             new(
                 "wt-payment-core",
                 "proj-checkout",
-                Ticket1Id,
+                Work1Id,
                 "wt-payment-core",
                 "feat/payment-core-split",
                 @"C:\workspaces\CheckoutPlatform\.wt\payment-core",
@@ -206,7 +206,7 @@ public static class SampleWorkspaceSeed
             new(
                 "wt-payment-ui",
                 "proj-checkout",
-                Ticket1Id,
+                Work1Id,
                 "wt-payment-ui",
                 "feat/checkout-ui-revamp",
                 @"C:\workspaces\CheckoutPlatform\.wt\payment-ui",
@@ -220,7 +220,7 @@ public static class SampleWorkspaceSeed
             new(
                 "wt-payment-tests",
                 "proj-checkout",
-                Ticket1Id,
+                Work1Id,
                 "wt-payment-tests",
                 "test/payment-regression",
                 @"C:\workspaces\CheckoutPlatform\.wt\payment-tests",
@@ -235,7 +235,7 @@ public static class SampleWorkspaceSeed
             new(
                 "wt-ide-main",
                 "proj-agentide",
-                Ticket1Id,
+                Work1Id,
                 "agentide-main",
                 "main",
                 realRepoPath,
@@ -251,7 +251,7 @@ public static class SampleWorkspaceSeed
             new(
                 "wt-token-rotation",
                 "proj-auth",
-                Ticket2Id,
+                Work2Id,
                 "wt-token-rotation",
                 "feat/refresh-token-rotation",
                 @"C:\workspaces\AuthGateway\.wt\token-rotation",
@@ -265,7 +265,7 @@ public static class SampleWorkspaceSeed
             new(
                 "wt-e2e-suite",
                 "proj-auth",
-                Ticket2Id,
+                Work2Id,
                 "wt-e2e-suite",
                 "test/auth-e2e-renewal",
                 @"C:\workspaces\AuthGateway\.wt\e2e-suite",
@@ -279,7 +279,7 @@ public static class SampleWorkspaceSeed
             new(
                 "wt-token-hooks",
                 "proj-agentide",
-                Ticket2Id,
+                Work2Id,
                 "wt-token-hooks",
                 "feat/local-api-token",
                 realRepoPath,
@@ -295,7 +295,7 @@ public static class SampleWorkspaceSeed
             new(
                 "wt-cli-cleanup",
                 "proj-agentide",
-                Ticket3Id,
+                Work3Id,
                 "wt-cli-cleanup",
                 "chore/worktree-prune",
                 realRepoPath,
@@ -310,22 +310,22 @@ public static class SampleWorkspaceSeed
 
         var subtasks = new List<SubtaskModel>
         {
-            new("sub-1", Ticket1Id, "wt-payment-core", "bot-arch", "멱등키 저장소 인터페이스", "결제 요청 중복 방지를 위한 멱등키 계약 정의", WorkStatus.Completed, 14),
-            new("sub-2", Ticket1Id, "wt-payment-core", "bot-arch", "PG 타임아웃 서킷브레이커", "외부 PG 응답 지연 시 폴백 전환 처리", WorkStatus.InProgress, 18),
-            new("sub-3", Ticket1Id, "wt-payment-ui", "bot-ui", "카드 저장 동의 배너", "결제 카드 토큰 저장 동의 UI 및 스키마 변경 승인 요청", WorkStatus.PendingApproval, 12),
-            new("sub-4", Ticket1Id, "wt-payment-ui", "bot-ui", "실패 오류 인라인 가이드", "잔액 부족·한도 초과 오류별 복구 버튼 표시", WorkStatus.Completed, 9),
-            new("sub-5", Ticket1Id, "wt-payment-tests", "bot-qa", "부분 환불 경계값 시나리오", "소수점 및 부분 취소 누적 금액 검증", WorkStatus.Planned, 4),
-            new("sub-6", Ticket1Id, "wt-ide-main", "bot-ui", "WebView2 그래프 브리지", "노드 클릭 시 오른쪽 인스펙터와 터미널 탭 연동", WorkStatus.InProgress, 11),
-            new("sub-7", Ticket2Id, "wt-token-rotation", "bot-sec", "토큰 패밀리 무효화", "재사용 감지 시 전체 리프레시 체인 즉시 폐기", WorkStatus.InProgress, 15),
-            new("sub-8", Ticket2Id, "wt-e2e-suite", "bot-qa", "동시 401 재시도 큐", "다중 API 동시 만료 시 단일 갱신 락 검증", WorkStatus.Completed, 6),
-            new("sub-9", Ticket3Id, "wt-cli-cleanup", "bot-ci", "워크트리 프룬 리포트", "정리된 브랜치 목록 요약 출력", WorkStatus.Completed, 7)
+            new("sub-1", Work1Id, "wt-payment-core", "bot-arch", "멱등키 저장소 인터페이스", "결제 요청 중복 방지를 위한 멱등키 계약 정의", WorkStatus.Completed, 14),
+            new("sub-2", Work1Id, "wt-payment-core", "bot-arch", "PG 타임아웃 서킷브레이커", "외부 PG 응답 지연 시 폴백 전환 처리", WorkStatus.InProgress, 18),
+            new("sub-3", Work1Id, "wt-payment-ui", "bot-ui", "카드 저장 동의 배너", "결제 카드 토큰 저장 동의 UI 및 스키마 변경 승인 요청", WorkStatus.PendingApproval, 12),
+            new("sub-4", Work1Id, "wt-payment-ui", "bot-ui", "실패 오류 인라인 가이드", "잔액 부족·한도 초과 오류별 복구 버튼 표시", WorkStatus.Completed, 9),
+            new("sub-5", Work1Id, "wt-payment-tests", "bot-qa", "부분 환불 경계값 시나리오", "소수점 및 부분 취소 누적 금액 검증", WorkStatus.Planned, 4),
+            new("sub-6", Work1Id, "wt-ide-main", "bot-ui", "WebView2 그래프 브리지", "노드 클릭 시 오른쪽 인스펙터와 터미널 탭 연동", WorkStatus.InProgress, 11),
+            new("sub-7", Work2Id, "wt-token-rotation", "bot-sec", "토큰 패밀리 무효화", "재사용 감지 시 전체 리프레시 체인 즉시 폐기", WorkStatus.InProgress, 15),
+            new("sub-8", Work2Id, "wt-e2e-suite", "bot-qa", "동시 401 재시도 큐", "다중 API 동시 만료 시 단일 갱신 락 검증", WorkStatus.Completed, 6),
+            new("sub-9", Work3Id, "wt-cli-cleanup", "bot-ci", "워크트리 프룬 리포트", "정리된 브랜치 목록 요약 출력", WorkStatus.Completed, 7)
         };
 
         var now = DateTimeOffset.Now;
-        var tickets = new List<TicketModel>
+        var works = new List<WorkModel>
         {
             new(
-                Ticket1Id,
+                Work1Id,
                 "티켓 #1 · 결제 모듈 리팩토링 & UI 개편",
                 "결제 코어 분리(3개 워크트리 병렬 진행) 및 AgentIde UI 연동을 동시 추진합니다.",
                 WorkStatus.PendingApproval,
@@ -335,7 +335,7 @@ public static class SampleWorkspaceSeed
                 ["proj-checkout", "proj-agentide"],
                 now.AddHours(-3)),
             new(
-                Ticket2Id,
+                Work2Id,
                 "티켓 #2 · 로그인 토큰 갱신 & E2E 검증",
                 "OAuth 리프레시 토큰 회전 보안 강화와 동시성 E2E 회귀 검증을 수행합니다.",
                 WorkStatus.InProgress,
@@ -345,7 +345,7 @@ public static class SampleWorkspaceSeed
                 ["proj-auth", "proj-agentide"],
                 now.AddHours(-1.5)),
             new(
-                Ticket3Id,
+                Work3Id,
                 "티켓 #3 · 워크트리 자동 정리 및 CLI 연동",
                 "완료된 작업 워크트리를 안전하게 정리하고 CLI 훅을 표준화했습니다.",
                 WorkStatus.Completed,
@@ -358,7 +358,7 @@ public static class SampleWorkspaceSeed
 
         var workflowRules = CreateDefaultWorkflowRules();
 
-        return new SeedData(bots, projects, worktrees, subtasks, tickets, projectGroups, workflowRules);
+        return new SeedData(bots, projects, worktrees, subtasks, works, projectGroups, workflowRules);
     }
 
     private static string ResolveRealRepoPath(string? detectedRepoPath)

@@ -33,11 +33,11 @@ public sealed class MainShellScopeAndTabTests
     }
 
     [Fact]
-    public async Task AllScope_HidesWorktrees_ShowsAllBotsAndProjects_AndDefaultsToTicketStatus()
+    public async Task AllScope_HidesWorktrees_ShowsAllBotsAndProjects_AndDefaultsToWorkStatus()
     {
         var (shell, state, _) = CreateShell();
 
-        await shell.ApplyScopeAsync(TicketScopeOption.All);
+        await shell.ApplyScopeAsync(WorkScopeOption.All);
 
         Assert.True(shell.Sidebar.IsAllScope);
         Assert.NotNull(shell.Sidebar.ChiefBot);
@@ -51,23 +51,23 @@ public sealed class MainShellScopeAndTabTests
         });
 
         Assert.True(shell.Inspector.IsAllScope);
-        Assert.True(shell.Inspector.ShowAllScopeTicketStatus);
-        Assert.Equal(state.GetTickets().Count, shell.Inspector.Tickets.Count);
+        Assert.True(shell.Inspector.ShowAllScopeWorkStatus);
+        Assert.Equal(state.GetWorks().Count, shell.Inspector.Works.Count);
 
-        // Clicking a worktree in All scope jumps straight to its ticket scope and opens its terminal
-        var sampleWt = shell.Sidebar.ProjectGroups.SelectMany(g => g.Worktrees).First(w => !string.IsNullOrWhiteSpace(w.TicketId));
+        // Clicking a worktree in All scope jumps straight to its work scope and opens its terminal
+        var sampleWt = shell.Sidebar.ProjectGroups.SelectMany(g => g.Worktrees).First(w => !string.IsNullOrWhiteSpace(w.WorkId));
         shell.Sidebar.SelectWorktreeCommand.Execute(sampleWt);
         await Task.Delay(50);
-        Assert.Equal(sampleWt.TicketId, shell.SelectedScope?.TicketId);
+        Assert.Equal(sampleWt.WorkId, shell.SelectedScope?.WorkId);
         Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
     }
 
     [Fact]
-    public async Task TicketScope_FiltersParticipants_ShowsMultipleWorktreesUnderSameProject_AndOpensTicketGraph()
+    public async Task WorkScope_FiltersParticipants_ShowsMultipleWorktreesUnderSameProject_AndOpensWorkGraph()
     {
         var (shell, _, _) = CreateShell();
 
-        await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
+        await shell.InitializeAsync(SampleWorkspaceSeed.Work1Id);
 
         Assert.False(shell.Sidebar.IsAllScope);
         Assert.Equal(3, shell.Sidebar.Bots.Count);
@@ -79,9 +79,9 @@ public sealed class MainShellScopeAndTabTests
         var activeTerm = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
         Assert.True(activeTerm.IsAgentTerminal);
 
-        shell.OpenActiveTicketGraph();
-        var activeGraph = Assert.IsType<TicketGraphTabViewModel>(shell.Workspace.ActiveTab);
-        Assert.Equal(SampleWorkspaceSeed.Ticket1Id, activeGraph.TicketId);
+        shell.OpenActiveWorkGraph();
+        var activeGraph = Assert.IsType<WorkGraphTabViewModel>(shell.Workspace.ActiveTab);
+        Assert.Equal(SampleWorkspaceSeed.Work1Id, activeGraph.WorkId);
 
         Assert.False(shell.Inspector.IsAllScope);
         Assert.True(shell.Inspector.ShowFilesAndGit);
@@ -90,16 +90,16 @@ public sealed class MainShellScopeAndTabTests
     }
 
     [Fact]
-    public async Task ClickingTicketInAllScopeInspector_SwitchesGlobalTicketScope()
+    public async Task ClickingWorkInAllScopeInspector_SwitchesGlobalWorkScope()
     {
         var (shell, state, _) = CreateShell();
-        await shell.ApplyScopeAsync(TicketScopeOption.All);
+        await shell.ApplyScopeAsync(WorkScopeOption.All);
 
-        var ticket2 = state.GetTicket(SampleWorkspaceSeed.Ticket2Id)!;
-        shell.Inspector.SwitchToTicketCommand.Execute(ticket2);
+        var work2 = state.GetWork(SampleWorkspaceSeed.Work2Id)!;
+        shell.Inspector.SwitchToWorkCommand.Execute(work2);
         await Task.Delay(50);
 
-        Assert.Equal(SampleWorkspaceSeed.Ticket2Id, shell.SelectedScope?.TicketId);
+        Assert.Equal(SampleWorkspaceSeed.Work2Id, shell.SelectedScope?.WorkId);
         var activeTerm = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
         Assert.NotNull(activeTerm);
     }
@@ -108,9 +108,9 @@ public sealed class MainShellScopeAndTabTests
     public async Task WorkspaceTabs_CreateReuseFocusAndClose_AcrossAllFiveTabKinds()
     {
         var (shell, state, sessionFactory) = CreateShell();
-        await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
+        await shell.InitializeAsync(SampleWorkspaceSeed.Work1Id);
 
-        // 1. TicketGraph tab already open
+        // 1. WorkGraph tab already open
         Assert.Single(shell.Workspace.Tabs);
 
         // 2. Agent Terminal tab (bot click) + reuse on second click + env context injection
@@ -179,12 +179,12 @@ public sealed class MainShellScopeAndTabTests
     }
 
     [Fact]
-    public async Task AllScope_ClickingBot_OpensTerminal_ShowsBotSettingsInspector_AndTogglesBackToTicketStatus()
+    public async Task AllScope_ClickingBot_OpensTerminal_ShowsBotSettingsInspector_AndTogglesBackToWorkStatus()
     {
         var (shell, state, _) = CreateShell();
-        await shell.ApplyScopeAsync(TicketScopeOption.All);
+        await shell.ApplyScopeAsync(WorkScopeOption.All);
 
-        Assert.True(shell.Inspector.ShowAllScopeTicketStatus);
+        Assert.True(shell.Inspector.ShowAllScopeWorkStatus);
         Assert.False(shell.Inspector.ShowBotInspector);
         Assert.Equal("파일 · Git", shell.Inspector.AllScopeDetailTabLabel);
 
@@ -199,17 +199,17 @@ public sealed class MainShellScopeAndTabTests
 
         Assert.True(shell.Inspector.IsBotTarget);
         Assert.True(shell.Inspector.ShowBotInspector);
-        Assert.False(shell.Inspector.ShowAllScopeTicketStatus);
+        Assert.False(shell.Inspector.ShowAllScopeWorkStatus);
         Assert.False(shell.Inspector.ShowFilesAndGit);
         Assert.Equal("봇 설정", shell.Inspector.AllScopeDetailTabLabel);
         Assert.Equal(bot.Id, shell.Inspector.ActiveBot?.Id);
         Assert.Equal("claude", shell.Inspector.ActiveBotLaunchCommand);
-        Assert.True(shell.Inspector.HasActiveBotTickets);
+        Assert.True(shell.Inspector.HasActiveBotWorks);
         Assert.True(shell.Inspector.HasActiveBotWorktrees);
 
-        // Switch back to Ticket Status tab, then back to Bot Settings tab
-        shell.Inspector.SelectTicketStatusTabCommand.Execute(null);
-        Assert.True(shell.Inspector.ShowAllScopeTicketStatus);
+        // Switch back to Work Status tab, then back to Bot Settings tab
+        shell.Inspector.SelectWorkStatusTabCommand.Execute(null);
+        Assert.True(shell.Inspector.ShowAllScopeWorkStatus);
         Assert.False(shell.Inspector.ShowBotInspector);
 
         shell.Inspector.SelectFilesAndGitTabCommand.Execute(null);
@@ -245,7 +245,7 @@ public sealed class MainShellScopeAndTabTests
                 "코드 리뷰",
                 AgentType.Codex,
                 "PR 회귀 검토 전담",
-                SampleWorkspaceSeed.Ticket1Id,
+                SampleWorkspaceSeed.Work1Id,
                 harnessPath: null,
                 rolePreset: BotRolePreset.QA,
                 scaffoldHarness: true);
@@ -288,7 +288,7 @@ public sealed class MainShellScopeAndTabTests
                 botHarnessService: harnessService,
                 fileSystem: fileSystem);
 
-            await shell.ApplyScopeAsync(TicketScopeOption.All);
+            await shell.ApplyScopeAsync(WorkScopeOption.All);
             shell.Sidebar.SelectBotCommand.Execute(createdBot);
 
             Assert.True(inspector.ShowBotInspector);
@@ -390,7 +390,7 @@ public sealed class MainShellScopeAndTabTests
                 "구현",
                 AgentType.Claude,
                 "워크트리 작업 봇",
-                SampleWorkspaceSeed.Ticket1Id,
+                SampleWorkspaceSeed.Work1Id,
                 harnessPath: null,
                 rolePreset: BotRolePreset.Backend,
                 scaffoldHarness: true);
@@ -410,13 +410,13 @@ public sealed class MainShellScopeAndTabTests
                 ProjectId: "proj-checkout",
                 Name: "wt-alpha",
                 BranchName: "feat/alpha",
-                TicketId: SampleWorkspaceSeed.Ticket1Id,
+                WorkId: SampleWorkspaceSeed.Work1Id,
                 Path: wt1Dir));
             var wt2 = state.AddWorktree(new WorktreeCreateRequest(
                 ProjectId: "proj-checkout",
                 Name: "wt-beta",
                 BranchName: "feat/beta",
-                TicketId: SampleWorkspaceSeed.Ticket1Id,
+                WorkId: SampleWorkspaceSeed.Work1Id,
                 Path: wt2Dir));
 
             var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService(), harnessService, gitService);
@@ -436,7 +436,7 @@ public sealed class MainShellScopeAndTabTests
                 sessionStore);
             var shell = new MainShellViewModel(state, apiInfo, dispatcher, sidebar, workspace, inspector, botHarnessService: harnessService);
 
-            await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
+            await shell.InitializeAsync(SampleWorkspaceSeed.Work1Id);
 
             // 1. Worktree inspector loads with no extra participants; launch bot in wt1 through shell
             await inspector.LoadWorktreeAsync(wt1);
@@ -500,29 +500,29 @@ public sealed class MainShellScopeAndTabTests
         {
             var gitService = new FakeGitService { IsGitRepositoryResult = true };
             var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create(tempRoot));
-            var project = await state.RegisterLocalProjectAsync(repoDir, SampleWorkspaceSeed.Ticket1Id);
-            state.UpdateTicket(SampleWorkspaceSeed.Ticket1Id, new TicketUpdateRequest(Status: WorkStatus.Completed));
-            var workCount = state.GetTickets().Count;
+            var project = await state.RegisterLocalProjectAsync(repoDir, SampleWorkspaceSeed.Work1Id);
+            state.UpdateWork(SampleWorkspaceSeed.Work1Id, new WorkUpdateRequest(Status: WorkStatus.Completed));
+            var workCount = state.GetWorks().Count;
 
             // All scope, and a finished work in scope: no work at all, the worktree sits under its project.
-            foreach (var scope in new string?[] { null, SampleWorkspaceSeed.Ticket1Id })
+            foreach (var scope in new string?[] { null, SampleWorkspaceSeed.Work1Id })
             {
                 var (created, git) = await state.CreateGitWorktreeAsync(
                     project.Id, $"wt-{scope ?? "all"}", $"feat/wt-{scope ?? "all"}", createNewBranch: true,
-                    baseBranch: "main", targetPath: null, purpose: "로그인 버그 수정", ticketId: scope);
+                    baseBranch: "main", targetPath: null, purpose: "로그인 버그 수정", workId: scope);
                 Assert.True(git.Succeeded);
-                Assert.Equal(string.Empty, created!.TicketId);
+                Assert.Equal(string.Empty, created!.WorkId);
                 Assert.Contains(state.GetSidebarProjects(null).Single(g => g.Project.Id == project.Id).Worktrees, w => w.Id == created.Id);
             }
 
-            Assert.Equal(workCount, state.GetTickets().Count);
+            Assert.Equal(workCount, state.GetWorks().Count);
 
             // An open work in scope keeps receiving its worktrees.
-            var open = state.AddTicket(new TicketCreateRequest("진행 중 작업"));
+            var open = state.AddWork(new WorkCreateRequest("진행 중 작업"));
             var (joined, _) = await state.CreateGitWorktreeAsync(
                 project.Id, "wt-open", "feat/wt-open", createNewBranch: true,
-                baseBranch: "main", targetPath: null, purpose: null, ticketId: open.Id);
-            Assert.Equal(open.Id, joined!.TicketId);
+                baseBranch: "main", targetPath: null, purpose: null, workId: open.Id);
+            Assert.Equal(open.Id, joined!.WorkId);
         }
         finally
         {
@@ -574,11 +574,11 @@ public sealed class MainShellScopeAndTabTests
         try
         {
             var state = new WorkspaceStateService(new FakeGitService { IsGitRepositoryResult = true }, SampleWorkspaceSeed.Create(tempRoot));
-            var project = await state.RegisterLocalProjectAsync(repoDir, SampleWorkspaceSeed.Ticket1Id);
-            var workA = state.AddTicket(new TicketCreateRequest("작업 A"));
-            var workB = state.AddTicket(new TicketCreateRequest("작업 B"));
-            var wtA = state.AddWorktree(new WorktreeCreateRequest(project.Id, "a", "feat/a", TicketId: workA.Id));
-            var wtB = state.AddWorktree(new WorktreeCreateRequest(project.Id, "b", "feat/b", TicketId: workB.Id));
+            var project = await state.RegisterLocalProjectAsync(repoDir, SampleWorkspaceSeed.Work1Id);
+            var workA = state.AddWork(new WorkCreateRequest("작업 A"));
+            var workB = state.AddWork(new WorkCreateRequest("작업 B"));
+            var wtA = state.AddWorktree(new WorktreeCreateRequest(project.Id, "a", "feat/a", WorkId: workA.Id));
+            var wtB = state.AddWorktree(new WorktreeCreateRequest(project.Id, "b", "feat/b", WorkId: workB.Id));
 
             var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService());
             sidebar.SyncLiveTerminalAgents(
@@ -625,7 +625,7 @@ public sealed class MainShellScopeAndTabTests
             };
 
             var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create(tempRoot));
-            var project = await state.RegisterLocalProjectAsync(repoDir, SampleWorkspaceSeed.Ticket1Id);
+            var project = await state.RegisterLocalProjectAsync(repoDir, SampleWorkspaceSeed.Work1Id);
             var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService(), gitService: gitService);
 
             WorktreeModel? createdEventWt = null;

@@ -126,22 +126,22 @@ public sealed class ConPtyAndPersistenceTests
 
             await shell1.InitializeAsync();
 
-            // Mutate bots, groups, projects, ticket approval, theme, scope, and open tabs
+            // Mutate bots, groups, projects, work approval, theme, scope, and open tabs
             var customGroup = state1.AddProjectGroup("연구 프로젝트");
-            var customProject = await state1.RegisterLocalProjectAsync(projDir, activeTicketId: null, customGroup.Id);
+            var customProject = await state1.RegisterLocalProjectAsync(projDir, activeWorkId: null, customGroup.Id);
             var customBot = state1.AddBot(
                 "영속봇",
                 "영속 저장 테스트",
                 AgentType.Claude,
                 "재기동 후 유지 확인",
-                activeTicketId: null,
+                activeWorkId: null,
                 Path.Combine(botsRoot, "persist-bot"),
                 BotRolePreset.Backend,
                 scaffoldHarness: true);
-            state1.ApproveTicket(SampleWorkspaceSeed.Ticket1Id);
+            state1.ApproveWork(SampleWorkspaceSeed.Work1Id);
 
             shell1.ToggleThemeCommand.Execute(null); // Dark -> Light
-            await shell1.ApplyScopeAsync(TicketScopeOption.All);
+            await shell1.ApplyScopeAsync(WorkScopeOption.All);
 
             // Open custom bot terminal + emit some output so session.json is written too
             shell1.Sidebar.SelectBotCommand.Execute(customBot);
@@ -193,11 +193,11 @@ public sealed class ConPtyAndPersistenceTests
 
             await shell2.InitializeAsync();
 
-            // Verify bots, groups, projects, tickets, theme, scope, and open tabs were restored!
+            // Verify bots, groups, projects, works, theme, scope, and open tabs were restored!
             Assert.Contains(state2.GetAllBots(), b => b.Id == customBot.Id && b.Name == "영속봇");
             Assert.Contains(state2.GetProjectGroups(), g => g.Id == customGroup.Id && g.Name == "연구 프로젝트");
             Assert.Contains(state2.GetAllProjects(), p => p.Id == customProject.Id && p.GroupId == customGroup.Id);
-            Assert.False(state2.GetTicket(SampleWorkspaceSeed.Ticket1Id)!.IsApprovalPending);
+            Assert.False(state2.GetWork(SampleWorkspaceSeed.Work1Id)!.IsApprovalPending);
             Assert.Equal(AppThemeMode.Light, theme2.CurrentTheme);
             Assert.False(shell2.IsDarkTheme);
             Assert.True(shell2.SelectedScope!.IsAll);
@@ -308,7 +308,7 @@ public sealed class ConPtyAndPersistenceTests
     }
 
     [Fact]
-    public async Task AppStatePersistence_MigratesLegacyJobsSchema_AndSavesAsNewTicketSchema()
+    public async Task AppStatePersistence_MigratesLegacyJobsSchema_AndSavesAsNewWorkSchema()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-mig-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
@@ -447,15 +447,15 @@ public sealed class ConPtyAndPersistenceTests
             var store = new JsonAppStateStore(statePath);
             var loaded = store.Load();
             Assert.NotNull(loaded);
-            Assert.Single(loaded.Tickets);
-            Assert.Equal("job-1", loaded.Tickets[0].Id);
-            Assert.Equal("Job #1 · 결제 모듈 리팩토링 & UI 개편", loaded.Tickets[0].Title);
-            Assert.Equal("job-1", loaded.Worktrees[0].TicketId);
-            Assert.Equal("job-1", loaded.Subtasks[0].TicketId);
-            Assert.Equal("job-1", loaded.Ui.LastSelectedTicketId);
+            Assert.Single(loaded.Works);
+            Assert.Equal("job-1", loaded.Works[0].Id);
+            Assert.Equal("Job #1 · 결제 모듈 리팩토링 & UI 개편", loaded.Works[0].Title);
+            Assert.Equal("job-1", loaded.Worktrees[0].WorkId);
+            Assert.Equal("job-1", loaded.Subtasks[0].WorkId);
+            Assert.Equal("job-1", loaded.Ui.LastSelectedWorkId);
             Assert.Single(loaded.Ui.OpenTabs);
-            Assert.Equal(PersistedTabKind.TicketGraph, loaded.Ui.OpenTabs[0].Kind);
-            Assert.Equal("job-1", loaded.Ui.OpenTabs[0].TicketId);
+            Assert.Equal(PersistedTabKind.WorkGraph, loaded.Ui.OpenTabs[0].Kind);
+            Assert.Equal("job-1", loaded.Ui.OpenTabs[0].WorkId);
 
             // End-to-end startup with migrated state + save in new schema
             var harness = new BotHarnessService(botsRoot);
@@ -488,11 +488,11 @@ public sealed class ConPtyAndPersistenceTests
             Assert.True(state.HasLoadedPersistedState);
             await shell.InitializeAsync();
 
-            Assert.Equal("job-1", shell.SelectedScope?.TicketId);
+            Assert.Equal("job-1", shell.SelectedScope?.WorkId);
             Assert.Equal("Job #1 · 결제 모듈 리팩토링 & UI 개편", shell.SelectedScope?.DisplayName);
             var termTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
             Assert.NotNull(termTab);
-            shell.OpenActiveTicketGraph();
+            shell.OpenActiveWorkGraph();
 
             shell.Shutdown();
 
@@ -500,14 +500,14 @@ public sealed class ConPtyAndPersistenceTests
             using var savedDoc = System.Text.Json.JsonDocument.Parse(savedJson);
             var root = savedDoc.RootElement;
             Assert.Equal(AppPersistedState.CurrentSchemaVersion, root.GetProperty("schemaVersion").GetInt32());
-            Assert.True(root.TryGetProperty("tickets", out var ticketsProp));
-            Assert.Equal(1, ticketsProp.GetArrayLength());
+            Assert.True(root.TryGetProperty("tickets", out var worksProp));
+            Assert.Equal(1, worksProp.GetArrayLength());
             Assert.False(root.TryGetProperty("jobs", out _));
             Assert.True(root.GetProperty("worktrees")[0].TryGetProperty("ticketId", out _));
             Assert.False(root.GetProperty("worktrees")[0].TryGetProperty("jobId", out _));
             Assert.True(root.GetProperty("subtasks")[0].TryGetProperty("ticketId", out _));
-            Assert.True(root.GetProperty("ui").TryGetProperty("lastSelectedTicketId", out var selectedTicketProp));
-            Assert.Equal("job-1", selectedTicketProp.GetString());
+            Assert.True(root.GetProperty("ui").TryGetProperty("lastSelectedTicketId", out var selectedWorkProp));
+            Assert.Equal("job-1", selectedWorkProp.GetString());
             Assert.False(root.GetProperty("ui").TryGetProperty("lastSelectedJobId", out _));
             var openTabKinds = root.GetProperty("ui").GetProperty("openTabs")
                 .EnumerateArray()
@@ -525,7 +525,7 @@ public sealed class ConPtyAndPersistenceTests
     }
 
     [Fact]
-    public void AppStatePersistence_PrefersNewTicketKeysOverLegacyKeys_AndSupportsSelectedJobIdFallback()
+    public void AppStatePersistence_PrefersNewWorkKeysOverLegacyKeys_AndSupportsSelectedJobIdFallback()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-pref-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
@@ -585,9 +585,9 @@ public sealed class ConPtyAndPersistenceTests
             var store = new JsonAppStateStore(statePath);
             var loaded = store.Load();
             Assert.NotNull(loaded);
-            Assert.Single(loaded.Tickets);
-            Assert.Equal("ticket-new", loaded.Tickets[0].Id);
-            Assert.Equal("ticket-new", loaded.Ui.LastSelectedTicketId);
+            Assert.Single(loaded.Works);
+            Assert.Equal("ticket-new", loaded.Works[0].Id);
+            Assert.Equal("ticket-new", loaded.Ui.LastSelectedWorkId);
         }
         finally
         {

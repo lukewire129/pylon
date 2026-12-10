@@ -14,12 +14,12 @@ namespace Grove.Tests;
 public sealed class GroupChatTests
 {
     [Fact]
-    public void CommandParser_ParsesTicketInviteMentionAndGeneralMessages()
+    public void CommandParser_ParsesWorkInviteMentionAndGeneralMessages()
     {
-        var ticketCmd = GroupChatCommandParser.Parse("/ticket @LiveEdge @EdgeManager 연동 버그 조사해줘");
-        Assert.Equal(GroupChatCommandKind.CreateTicket, ticketCmd.Kind);
-        Assert.Equal(["LiveEdge", "EdgeManager"], ticketCmd.MentionedProjects);
-        Assert.Equal("연동 버그 조사해줘", ticketCmd.Prompt);
+        var workCmd = GroupChatCommandParser.Parse("/ticket @LiveEdge @EdgeManager 연동 버그 조사해줘");
+        Assert.Equal(GroupChatCommandKind.CreateWork, workCmd.Kind);
+        Assert.Equal(["LiveEdge", "EdgeManager"], workCmd.MentionedProjects);
+        Assert.Equal("연동 버그 조사해줘", workCmd.Prompt);
 
         var inviteCmd = GroupChatCommandParser.Parse("/invite @SharedProto 프로토콜 스키마 확인");
         Assert.Equal(GroupChatCommandKind.InviteProjects, inviteCmd.Kind);
@@ -31,9 +31,9 @@ public sealed class GroupChatTests
         Assert.Equal(["LiveEdge"], mentionCmd.MentionedProjects);
         Assert.Equal("재연결 시퀀스 수정해줘", mentionCmd.Prompt);
 
-        var chipTicketCmd = GroupChatCommandParser.Parse("연동 버그 확인", ["LiveEdge", "EdgeManager"]);
-        Assert.Equal(GroupChatCommandKind.CreateTicket, chipTicketCmd.Kind);
-        Assert.Equal(["LiveEdge", "EdgeManager"], chipTicketCmd.MentionedProjects);
+        var chipWorkCmd = GroupChatCommandParser.Parse("연동 버그 확인", ["LiveEdge", "EdgeManager"]);
+        Assert.Equal(GroupChatCommandKind.CreateWork, chipWorkCmd.Kind);
+        Assert.Equal(["LiveEdge", "EdgeManager"], chipWorkCmd.MentionedProjects);
 
         var generalCmd = GroupChatCommandParser.Parse("WPF 바인딩 안될때 뭐부터 봐야해?");
         Assert.Equal(GroupChatCommandKind.GeneralMessage, generalCmd.Kind);
@@ -67,7 +67,7 @@ public sealed class GroupChatTests
     }
 
     [Fact]
-    public async Task GroupChat_TicketCommandAndDynamicInvite_CreatesRoomPostsWorkerResultsAndInvitesExtraProject()
+    public async Task GroupChat_WorkCommandAndDynamicInvite_CreatesRoomPostsWorkerResultsAndInvitesExtraProject()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-chat-test-{Guid.NewGuid():N}");
         var liveEdgeDir = Path.Combine(tempRoot, "LiveEdge");
@@ -101,7 +101,7 @@ public sealed class GroupChatTests
                 var inspector = new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService());
                 var shell = new MainShellViewModel(state, host, dispatcher, sidebar, workspace, inspector, gitService: git);
 
-                // 1. Open #general chat and send /ticket @LiveEdge @EdgeManager ...
+                // 1. Open #general chat and send /work @LiveEdge @EdgeManager ...
                 shell.OpenGroupChatCommand.Execute(null);
                 var generalChat = Assert.IsType<GroupChatTabViewModel>(shell.Workspace.ActiveTab);
                 Assert.True(generalChat.IsGeneralRoom);
@@ -110,14 +110,14 @@ public sealed class GroupChatTests
                 await generalChat.SendAsync();
 
                 // Active tab switched to new work group chat room (or opened worktree terminals)
-                var createdTicket = state.GetTickets().First(t => t.Title.Contains("LiveEdge", StringComparison.OrdinalIgnoreCase) || t.RelatedProjectIds.Contains(liveEdge.Id));
-                var ticketId = createdTicket.Id;
-                Assert.Equal(2, state.GetWorktreesForTicket(ticketId).Count);
+                var createdWork = state.GetWorks().First(t => t.Title.Contains("LiveEdge", StringComparison.OrdinalIgnoreCase) || t.RelatedProjectIds.Contains(liveEdge.Id));
+                var workId = createdWork.Id;
+                Assert.Equal(2, state.GetWorktreesForWork(workId).Count);
 
-                // 2. Dynamically invite SharedProto via POST /api/tickets/{id}/invite
+                // 2. Dynamically invite SharedProto via POST /api/works/{id}/invite
                 using var http = new HttpClient { BaseAddress = new Uri(host.BaseUrl) };
                 http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, host.SessionToken);
-                var inviteResp = await http.PostAsJsonAsync($"/api/tickets/{ticketId}/invite", new
+                var inviteResp = await http.PostAsJsonAsync($"/api/tickets/{workId}/invite", new
                 {
                     project = "SharedProto",
                     prompt = "공통 패킷 스키마 버전 불일치 확인해줘",
@@ -126,11 +126,11 @@ public sealed class GroupChatTests
 
                 Assert.Equal(HttpStatusCode.Created, inviteResp.StatusCode);
 
-                var updatedTicket = state.GetTicket(ticketId)!;
-                Assert.Contains(sharedProto.Id, updatedTicket.RelatedProjectIds);
-                Assert.Equal(3, state.GetWorktreesForTicket(ticketId).Count);
+                var updatedWork = state.GetWork(workId)!;
+                Assert.Contains(sharedProto.Id, updatedWork.RelatedProjectIds);
+                Assert.Equal(3, state.GetWorktreesForWork(workId).Count);
 
-                var updatedMessages = state.GetChatMessages(ticketId);
+                var updatedMessages = state.GetChatMessages(workId);
                 Assert.Contains(updatedMessages, m =>
                     m.SenderKind == ChatMessageSenderKind.System &&
                     m.Content.Contains("@SharedProto", StringComparison.Ordinal));

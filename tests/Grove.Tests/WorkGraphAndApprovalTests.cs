@@ -7,17 +7,17 @@ using Grove.Core.ViewModels.Shell;
 
 namespace Grove.Tests;
 
-public sealed class TicketGraphAndApprovalTests
+public sealed class WorkGraphAndApprovalTests
 {
     [Fact]
-    public void BuildTicketGraph_ContainsAllNodeKinds_VaryingDurations_AndAccurateConnectionCounts()
+    public void BuildWorkGraph_ContainsAllNodeKinds_VaryingDurations_AndAccurateConnectionCounts()
     {
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
-        var snapshot = state.BuildTicketGraph(SampleWorkspaceSeed.Ticket1Id);
+        var snapshot = state.BuildWorkGraph(SampleWorkspaceSeed.Work1Id);
 
         Assert.NotNull(snapshot);
         Assert.True(snapshot.IsApprovalPending);
-        Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.TicketHub);
+        Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.WorkHub);
         Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.Bot);
         Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.Project);
         Assert.Contains(snapshot.Nodes, n => n.Kind == GraphNodeKind.Worktree);
@@ -29,7 +29,7 @@ public sealed class TicketGraphAndApprovalTests
     }
 
     [Fact]
-    public async Task GraphBridgeMessages_ApproveTicket_SelectWorktree_AndOpenTerminals_WorkEndToEnd()
+    public async Task GraphBridgeMessages_ApproveWork_SelectWorktree_AndOpenTerminals_WorkEndToEnd()
     {
         var gitService = new GitService();
         var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create("C:\\nonexistent"));
@@ -40,9 +40,9 @@ public sealed class TicketGraphAndApprovalTests
         var inspector = new RightInspectorViewModel(state, gitService, new FileSystemService(), new DiffService());
         var shell = new MainShellViewModel(state, new FakeLocalApiInfo(), dispatcher, sidebar, workspace, inspector);
 
-        await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
-        shell.OpenActiveTicketGraph();
-        var graphTab = Assert.IsType<TicketGraphTabViewModel>(shell.Workspace.ActiveTab);
+        await shell.InitializeAsync(SampleWorkspaceSeed.Work1Id);
+        shell.OpenActiveWorkGraph();
+        var graphTab = Assert.IsType<WorkGraphTabViewModel>(shell.Workspace.ActiveTab);
         Assert.True(graphTab.Snapshot.IsApprovalPending);
 
         // Toggle size mode & pause motion via bridge
@@ -57,11 +57,11 @@ public sealed class TicketGraphAndApprovalTests
         await Task.Delay(50);
         Assert.Equal("wt-payment-ui", shell.Inspector.ActiveTargetName);
 
-        // Approve ticket from graph banner -> clears approval & transitions status
+        // Approve work from graph banner -> clears approval & transitions status
         graphTab.HandleWebMessage("{\"type\":\"approveTicket\"}");
         Assert.False(graphTab.Snapshot.IsApprovalPending);
-        Assert.Equal(WorkStatus.InProgress, graphTab.Snapshot.TicketStatus);
-        Assert.False(state.GetTicket(SampleWorkspaceSeed.Ticket1Id)!.IsApprovalPending);
+        Assert.Equal(WorkStatus.InProgress, graphTab.Snapshot.WorkStatus);
+        Assert.False(state.GetWork(SampleWorkspaceSeed.Work1Id)!.IsApprovalPending);
 
         // Open Agent Terminal & PowerShell directly from graph HUD buttons
         graphTab.HandleWebMessage("{\"type\":\"openAgentTerminal\",\"botId\":\"bot-ui\"}");
@@ -89,7 +89,7 @@ public sealed class TicketGraphAndApprovalTests
                 ProjectId: "proj-checkout",
                 Name: "wt-graph-multi",
                 BranchName: "feat/graph-multi",
-                TicketId: SampleWorkspaceSeed.Ticket1Id,
+                WorkId: SampleWorkspaceSeed.Work1Id,
                 Path: wtDir));
 
             var sessionFactory = new FakePowerShellSessionFactory();
@@ -99,9 +99,9 @@ public sealed class TicketGraphAndApprovalTests
             var inspector = new RightInspectorViewModel(state, gitService, new FileSystemService(), new DiffService());
             var shell = new MainShellViewModel(state, new FakeLocalApiInfo(), dispatcher, sidebar, workspace, inspector);
 
-            await shell.InitializeAsync(SampleWorkspaceSeed.Ticket1Id);
-            shell.OpenActiveTicketGraph();
-            var graphTab = Assert.IsType<TicketGraphTabViewModel>(shell.Workspace.ActiveTab);
+            await shell.InitializeAsync(SampleWorkspaceSeed.Work1Id);
+            shell.OpenActiveWorkGraph();
+            var graphTab = Assert.IsType<WorkGraphTabViewModel>(shell.Workspace.ActiveTab);
 
             // 1. Open agent terminal WITHOUT worktreeId -> standard bot tab
             graphTab.HandleWebMessage("{\"type\":\"openAgentTerminal\",\"botId\":\"bot-ui\"}");

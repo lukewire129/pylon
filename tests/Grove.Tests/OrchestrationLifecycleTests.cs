@@ -16,7 +16,7 @@ namespace Grove.Tests;
 public sealed class OrchestrationLifecycleTests
 {
     [Fact]
-    public async Task CompleteTicketAsync_WithTeardown_CompletesTicketAndRemovesWorktrees()
+    public async Task CompleteWorkAsync_WithTeardown_CompletesWorkAndRemovesWorktrees()
     {
         var git = new FakeGitService();
         var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create());
@@ -32,17 +32,17 @@ public sealed class OrchestrationLifecycleTests
         var inspector = new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService());
         var shell = new MainShellViewModel(state, api, dispatcher, sidebar, workspace, inspector, gitService: git);
 
-        var ticket = state.AddTicket(new TicketCreateRequest("정리 테스트 작업", "완료 및 워크트리 제거"));
+        var work = state.AddWork(new WorkCreateRequest("정리 테스트 작업", "완료 및 워크트리 제거"));
         var project = state.GetAllProjects().First();
-        var wt = state.AddWorktree(new WorktreeCreateRequest(project.Id, "wt-teardown-1", "feat/teardown-1", Purpose: "임시 작업", TicketId: ticket.Id));
+        var wt = state.AddWorktree(new WorktreeCreateRequest(project.Id, "wt-teardown-1", "feat/teardown-1", Purpose: "임시 작업", WorkId: work.Id));
 
-        var result = await shell.CompleteTicketAsync(ticket.Id, removeWorktrees: true);
+        var result = await shell.CompleteWorkAsync(work.Id, removeWorktrees: true);
 
         Assert.True(result.Succeeded);
         Assert.Equal(1, result.RemovedWorktreeCount);
-        Assert.Equal(WorkStatus.Completed, state.GetTicket(ticket.Id)!.Status);
+        Assert.Equal(WorkStatus.Completed, state.GetWork(work.Id)!.Status);
         Assert.Null(state.GetWorktree(wt.Id));
-        Assert.Contains(state.GetTicket(ticket.Id)!.SafeActivityLog, a => a.Title == "티켓 완료");
+        Assert.Contains(state.GetWork(work.Id)!.SafeActivityLog, a => a.Title == "티켓 완료");
     }
 
     [Fact]
@@ -62,8 +62,8 @@ public sealed class OrchestrationLifecycleTests
             var git = new FakeGitService();
             var harness = new BotHarnessService(botsRoot);
             var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create(), harness);
-            await state.RegisterLocalProjectAsync(liveEdgeDir, activeTicketId: null);
-            await state.RegisterLocalProjectAsync(edgeManagerDir, activeTicketId: null);
+            await state.RegisterLocalProjectAsync(liveEdgeDir, activeWorkId: null);
+            await state.RegisterLocalProjectAsync(edgeManagerDir, activeWorkId: null);
 
             using var host = new LocalApiHostService(state);
             await host.StartAsync(CancellationToken.None);

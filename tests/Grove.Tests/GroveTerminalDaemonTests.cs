@@ -766,7 +766,7 @@ public sealed class GroveTerminalDaemonTests
                 Projects: [project],
                 Worktrees: [],
                 Subtasks: [],
-                Tickets: [],
+                Works: [],
                 Ui: new AppUiState(AppThemeMode.Dark, null, true, [], null)));
 
             var pipeName = UniquePipe("shared-state-hook");

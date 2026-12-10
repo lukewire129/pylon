@@ -344,7 +344,7 @@ public partial class LeftSidebarView : UserControl
         menu.IsOpen = true;
     }
 
-    private void OnAddProjectToTicketMenuClick(object sender, RoutedEventArgs e)
+    private void OnAddProjectToWorkMenuClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button btn || DataContext is not LeftSidebarViewModel sidebar)
         {
@@ -357,16 +357,16 @@ public partial class LeftSidebarView : UserControl
             Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
         };
 
-        if (sidebar.UnattachedProjectsForTicket.Count > 0)
+        if (sidebar.UnattachedProjectsForWork.Count > 0)
         {
-            foreach (var project in sidebar.UnattachedProjectsForTicket)
+            foreach (var project in sidebar.UnattachedProjectsForWork)
             {
                 var target = project;
                 var item = new MenuItem
                 {
                     Header = $"{project.Name}  ({project.DefaultBranch})"
                 };
-                item.Click += (_, _) => _ = sidebar.AttachProjectToTicketAsync(target);
+                item.Click += (_, _) => _ = sidebar.AttachProjectToWorkAsync(target);
                 menu.Items.Add(item);
             }
 

@@ -146,8 +146,8 @@ public sealed class AgentHookProcessor
         }
         else if (eventName == "session_start")
         {
-            var work = _workspaceState.GetTicket(updated.TicketId);
-            var siblings = _workspaceState.GetWorktreesForTicket(updated.TicketId)
+            var work = _workspaceState.GetWork(updated.WorkId);
+            var siblings = _workspaceState.GetWorktreesForWork(updated.WorkId)
                 .Select(wt =>
                 {
                     var projName = _workspaceState.GetProject(wt.ProjectId)?.Name ?? wt.ProjectId;
@@ -267,7 +267,7 @@ public sealed class AgentHookProcessor
 
         var name = branch.Replace('/', '-').Replace('\\', '-');
         var (wt, git) = state.CreateGitWorktreeAsync(payload.ProjectId, name, branch, createNewBranch: true,
-            baseBranch: null, targetPath: null, purpose: null, ticketId: null).GetAwaiter().GetResult();
+            baseBranch: null, targetPath: null, purpose: null, workId: null).GetAwaiter().GetResult();
         return wt is null
             ? new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: $"워크트리를 만들지 못했습니다: {git.Message}", ProjectId: payload.ProjectId)
             : new AgentHookEventResponse(true, wt.Id, WorktreeRunStatus.Idle, Message: $"워크트리 '{wt.Name}' ({wt.BranchName}) 생성 완료", ProjectId: payload.ProjectId);

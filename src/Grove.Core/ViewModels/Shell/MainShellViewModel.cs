@@ -10,7 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Grove.Core.ViewModels.Shell;
 
-public sealed partial class QuickTicketProjectOption : ObservableObject
+public sealed partial class QuickWorkProjectOption : ObservableObject
 {
     public string ProjectId { get; }
     public string ProjectName { get; }
@@ -19,7 +19,7 @@ public sealed partial class QuickTicketProjectOption : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
-    public QuickTicketProjectOption(string projectId, string projectName, string rootPath)
+    public QuickWorkProjectOption(string projectId, string projectName, string rootPath)
     {
         ProjectId = projectId;
         ProjectName = projectName;
@@ -66,9 +66,9 @@ public sealed partial class MainShellViewModel : ObservableObject
     public WorkspaceTabsViewModel Workspace { get; }
     public RightInspectorViewModel Inspector { get; }
 
-    public ObservableCollection<TicketScopeOption> ScopeOptions { get; } = [];
-    public ObservableCollection<TicketOpenProjectSummary> ActiveTicketOpenProjects { get; } = [];
-    public ObservableCollection<QuickTicketProjectOption> QuickNewTicketProjects { get; } = [];
+    public ObservableCollection<WorkScopeOption> ScopeOptions { get; } = [];
+    public ObservableCollection<WorkOpenProjectSummary> ActiveWorkOpenProjects { get; } = [];
+    public ObservableCollection<QuickWorkProjectOption> QuickNewWorkProjects { get; } = [];
     public ObservableCollection<GrovePluginTargetStatus> PluginStatuses { get; } = [];
     public ObservableCollection<AgentUsageSummary> AgentUsageSummaries { get; } = [];
     public ObservableCollection<AgentQuotaSnapshot> InstalledAgentQuotas { get; } = [];
@@ -143,31 +143,31 @@ public sealed partial class MainShellViewModel : ObservableObject
     public bool HasActiveTabContextUsage => !string.IsNullOrWhiteSpace(ActiveTabContextUsageText);
 
     [ObservableProperty]
-    private bool _isQuickNewTicketDialogOpen;
+    private bool _isQuickNewWorkDialogOpen;
 
     [ObservableProperty]
-    private string _quickNewTicketName = string.Empty;
+    private string _quickNewWorkName = string.Empty;
 
     [ObservableProperty]
-    private string _quickNewTicketFolderName = string.Empty;
+    private string _quickNewWorkFolderName = string.Empty;
 
     [ObservableProperty]
-    private string? _quickNewTicketError;
+    private string? _quickNewWorkError;
 
     [ObservableProperty]
-    private bool _isCreatingQuickTicket;
+    private bool _isCreatingQuickWork;
 
     [ObservableProperty]
-    private TicketScopeOption? _selectedScope;
+    private WorkScopeOption? _selectedScope;
 
     [ObservableProperty]
-    private bool _isTicketScopeActive;
+    private bool _isWorkScopeActive;
 
     [ObservableProperty]
-    private bool _hasNoActiveTicketOpenProjects;
+    private bool _hasNoActiveWorkOpenProjects;
 
     [ObservableProperty]
-    private string _activeTicketOpenProjectsSummary = string.Empty;
+    private string _activeWorkOpenProjectsSummary = string.Empty;
 
     [ObservableProperty]
     private string _statusMessage = "준비 완료";
@@ -238,20 +238,20 @@ public sealed partial class MainShellViewModel : ObservableObject
         Sidebar.BranchCreated += OnBranchCreated;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
 
-        Inspector.TicketScopeRequested += OnTicketScopeRequested;
-        Inspector.TicketOpenProjectSelected += OnTicketOpenProjectSelected;
+        Inspector.WorkScopeRequested += OnWorkScopeRequested;
+        Inspector.WorkOpenProjectSelected += OnWorkOpenProjectSelected;
         Inspector.FileOpenRequested += OnFileOpenRequested;
         Inspector.DiffOpenRequested += OnDiffOpenRequested;
         Inspector.BotHarnessDocumentRequested += OnBotHarnessFileRequested;
         Inspector.BotHarnessFileNodeOpened += OnBotHarnessFileNodeOpened;
         Inspector.WorkflowProcessRequested += OnWorkflowProcessRequested;
         Inspector.BotTerminalFocusRequested += OnBotTerminalFocusRequested;
-        Inspector.BotTicketSelected += OnBotTicketSelected;
+        Inspector.BotWorkSelected += OnBotWorkSelected;
         Inspector.BotWorktreeSelected += OnBotWorktreeSelected;
         Inspector.BotWorktreeLaunchRequested += OnBotWorktreeLaunchRequested;
         Inspector.WorktreeResumeTerminalRequested += OnWorktreeResumeTerminalRequested;
-        Inspector.TicketApproveAndDispatchRequested += OnTicketApproveAndDispatchRequested;
-        Inspector.TicketCompleteRequested += OnTicketCompleteRequested;
+        Inspector.WorkApproveAndDispatchRequested += OnWorkApproveAndDispatchRequested;
+        Inspector.WorkCompleteRequested += OnWorkCompleteRequested;
         Inspector.WorktreeCleanupRequested += OnWorktreeCleanupRequested;
         Inspector.VerifyFailureSendToTerminalRequested += OnVerifyFailureSendToTerminalRequested;
         Inspector.PowerShellOpenRequested += OnPowerShellOpenRequested;
@@ -668,7 +668,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                 }
                 break;
             case "newWork":
-                OpenQuickNewTicket();
+                OpenQuickNewWork();
                 break;
             case "prevWork":
                 SelectAdjacentScope(-1);
@@ -722,74 +722,74 @@ public sealed partial class MainShellViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void OpenQuickNewTicket()
+    public void OpenQuickNewWork()
     {
-        QuickNewTicketProjects.Clear();
+        QuickNewWorkProjects.Clear();
         foreach (var project in _workspaceState.GetAllProjects())
         {
-            QuickNewTicketProjects.Add(new QuickTicketProjectOption(project.Id, project.Name, project.RootPath));
+            QuickNewWorkProjects.Add(new QuickWorkProjectOption(project.Id, project.Name, project.RootPath));
         }
 
-        QuickNewTicketName = string.Empty;
-        QuickNewTicketFolderName = string.Empty;
-        QuickNewTicketError = null;
-        IsQuickNewTicketDialogOpen = true;
+        QuickNewWorkName = string.Empty;
+        QuickNewWorkFolderName = string.Empty;
+        QuickNewWorkError = null;
+        IsQuickNewWorkDialogOpen = true;
     }
 
     [RelayCommand]
-    public void CancelQuickNewTicket()
+    public void CancelQuickNewWork()
     {
-        IsQuickNewTicketDialogOpen = false;
-        QuickNewTicketError = null;
+        IsQuickNewWorkDialogOpen = false;
+        QuickNewWorkError = null;
     }
 
     [RelayCommand]
-    public async Task ConfirmQuickNewTicketAsync()
+    public async Task ConfirmQuickNewWorkAsync()
     {
-        var selected = QuickNewTicketProjects.Where(p => p.IsSelected).ToList();
+        var selected = QuickNewWorkProjects.Where(p => p.IsSelected).ToList();
         if (selected.Count == 0)
         {
-            QuickNewTicketError = "최소 1개 이상의 작업공간을 선택해 주세요.";
+            QuickNewWorkError = "최소 1개 이상의 작업공간을 선택해 주세요.";
             return;
         }
 
-        var (isValidFolder, resolvedFolder, folderError) = GrovePaths.ValidateOrGenerateWorkFolderName(QuickNewTicketFolderName);
+        var (isValidFolder, resolvedFolder, folderError) = GrovePaths.ValidateOrGenerateWorkFolderName(QuickNewWorkFolderName);
         if (!isValidFolder)
         {
-            QuickNewTicketError = folderError;
+            QuickNewWorkError = folderError;
             return;
         }
 
-        IsCreatingQuickTicket = true;
-        QuickNewTicketError = null;
+        IsCreatingQuickWork = true;
+        QuickNewWorkError = null;
         try
         {
-            var title = string.IsNullOrWhiteSpace(QuickNewTicketName)
+            var title = string.IsNullOrWhiteSpace(QuickNewWorkName)
                 ? $"work-{resolvedFolder}"
-                : QuickNewTicketName.Trim();
+                : QuickNewWorkName.Trim();
 
-            var ticket = await CreateQuickTicketAsync(
+            var work = await CreateQuickWorkAsync(
                 title,
                 selected.Select(p => p.ProjectId).ToList(),
                 resolvedFolder);
 
-            IsQuickNewTicketDialogOpen = false;
-            if (ticket is not null)
+            IsQuickNewWorkDialogOpen = false;
+            if (work is not null)
             {
-                StatusMessage = $"새 작업 '{ticket.Title}' ({ticket.EffectiveFolderName}) 생성 및 워크트리 {selected.Count}개 준비 완료";
+                StatusMessage = $"새 작업 '{work.Title}' ({work.EffectiveFolderName}) 생성 및 워크트리 {selected.Count}개 준비 완료";
             }
         }
         catch (Exception ex)
         {
-            QuickNewTicketError = ex.Message;
+            QuickNewWorkError = ex.Message;
         }
         finally
         {
-            IsCreatingQuickTicket = false;
+            IsCreatingQuickWork = false;
         }
     }
 
-    public async Task<TicketModel?> CreateQuickTicketAsync(
+    public async Task<WorkModel?> CreateQuickWorkAsync(
         string title,
         IReadOnlyList<string> projectIds,
         string? folderName = null)
@@ -813,7 +813,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             ? $"work-{resolvedFolder}"
             : title.Trim();
 
-        var ticket = _workspaceState.AddTicket(new TicketCreateRequest(
+        var work = _workspaceState.AddWork(new WorkCreateRequest(
             Title: normalizedTitle,
             Summary: $"{string.Join(", ", matchedProjects.Select(p => p.Name))} 멀티 작업공간 작업",
             Status: WorkStatus.InProgress,
@@ -843,7 +843,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                     baseBranch: null,
                     targetPath: null,
                     purpose: normalizedTitle,
-                    ticketId: ticket.Id);
+                    workId: work.Id);
                 if (gitWt is not null)
                 {
                     TriggerWorktreeSetupInBackground(project, gitWt);
@@ -855,7 +855,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                         wtName,
                         branchName,
                         Purpose: normalizedTitle,
-                        TicketId: ticket.Id,
+                        WorkId: work.Id,
                         Path: project.RootPath,
                         TaskSummary: normalizedTitle));
                 }
@@ -867,51 +867,51 @@ public sealed partial class MainShellViewModel : ObservableObject
                     wtName,
                     branchName,
                     Purpose: normalizedTitle,
-                    TicketId: ticket.Id,
+                    WorkId: work.Id,
                     TaskSummary: normalizedTitle));
             }
         }
 
-        await ApplyScopeAsync(new TicketScopeOption(ticket.Id, ticket.Title, false, ticket.Id));
-        return ticket;
+        await ApplyScopeAsync(new WorkScopeOption(work.Id, work.Title, false, work.Id));
+        return work;
     }
 
     [RelayCommand]
-    public async Task CloseActiveTicketAsync()
+    public async Task CloseActiveWorkAsync()
     {
-        var ticketId = SelectedScope?.IsAll == false ? SelectedScope.TicketId : null;
-        if (string.IsNullOrWhiteSpace(ticketId))
+        var workId = SelectedScope?.IsAll == false ? SelectedScope.WorkId : null;
+        if (string.IsNullOrWhiteSpace(workId))
         {
             return;
         }
 
-        var result = await CompleteTicketAsync(ticketId, removeWorktrees: true);
+        var result = await CompleteWorkAsync(workId, removeWorktrees: true);
         if (result.Succeeded)
         {
-            var allScope = ScopeOptions.FirstOrDefault(s => s.IsAll) ?? TicketScopeOption.All;
+            var allScope = ScopeOptions.FirstOrDefault(s => s.IsAll) ?? WorkScopeOption.All;
             await ApplyScopeAsync(allScope, autoOpenFirstWorktree: false, autoOpenDefaultTerminal: false);
             _dispatcher.Invoke(() => StatusMessage = result.Message);
         }
     }
 
     [RelayCommand]
-    public async Task<IReadOnlyList<WorktreeVerifyResultItem>> VerifyActiveTicketAllAsync()
+    public async Task<IReadOnlyList<WorktreeVerifyResultItem>> VerifyActiveWorkAllAsync()
     {
-        var ticketId = SelectedScope?.IsAll == false ? SelectedScope.TicketId : null;
-        if (string.IsNullOrWhiteSpace(ticketId))
+        var workId = SelectedScope?.IsAll == false ? SelectedScope.WorkId : null;
+        if (string.IsNullOrWhiteSpace(workId))
         {
             StatusMessage = "티켓을 선택한 뒤 전체 검증을 실행할 수 있습니다.";
             return [];
         }
 
-        var worktrees = _workspaceState.GetWorktreesForTicket(ticketId);
+        var worktrees = _workspaceState.GetWorktreesForWork(workId);
         if (worktrees.Count == 0)
         {
             StatusMessage = "검증할 워크트리가 없습니다.";
             return [];
         }
 
-        Inspector.IsVerifyingTicketAll = true;
+        Inspector.IsVerifyingWorkAll = true;
         StatusMessage = $"전체 검증 실행 중... ({worktrees.Count}개 워크트리)";
 
         try
@@ -962,7 +962,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
         finally
         {
-            _dispatcher.Invoke(() => Inspector.IsVerifyingTicketAll = false);
+            _dispatcher.Invoke(() => Inspector.IsVerifyingWorkAll = false);
         }
     }
 
@@ -1024,36 +1024,36 @@ public sealed partial class MainShellViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void OpenActiveTicketGraph()
+    public void OpenActiveWorkGraph()
     {
-        var ticketId = SelectedScope?.IsAll == false ? SelectedScope.TicketId : null;
-        if (string.IsNullOrWhiteSpace(ticketId))
+        var workId = SelectedScope?.IsAll == false ? SelectedScope.WorkId : null;
+        if (string.IsNullOrWhiteSpace(workId))
         {
             StatusMessage = "티켓 스코프를 선택한 뒤 티켓 그래프를 열 수 있습니다.";
             return;
         }
 
-        var snapshot = _workspaceState.BuildTicketGraph(ticketId);
+        var snapshot = _workspaceState.BuildWorkGraph(workId);
         if (snapshot is not null)
         {
-            Workspace.OpenOrFocusTicketGraph(
+            Workspace.OpenOrFocusWorkGraph(
                 snapshot,
-                ApproveTicketFromGraph,
+                ApproveWorkFromGraph,
                 SelectWorktreeFromGraph,
                 OpenAgentTerminalById,
                 OpenPowerShellForPath,
                 ResumeWorktreeInTerminal);
-            StatusMessage = $"티켓 그래프 열기: {snapshot.TicketTitle}";
+            StatusMessage = $"티켓 그래프 열기: {snapshot.WorkTitle}";
         }
     }
 
     [RelayCommand]
     public void OpenGroupChat()
     {
-        var activeTicketId = SelectedScope?.IsAll == false ? SelectedScope.TicketId : null;
-        if (!string.IsNullOrWhiteSpace(activeTicketId))
+        var activeWorkId = SelectedScope?.IsAll == false ? SelectedScope.WorkId : null;
+        if (!string.IsNullOrWhiteSpace(activeWorkId))
         {
-            OpenTicketGroupChat(activeTicketId);
+            OpenWorkGroupChat(activeWorkId);
             return;
         }
 
@@ -1062,35 +1062,35 @@ public sealed partial class MainShellViewModel : ObservableObject
             "그룹챗 · #일반",
             "메인 비서 · /ticket @작업공간 로 티켓방 생성",
             _workspaceState,
-            CreateTicketRoomFromChatAsync,
-            InviteProjectsToTicketRoomAsync,
-            MentionWorktreeInTicketRoomAsync,
+            CreateWorkRoomFromChatAsync,
+            InviteProjectsToWorkRoomAsync,
+            MentionWorktreeInWorkRoomAsync,
             SendToOrchestratorFromChatAsync);
         StatusMessage = "그룹챗(#일반) 열기";
     }
 
-    public GroupChatTabViewModel OpenTicketGroupChat(string ticketId)
+    public GroupChatTabViewModel OpenWorkGroupChat(string workId)
     {
-        var ticket = _workspaceState.GetTicket(ticketId);
-        var title = ticket is not null ? $"그룹챗 · {ticket.Title}" : $"그룹챗 · {ticketId}";
-        var subtitle = ticket is not null
-            ? $"{ticket.StatusText} · 참여 작업공간 {ticket.RelatedProjectIds.Count}"
+        var work = _workspaceState.GetWork(workId);
+        var title = work is not null ? $"그룹챗 · {work.Title}" : $"그룹챗 · {workId}";
+        var subtitle = work is not null
+            ? $"{work.StatusText} · 참여 작업공간 {work.RelatedProjectIds.Count}"
             : "티켓 그룹챗";
 
         var tab = Workspace.OpenOrFocusGroupChat(
-            ticketId,
+            workId,
             title,
             subtitle,
             _workspaceState,
-            CreateTicketRoomFromChatAsync,
-            InviteProjectsToTicketRoomAsync,
-            MentionWorktreeInTicketRoomAsync,
+            CreateWorkRoomFromChatAsync,
+            InviteProjectsToWorkRoomAsync,
+            MentionWorktreeInWorkRoomAsync,
             SendToOrchestratorFromChatAsync);
-        StatusMessage = $"티켓 그룹챗 열기: {ticket?.Title ?? ticketId}";
+        StatusMessage = $"티켓 그룹챗 열기: {work?.Title ?? workId}";
         return tab;
     }
 
-    public async Task<TicketModel?> CreateTicketRoomFromChatAsync(IReadOnlyList<string> projectNames, string prompt)
+    public async Task<WorkModel?> CreateWorkRoomFromChatAsync(IReadOnlyList<string> projectNames, string prompt)
     {
         var allProjects = _workspaceState.GetAllProjects();
         var matchedProjects = new List<ProjectModel>();
@@ -1129,7 +1129,7 @@ public sealed partial class MainShellViewModel : ObservableObject
 
         var trimmedPrompt = string.IsNullOrWhiteSpace(prompt) ? "작업공간 조사 및 작업" : prompt.Trim();
         var title = trimmedPrompt.Length > 48 ? trimmedPrompt[..48] + "..." : trimmedPrompt;
-        var ticket = _workspaceState.AddTicket(new TicketCreateRequest(
+        var work = _workspaceState.AddWork(new WorkCreateRequest(
             Title: title,
             Summary: trimmedPrompt,
             Status: WorkStatus.InProgress,
@@ -1139,33 +1139,33 @@ public sealed partial class MainShellViewModel : ObservableObject
 
         _workspaceState.AppendChatMessage(new ChatMessageModel(
             $"msg-{Guid.NewGuid():N}",
-            ticket.Id,
+            work.Id,
             ChatMessageSenderKind.System,
             "시스템",
             $"티켓방이 생성되었습니다. 참여 작업공간: {string.Join(", ", matchedProjects.Select(p => "@" + p.Name))}\r\n업무: {trimmedPrompt}",
             DateTimeOffset.Now));
 
-        await CreateAndDispatchWorktreesAsync(ticket.Id, matchedProjects, trimmedPrompt);
+        await CreateAndDispatchWorktreesAsync(work.Id, matchedProjects, trimmedPrompt);
 
         _workspaceState.AppendChatMessage(new ChatMessageModel(
             $"msg-{Guid.NewGuid():N}",
             "general",
             ChatMessageSenderKind.Orchestrator,
             _workspaceState.GetChiefBot().Name,
-            $"'{ticket.Title}' 티켓방을 생성하고 {string.Join(", ", matchedProjects.Select(p => "@" + p.Name))} 워크트리에 작업을 시작했습니다.",
+            $"'{work.Title}' 티켓방을 생성하고 {string.Join(", ", matchedProjects.Select(p => "@" + p.Name))} 워크트리에 작업을 시작했습니다.",
             DateTimeOffset.Now));
 
-        var scopeOption = new TicketScopeOption(ticket.Id, ticket.Title, false, ticket.Id);
+        var scopeOption = new WorkScopeOption(work.Id, work.Title, false, work.Id);
         await ApplyScopeAsync(scopeOption);
 
-        OpenTicketGroupChat(ticket.Id);
-        return ticket;
+        OpenWorkGroupChat(work.Id);
+        return work;
     }
 
-    public async Task InviteProjectsToTicketRoomAsync(string ticketId, IReadOnlyList<string> projectNames, string prompt)
+    public async Task InviteProjectsToWorkRoomAsync(string workId, IReadOnlyList<string> projectNames, string prompt)
     {
-        var ticket = _workspaceState.GetTicket(ticketId);
-        if (ticket is null)
+        var work = _workspaceState.GetWork(workId);
+        if (work is null)
         {
             return;
         }
@@ -1187,7 +1187,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         {
             _workspaceState.AppendChatMessage(new ChatMessageModel(
                 $"msg-{Guid.NewGuid():N}",
-                ticketId,
+                workId,
                 ChatMessageSenderKind.System,
                 "시스템",
                 $"초대할 작업공간을 찾지 못했습니다: {string.Join(", ", projectNames)}",
@@ -1196,22 +1196,22 @@ public sealed partial class MainShellViewModel : ObservableObject
             return;
         }
 
-        _workspaceState.UpdateTicket(ticketId, new TicketUpdateRequest(
+        _workspaceState.UpdateWork(workId, new WorkUpdateRequest(
             AddProjectIds: matchedProjects.Select(p => p.Id).ToList()));
 
         var trimmedPrompt = string.IsNullOrWhiteSpace(prompt) ? "연관 작업공간 추가 조사" : prompt.Trim();
         _workspaceState.AppendChatMessage(new ChatMessageModel(
             $"msg-{Guid.NewGuid():N}",
-            ticketId,
+            workId,
             ChatMessageSenderKind.System,
             "시스템",
             $"{string.Join(", ", matchedProjects.Select(p => "@" + p.Name))} 작업공간이 티켓방에 초대되었습니다. ({trimmedPrompt})",
             DateTimeOffset.Now));
 
-        await CreateAndDispatchWorktreesAsync(ticketId, matchedProjects, trimmedPrompt);
+        await CreateAndDispatchWorktreesAsync(workId, matchedProjects, trimmedPrompt);
     }
 
-    private async Task CreateAndDispatchWorktreesAsync(string ticketId, IReadOnlyList<ProjectModel> projects, string prompt)
+    private async Task CreateAndDispatchWorktreesAsync(string workId, IReadOnlyList<ProjectModel> projects, string prompt)
     {
         var stamp = DateTimeOffset.UtcNow.ToString("MMddHHmm");
         foreach (var project in projects)
@@ -1239,13 +1239,13 @@ public sealed partial class MainShellViewModel : ObservableObject
                     baseBranch: null,
                     targetPath: null,
                     purpose: prompt,
-                    ticketId: ticketId);
+                    workId: workId);
                 createdWt = gitWt ?? _workspaceState.AddWorktree(new WorktreeCreateRequest(
                     project.Id,
                     wtName,
                     branchName,
                     Purpose: prompt,
-                    TicketId: ticketId,
+                    WorkId: workId,
                     Path: project.RootPath,
                     TaskSummary: prompt));
             }
@@ -1256,7 +1256,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                     wtName,
                     branchName,
                     Purpose: prompt,
-                    TicketId: ticketId,
+                    WorkId: workId,
                     TaskSummary: prompt));
             }
 
@@ -1267,14 +1267,14 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
     }
 
-    private Task MentionWorktreeInTicketRoomAsync(string ticketId, string projectName, string prompt)
+    private Task MentionWorktreeInWorkRoomAsync(string workId, string projectName, string prompt)
     {
         var allProjects = _workspaceState.GetAllProjects();
         var project = allProjects.FirstOrDefault(p =>
             string.Equals(p.Name, projectName.Trim(), StringComparison.OrdinalIgnoreCase) ||
             string.Equals(p.Id, projectName.Trim(), StringComparison.OrdinalIgnoreCase));
 
-        var wt = _workspaceState.GetWorktreesForTicket(ticketId)
+        var wt = _workspaceState.GetWorktreesForWork(workId)
             .FirstOrDefault(w =>
                 (project is not null && string.Equals(w.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase)) ||
                 string.Equals(w.Name, projectName.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -1283,7 +1283,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         {
             _workspaceState.AppendChatMessage(new ChatMessageModel(
                 $"msg-{Guid.NewGuid():N}",
-                ticketId,
+                workId,
                 ChatMessageSenderKind.System,
                 "시스템",
                 $"'@{projectName}' 워크트리가 이 작업방에 없습니다. `/invite @{projectName} {prompt}`로 먼저 초대해 주세요.",
@@ -1295,7 +1295,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         ResumeWorktreeInTerminal(wt.Id);
         _workspaceState.AppendChatMessage(new ChatMessageModel(
             $"msg-{Guid.NewGuid():N}",
-            ticketId,
+            workId,
             ChatMessageSenderKind.System,
             "시스템",
             $"'{wt.Name}' 인터랙티브 터미널을 열었습니다. ({prompt})",
@@ -1324,35 +1324,35 @@ public sealed partial class MainShellViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SelectTicketOpenProject(TicketOpenProjectSummary? summary)
+    private void SelectWorkOpenProject(WorkOpenProjectSummary? summary)
     {
         if (summary is null)
         {
             return;
         }
 
-        FocusTicketProject(summary.ProjectId);
+        FocusWorkProject(summary.ProjectId);
     }
 
     public async Task InitializeAsync(
-        string? initialTicketId = null,
+        string? initialWorkId = null,
         bool restoreOpenTabs = true,
         bool autoOpenInitialTab = true)
     {
         RebuildScopeOptions();
-        var savedUi = initialTicketId is null ? _workspaceState.InitialUiState : null;
+        var savedUi = initialWorkId is null ? _workspaceState.InitialUiState : null;
 
-        TicketScopeOption? target;
-        if (initialTicketId is not null)
+        WorkScopeOption? target;
+        if (initialWorkId is not null)
         {
-            target = ScopeOptions.FirstOrDefault(s => s.TicketId == initialTicketId)
+            target = ScopeOptions.FirstOrDefault(s => s.WorkId == initialWorkId)
                 ?? ScopeOptions.FirstOrDefault();
         }
         else if (savedUi is not null)
         {
             target = savedUi.IsAllScope
                 ? ScopeOptions.FirstOrDefault(s => s.IsAll)
-                : ScopeOptions.FirstOrDefault(s => string.Equals(s.TicketId, savedUi.LastSelectedTicketId, StringComparison.OrdinalIgnoreCase))
+                : ScopeOptions.FirstOrDefault(s => string.Equals(s.WorkId, savedUi.LastSelectedWorkId, StringComparison.OrdinalIgnoreCase))
                   ?? ScopeOptions.FirstOrDefault(s => s.IsAll)
                   ?? ScopeOptions.FirstOrDefault();
         }
@@ -1372,7 +1372,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             RestoreOpenTabs(savedUi);
         }
 
-        if (RestoreLastViewedWorkspaceOnStart && restoreOpenTabs && initialTicketId is null)
+        if (RestoreLastViewedWorkspaceOnStart && restoreOpenTabs && initialWorkId is null)
         {
             await RestoreLastViewedWorkspaceAsync();
         }
@@ -1479,7 +1479,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         await Task.WhenAll(tasks);
     }
 
-    partial void OnSelectedScopeChanged(TicketScopeOption? value)
+    partial void OnSelectedScopeChanged(WorkScopeOption? value)
     {
         if (_suppressScopeChange || value is null)
         {
@@ -1490,7 +1490,7 @@ public sealed partial class MainShellViewModel : ObservableObject
     }
 
     public async Task ApplyScopeAsync(
-        TicketScopeOption scope,
+        WorkScopeOption scope,
         bool autoOpenFirstWorktree = true,
         bool autoOpenDefaultTerminal = true)
     {
@@ -1500,14 +1500,14 @@ public sealed partial class MainShellViewModel : ObservableObject
 
         lock (_stateChangeUiSync)
         {
-            Sidebar.RefreshForScope(scope.TicketId);
-            RefreshActiveTicketOpenProjects(scope.TicketId);
+            Sidebar.RefreshForScope(scope.WorkId);
+            RefreshActiveWorkOpenProjects(scope.WorkId);
         }
-        await Inspector.SetScopeAsync(scope.TicketId);
+        await Inspector.SetScopeAsync(scope.WorkId);
 
-        if (!scope.IsAll && !string.IsNullOrWhiteSpace(scope.TicketId))
+        if (!scope.IsAll && !string.IsNullOrWhiteSpace(scope.WorkId))
         {
-            var firstWorktree = _workspaceState.GetWorktreesForTicket(scope.TicketId).FirstOrDefault();
+            var firstWorktree = _workspaceState.GetWorktreesForWork(scope.WorkId).FirstOrDefault();
             Sidebar.SelectedBotId = null;
             Sidebar.SelectedWorktreeId = firstWorktree?.Id;
             if (autoOpenFirstWorktree && firstWorktree is not null)
@@ -1515,7 +1515,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                 ResumeWorktreeInTerminal(firstWorktree.Id);
             }
 
-            StatusMessage = $"티켓 전환: {scope.DisplayName} ({ActiveTicketOpenProjectsSummary})";
+            StatusMessage = $"티켓 전환: {scope.DisplayName} ({ActiveWorkOpenProjectsSummary})";
             PersistAppState();
             return;
         }
@@ -1531,11 +1531,11 @@ public sealed partial class MainShellViewModel : ObservableObject
         PersistAppState();
     }
 
-    public void SwitchScopeByTicketId(string? ticketId)
+    public void SwitchScopeByWorkId(string? workId)
     {
-        var option = string.IsNullOrWhiteSpace(ticketId)
+        var option = string.IsNullOrWhiteSpace(workId)
             ? ScopeOptions.FirstOrDefault(s => s.IsAll)
-            : ScopeOptions.FirstOrDefault(s => string.Equals(s.TicketId, ticketId, StringComparison.OrdinalIgnoreCase));
+            : ScopeOptions.FirstOrDefault(s => string.Equals(s.WorkId, workId, StringComparison.OrdinalIgnoreCase));
 
         if (option is not null)
         {
@@ -1599,7 +1599,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         {
             var uiState = new AppUiState(
                 _themeService.CurrentTheme,
-                SelectedScope?.TicketId,
+                SelectedScope?.WorkId,
                 SelectedScope?.IsAll ?? false,
                 Workspace.CapturePersistedTabs(),
                 Workspace.ActiveTab?.TabKey,
@@ -1719,28 +1719,28 @@ public sealed partial class MainShellViewModel : ObservableObject
 
     private void RebuildScopeOptions()
     {
-        var currentTicketId = SelectedScope?.TicketId;
+        var currentWorkId = SelectedScope?.WorkId;
         ScopeOptions.Clear();
-        ScopeOptions.Add(TicketScopeOption.All);
+        ScopeOptions.Add(WorkScopeOption.All);
 
-        foreach (var ticket in _workspaceState.GetTickets())
+        foreach (var work in _workspaceState.GetWorks())
         {
-            var hasRemainingWorktrees = _workspaceState.GetWorktreesForTicket(ticket.Id).Count > 0;
-            if (ticket.Status == WorkStatus.Completed &&
+            var hasRemainingWorktrees = _workspaceState.GetWorktreesForWork(work.Id).Count > 0;
+            if (work.Status == WorkStatus.Completed &&
                 !hasRemainingWorktrees &&
-                !string.Equals(ticket.Id, currentTicketId, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(work.Id, currentWorkId, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            var displayTitle = ticket.Status == WorkStatus.Completed
-                ? $"{ticket.Title} (종료됨)"
-                : ticket.Title;
-            ScopeOptions.Add(new TicketScopeOption(ticket.Id, displayTitle, false, ticket.Id));
+            var displayTitle = work.Status == WorkStatus.Completed
+                ? $"{work.Title} (종료됨)"
+                : work.Title;
+            ScopeOptions.Add(new WorkScopeOption(work.Id, displayTitle, false, work.Id));
         }
 
         _suppressScopeChange = true;
-        SelectedScope = ScopeOptions.FirstOrDefault(s => s.TicketId == currentTicketId)
+        SelectedScope = ScopeOptions.FirstOrDefault(s => s.WorkId == currentWorkId)
             ?? ScopeOptions.FirstOrDefault();
         _suppressScopeChange = false;
     }
@@ -1805,20 +1805,20 @@ public sealed partial class MainShellViewModel : ObservableObject
     {
         Sidebar.SelectedBotId = null;
 
-        // If clicked from All scope (or another ticket) and this worktree belongs to a ticket, jump to that ticket scope first!
-        if (!string.IsNullOrWhiteSpace(worktree.TicketId) &&
-            !string.Equals(SelectedScope?.TicketId, worktree.TicketId, StringComparison.OrdinalIgnoreCase))
+        // If clicked from All scope (or another work) and this worktree belongs to a work, jump to that work scope first!
+        if (!string.IsNullOrWhiteSpace(worktree.WorkId) &&
+            !string.Equals(SelectedScope?.WorkId, worktree.WorkId, StringComparison.OrdinalIgnoreCase))
         {
-            var ticket = _workspaceState.GetTicket(worktree.TicketId);
-            if (ticket is not null)
+            var work = _workspaceState.GetWork(worktree.WorkId);
+            if (work is not null)
             {
-                await ApplyScopeAsync(new TicketScopeOption(ticket.Id, ticket.Title, false, ticket.Id), autoOpenFirstWorktree: false);
+                await ApplyScopeAsync(new WorkScopeOption(work.Id, work.Title, false, work.Id), autoOpenFirstWorktree: false);
             }
         }
-        else if (string.IsNullOrWhiteSpace(worktree.TicketId) && !string.IsNullOrWhiteSpace(SelectedScope?.TicketId))
+        else if (string.IsNullOrWhiteSpace(worktree.WorkId) && !string.IsNullOrWhiteSpace(SelectedScope?.WorkId))
         {
             // A worktree without a work lives under its project in the all view.
-            await ApplyScopeAsync(TicketScopeOption.All, autoOpenFirstWorktree: false);
+            await ApplyScopeAsync(WorkScopeOption.All, autoOpenFirstWorktree: false);
         }
 
         Sidebar.SelectedWorktreeId = worktree.Id;
@@ -1870,9 +1870,9 @@ public sealed partial class MainShellViewModel : ObservableObject
         OpenAgentTerminal(bot);
     }
 
-    private void OnBotTicketSelected(object? sender, TicketModel ticket)
+    private void OnBotWorkSelected(object? sender, WorkModel work)
     {
-        SwitchScopeByTicketId(ticket.Id);
+        SwitchScopeByWorkId(work.Id);
     }
 
     private void OnBotWorktreeSelected(object? sender, WorktreeModel worktree)
@@ -1893,30 +1893,30 @@ public sealed partial class MainShellViewModel : ObservableObject
         ResumeWorktreeInTerminal(worktreeId);
     }
 
-    private void OnTicketApproveAndDispatchRequested(object? sender, string ticketId)
+    private void OnWorkApproveAndDispatchRequested(object? sender, string workId)
     {
-        ApproveTicketFromGraph(ticketId);
+        ApproveWorkFromGraph(workId);
     }
 
-    private void OnTicketCompleteRequested(object? sender, (string TicketId, bool RemoveWorktrees) args)
+    private void OnWorkCompleteRequested(object? sender, (string WorkId, bool RemoveWorktrees) args)
     {
-        _ = CompleteTicketAsync(args.TicketId, args.RemoveWorktrees);
+        _ = CompleteWorkAsync(args.WorkId, args.RemoveWorktrees);
     }
 
-    public async Task<TicketCompletionResult> CompleteTicketAsync(string ticketId, bool removeWorktrees)
+    public async Task<WorkCompletionResult> CompleteWorkAsync(string workId, bool removeWorktrees)
     {
-        if (string.IsNullOrWhiteSpace(ticketId))
+        if (string.IsNullOrWhiteSpace(workId))
         {
-            return new TicketCompletionResult(false, "완료할 티켓 ID가 비어 있습니다.");
+            return new WorkCompletionResult(false, "완료할 티켓 ID가 비어 있습니다.");
         }
 
-        var ticket = _workspaceState.GetTicket(ticketId);
-        if (ticket is null)
+        var work = _workspaceState.GetWork(workId);
+        if (work is null)
         {
-            return new TicketCompletionResult(false, $"티켓 '{ticketId}'을(를) 찾을 수 없습니다.");
+            return new WorkCompletionResult(false, $"티켓 '{workId}'을(를) 찾을 수 없습니다.");
         }
 
-        var worktrees = _workspaceState.GetWorktreesForTicket(ticketId);
+        var worktrees = _workspaceState.GetWorktreesForWork(workId);
         var closedAnyTerminal = false;
         foreach (var wt in worktrees)
         {
@@ -1957,7 +1957,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                 var normalizedWt = Path.GetFullPath(wt.Path.Trim()).TrimEnd('\\', '/');
                 if (string.Equals(normalizedRepo, normalizedWt, StringComparison.OrdinalIgnoreCase))
                 {
-                    // Original project root is never removed on disk, but detach the worktree entry from this ticket.
+                    // Original project root is never removed on disk, but detach the worktree entry from this work.
                     removedIds.Add(wt.Id);
                     continue;
                 }
@@ -1994,17 +1994,17 @@ public sealed partial class MainShellViewModel : ObservableObject
             }
         }
 
-        var completed = _workspaceState.CompleteTicket(ticketId, removedIds);
+        var completed = _workspaceState.CompleteWork(workId, removedIds);
         var message = !completed
-            ? $"티켓 '{ticket.Title}' 완료 처리에 실패했습니다."
+            ? $"티켓 '{work.Title}' 완료 처리에 실패했습니다."
             : removeWorktrees
                 ? (failedCount > 0
-                    ? $"티켓 '{ticket.Title}' 완료 (워크트리 {removedIds.Count}개 정리, {failedCount}개 실패: {lastFailureMessage})"
-                    : $"티켓 '{ticket.Title}' 완료 및 워크트리·브랜치 {removedIds.Count}개 정리 완료")
-                : $"티켓 '{ticket.Title}'을(를) 완료 처리했습니다.";
+                    ? $"티켓 '{work.Title}' 완료 (워크트리 {removedIds.Count}개 정리, {failedCount}개 실패: {lastFailureMessage})"
+                    : $"티켓 '{work.Title}' 완료 및 워크트리·브랜치 {removedIds.Count}개 정리 완료")
+                : $"티켓 '{work.Title}'을(를) 완료 처리했습니다.";
 
         _dispatcher.Invoke(() => StatusMessage = message);
-        return new TicketCompletionResult(completed, message, removedIds.Count, failedCount);
+        return new WorkCompletionResult(completed, message, removedIds.Count, failedCount);
     }
 
     private void OnWorktreeCreated(object? sender, WorktreeModel worktree)
@@ -2184,9 +2184,9 @@ public sealed partial class MainShellViewModel : ObservableObject
         StatusMessage = $"터미널에서 이어하기: {worktree.Name} ({tab.AgentLaunchCommand ?? "PowerShell"} · {sessionNote})";
     }
 
-    private void OnTicketScopeRequested(object? sender, string ticketId)
+    private void OnWorkScopeRequested(object? sender, string workId)
     {
-        SwitchScopeByTicketId(ticketId);
+        SwitchScopeByWorkId(workId);
     }
 
     private void OnFileOpenRequested(object? sender, (FileTreeNode Node, FileReadResult ReadResult) args)
@@ -2423,12 +2423,12 @@ public sealed partial class MainShellViewModel : ObservableObject
         StatusMessage = $"봇 하네스 파일 열기: {args.Bot.Name} · {args.Node.RelativePath}";
     }
 
-    private void OnTicketOpenProjectSelected(object? sender, string projectId)
+    private void OnWorkOpenProjectSelected(object? sender, string projectId)
     {
-        FocusTicketProject(projectId);
+        FocusWorkProject(projectId);
     }
 
-    private void FocusTicketProject(string projectId)
+    private void FocusWorkProject(string projectId)
     {
         var project = _workspaceState.GetProject(projectId);
         if (project is null)
@@ -2436,10 +2436,10 @@ public sealed partial class MainShellViewModel : ObservableObject
             return;
         }
 
-        var currentTicketId = SelectedScope?.TicketId;
-        if (!string.IsNullOrWhiteSpace(currentTicketId))
+        var currentWorkId = SelectedScope?.WorkId;
+        if (!string.IsNullOrWhiteSpace(currentWorkId))
         {
-            var firstWorktree = _workspaceState.GetWorktreesForTicket(currentTicketId)
+            var firstWorktree = _workspaceState.GetWorktreesForWork(currentWorkId)
                 .FirstOrDefault(w => string.Equals(w.ProjectId, projectId, StringComparison.OrdinalIgnoreCase));
             if (firstWorktree is not null)
             {
@@ -2457,29 +2457,29 @@ public sealed partial class MainShellViewModel : ObservableObject
         StatusMessage = $"열린 작업공간 선택: {project.Name}";
     }
 
-    private void RefreshActiveTicketOpenProjects(string? ticketId)
+    private void RefreshActiveWorkOpenProjects(string? workId)
     {
-        ActiveTicketOpenProjects.Clear();
-        if (string.IsNullOrWhiteSpace(ticketId))
+        ActiveWorkOpenProjects.Clear();
+        if (string.IsNullOrWhiteSpace(workId))
         {
-            IsTicketScopeActive = false;
-            HasNoActiveTicketOpenProjects = false;
-            ActiveTicketOpenProjectsSummary = string.Empty;
+            IsWorkScopeActive = false;
+            HasNoActiveWorkOpenProjects = false;
+            ActiveWorkOpenProjectsSummary = string.Empty;
             return;
         }
 
-        IsTicketScopeActive = true;
-        var summaries = _workspaceState.GetOpenProjectsForTicket(ticketId);
+        IsWorkScopeActive = true;
+        var summaries = _workspaceState.GetOpenProjectsForWork(workId);
         foreach (var summary in summaries)
         {
-            ActiveTicketOpenProjects.Add(summary);
+            ActiveWorkOpenProjects.Add(summary);
         }
 
-        HasNoActiveTicketOpenProjects = ActiveTicketOpenProjects.Count == 0;
-        var wtTotal = ActiveTicketOpenProjects.Sum(p => p.OpenWorktreeCount);
-        ActiveTicketOpenProjectsSummary = ActiveTicketOpenProjects.Count == 0
+        HasNoActiveWorkOpenProjects = ActiveWorkOpenProjects.Count == 0;
+        var wtTotal = ActiveWorkOpenProjects.Sum(p => p.OpenWorktreeCount);
+        ActiveWorkOpenProjectsSummary = ActiveWorkOpenProjects.Count == 0
             ? "열린 작업공간 없음"
-            : $"열린 작업공간 {ActiveTicketOpenProjects.Count} · 워크트리 {wtTotal}";
+            : $"열린 작업공간 {ActiveWorkOpenProjects.Count} · 워크트리 {wtTotal}";
     }
 
     private void OnWorkspaceFileSaved(object? sender, string filePath)
@@ -2494,9 +2494,9 @@ public sealed partial class MainShellViewModel : ObservableObject
         _ = Inspector.RefreshCurrentTargetAsync();
     }
 
-    private void ApproveTicketFromGraph(string ticketId)
+    private void ApproveWorkFromGraph(string workId)
     {
-        if (!_workspaceState.ApproveTicket(ticketId))
+        if (!_workspaceState.ApproveWork(workId))
         {
             return;
         }
@@ -2758,7 +2758,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             if (result.Succeeded)
             {
                 _workspaceState.DeleteWorktree(worktree.Id);
-                Sidebar.RefreshForScope(SelectedScope?.TicketId);
+                Sidebar.RefreshForScope(SelectedScope?.WorkId);
             }
             else
             {
@@ -2874,7 +2874,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                     OnPropertyChanged(nameof(HasLastClosedAgentSession));
                 }
 
-                Sidebar.RefreshForScope(SelectedScope?.TicketId);
+                Sidebar.RefreshForScope(SelectedScope?.WorkId);
                 StatusMessage = message;
             });
         }
@@ -3045,13 +3045,13 @@ public sealed partial class MainShellViewModel : ObservableObject
         {
             lock (_stateChangeUiSync)
             {
-                var currentTicketId = SelectedScope?.TicketId;
+                var currentWorkId = SelectedScope?.WorkId;
                 RebuildScopeOptions();
-                Sidebar.RefreshForScope(currentTicketId);
-                RefreshActiveTicketOpenProjects(currentTicketId);
-                Inspector.RefreshTicketsList();
+                Sidebar.RefreshForScope(currentWorkId);
+                RefreshActiveWorkOpenProjects(currentWorkId);
+                Inspector.RefreshWorksList();
                 Inspector.RefreshActiveState();
-                Workspace.RefreshOpenTicketGraphs(id => _workspaceState.BuildTicketGraph(id));
+                Workspace.RefreshOpenWorkGraphs(id => _workspaceState.BuildWorkGraph(id));
                 Workspace.RefreshOpenWorkflowTabs();
                 Workspace.RefreshOpenGroupChats();
                 _gitHeadWatcher.SyncWatchedTargets(_workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees());

@@ -1,4 +1,4 @@
-<ui:FluentWindow x:Class="Grove.Windows.QuickNewTicketDialogWindow"
+<ui:FluentWindow x:Class="Grove.Windows.QuickNewWorkDialogWindow"
                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
@@ -33,24 +33,24 @@
                        FontSize="{StaticResource FontSizeCaption}"
                        Foreground="{DynamicResource TextMutedBrush}"
                        Margin="0,0,0,4" />
-            <TextBox x:Name="TicketNameInput"
-                     Text="{Binding QuickNewTicketName, UpdateSourceTrigger=PropertyChanged}"
+            <TextBox x:Name="WorkNameInput"
+                     Text="{Binding QuickNewWorkName, UpdateSourceTrigger=PropertyChanged}"
                      FontSize="{StaticResource FontSizeBody}"
                      Padding="8,6"
                      KeyDown="OnNameKeyDown"
-                     AutomationProperties.AutomationId="QuickNewTicketNameInput" />
+                     AutomationProperties.AutomationId="QuickNewWorkNameInput" />
 
             <TextBlock Text="작업 폴더 이름 (영문·숫자·'-'·'_'만 허용 · 비워두면 년월일시분초밀리초 자동 생성)"
                        FontSize="{StaticResource FontSizeCaption}"
                        Foreground="{DynamicResource TextMutedBrush}"
                        Margin="0,10,0,4" />
-            <TextBox x:Name="TicketFolderNameInput"
-                     Text="{Binding QuickNewTicketFolderName, UpdateSourceTrigger=PropertyChanged}"
+            <TextBox x:Name="WorkFolderNameInput"
+                     Text="{Binding QuickNewWorkFolderName, UpdateSourceTrigger=PropertyChanged}"
                      FontFamily="{DynamicResource MonoFontFamily}"
                      FontSize="{StaticResource FontSizeBody}"
                      Padding="8,6"
                      KeyDown="OnNameKeyDown"
-                     AutomationProperties.AutomationId="QuickNewTicketFolderNameInput" />
+                     AutomationProperties.AutomationId="QuickNewWorkFolderNameInput" />
 
             <TextBlock Text="함께 묶을 작업공간 선택"
                        FontSize="{StaticResource FontSizeCaption}"
@@ -63,7 +63,7 @@
                     Padding="8"
                     MaxHeight="220">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding QuickNewTicketProjects}">
+                    <ItemsControl ItemsSource="{Binding QuickNewWorkProjects}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
@@ -86,8 +86,8 @@
                 </ScrollViewer>
             </Border>
 
-            <TextBlock Visibility="{Binding QuickNewTicketError, Converter={StaticResource StringToVisibility}}"
-                       Text="{Binding QuickNewTicketError}"
+            <TextBlock Visibility="{Binding QuickNewWorkError, Converter={StaticResource StringToVisibility}}"
+                       Text="{Binding QuickNewWorkError}"
                        FontSize="{StaticResource FontSizeCaption}"
                        Foreground="{DynamicResource StatusDangerBrush}"
                        TextWrapping="Wrap"
@@ -104,12 +104,12 @@
                            Appearance="Secondary"
                            Padding="14,6"
                            Margin="0,0,8,0"
-                           Command="{Binding CancelQuickNewTicketCommand}" />
+                           Command="{Binding CancelQuickNewWorkCommand}" />
                 <ui:Button Content="생성 및 열기"
                            Appearance="Primary"
                            Padding="14,6"
-                           Command="{Binding ConfirmQuickNewTicketCommand}"
-                           AutomationProperties.AutomationId="QuickNewTicketConfirmButton" />
+                           Command="{Binding ConfirmQuickNewWorkCommand}"
+                           AutomationProperties.AutomationId="QuickNewWorkConfirmButton" />
             </StackPanel>
         </Border>
     </Grid>

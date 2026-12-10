@@ -459,9 +459,9 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        if (e.PropertyName == nameof(MainShellViewModel.IsQuickNewTicketDialogOpen) && _viewModel.IsQuickNewTicketDialogOpen)
+        if (e.PropertyName == nameof(MainShellViewModel.IsQuickNewWorkDialogOpen) && _viewModel.IsQuickNewWorkDialogOpen)
         {
-            ShowOwnedModal(() => new QuickNewTicketDialogWindow(this, _viewModel), () => _viewModel.IsQuickNewTicketDialogOpen);
+            ShowOwnedModal(() => new QuickNewWorkDialogWindow(this, _viewModel), () => _viewModel.IsQuickNewWorkDialogOpen);
             return;
         }
 

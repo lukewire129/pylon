@@ -187,7 +187,7 @@ public sealed class SecondPhaseEnhancementTests
                 "임시",
                 AgentType.ScriptOnly,
                 "삭제 테스트",
-                activeTicketId: null,
+                activeWorkId: null,
                 disposableHarness,
                 BotRolePreset.Custom,
                 scaffoldHarness: true);
@@ -283,7 +283,7 @@ public sealed class SecondPhaseEnhancementTests
     }
 
     [Fact]
-    public async Task ProjectGroups_FilterCleanlyBetweenAllScopeAndTicketScope()
+    public async Task ProjectGroups_FilterCleanlyBetweenAllScopeAndWorkScope()
     {
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
         var folderPicker = new FakeFolderPickerService();
@@ -318,7 +318,7 @@ public sealed class SecondPhaseEnhancementTests
             Assert.Single(refreshedSide.Projects);
 
             // 티켓 #1 scope: hides unrelated "사이드 프로젝트" group & shows worktrees under related projects
-            sidebar.RefreshForScope(SampleWorkspaceSeed.Ticket1Id);
+            sidebar.RefreshForScope(SampleWorkspaceSeed.Work1Id);
             Assert.DoesNotContain(sidebar.GroupedProjects, g => g.Group.Id == sideGroup.Id);
 
             var companyGroup = sidebar.GroupedProjects.First(g => g.Group.Id == DefaultProjectGroupIds.Company);

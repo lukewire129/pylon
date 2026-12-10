@@ -8,10 +8,10 @@ using Xunit;
 
 namespace Grove.Tests;
 
-public sealed class QuickTicketAndCrossRepoDiffTests
+public sealed class QuickWorkAndCrossRepoDiffTests
 {
     [Fact]
-    public async Task QuickNewTicket_CreatesWorktrees_AggregatesCrossRepoDiff_AndRunsAutoDetectedVerifyAll()
+    public async Task QuickNewWork_CreatesWorktrees_AggregatesCrossRepoDiff_AndRunsAutoDetectedVerifyAll()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-quick-{Guid.NewGuid():N}");
         var liveEdgeDir = Path.Combine(tempRoot, "LiveEdge");
@@ -64,39 +64,39 @@ public sealed class QuickTicketAndCrossRepoDiffTests
                 gitService: git,
                 verifyCommandRunner: FakeVerifyRunner);
 
-            // 1. 3-second Quick New Ticket
-            shell.OpenQuickNewTicketCommand.Execute(null);
-            Assert.True(shell.IsQuickNewTicketDialogOpen);
-            shell.QuickNewTicketName = "fix-edge-sync";
-            shell.QuickNewTicketProjects.First(p => p.ProjectId == liveEdge.Id).IsSelected = true;
-            shell.QuickNewTicketProjects.First(p => p.ProjectId == edgeManager.Id).IsSelected = true;
+            // 1. 3-second Quick New Work
+            shell.OpenQuickNewWorkCommand.Execute(null);
+            Assert.True(shell.IsQuickNewWorkDialogOpen);
+            shell.QuickNewWorkName = "fix-edge-sync";
+            shell.QuickNewWorkProjects.First(p => p.ProjectId == liveEdge.Id).IsSelected = true;
+            shell.QuickNewWorkProjects.First(p => p.ProjectId == edgeManager.Id).IsSelected = true;
 
-            await shell.ConfirmQuickNewTicketCommand.ExecuteAsync(null);
-            Assert.False(shell.IsQuickNewTicketDialogOpen);
+            await shell.ConfirmQuickNewWorkCommand.ExecuteAsync(null);
+            Assert.False(shell.IsQuickNewWorkDialogOpen);
 
-            var ticketId = shell.SelectedScope?.TicketId;
-            Assert.False(string.IsNullOrWhiteSpace(ticketId));
-            Assert.Equal(2, state.GetWorktreesForTicket(ticketId!).Count);
+            var workId = shell.SelectedScope?.WorkId;
+            Assert.False(string.IsNullOrWhiteSpace(workId));
+            Assert.Equal(2, state.GetWorktreesForWork(workId!).Count);
 
             // 2. Cross-Repo Unified Diff populated across both projects
-            Assert.True(inspector.HasUnifiedTicketChanges);
-            Assert.Contains(inspector.UnifiedTicketChanges, c => c.ProjectName == "LiveEdge");
-            Assert.Contains(inspector.UnifiedTicketChanges, c => c.ProjectName == "EdgeManager");
+            Assert.True(inspector.HasUnifiedWorkChanges);
+            Assert.Contains(inspector.UnifiedWorkChanges, c => c.ProjectName == "LiveEdge");
+            Assert.Contains(inspector.UnifiedWorkChanges, c => c.ProjectName == "EdgeManager");
 
             // Clicking a unified change opens Diff card with project prefix
-            await inspector.OpenUnifiedChangeAsync(inspector.UnifiedTicketChanges.First());
+            await inspector.OpenUnifiedChangeAsync(inspector.UnifiedWorkChanges.First());
             var diffCard = Assert.IsType<DocumentWorkspaceTabViewModel>(workspace.ActiveTab);
             var diffTab = Assert.IsType<GitDiffTabViewModel>(diffCard.Document);
             Assert.Contains("[", diffTab.Document.FilePath);
 
             // 3. Auto-detected Verify All (dotnet test + npm test)
-            var verifyResults = await shell.VerifyActiveTicketAllAsync();
+            var verifyResults = await shell.VerifyActiveWorkAllAsync();
             Assert.Equal(2, verifyResults.Count);
             Assert.Contains("dotnet test", executedVerifyCommands);
             Assert.Contains("npm test", executedVerifyCommands);
             Assert.Contains(verifyResults, r => r.ProjectName == "LiveEdge" && r.Passed);
             Assert.Contains(verifyResults, r => r.ProjectName == "EdgeManager" && !r.Passed);
-        Assert.True(inspector.HasActiveTicketVerifyResults);
+        Assert.True(inspector.HasActiveWorkVerifyResults);
         }
         finally
         {
@@ -184,7 +184,7 @@ public sealed class QuickTicketAndCrossRepoDiffTests
         {
             var state = new WorkspaceStateService(new CrossRepoFakeGitService(), SampleWorkspaceSeed.Create());
             var customGroup = state.AddProjectGroup("Backend");
-            var project = await state.RegisterLocalProjectAsync(tempDir, activeTicketId: null, groupId: customGroup.Id);
+            var project = await state.RegisterLocalProjectAsync(tempDir, activeWorkId: null, groupId: customGroup.Id);
 
             Assert.Equal(customGroup.Id, project.GroupId);
 
@@ -313,7 +313,7 @@ public sealed class QuickTicketAndCrossRepoDiffTests
                 "feat-cleanup",
                 "feat/cleanup",
                 Purpose: "cleanup test",
-                TicketId: SampleWorkspaceSeed.Ticket1Id,
+                WorkId: SampleWorkspaceSeed.Work1Id,
                 Path: wtDir));
 
             var dispatcher = new ImmediateUiDispatcher();

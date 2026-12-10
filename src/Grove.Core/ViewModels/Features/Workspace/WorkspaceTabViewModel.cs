@@ -6,7 +6,7 @@ namespace Grove.Core.ViewModels.Features.Workspace;
 public enum WorkspaceTabKind
 {
     GroupChat,
-    TicketGraph,
+    WorkGraph,
     WorkflowProcess,
     AgentTerminal,
     PowerShellTerminal,

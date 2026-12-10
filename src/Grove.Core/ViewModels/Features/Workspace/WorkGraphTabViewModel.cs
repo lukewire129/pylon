@@ -6,7 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Grove.Core.ViewModels.Features.Workspace;
 
-public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
+public sealed partial class WorkGraphTabViewModel : WorkspaceTabViewModel
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -14,16 +14,16 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
-    private readonly Action<string> _onApproveTicket;
+    private readonly Action<string> _onApproveWork;
     private readonly Action<string> _onWorktreeSelected;
     private readonly Action<string, string?> _onOpenAgentTerminal;
     private readonly Action<string, string> _onOpenPowerShell;
     private readonly Action<string>? _onResumeWorktreeTerminal;
 
-    public string TicketId { get; }
+    public string WorkId { get; }
 
     [ObservableProperty]
-    private TicketGraphSnapshot _snapshot;
+    private WorkGraphSnapshot _snapshot;
 
     [ObservableProperty]
     private string _graphJson;
@@ -39,18 +39,18 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
 
     public event EventHandler? GraphDataUpdated;
 
-    public TicketGraphTabViewModel(
-        TicketGraphSnapshot snapshot,
-        Action<string> onApproveTicket,
+    public WorkGraphTabViewModel(
+        WorkGraphSnapshot snapshot,
+        Action<string> onApproveWork,
         Action<string> onWorktreeSelected,
         Action<string, string?> onOpenAgentTerminal,
         Action<string, string> onOpenPowerShell,
         Action<string>? onResumeWorktreeTerminal = null)
-        : base($"graph:{snapshot.TicketId}", WorkspaceTabKind.TicketGraph, $"티켓 그래프 · {snapshot.TicketTitle}", "티켓 워크트리 현황")
+        : base($"graph:{snapshot.WorkId}", WorkspaceTabKind.WorkGraph, $"티켓 그래프 · {snapshot.WorkTitle}", "티켓 워크트리 현황")
     {
-        TicketId = snapshot.TicketId;
+        WorkId = snapshot.WorkId;
         _snapshot = snapshot;
-        _onApproveTicket = onApproveTicket;
+        _onApproveWork = onApproveWork;
         _onWorktreeSelected = onWorktreeSelected;
         _onOpenAgentTerminal = onOpenAgentTerminal;
         _onOpenPowerShell = onOpenPowerShell;
@@ -58,10 +58,10 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
         _graphJson = SerializePayload(snapshot, _sizeMode, _isMotionPaused, _selectedNodeId);
     }
 
-    public void UpdateSnapshot(TicketGraphSnapshot snapshot)
+    public void UpdateSnapshot(WorkGraphSnapshot snapshot)
     {
         Snapshot = snapshot;
-        Title = $"티켓 그래프 · {snapshot.TicketTitle}";
+        Title = $"티켓 그래프 · {snapshot.WorkTitle}";
         RebuildJson();
     }
 
@@ -134,7 +134,7 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
 
                 case "approveTicket":
                 {
-                    _onApproveTicket(TicketId);
+                    _onApproveWork(WorkId);
                     break;
                 }
 
@@ -206,7 +206,7 @@ public sealed partial class TicketGraphTabViewModel : WorkspaceTabViewModel
     }
 
     private static string SerializePayload(
-        TicketGraphSnapshot snapshot,
+        WorkGraphSnapshot snapshot,
         GraphSizeMode sizeMode,
         bool isMotionPaused,
         string? selectedNodeId)

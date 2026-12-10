@@ -45,17 +45,17 @@ public sealed class CoreServicesAndApiTests
         var gitService = new GitService();
         var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create("C:\\nonexistent"));
 
-        var bot = state.AddBot("커스텀봇", "리팩토링 전담", AgentType.Codex, "테스트 추가 봇", SampleWorkspaceSeed.Ticket1Id);
-        Assert.Contains(state.GetBotsForScope(SampleWorkspaceSeed.Ticket1Id), b => b.Id == bot.Id);
+        var bot = state.AddBot("커스텀봇", "리팩토링 전담", AgentType.Codex, "테스트 추가 봇", SampleWorkspaceSeed.Work1Id);
+        Assert.Contains(state.GetBotsForScope(SampleWorkspaceSeed.Work1Id), b => b.Id == bot.Id);
 
         var tempDir = Path.Combine(Path.GetTempPath(), $"agentide-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         try
         {
-            var project = await state.RegisterLocalProjectAsync(tempDir, SampleWorkspaceSeed.Ticket1Id);
+            var project = await state.RegisterLocalProjectAsync(tempDir, SampleWorkspaceSeed.Work1Id);
             Assert.True(project.IsRealPath);
             Assert.Contains(state.GetAllProjects(), p => p.Id == project.Id);
-            Assert.Contains(state.GetSidebarProjects(SampleWorkspaceSeed.Ticket1Id), g => g.Project.Id == project.Id);
+            Assert.Contains(state.GetSidebarProjects(SampleWorkspaceSeed.Work1Id), g => g.Project.Id == project.Id);
         }
         finally
         {
@@ -96,8 +96,8 @@ public sealed class CoreServicesAndApiTests
             var projectsResp = await http.GetAsync("/api/projects");
             Assert.Equal(HttpStatusCode.OK, projectsResp.StatusCode);
 
-            var ticketsResp = await http.GetAsync("/api/tickets");
-            Assert.Equal(HttpStatusCode.OK, ticketsResp.StatusCode);
+            var worksResp = await http.GetAsync("/api/tickets");
+            Assert.Equal(HttpStatusCode.OK, worksResp.StatusCode);
 
             var a2aResp = await http.PostAsync("/a2a", content: null);
             Assert.Equal(HttpStatusCode.NotFound, a2aResp.StatusCode);
@@ -205,7 +205,7 @@ public sealed class CoreServicesAndApiTests
             var store = new JsonAppStateStore(statePath);
             var harness = new BotHarnessService(Path.Combine(tempRoot, "bots"));
             var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create(botsRootDirectory: harness.BaseBotsDirectory), harness, store);
-            var project = await state.RegisterLocalProjectAsync(repoDir, SampleWorkspaceSeed.Ticket1Id);
+            var project = await state.RegisterLocalProjectAsync(repoDir, SampleWorkspaceSeed.Work1Id);
 
             // Project registration must NOT auto-assign any bot to discovered worktrees
             var registeredWts = state.GetAllWorktrees().Where(w => w.ProjectId == project.Id).ToList();
@@ -224,7 +224,7 @@ public sealed class CoreServicesAndApiTests
                 baseBranch: "main",
                 targetPath: stateWtPath,
                 purpose: "실제 Git 워크트리 연동 테스트",
-                ticketId: SampleWorkspaceSeed.Ticket1Id);
+                workId: SampleWorkspaceSeed.Work1Id);
 
             Assert.True(createWtGit.Succeeded, createWtGit.Message);
             Assert.NotNull(createdWt);
@@ -242,7 +242,7 @@ public sealed class CoreServicesAndApiTests
                 baseBranch: "main",
                 targetPath: Path.Combine(tempRoot, "should-not-exist"),
                 purpose: "중복 브랜치 실패 확인",
-                ticketId: SampleWorkspaceSeed.Ticket1Id);
+                workId: SampleWorkspaceSeed.Work1Id);
             Assert.False(failedGit.Succeeded);
             Assert.Null(failedWt);
             Assert.Equal(countBeforeFail, state.GetAllWorktrees().Count);
@@ -285,7 +285,7 @@ public sealed class CoreServicesAndApiTests
                 "백엔드 설계",
                 AgentType.Claude,
                 "하네스 정보 읽기 테스트",
-                activeTicketId: null,
+                activeWorkId: null,
                 harnessDir,
                 BotRolePreset.Backend,
                 scaffoldHarness: true);

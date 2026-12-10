@@ -13,18 +13,18 @@ public interface IWorkspaceStateService
     BotModel GetChiefBot();
     IReadOnlyList<BotModel> GetSpecialistBots();
     bool IsChiefBot(string botId);
-    IReadOnlyList<BotModel> GetBotsForScope(string? ticketId);
+    IReadOnlyList<BotModel> GetBotsForScope(string? workId);
     IReadOnlyList<ProjectGroupModel> GetProjectGroups();
     IReadOnlyList<ProjectModel> GetAllProjects();
-    IReadOnlyList<SidebarProjectGroup> GetSidebarProjects(string? ticketId);
-    IReadOnlyList<SidebarProjectCategory> GetSidebarProjectHierarchy(string? ticketId);
-    IReadOnlyList<TicketOpenProjectSummary> GetOpenProjectsForTicket(string ticketId);
-    bool AttachProjectToTicket(string ticketId, string projectId);
+    IReadOnlyList<SidebarProjectGroup> GetSidebarProjects(string? workId);
+    IReadOnlyList<SidebarProjectCategory> GetSidebarProjectHierarchy(string? workId);
+    IReadOnlyList<WorkOpenProjectSummary> GetOpenProjectsForWork(string workId);
+    bool AttachProjectToWork(string workId, string projectId);
     IReadOnlyList<WorktreeModel> GetAllWorktrees();
-    IReadOnlyList<WorktreeModel> GetWorktreesForTicket(string ticketId);
-    IReadOnlyList<TicketModel> GetTickets();
-    TicketModel AddTicket(TicketCreateRequest request);
-    TicketModel? UpdateTicket(string ticketId, TicketUpdateRequest request);
+    IReadOnlyList<WorktreeModel> GetWorktreesForWork(string workId);
+    IReadOnlyList<WorkModel> GetWorks();
+    WorkModel AddWork(WorkCreateRequest request);
+    WorkModel? UpdateWork(string workId, WorkUpdateRequest request);
     IReadOnlyList<WorkflowRuleModel> GetWorkflowRules();
     WorkflowRuleModel? GetWorkflowRule(string ruleId);
     WorkflowRuleModel AddWorkflowRule(WorkflowRuleCreateRequest request);
@@ -35,9 +35,9 @@ public interface IWorkspaceStateService
     BotModel? GetBot(string botId);
     ProjectModel? GetProject(string projectId);
     WorktreeModel? GetWorktree(string worktreeId);
-    TicketModel? GetTicket(string ticketId);
+    WorkModel? GetWork(string workId);
 
-    TicketGraphSnapshot? BuildTicketGraph(string ticketId);
+    WorkGraphSnapshot? BuildWorkGraph(string workId);
 
     ProjectGroupModel AddProjectGroup(string name);
     ProjectGroupModel? RenameProjectGroup(string groupId, string newName);
@@ -45,13 +45,13 @@ public interface IWorkspaceStateService
     ProjectModel? MoveProjectToGroup(string projectId, string targetGroupId);
     bool DeleteProject(string projectId);
 
-    BotModel AddBot(string name, string role, AgentType agentType, string description, string? activeTicketId);
+    BotModel AddBot(string name, string role, AgentType agentType, string description, string? activeWorkId);
     BotModel AddBot(
         string name,
         string role,
         AgentType agentType,
         string description,
-        string? activeTicketId,
+        string? activeWorkId,
         string? harnessPath,
         BotRolePreset rolePreset,
         bool scaffoldHarness = true);
@@ -62,8 +62,8 @@ public interface IWorkspaceStateService
     void UpdateWorktreeSessionTitle(string worktreeId, string sessionTitle);
     void SetWorktreeStatus(string worktreeId, WorkStatus status);
 
-    Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeTicketId, CancellationToken cancellationToken = default);
-    Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeTicketId, string? groupId, CancellationToken cancellationToken = default);
+    Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeWorkId, CancellationToken cancellationToken = default);
+    Task<ProjectModel> RegisterLocalProjectAsync(string folderPath, string? activeWorkId, string? groupId, CancellationToken cancellationToken = default);
     WorktreeModel AddWorktree(WorktreeCreateRequest request);
     WorktreeModel? UpdateWorktreePurpose(string worktreeId, string purpose);
     WorktreeModel? UpdateWorktree(string worktreeId, WorktreeUpdateRequest request);
@@ -103,7 +103,7 @@ public interface IWorkspaceStateService
         string worktreeId,
         string branchName);
     IReadOnlyList<WorktreeModel> GetWorktreesForBot(string botId);
-    IReadOnlyList<TicketModel> GetTicketsForBot(string botId);
+    IReadOnlyList<WorkModel> GetWorksForBot(string botId);
     Task<(WorktreeModel? Worktree, GitOperationResult GitResult)> CreateGitWorktreeAsync(
         string projectId,
         string name,
@@ -112,7 +112,7 @@ public interface IWorkspaceStateService
         string? baseBranch,
         string? targetPath,
         string? purpose,
-        string? ticketId,
+        string? workId,
         CancellationToken cancellationToken = default);
     Task<GitOperationResult> CreateGitBranchAsync(
         string projectId,
@@ -120,13 +120,13 @@ public interface IWorkspaceStateService
         string? baseBranch,
         bool checkoutAfterCreate,
         CancellationToken cancellationToken = default);
-    bool ApproveTicket(string ticketId);
-    TicketModel? AppendTicketActivity(string ticketId, TicketActivityEntry entry, bool persist = true);
+    bool ApproveWork(string workId);
+    WorkModel? AppendWorkActivity(string workId, WorkActivityEntry entry, bool persist = true);
     IReadOnlyList<ChatMessageModel> GetChatMessages(string roomId);
     ChatMessageModel AppendChatMessage(ChatMessageModel message, bool persist = true);
     ProjectModel? UpdateProjectVerifyCommand(string projectId, string verifyCommand);
     ProjectModel? UpdateProjectSetupCommand(string projectId, string setupCommand);
-    bool CompleteTicket(string ticketId, IReadOnlyList<string>? removedWorktreeIds = null);
+    bool CompleteWork(string workId, IReadOnlyList<string>? removedWorktreeIds = null);
 
     AppPersistedState CreatePersistedSnapshot(AppUiState uiState);
     void PersistState(AppUiState uiState);
@@ -144,7 +144,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private readonly List<ProjectModel> _projects;
     private readonly List<WorktreeModel> _worktrees;
     private readonly List<SubtaskModel> _subtasks;
-    private readonly List<TicketModel> _tickets;
+    private readonly List<WorkModel> _works;
     private readonly List<WorkflowRuleModel> _workflowRules;
     private readonly List<ChatMessageModel> _generalChatMessages = [];
     private AppUiState _lastUiState;
@@ -189,7 +189,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 .ToList();
             _worktrees = loaded.Worktrees ?? [];
             _subtasks = loaded.Subtasks ?? [];
-            _tickets = loaded.Tickets ?? [];
+            _works = loaded.Works ?? [];
             _workflowRules = loaded.WorkflowRules is not null
                 ? loaded.WorkflowRules.ToList()
                 : [];
@@ -221,7 +221,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _projects = seedData.Projects;
             _worktrees = seedData.Worktrees;
             _subtasks = seedData.Subtasks;
-            _tickets = seedData.Tickets;
+            _works = seedData.Works;
             _workflowRules = seedData.WorkflowRules is not null
                 ? seedData.WorkflowRules.ToList()
                 : SampleWorkspaceSeed.CreateDefaultWorkflowRules();
@@ -233,7 +233,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _projects = [];
             _worktrees = [];
             _subtasks = [];
-            _tickets = [];
+            _works = [];
             _workflowRules = [];
         }
         EnsureChiefBotLocked();
@@ -247,7 +247,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
         var initialUi = new AppUiState(
             AppThemeMode.Dark,
-            LastSelectedTicketId: null,
+            LastSelectedWorkId: null,
             IsAllScope: true,
             OpenTabs: [],
             ActiveTabKey: null);
@@ -312,22 +312,22 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
     }
 
-    public IReadOnlyList<BotModel> GetBotsForScope(string? ticketId)
+    public IReadOnlyList<BotModel> GetBotsForScope(string? workId)
     {
         lock (_sync)
         {
-            if (string.IsNullOrWhiteSpace(ticketId))
+            if (string.IsNullOrWhiteSpace(workId))
             {
                 return _bots.ToList();
             }
 
-            var ticket = _tickets.FirstOrDefault(t => t.Id == ticketId);
-            if (ticket is null)
+            var work = _works.FirstOrDefault(t => t.Id == workId);
+            if (work is null)
             {
                 return [];
             }
 
-            var participantSet = ticket.ParticipantBotIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var participantSet = work.ParticipantBotIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
             return _bots.Where(b => participantSet.Contains(b.Id)).ToList();
         }
     }
@@ -509,14 +509,14 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _worktrees.RemoveAll(w => string.Equals(w.ProjectId, projectId, StringComparison.OrdinalIgnoreCase));
             _subtasks.RemoveAll(s => removedWtIds.Contains(s.WorktreeId));
 
-            for (var i = 0; i < _tickets.Count; i++)
+            for (var i = 0; i < _works.Count; i++)
             {
-                var ticket = _tickets[i];
-                if (ticket.RelatedProjectIds.Any(pid => string.Equals(pid, projectId, StringComparison.OrdinalIgnoreCase)))
+                var work = _works[i];
+                if (work.RelatedProjectIds.Any(pid => string.Equals(pid, projectId, StringComparison.OrdinalIgnoreCase)))
                 {
-                    _tickets[i] = ticket with
+                    _works[i] = work with
                     {
-                        RelatedProjectIds = ticket.RelatedProjectIds
+                        RelatedProjectIds = work.RelatedProjectIds
                             .Where(pid => !string.Equals(pid, projectId, StringComparison.OrdinalIgnoreCase))
                             .ToList()
                     };
@@ -537,20 +537,20 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
     }
 
-    public IReadOnlyList<SidebarProjectGroup> GetSidebarProjects(string? ticketId)
+    public IReadOnlyList<SidebarProjectGroup> GetSidebarProjects(string? workId)
     {
         lock (_sync)
         {
-            return BuildSidebarProjectItemsLocked(ticketId);
+            return BuildSidebarProjectItemsLocked(workId);
         }
     }
 
-    public IReadOnlyList<SidebarProjectCategory> GetSidebarProjectHierarchy(string? ticketId)
+    public IReadOnlyList<SidebarProjectCategory> GetSidebarProjectHierarchy(string? workId)
     {
         lock (_sync)
         {
-            var items = BuildSidebarProjectItemsLocked(ticketId);
-            var isAllScope = string.IsNullOrWhiteSpace(ticketId);
+            var items = BuildSidebarProjectItemsLocked(workId);
+            var isAllScope = string.IsNullOrWhiteSpace(workId);
             var categories = new List<SidebarProjectCategory>();
             var assignedProjectIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -565,7 +565,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     assignedProjectIds.Add(item.Project.Id);
                 }
 
-                // In Ticket scope, hide empty groups; in All scope, show all groups so user sees newly added groups.
+                // In Work scope, hide empty groups; in All scope, show all groups so user sees newly added groups.
                 if (isAllScope || groupProjects.Count > 0)
                 {
                     categories.Add(new SidebarProjectCategory(group, groupProjects));
@@ -586,11 +586,11 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
     }
 
-    private List<SidebarProjectGroup> BuildSidebarProjectItemsLocked(string? ticketId)
+    private List<SidebarProjectGroup> BuildSidebarProjectItemsLocked(string? workId)
     {
-        if (string.IsNullOrWhiteSpace(ticketId))
+        if (string.IsNullOrWhiteSpace(workId))
         {
-            // All scope: show all projects with their existing worktrees so users can jump straight into any ticket/worktree.
+            // All scope: show all projects with their existing worktrees so users can jump straight into any work/worktree.
             return _projects
                 .Select(p =>
                 {
@@ -602,16 +602,16 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 .ToList();
         }
 
-        var ticket = _tickets.FirstOrDefault(t => t.Id == ticketId);
-        if (ticket is null)
+        var work = _works.FirstOrDefault(t => t.Id == workId);
+        if (work is null)
         {
             return [];
         }
 
-        var relatedIds = ticket.RelatedProjectIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var relatedIds = work.RelatedProjectIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var wt in _worktrees)
         {
-            if (string.Equals(wt.TicketId, ticketId, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(wt.WorkId, workId, StringComparison.OrdinalIgnoreCase))
             {
                 relatedIds.Add(wt.ProjectId);
             }
@@ -627,7 +627,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             }
 
             var projectWorktrees = _worktrees
-                .Where(w => w.TicketId == ticketId && w.ProjectId == project.Id)
+                .Where(w => w.WorkId == workId && w.ProjectId == project.Id)
                 .ToList();
 
             groups.Add(new SidebarProjectGroup(project, projectWorktrees, ShowWorktrees: true));
@@ -636,28 +636,28 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return groups;
     }
 
-    public IReadOnlyList<TicketOpenProjectSummary> GetOpenProjectsForTicket(string ticketId)
+    public IReadOnlyList<WorkOpenProjectSummary> GetOpenProjectsForWork(string workId)
     {
-        if (string.IsNullOrWhiteSpace(ticketId))
+        if (string.IsNullOrWhiteSpace(workId))
         {
             return [];
         }
 
         lock (_sync)
         {
-            var ticket = _tickets.FirstOrDefault(t => string.Equals(t.Id, ticketId, StringComparison.OrdinalIgnoreCase));
-            if (ticket is null)
+            var work = _works.FirstOrDefault(t => string.Equals(t.Id, workId, StringComparison.OrdinalIgnoreCase));
+            if (work is null)
             {
                 return [];
             }
 
-            return BuildOpenProjectsForTicketLocked(ticket);
+            return BuildOpenProjectsForWorkLocked(work);
         }
     }
 
-    public bool AttachProjectToTicket(string ticketId, string projectId)
+    public bool AttachProjectToWork(string workId, string projectId)
     {
-        if (string.IsNullOrWhiteSpace(ticketId) || string.IsNullOrWhiteSpace(projectId))
+        if (string.IsNullOrWhiteSpace(workId) || string.IsNullOrWhiteSpace(projectId))
         {
             return false;
         }
@@ -665,18 +665,18 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         var changed = false;
         lock (_sync)
         {
-            var ticketIndex = _tickets.FindIndex(t => string.Equals(t.Id, ticketId, StringComparison.OrdinalIgnoreCase));
+            var workIndex = _works.FindIndex(t => string.Equals(t.Id, workId, StringComparison.OrdinalIgnoreCase));
             var project = _projects.FirstOrDefault(p => string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
-            if (ticketIndex < 0 || project is null)
+            if (workIndex < 0 || project is null)
             {
                 return false;
             }
 
-            var ticket = _tickets[ticketIndex];
-            if (!ticket.RelatedProjectIds.Contains(project.Id, StringComparer.OrdinalIgnoreCase))
+            var work = _works[workIndex];
+            if (!work.RelatedProjectIds.Contains(project.Id, StringComparer.OrdinalIgnoreCase))
             {
-                var updated = ticket.RelatedProjectIds.Append(project.Id).ToList();
-                _tickets[ticketIndex] = ticket with { RelatedProjectIds = updated };
+                var updated = work.RelatedProjectIds.Append(project.Id).ToList();
+                _works[workIndex] = work with { RelatedProjectIds = updated };
                 changed = true;
             }
         }
@@ -690,23 +690,23 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return changed;
     }
 
-    public TicketModel? AppendTicketActivity(string ticketId, TicketActivityEntry entry, bool persist = true)
+    public WorkModel? AppendWorkActivity(string workId, WorkActivityEntry entry, bool persist = true)
     {
-        if (string.IsNullOrWhiteSpace(ticketId) || entry is null)
+        if (string.IsNullOrWhiteSpace(workId) || entry is null)
         {
             return null;
         }
 
-        TicketModel? updated = null;
+        WorkModel? updated = null;
         lock (_sync)
         {
-            var idx = _tickets.FindIndex(t => string.Equals(t.Id, ticketId, StringComparison.OrdinalIgnoreCase));
+            var idx = _works.FindIndex(t => string.Equals(t.Id, workId, StringComparison.OrdinalIgnoreCase));
             if (idx < 0)
             {
                 return null;
             }
 
-            var current = _tickets[idx];
+            var current = _works[idx];
             var log = current.SafeActivityLog.ToList();
             log.Add(entry);
             const int MaxActivityLogEntries = 100;
@@ -716,7 +716,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             }
 
             updated = current with { ActivityLog = log };
-            _tickets[idx] = updated;
+            _works[idx] = updated;
         }
 
         if (persist)
@@ -738,8 +738,8 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 return _generalChatMessages.ToList();
             }
 
-            var ticket = _tickets.FirstOrDefault(t => string.Equals(t.Id, roomId, StringComparison.OrdinalIgnoreCase));
-            return ticket?.SafeChatMessages.ToList() ?? [];
+            var work = _works.FirstOrDefault(t => string.Equals(t.Id, roomId, StringComparison.OrdinalIgnoreCase));
+            return work?.SafeChatMessages.ToList() ?? [];
         }
     }
 
@@ -761,10 +761,10 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             }
             else
             {
-                var idx = _tickets.FindIndex(t => string.Equals(t.Id, normalizedRoom, StringComparison.OrdinalIgnoreCase));
+                var idx = _works.FindIndex(t => string.Equals(t.Id, normalizedRoom, StringComparison.OrdinalIgnoreCase));
                 if (idx >= 0)
                 {
-                    var current = _tickets[idx];
+                    var current = _works[idx];
                     var messages = current.SafeChatMessages.ToList();
                     messages.Add(stored);
                     if (messages.Count > MaxChatMessagesPerRoom)
@@ -772,7 +772,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                         messages.RemoveRange(0, messages.Count - MaxChatMessagesPerRoom);
                     }
 
-                    _tickets[idx] = current with { ChatMessages = messages };
+                    _works[idx] = current with { ChatMessages = messages };
                 }
             }
         }
@@ -852,9 +852,9 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     }
 
 
-    public bool CompleteTicket(string ticketId, IReadOnlyList<string>? removedWorktreeIds = null)
+    public bool CompleteWork(string workId, IReadOnlyList<string>? removedWorktreeIds = null)
     {
-        if (string.IsNullOrWhiteSpace(ticketId))
+        if (string.IsNullOrWhiteSpace(workId))
         {
             return false;
         }
@@ -865,26 +865,26 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
         lock (_sync)
         {
-            var idx = _tickets.FindIndex(t => string.Equals(t.Id, ticketId, StringComparison.OrdinalIgnoreCase));
+            var idx = _works.FindIndex(t => string.Equals(t.Id, workId, StringComparison.OrdinalIgnoreCase));
             if (idx < 0)
             {
                 return false;
             }
 
-            var current = _tickets[idx];
+            var current = _works[idx];
             var log = current.SafeActivityLog.ToList();
             var removedCount = 0;
 
             if (removedSet is not null)
             {
                 removedCount = _worktrees.RemoveAll(w =>
-                    string.Equals(w.TicketId, ticketId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(w.WorkId, workId, StringComparison.OrdinalIgnoreCase) &&
                     removedSet.Contains(w.Id));
             }
 
             for (var i = 0; i < _worktrees.Count; i++)
             {
-                if (string.Equals(_worktrees[i].TicketId, ticketId, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(_worktrees[i].WorkId, workId, StringComparison.OrdinalIgnoreCase))
                 {
                     _worktrees[i] = _worktrees[i] with { Status = WorkStatus.Completed };
                 }
@@ -892,7 +892,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
             for (var i = 0; i < _subtasks.Count; i++)
             {
-                if (string.Equals(_subtasks[i].TicketId, ticketId, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(_subtasks[i].WorkId, workId, StringComparison.OrdinalIgnoreCase))
                 {
                     _subtasks[i] = _subtasks[i] with { Status = WorkStatus.Completed };
                 }
@@ -902,16 +902,16 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 ? $"티켓이 완료 처리되었으며 연결된 워크트리 {removedCount}개를 정리했습니다."
                 : "티켓이 완료 처리되었습니다.";
 
-            log.Add(new TicketActivityEntry(
+            log.Add(new WorkActivityEntry(
                 $"act-{Guid.NewGuid():N}",
-                ticketId,
+                workId,
                 null,
                 "system",
                 "티켓 완료",
                 summaryBody,
                 DateTimeOffset.Now));
 
-            _tickets[idx] = current with
+            _works[idx] = current with
             {
                 Status = WorkStatus.Completed,
                 IsApprovalPending = false,
@@ -925,15 +925,15 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return true;
     }
 
-    private List<TicketOpenProjectSummary> BuildOpenProjectsForTicketLocked(TicketModel ticket)
+    private List<WorkOpenProjectSummary> BuildOpenProjectsForWorkLocked(WorkModel work)
     {
-        var sidebarGroups = BuildSidebarProjectItemsLocked(ticket.Id);
-        var summaries = new List<TicketOpenProjectSummary>(sidebarGroups.Count);
+        var sidebarGroups = BuildSidebarProjectItemsLocked(work.Id);
+        var summaries = new List<WorkOpenProjectSummary>(sidebarGroups.Count);
 
         foreach (var group in sidebarGroups)
         {
-            var status = ComputeAggregateProjectStatus(group.Worktrees, ticket.Status);
-            summaries.Add(new TicketOpenProjectSummary(
+            var status = ComputeAggregateProjectStatus(group.Worktrees, work.Status);
+            summaries.Add(new WorkOpenProjectSummary(
                 group.Project.Id,
                 group.Project.Name,
                 group.Project.RootPath,
@@ -981,23 +981,23 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
     }
 
-    public IReadOnlyList<WorktreeModel> GetWorktreesForTicket(string ticketId)
+    public IReadOnlyList<WorktreeModel> GetWorktreesForWork(string workId)
     {
         lock (_sync)
         {
-            return _worktrees.Where(w => w.TicketId == ticketId).ToList();
+            return _worktrees.Where(w => w.WorkId == workId).ToList();
         }
     }
 
-    public IReadOnlyList<TicketModel> GetTickets()
+    public IReadOnlyList<WorkModel> GetWorks()
     {
         lock (_sync)
         {
-            return _tickets.ToList();
+            return _works.ToList();
         }
     }
 
-    public TicketModel AddTicket(TicketCreateRequest request)
+    public WorkModel AddWork(WorkCreateRequest request)
     {
         var title = request.Title?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(title))
@@ -1011,13 +1011,13 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             throw new ArgumentException(folderError ?? "작업 폴더 이름이 올바르지 않습니다.", nameof(request));
         }
 
-        TicketModel created;
+        WorkModel created;
         lock (_sync)
         {
             var relatedProjects = NormalizeProjectIdsLocked(request.RelatedProjectIds);
             var participantBots = NormalizeBotIdsLocked(request.ParticipantBotIds);
 
-            created = new TicketModel(
+            created = new WorkModel(
                 $"work-{Guid.NewGuid().ToString("N")[..8]}",
                 title,
                 request.Summary?.Trim() ?? string.Empty,
@@ -1029,7 +1029,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 DateTimeOffset.Now,
                 FolderName: resolvedFolderName);
 
-            _tickets.Insert(0, created);
+            _works.Insert(0, created);
         }
 
         PersistIfStoreConfigured();
@@ -1037,23 +1037,23 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return created;
     }
 
-    public TicketModel? UpdateTicket(string ticketId, TicketUpdateRequest request)
+    public WorkModel? UpdateWork(string workId, WorkUpdateRequest request)
     {
-        if (string.IsNullOrWhiteSpace(ticketId))
+        if (string.IsNullOrWhiteSpace(workId))
         {
             return null;
         }
 
-        TicketModel updated;
+        WorkModel updated;
         lock (_sync)
         {
-            var idx = _tickets.FindIndex(t => string.Equals(t.Id, ticketId, StringComparison.OrdinalIgnoreCase));
+            var idx = _works.FindIndex(t => string.Equals(t.Id, workId, StringComparison.OrdinalIgnoreCase));
             if (idx < 0)
             {
                 return null;
             }
 
-            var current = _tickets[idx];
+            var current = _works[idx];
             var nextTitle = request.Title is null ? current.Title : request.Title.Trim();
             if (string.IsNullOrWhiteSpace(nextTitle))
             {
@@ -1095,7 +1095,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 ParticipantBotIds = nextParticipantBots
             };
 
-            _tickets[idx] = updated;
+            _works[idx] = updated;
         }
 
         PersistIfStoreConfigured();
@@ -1128,54 +1128,54 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
     }
 
-    public TicketModel? GetTicket(string ticketId)
+    public WorkModel? GetWork(string workId)
     {
         lock (_sync)
         {
-            return _tickets.FirstOrDefault(t => t.Id == ticketId);
+            return _works.FirstOrDefault(t => t.Id == workId);
         }
     }
 
-    public TicketGraphSnapshot? BuildTicketGraph(string ticketId)
+    public WorkGraphSnapshot? BuildWorkGraph(string workId)
     {
         lock (_sync)
         {
-            var ticket = _tickets.FirstOrDefault(t => t.Id == ticketId);
-            if (ticket is null)
+            var work = _works.FirstOrDefault(t => t.Id == workId);
+            if (work is null)
             {
                 return null;
             }
 
-            var ticketBots = _bots
-                .Where(b => ticket.ParticipantBotIds.Contains(b.Id))
+            var workBots = _bots
+                .Where(b => work.ParticipantBotIds.Contains(b.Id))
                 .ToList();
-            var ticketProjects = _projects
-                .Where(p => ticket.RelatedProjectIds.Contains(p.Id))
+            var workProjects = _projects
+                .Where(p => work.RelatedProjectIds.Contains(p.Id))
                 .ToList();
-            var ticketWorktrees = _worktrees
-                .Where(w => w.TicketId == ticketId)
+            var workWorktrees = _worktrees
+                .Where(w => w.WorkId == workId)
                 .ToList();
-            var ticketSubtasks = _subtasks
-                .Where(s => s.TicketId == ticketId)
+            var workSubtasks = _subtasks
+                .Where(s => s.WorkId == workId)
                 .ToList();
 
             var botNameLookup = _bots.ToDictionary(b => b.Id, b => b.Name, StringComparer.OrdinalIgnoreCase);
             var projectNameLookup = _projects.ToDictionary(p => p.Id, p => p.Name, StringComparer.OrdinalIgnoreCase);
-            var ticketBotIdSet = ticketBots
+            var workBotIdSet = workBots
                 .Select(b => b.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var edges = new List<GraphEdge>();
             var rawNodes = new List<GraphNode>();
 
-            var hubId = $"hub:{ticket.Id}";
-            var totalMinutes = ticketWorktrees.Sum(w => w.DurationMinutes);
+            var hubId = $"hub:{work.Id}";
+            var totalMinutes = workWorktrees.Sum(w => w.DurationMinutes);
 
             rawNodes.Add(new GraphNode(
                 hubId,
-                ticket.Title,
-                ticket.StatusText,
-                GraphNodeKind.TicketHub,
-                ticket.Status,
+                work.Title,
+                work.StatusText,
+                GraphNodeKind.WorkHub,
+                work.Status,
                 Math.Max(totalMinutes, 20),
                 0,
                 null,
@@ -1183,13 +1183,13 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 null,
                 null,
                 null,
-                ticket.Summary,
+                work.Summary,
                 null));
 
-            foreach (var bot in ticketBots)
+            foreach (var bot in workBots)
             {
                 var botNodeId = $"bot:{bot.Id}";
-                var botDuration = ticketWorktrees
+                var botDuration = workWorktrees
                     .Where(w => string.Equals(w.AssignedBotId, bot.Id, StringComparison.OrdinalIgnoreCase))
                     .Sum(w => w.DurationMinutes);
                 var botWorkStatus = MapBotStatusToWorkStatus(bot.Status);
@@ -1220,10 +1220,10 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     botWorkStatus is WorkStatus.InProgress or WorkStatus.PendingApproval));
             }
 
-            foreach (var project in ticketProjects)
+            foreach (var project in workProjects)
             {
                 var projNodeId = $"proj:{project.Id}";
-                var projMinutes = ticketWorktrees
+                var projMinutes = workWorktrees
                     .Where(w => w.ProjectId == project.Id)
                     .Sum(w => w.DurationMinutes);
 
@@ -1232,7 +1232,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     project.Name,
                     project.DefaultBranch,
                     GraphNodeKind.Project,
-                    ticket.Status,
+                    work.Status,
                     Math.Max(projMinutes, 12),
                     0,
                     null,
@@ -1248,12 +1248,12 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     hubId,
                     projNodeId,
                     GraphEdgeKind.Contains,
-                    ticket.Status,
+                    work.Status,
                     null,
                     false));
             }
 
-            foreach (var wt in ticketWorktrees)
+            foreach (var wt in workWorktrees)
             {
                 var wtNodeId = $"wt:{wt.Id}";
                 var projNodeId = $"proj:{wt.ProjectId}";
@@ -1297,7 +1297,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     null,
                     wt.Status is WorkStatus.InProgress or WorkStatus.PendingApproval || wt.IsRunActive));
 
-                if (primaryBotId is not null && ticketBotIdSet.Contains(primaryBotId))
+                if (primaryBotId is not null && workBotIdSet.Contains(primaryBotId))
                 {
                     var botNodeId = $"bot:{primaryBotId}";
                     edges.Add(new GraphEdge(
@@ -1311,7 +1311,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 }
             }
 
-            foreach (var sub in ticketSubtasks)
+            foreach (var sub in workSubtasks)
             {
                 var subNodeId = $"sub:{sub.Id}";
                 var wtNodeId = $"wt:{sub.WorktreeId}";
@@ -1354,15 +1354,15 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 .Select(n => n with { ConnectionCount = degreeCounts.GetValueOrDefault(n.Id) })
                 .ToList();
 
-            var openProjects = BuildOpenProjectsForTicketLocked(ticket);
+            var openProjects = BuildOpenProjectsForWorkLocked(work);
 
-            return new TicketGraphSnapshot(
-                ticket.Id,
-                ticket.Title,
-                ticket.Summary,
-                ticket.Status,
-                ticket.IsApprovalPending,
-                ticket.PendingApprovalNote,
+            return new WorkGraphSnapshot(
+                work.Id,
+                work.Title,
+                work.Summary,
+                work.Status,
+                work.IsApprovalPending,
+                work.PendingApprovalNote,
                 finalNodes,
                 edges,
                 openProjects);
@@ -1374,14 +1374,14 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         string role,
         AgentType agentType,
         string description,
-        string? activeTicketId)
+        string? activeWorkId)
     {
         return AddBot(
             name,
             role,
             agentType,
             description,
-            activeTicketId,
+            activeWorkId,
             harnessPath: null,
             rolePreset: BotRolePreset.Custom,
             scaffoldHarness: false);
@@ -1392,7 +1392,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         string role,
         AgentType agentType,
         string description,
-        string? activeTicketId,
+        string? activeWorkId,
         string? harnessPath,
         BotRolePreset rolePreset,
         bool scaffoldHarness = true)
@@ -1425,14 +1425,14 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         {
             _bots.Add(bot);
 
-            if (!string.IsNullOrWhiteSpace(activeTicketId))
+            if (!string.IsNullOrWhiteSpace(activeWorkId))
             {
-                var idx = _tickets.FindIndex(t => t.Id == activeTicketId);
+                var idx = _works.FindIndex(t => t.Id == activeWorkId);
                 if (idx >= 0)
                 {
-                    var current = _tickets[idx];
+                    var current = _works[idx];
                     var updatedParticipants = current.ParticipantBotIds.Append(bot.Id).Distinct().ToList();
-                    _tickets[idx] = current with { ParticipantBotIds = updatedParticipants };
+                    _works[idx] = current with { ParticipantBotIds = updatedParticipants };
                 }
             }
         }
@@ -1502,14 +1502,14 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             removedBot = _bots[botIdx];
             _bots.RemoveAt(botIdx);
 
-            for (var i = 0; i < _tickets.Count; i++)
+            for (var i = 0; i < _works.Count; i++)
             {
-                if (_tickets[i].ParticipantBotIds.Contains(removedBot.Id, StringComparer.OrdinalIgnoreCase))
+                if (_works[i].ParticipantBotIds.Contains(removedBot.Id, StringComparer.OrdinalIgnoreCase))
                 {
-                    var filtered = _tickets[i].ParticipantBotIds
+                    var filtered = _works[i].ParticipantBotIds
                         .Where(id => !string.Equals(id, removedBot.Id, StringComparison.OrdinalIgnoreCase))
                         .ToList();
-                    _tickets[i] = _tickets[i] with { ParticipantBotIds = filtered };
+                    _works[i] = _works[i] with { ParticipantBotIds = filtered };
                 }
             }
 
@@ -1624,7 +1624,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 _projects.ToList(),
                 _worktrees.ToList(),
                 _subtasks.ToList(),
-                _tickets.ToList(),
+                _works.ToList(),
                 uiState,
                 _workflowRules.OrderBy(r => r.Order).ToList());
         }
@@ -1664,15 +1664,15 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
     public Task<ProjectModel> RegisterLocalProjectAsync(
         string folderPath,
-        string? activeTicketId,
+        string? activeWorkId,
         CancellationToken cancellationToken = default)
     {
-        return RegisterLocalProjectAsync(folderPath, activeTicketId, groupId: null, cancellationToken);
+        return RegisterLocalProjectAsync(folderPath, activeWorkId, groupId: null, cancellationToken);
     }
 
     public async Task<ProjectModel> RegisterLocalProjectAsync(
         string folderPath,
-        string? activeTicketId,
+        string? activeWorkId,
         string? groupId,
         CancellationToken cancellationToken = default)
     {
@@ -1717,16 +1717,16 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 _projects.Add(registered);
             }
 
-            if (!string.IsNullOrWhiteSpace(activeTicketId))
+            if (!string.IsNullOrWhiteSpace(activeWorkId))
             {
-                var ticketIndex = _tickets.FindIndex(t => t.Id == activeTicketId);
-                if (ticketIndex >= 0)
+                var workIndex = _works.FindIndex(t => t.Id == activeWorkId);
+                if (workIndex >= 0)
                 {
-                    var ticket = _tickets[ticketIndex];
-                    if (!ticket.RelatedProjectIds.Contains(registered.Id))
+                    var work = _works[workIndex];
+                    if (!work.RelatedProjectIds.Contains(registered.Id))
                     {
-                        var updatedProjects = ticket.RelatedProjectIds.Append(registered.Id).ToList();
-                        _tickets[ticketIndex] = ticket with { RelatedProjectIds = updatedProjects };
+                        var updatedProjects = work.RelatedProjectIds.Append(registered.Id).ToList();
+                        _works[workIndex] = work with { RelatedProjectIds = updatedProjects };
                     }
 
                     var wtSource = discoveredWorktrees.Count > 0
@@ -1736,7 +1736,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                     foreach (var wt in wtSource)
                     {
                         var alreadyExists = _worktrees.Any(
-                            existingWt => existingWt.TicketId == activeTicketId &&
+                            existingWt => existingWt.WorkId == activeWorkId &&
                                           string.Equals(existingWt.Path, wt.Path, StringComparison.OrdinalIgnoreCase));
                         if (alreadyExists)
                         {
@@ -1752,7 +1752,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                         _worktrees.Add(new WorktreeModel(
                             $"wt-{Guid.NewGuid().ToString("N")[..8]}",
                             registered.Id,
-                            activeTicketId,
+                            activeWorkId,
                             wtName,
                             wt.Branch,
                             wt.Path,
@@ -1804,9 +1804,9 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             var project = _projects.FirstOrDefault(p => string.Equals(p.Id, request.ProjectId, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException($"프로젝트를 찾을 수 없습니다: {request.ProjectId}");
 
-            var targetTicketId = !string.IsNullOrWhiteSpace(request.TicketId) &&
-                                 _tickets.Any(t => string.Equals(t.Id, request.TicketId, StringComparison.OrdinalIgnoreCase))
-                ? request.TicketId.Trim()
+            var targetWorkId = !string.IsNullOrWhiteSpace(request.WorkId) &&
+                                 _works.Any(t => string.Equals(t.Id, request.WorkId, StringComparison.OrdinalIgnoreCase))
+                ? request.WorkId.Trim()
                 : string.Empty; // no work: the worktree belongs to its project only
 
             var assignedBotId = ResolveSingleBotIdLocked(request.AssignedBotId);
@@ -1824,7 +1824,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             created = new WorktreeModel(
                 $"wt-{Guid.NewGuid().ToString("N")[..8]}",
                 project.Id,
-                targetTicketId,
+                targetWorkId,
                 trimmedName,
                 trimmedBranch,
                 effectivePath,
@@ -1838,18 +1838,18 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
             _worktrees.Add(created);
 
-            var ticketIndex = _tickets.FindIndex(t => string.Equals(t.Id, targetTicketId, StringComparison.OrdinalIgnoreCase));
-            if (ticketIndex >= 0)
+            var workIndex = _works.FindIndex(t => string.Equals(t.Id, targetWorkId, StringComparison.OrdinalIgnoreCase));
+            if (workIndex >= 0)
             {
-                var ticket = _tickets[ticketIndex];
-                var relatedProjects = ticket.RelatedProjectIds.Contains(project.Id, StringComparer.OrdinalIgnoreCase)
-                    ? ticket.RelatedProjectIds
-                    : ticket.RelatedProjectIds.Append(project.Id).ToList();
+                var work = _works[workIndex];
+                var relatedProjects = work.RelatedProjectIds.Contains(project.Id, StringComparer.OrdinalIgnoreCase)
+                    ? work.RelatedProjectIds
+                    : work.RelatedProjectIds.Append(project.Id).ToList();
 
-                _tickets[ticketIndex] = ticket with { RelatedProjectIds = relatedProjects };
+                _works[workIndex] = work with { RelatedProjectIds = relatedProjects };
                 if (!string.IsNullOrWhiteSpace(assignedBotId))
                 {
-                    EnsureTicketIncludesBotsLocked(targetTicketId, [assignedBotId]);
+                    EnsureWorkIncludesBotsLocked(targetWorkId, [assignedBotId]);
                 }
             }
         }
@@ -1897,7 +1897,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _worktrees[idx] = updated;
             if (!string.IsNullOrWhiteSpace(nextAssignedBotId))
             {
-                EnsureTicketIncludesBotsLocked(current.TicketId, [nextAssignedBotId]);
+                EnsureWorkIncludesBotsLocked(current.WorkId, [nextAssignedBotId]);
             }
         }
 
@@ -1994,7 +1994,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _worktrees[idx] = updated;
             if (!string.IsNullOrWhiteSpace(nextAssigned))
             {
-                EnsureTicketIncludesBotsLocked(current.TicketId, [nextAssigned]);
+                EnsureWorkIncludesBotsLocked(current.WorkId, [nextAssigned]);
             }
         }
 
@@ -2104,7 +2104,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
     }
 
-    public IReadOnlyList<TicketModel> GetTicketsForBot(string botId)
+    public IReadOnlyList<WorkModel> GetWorksForBot(string botId)
     {
         if (string.IsNullOrWhiteSpace(botId))
         {
@@ -2113,7 +2113,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
         lock (_sync)
         {
-            return _tickets
+            return _works
                 .Where(t => t.ParticipantBotIds.Contains(botId, StringComparer.OrdinalIgnoreCase))
                 .ToList();
         }
@@ -2127,7 +2127,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         string? baseBranch,
         string? targetPath,
         string? purpose,
-        string? ticketId,
+        string? workId,
         CancellationToken cancellationToken = default)
     {
         var project = GetProject(projectId);
@@ -2150,7 +2150,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
         // A work groups the same branch across several repositories. A worktree cut from a project joins
         // the work in scope only while that work is still open; otherwise it simply belongs to its project.
-        var work = !string.IsNullOrWhiteSpace(ticketId) ? GetTicket(ticketId) : null;
+        var work = !string.IsNullOrWhiteSpace(workId) ? GetWork(workId) : null;
         if (work?.Status == WorkStatus.Completed)
         {
             work = null;
@@ -2181,7 +2181,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 trimmedName,
                 gitResult.BranchName ?? trimmedBranch,
                 Purpose: purpose,
-                TicketId: work?.Id,
+                WorkId: work?.Id,
                 AssignedBotId: null,
                 Path: createdPath,
                 TaskSummary: null),
@@ -2257,25 +2257,25 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return gitResult;
     }
 
-    public bool ApproveTicket(string ticketId)
+    public bool ApproveWork(string workId)
     {
         var changed = false;
 
         lock (_sync)
         {
-            var ticketIndex = _tickets.FindIndex(t => t.Id == ticketId);
-            if (ticketIndex < 0)
+            var workIndex = _works.FindIndex(t => t.Id == workId);
+            if (workIndex < 0)
             {
                 return false;
             }
 
-            var ticket = _tickets[ticketIndex];
-            if (!ticket.IsApprovalPending)
+            var work = _works[workIndex];
+            if (!work.IsApprovalPending)
             {
                 return false;
             }
 
-            _tickets[ticketIndex] = ticket with
+            _works[workIndex] = work with
             {
                 IsApprovalPending = false,
                 PendingApprovalNote = null,
@@ -2284,7 +2284,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
             for (var i = 0; i < _worktrees.Count; i++)
             {
-                if (_worktrees[i].TicketId == ticketId && _worktrees[i].Status == WorkStatus.PendingApproval)
+                if (_worktrees[i].WorkId == workId && _worktrees[i].Status == WorkStatus.PendingApproval)
                 {
                     _worktrees[i] = _worktrees[i] with { Status = WorkStatus.InProgress };
                 }
@@ -2292,7 +2292,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
             for (var i = 0; i < _subtasks.Count; i++)
             {
-                if (_subtasks[i].TicketId == ticketId && _subtasks[i].Status == WorkStatus.PendingApproval)
+                if (_subtasks[i].WorkId == workId && _subtasks[i].Status == WorkStatus.PendingApproval)
                 {
                     _subtasks[i] = _subtasks[i] with { Status = WorkStatus.Completed };
                 }
@@ -2300,7 +2300,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
             for (var i = 0; i < _bots.Count; i++)
             {
-                if (ticket.ParticipantBotIds.Contains(_bots[i].Id) && _bots[i].Status == BotStatus.WaitingApproval)
+                if (work.ParticipantBotIds.Contains(_bots[i].Id) && _bots[i].Status == BotStatus.WaitingApproval)
                 {
                     _bots[i] = _bots[i] with
                     {
@@ -2876,21 +2876,21 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return result.Count == 0 ? Array.Empty<string>() : result;
     }
 
-    private void EnsureTicketIncludesBotsLocked(string? ticketId, IReadOnlyList<string> botIds)
+    private void EnsureWorkIncludesBotsLocked(string? workId, IReadOnlyList<string> botIds)
     {
-        if (string.IsNullOrWhiteSpace(ticketId) || botIds.Count == 0)
+        if (string.IsNullOrWhiteSpace(workId) || botIds.Count == 0)
         {
             return;
         }
 
-        var ticketIndex = _tickets.FindIndex(t => string.Equals(t.Id, ticketId, StringComparison.OrdinalIgnoreCase));
-        if (ticketIndex < 0)
+        var workIndex = _works.FindIndex(t => string.Equals(t.Id, workId, StringComparison.OrdinalIgnoreCase));
+        if (workIndex < 0)
         {
             return;
         }
 
-        var ticket = _tickets[ticketIndex];
-        var updatedParticipants = ticket.ParticipantBotIds.ToList();
+        var work = _works[workIndex];
+        var updatedParticipants = work.ParticipantBotIds.ToList();
         var changed = false;
 
         foreach (var botId in botIds)
@@ -2904,7 +2904,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
         if (changed)
         {
-            _tickets[ticketIndex] = ticket with { ParticipantBotIds = updatedParticipants };
+            _works[workIndex] = work with { ParticipantBotIds = updatedParticipants };
         }
     }
 

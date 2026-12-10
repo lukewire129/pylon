@@ -314,7 +314,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return true;
         }
 
-        if (tab.Kind is WorkspaceTabKind.TicketGraph or WorkspaceTabKind.WorkflowProcess or WorkspaceTabKind.GroupChat)
+        if (tab.Kind is WorkspaceTabKind.WorkGraph or WorkspaceTabKind.WorkflowProcess or WorkspaceTabKind.GroupChat)
         {
             return true;
         }
@@ -420,7 +420,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         string title,
         string subtitle,
         IWorkspaceStateService workspaceState,
-        Func<IReadOnlyList<string>, string, Task> onCreateTicket,
+        Func<IReadOnlyList<string>, string, Task> onCreateWork,
         Func<string, IReadOnlyList<string>, string, Task> onInviteProjects,
         Func<string, string, string, Task> onMentionWorktree,
         Func<string, string, Task> onSendToOrchestrator)
@@ -439,7 +439,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             title,
             subtitle,
             workspaceState,
-            onCreateTicket,
+            onCreateWork,
             onInviteProjects,
             onMentionWorktree,
             onSendToOrchestrator);
@@ -457,25 +457,25 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         }
     }
 
-    public TicketGraphTabViewModel OpenOrFocusTicketGraph(
-        TicketGraphSnapshot snapshot,
-        Action<string> onApproveTicket,
+    public WorkGraphTabViewModel OpenOrFocusWorkGraph(
+        WorkGraphSnapshot snapshot,
+        Action<string> onApproveWork,
         Action<string> onWorktreeSelected,
         Action<string, string?> onOpenAgentTerminal,
         Action<string, string> onOpenPowerShell,
         Action<string>? onResumeWorktreeTerminal = null)
     {
-        var key = $"graph:{snapshot.TicketId}";
-        if (FindTab<TicketGraphTabViewModel>(key) is { } existing)
+        var key = $"graph:{snapshot.WorkId}";
+        if (FindTab<WorkGraphTabViewModel>(key) is { } existing)
         {
             existing.UpdateSnapshot(snapshot);
             ActiveTab = existing;
             return existing;
         }
 
-        var tab = new TicketGraphTabViewModel(
+        var tab = new WorkGraphTabViewModel(
             snapshot,
-            onApproveTicket,
+            onApproveWork,
             onWorktreeSelected,
             onOpenAgentTerminal,
             onOpenPowerShell,
@@ -490,11 +490,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     {
     }
 
-    public void RefreshOpenTicketGraphs(Func<string, TicketGraphSnapshot?> snapshotLookup)
+    public void RefreshOpenWorkGraphs(Func<string, WorkGraphSnapshot?> snapshotLookup)
     {
-        foreach (var tab in Tabs.ToList().OfType<TicketGraphTabViewModel>())
+        foreach (var tab in Tabs.ToList().OfType<WorkGraphTabViewModel>())
         {
-            var updated = snapshotLookup(tab.TicketId);
+            var updated = snapshotLookup(tab.WorkId);
             if (updated is not null)
             {
                 tab.UpdateSnapshot(updated);
@@ -645,7 +645,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ["GROVE_API_URL"] = apiUrl,
             ["GROVE_API_TOKEN"] = _localApiInfo.SessionToken,
             ["GROVE_WORKTREE_ID"] = worktree.Id,
-            ["GROVE_WORK_ID"] = worktree.TicketId,
+            ["GROVE_WORK_ID"] = worktree.WorkId,
             ["AGENTIDE_API"] = apiUrl,
             ["AGENTIDE_TOKEN"] = _localApiInfo.SessionToken,
             ["AGENTIDE_AGENT"] = agentBadge,
@@ -654,7 +654,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ["AGENTIDE_WORKTREE_NAME"] = worktree.Name,
             ["AGENTIDE_WORKTREE_PATH"] = worktree.Path,
             ["AGENTIDE_WORKTREE_BRANCH"] = worktree.BranchName,
-            ["AGENTIDE_TICKET_ID"] = worktree.TicketId
+            ["AGENTIDE_TICKET_ID"] = worktree.WorkId
         };
 
         if (bot is not null)
@@ -1606,13 +1606,13 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                         TerminalSplitWorkingDirectory: termSplitWorkDir));
                 }
             }
-            else if (tab is TicketGraphTabViewModel graphTab)
+            else if (tab is WorkGraphTabViewModel graphTab)
             {
                 entries.Add(new PersistedTabEntry(
                     graphTab.TabKey,
-                    PersistedTabKind.TicketGraph,
+                    PersistedTabKind.WorkGraph,
                     graphTab.Title,
-                    TicketId: graphTab.TicketId,
+                    WorkId: graphTab.WorkId,
                     IsInSplitPane: isInSplitPane));
             }
         }

@@ -124,7 +124,7 @@ public sealed class AgentSessionAndActivityTests
                 Projects: [new ProjectModel("p1", "Alpha", dir, "main", "", IsRealPath: true)],
                 Worktrees: [],
                 Subtasks: [],
-                Tickets: [],
+                Works: [],
                 Ui: new AppUiState(AppThemeMode.Dark, null, true, [], null)));
 
             var state = new WorkspaceStateService(new FakeGitService(), seedData: null, new BotHarnessService(Path.Combine(dir, "bots")), store);
@@ -164,7 +164,7 @@ public sealed class AgentSessionAndActivityTests
                 Projects: [new ProjectModel("p1", "Alpha", dir, "main", "", IsRealPath: true, RunSessionId: "foreign-session")],
                 Worktrees: [],
                 Subtasks: [],
-                Tickets: [],
+                Works: [],
                 Ui: new AppUiState(AppThemeMode.Dark, null, true, [], null)));
 
             var state = new WorkspaceStateService(new FakeGitService(), seedData: null, new BotHarnessService(Path.Combine(dir, "bots")), store);
@@ -343,7 +343,7 @@ public sealed class AgentSessionAndActivityTests
                 Projects: [new ProjectModel("p1", "Alpha", dir, "main", "", IsRealPath: true)],
                 Worktrees: [],
                 Subtasks: [],
-                Tickets: [],
+                Works: [],
                 Ui: new AppUiState(AppThemeMode.Dark, null, true, [], null)));
             var git = new FakeGitService();
             var state = new WorkspaceStateService(git, seedData: null, new BotHarnessService(Path.Combine(dir, "bots")), store);

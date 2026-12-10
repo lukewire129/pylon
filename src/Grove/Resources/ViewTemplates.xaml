@@ -19,8 +19,8 @@
         <wsViews:GroupChatTabView />
     </DataTemplate>
 
-    <DataTemplate DataType="{x:Type wsVm:TicketGraphTabViewModel}">
-        <wsViews:TicketGraphTabView />
+    <DataTemplate DataType="{x:Type wsVm:WorkGraphTabViewModel}">
+        <wsViews:WorkGraphTabView />
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type wsVm:TerminalTabViewModel}">

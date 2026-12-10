@@ -98,7 +98,7 @@
                                     DragLeave="OnProjectGroupDragLeave"
                                     PreviewDrop="OnProjectGroupDrop">
                             <StackPanel>
-                                <!-- Collapsible Project Group Header (Hidden for root-level projects and Ticket Scope) -->
+                                <!-- Collapsible Project Group Header (Hidden for root-level projects and Work Scope) -->
                                 <Grid Margin="0,0,0,4"
                                       Visibility="{Binding ShowHeader, Converter={StaticResource BoolToVisibility}}">
                                     <Grid.ColumnDefinitions>
@@ -369,7 +369,7 @@
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>
 
-                                                    <!-- Inline CTA when project is attached to ticket but has no worktrees yet -->
+                                                    <!-- Inline CTA when project is attached to work but has no worktrees yet -->
                                                     <Border Visibility="{Binding ShowEmptyWorktreesHint, Converter={StaticResource BoolToVisibility}}"
                                                             BorderBrush="{DynamicResource AppBorderBrush}"
                                                             BorderThickness="1,0,0,0"
@@ -402,10 +402,10 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
-                    <!-- Minimal Ghost Action in Ticket Scope: 1-Click Project Picker Menu -->
+                    <!-- Minimal Ghost Action in Work Scope: 1-Click Project Picker Menu -->
                     <Button Visibility="{Binding IsAllScope, Converter={StaticResource InverseBoolToVisibility}}"
                             Style="{StaticResource SidebarItemButtonStyle}"
-                            Click="OnAddProjectToTicketMenuClick"
+                            Click="OnAddProjectToWorkMenuClick"
                             Margin="2,4,2,0"
                             Padding="8,5"
                             MinHeight="28"

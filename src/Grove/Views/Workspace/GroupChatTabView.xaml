@@ -60,7 +60,7 @@
             </StackPanel>
         </Border>
 
-        <!-- Selectable Project Chips (Pick projects to bundle into a ticket or invite) -->
+        <!-- Selectable Project Chips (Pick projects to bundle into a work or invite) -->
         <Border Grid.Row="1"
                 Background="{DynamicResource AppElevatedBrush}"
                 BorderBrush="{DynamicResource AppBorderBrush}"

@@ -138,7 +138,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private readonly Dictionary<string, bool> _groupExpandedStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _refreshSync = new();
 
-    private string? _activeTicketId;
+    private string? _activeWorkId;
     private bool _hasManualHarnessPath;
     private bool _isUpdatingHarnessProgrammatically;
     private bool _hasManualWorktreeBranch;
@@ -151,8 +151,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     public ObservableCollection<SidebarProjectGroup> ProjectGroups { get; } = [];
     public ObservableCollection<ProjectGroupNodeViewModel> GroupedProjects { get; } = [];
     public ObservableCollection<ProjectGroupModel> AvailableProjectGroups { get; } = [];
-    public ObservableCollection<TicketOpenProjectSummary> OpenTicketProjects { get; } = [];
-    public ObservableCollection<ProjectModel> UnattachedProjectsForTicket { get; } = [];
+    public ObservableCollection<WorkOpenProjectSummary> OpenWorkProjects { get; } = [];
+    public ObservableCollection<ProjectModel> UnattachedProjectsForWork { get; } = [];
     public ObservableCollection<GitBranchInfo> AvailableBaseBranches { get; } = [];
     public ObservableCollection<string> AvailableLocalBranches { get; } = [];
     public ObservableCollection<SidebarAgentActivityGroup> AgentActivityGroups { get; } = [];
@@ -166,20 +166,20 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private BotModel? _chiefBot;
 
     [ObservableProperty]
-    private int _openTicketProjectCount;
+    private int _openWorkProjectCount;
 
     [ObservableProperty]
-    private int _openTicketWorktreeCount;
+    private int _openWorkWorktreeCount;
 
     [ObservableProperty]
-    private bool _hasNoOpenTicketProjects;
+    private bool _hasNoOpenWorkProjects;
 
     [ObservableProperty]
-    private bool _hasUnattachedProjectsForTicket;
+    private bool _hasUnattachedProjectsForWork;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(AttachSelectedProjectToTicketCommand))]
-    private ProjectModel? _selectedProjectToAttachToTicket;
+    [NotifyCanExecuteChangedFor(nameof(AttachSelectedProjectToWorkCommand))]
+    private ProjectModel? _selectedProjectToAttachToWork;
 
     public IReadOnlyList<AgentType> AvailableAgentTypes { get; } =
     [
@@ -433,18 +433,18 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             !string.Equals(value.Trim(), suggested, StringComparison.OrdinalIgnoreCase);
     }
 
-    public void RefreshForScope(string? ticketId)
+    public void RefreshForScope(string? workId)
     {
         lock (_refreshSync)
         {
-            RefreshForScopeCore(ticketId);
+            RefreshForScopeCore(workId);
         }
     }
 
-    private void RefreshForScopeCore(string? ticketId)
+    private void RefreshForScopeCore(string? workId)
     {
-        _activeTicketId = ticketId;
-        IsAllScope = string.IsNullOrWhiteSpace(ticketId);
+        _activeWorkId = workId;
+        IsAllScope = string.IsNullOrWhiteSpace(workId);
         BotsSectionSubtitle = IsAllScope ? "전체" : "티켓 참여";
         ProjectsSectionSubtitle = IsAllScope ? "전체 작업공간" : "열린 작업공간";
 
@@ -456,7 +456,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         ChiefBot = _workspaceState.GetChiefBot();
 
         Bots.Clear();
-        foreach (var bot in _workspaceState.GetBotsForScope(ticketId))
+        foreach (var bot in _workspaceState.GetBotsForScope(workId))
         {
             if (!bot.IsChief)
             {
@@ -473,13 +473,13 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         ProjectGroups.Clear();
-        foreach (var item in _workspaceState.GetSidebarProjects(ticketId))
+        foreach (var item in _workspaceState.GetSidebarProjects(workId))
         {
             ProjectGroups.Add(item);
         }
 
         GroupedProjects.Clear();
-        var hierarchy = _workspaceState.GetSidebarProjectHierarchy(ticketId)
+        var hierarchy = _workspaceState.GetSidebarProjectHierarchy(workId)
             .Where(c => !string.Equals(c.Group.Id, DefaultProjectGroupIds.Uncategorized, StringComparison.OrdinalIgnoreCase) || c.Projects.Count > 0)
             .OrderByDescending(c => string.Equals(c.Group.Id, DefaultProjectGroupIds.Uncategorized, StringComparison.OrdinalIgnoreCase));
 
@@ -499,19 +499,19 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
         HasNoProjectGroups = GroupedProjects.Count == 0;
 
-        OpenTicketProjects.Clear();
-        UnattachedProjectsForTicket.Clear();
-        if (!IsAllScope && !string.IsNullOrWhiteSpace(ticketId))
+        OpenWorkProjects.Clear();
+        UnattachedProjectsForWork.Clear();
+        if (!IsAllScope && !string.IsNullOrWhiteSpace(workId))
         {
-            var openProjects = _workspaceState.GetOpenProjectsForTicket(ticketId);
+            var openProjects = _workspaceState.GetOpenProjectsForWork(workId);
             foreach (var openProject in openProjects)
             {
-                OpenTicketProjects.Add(openProject);
+                OpenWorkProjects.Add(openProject);
             }
 
-            OpenTicketProjectCount = OpenTicketProjects.Count;
-            OpenTicketWorktreeCount = OpenTicketProjects.Sum(p => p.OpenWorktreeCount);
-            HasNoOpenTicketProjects = OpenTicketProjects.Count == 0;
+            OpenWorkProjectCount = OpenWorkProjects.Count;
+            OpenWorkWorktreeCount = OpenWorkProjects.Sum(p => p.OpenWorktreeCount);
+            HasNoOpenWorkProjects = OpenWorkProjects.Count == 0;
 
             var attachedIds = openProjects
                 .Select(p => p.ProjectId)
@@ -520,20 +520,20 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             {
                 if (!attachedIds.Contains(project.Id))
                 {
-                    UnattachedProjectsForTicket.Add(project);
+                    UnattachedProjectsForWork.Add(project);
                 }
             }
 
-            HasUnattachedProjectsForTicket = UnattachedProjectsForTicket.Count > 0;
-            SelectedProjectToAttachToTicket = UnattachedProjectsForTicket.FirstOrDefault();
+            HasUnattachedProjectsForWork = UnattachedProjectsForWork.Count > 0;
+            SelectedProjectToAttachToWork = UnattachedProjectsForWork.FirstOrDefault();
         }
         else
         {
-            OpenTicketProjectCount = 0;
-            OpenTicketWorktreeCount = 0;
-            HasNoOpenTicketProjects = false;
-            HasUnattachedProjectsForTicket = false;
-            SelectedProjectToAttachToTicket = null;
+            OpenWorkProjectCount = 0;
+            OpenWorkWorktreeCount = 0;
+            HasNoOpenWorkProjects = false;
+            HasUnattachedProjectsForWork = false;
+            SelectedProjectToAttachToWork = null;
         }
 
         RefreshAgentActivitiesCore();
@@ -715,9 +715,9 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         // Inside a work, list only the agents of that work's workspaces (its worktrees); the all-scope
         // view keeps every agent.
         HashSet<string>? scopedWorktreeIds = null;
-        if (!string.IsNullOrWhiteSpace(_activeTicketId))
+        if (!string.IsNullOrWhiteSpace(_activeWorkId))
         {
-            scopedWorktreeIds = _workspaceState.GetWorktreesForTicket(_activeTicketId)
+            scopedWorktreeIds = _workspaceState.GetWorktreesForWork(_activeWorkId)
                 .Select(w => w.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
@@ -760,32 +760,32 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         RequestBotHarnessFile(bot ?? ChiefBot, BotHarnessService.WorkflowFileName);
     }
 
-    [RelayCommand(CanExecute = nameof(CanAttachSelectedProjectToTicket))]
-    private Task AttachSelectedProjectToTicketAsync()
+    [RelayCommand(CanExecute = nameof(CanAttachSelectedProjectToWork))]
+    private Task AttachSelectedProjectToWorkAsync()
     {
-        return AttachProjectToTicketAsync(SelectedProjectToAttachToTicket);
+        return AttachProjectToWorkAsync(SelectedProjectToAttachToWork);
     }
 
-    public async Task AttachProjectToTicketAsync(ProjectModel? targetProject)
+    public async Task AttachProjectToWorkAsync(ProjectModel? targetProject)
     {
-        if (string.IsNullOrWhiteSpace(_activeTicketId) || targetProject is null)
+        if (string.IsNullOrWhiteSpace(_activeWorkId) || targetProject is null)
         {
             return;
         }
 
-        var ticketId = _activeTicketId;
-        if (!_workspaceState.AttachProjectToTicket(ticketId, targetProject.Id))
+        var workId = _activeWorkId;
+        if (!_workspaceState.AttachProjectToWork(workId, targetProject.Id))
         {
             return;
         }
 
-        var ticket = _workspaceState.GetTicket(ticketId);
-        var hasWorktreeForProject = _workspaceState.GetWorktreesForTicket(ticketId)
+        var work = _workspaceState.GetWork(workId);
+        var hasWorktreeForProject = _workspaceState.GetWorktreesForWork(workId)
             .Any(w => string.Equals(w.ProjectId, targetProject.Id, StringComparison.OrdinalIgnoreCase));
 
         if (!hasWorktreeForProject)
         {
-            var titleBase = ticket?.Title ?? ticketId;
+            var titleBase = work?.Title ?? workId;
             var slugBase = string.Join('-', titleBase.ToLowerInvariant()
                 .Select(c => char.IsLetterOrDigit(c) ? c : '-')
                 .Aggregate(string.Empty, (a, b) => a + b)
@@ -812,7 +812,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
                     baseBranch: null,
                     targetPath: null,
                     purpose: titleBase,
-                    ticketId: ticketId);
+                    workId: workId);
                 if (gitWt is not null)
                 {
                     WorktreeCreated?.Invoke(this, gitWt);
@@ -824,7 +824,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
                         wtName,
                         branchName,
                         Purpose: titleBase,
-                        TicketId: ticketId,
+                        WorkId: workId,
                         Path: targetProject.RootPath,
                         TaskSummary: titleBase));
                 }
@@ -836,20 +836,20 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
                     wtName,
                     branchName,
                     Purpose: titleBase,
-                    TicketId: ticketId,
+                    WorkId: workId,
                     TaskSummary: titleBase));
             }
         }
 
-        RefreshForScope(ticketId);
+        RefreshForScope(workId);
         StatusNotice?.Invoke(this, $"티켓에 작업공간 '{targetProject.Name}' 연결 및 워크트리 준비 완료");
     }
 
-    private bool CanAttachSelectedProjectToTicket()
+    private bool CanAttachSelectedProjectToWork()
     {
         return !IsAllScope &&
-               !string.IsNullOrWhiteSpace(_activeTicketId) &&
-               SelectedProjectToAttachToTicket is not null;
+               !string.IsNullOrWhiteSpace(_activeWorkId) &&
+               SelectedProjectToAttachToWork is not null;
     }
 
     [RelayCommand]
@@ -953,7 +953,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             var updated = _workspaceState.RenameProjectGroup(groupNode.Group.Id, draft);
             if (updated is not null)
             {
-                RefreshForScope(_activeTicketId);
+                RefreshForScope(_activeWorkId);
                 StatusNotice?.Invoke(this, $"그룹 이름을 '{updated.Name}'(으)로 변경했습니다.");
             }
         }
@@ -973,7 +973,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
         if (_workspaceState.DeleteProjectGroup(groupNode.Group.Id))
         {
-            RefreshForScope(_activeTicketId);
+            RefreshForScope(_activeWorkId);
             StatusNotice?.Invoke(this, $"그룹 '{groupNode.Group.Name}' 삭제 완료 (소속 작업공간은 미분류로 이동)");
         }
         else
@@ -996,7 +996,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             _groupExpandedStates[targetGroupId] = true;
             var groupName = _workspaceState.GetProjectGroups()
                 .FirstOrDefault(g => string.Equals(g.Id, targetGroupId, StringComparison.OrdinalIgnoreCase))?.Name ?? "미분류";
-            RefreshForScope(_activeTicketId);
+            RefreshForScope(_activeWorkId);
             StatusNotice?.Invoke(
                 this,
                 isUncategorized
@@ -1015,7 +1015,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         var updated = _workspaceState.UpdateProjectSetupCommand(project.Id, setupCommand);
         if (updated is not null)
         {
-            RefreshForScope(_activeTicketId);
+            RefreshForScope(_activeWorkId);
             StatusNotice?.Invoke(
                 this,
                 string.IsNullOrWhiteSpace(updated.SetupCommand)
@@ -1034,7 +1034,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
         if (_workspaceState.DeleteProject(project.Id))
         {
-            RefreshForScope(_activeTicketId);
+            RefreshForScope(_activeWorkId);
             StatusNotice?.Invoke(this, $"작업공간 '{project.Name}'을(를) 목록에서 제거했습니다.");
         }
     }
@@ -1093,14 +1093,14 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
                 NewBotRole,
                 NewBotAgentType,
                 NewBotDescription,
-                _activeTicketId,
+                _activeWorkId,
                 targetHarness,
                 NewBotRolePreset,
                 scaffoldHarness: true);
 
             IsAddBotDialogOpen = false;
             AddBotValidationError = null;
-            RefreshForScope(_activeTicketId);
+            RefreshForScope(_activeWorkId);
             StatusNotice?.Invoke(this, $"봇 '{created.Name}' 추가 및 하네스 스캐폴딩 완료: {created.HarnessPath}");
         }
         catch (Exception ex)
@@ -1137,7 +1137,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         _groupExpandedStates[group.Id] = true;
         IsAddGroupDialogOpen = false;
         AddGroupValidationError = null;
-        RefreshForScope(_activeTicketId);
+        RefreshForScope(_activeWorkId);
         StatusNotice?.Invoke(this, $"작업공간 그룹 '{group.Name}'을(를) 추가했습니다.");
     }
 
@@ -1189,10 +1189,10 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             _groupExpandedStates[groupId] = true;
         }
 
-        var project = await _workspaceState.RegisterLocalProjectAsync(NewProjectFolderPath, _activeTicketId, groupId);
+        var project = await _workspaceState.RegisterLocalProjectAsync(NewProjectFolderPath, _activeWorkId, groupId);
         IsAddProjectDialogOpen = false;
         AddProjectValidationError = null;
-        RefreshForScope(_activeTicketId);
+        RefreshForScope(_activeWorkId);
         StatusNotice?.Invoke(this, $"작업공간 '{project.Name}' ({project.DefaultBranch})을(를) 등록했습니다.");
         ProjectClicked?.Invoke(this, project);
     }
@@ -1207,8 +1207,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         var defaultGroupId = _workspaceState.GetProjectGroups().FirstOrDefault()?.Id;
-        var project = await _workspaceState.RegisterLocalProjectAsync(pickedFolder, _activeTicketId, defaultGroupId);
-        RefreshForScope(_activeTicketId);
+        var project = await _workspaceState.RegisterLocalProjectAsync(pickedFolder, _activeWorkId, defaultGroupId);
+        RefreshForScope(_activeWorkId);
         StatusNotice?.Invoke(this, $"작업공간 '{project.Name}' ({project.DefaultBranch})을(를) 등록했습니다.");
         ProjectClicked?.Invoke(this, project);
     }
@@ -1228,8 +1228,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         _groupExpandedStates[group.Id] = true;
-        var project = await _workspaceState.RegisterLocalProjectAsync(pickedFolder, _activeTicketId, group.Id);
-        RefreshForScope(_activeTicketId);
+        var project = await _workspaceState.RegisterLocalProjectAsync(pickedFolder, _activeWorkId, group.Id);
+        RefreshForScope(_activeWorkId);
         StatusNotice?.Invoke(this, $"'{group.Name}' 그룹에 작업공간 '{project.Name}'을(를) 등록했습니다.");
         ProjectClicked?.Invoke(this, project);
     }
@@ -1456,7 +1456,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
                 baseBranch: UseExistingBranchForWorktree ? null : SelectedBaseBranch,
                 targetPath: targetPath,
                 purpose: NewWorktreePurpose,
-                ticketId: _activeTicketId);
+                workId: _activeWorkId);
 
             if (!gitResult.Succeeded || created is null)
             {
@@ -1468,7 +1468,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
             IsAddWorktreeDialogOpen = false;
             AddWorktreeValidationError = null;
-            RefreshForScope(_activeTicketId);
+            RefreshForScope(_activeWorkId);
             SelectedBotId = null;
             SelectedWorktreeId = created.Id;
             StatusNotice?.Invoke(this, $"워크트리 '{created.Name}' ({created.BranchName}) 생성 완료");
@@ -1516,7 +1516,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             var createdBranch = gitResult.BranchName ?? branchName;
             IsAddWorktreeDialogOpen = false;
             AddWorktreeValidationError = null;
-            RefreshForScope(_activeTicketId);
+            RefreshForScope(_activeWorkId);
             StatusNotice?.Invoke(this, gitResult.Message);
             BranchCreated?.Invoke(this, (targetProject, createdBranch, CheckoutNewBranchImmediately));
         }
@@ -1568,12 +1568,12 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             return string.Empty;
         }
 
-        var activeTicket = !string.IsNullOrWhiteSpace(_activeTicketId)
-            ? _workspaceState.GetTicket(_activeTicketId)
+        var activeWork = !string.IsNullOrWhiteSpace(_activeWorkId)
+            ? _workspaceState.GetWork(_activeWorkId)
             : null;
 
         return GrovePaths.BuildDefaultWorktreePath(
-            activeTicket?.EffectiveFolderName,
+            activeWork?.EffectiveFolderName,
             project.Name,
             string.IsNullOrWhiteSpace(worktreeName) ? "new-worktree" : worktreeName);
     }

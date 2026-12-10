@@ -23,11 +23,11 @@ public interface IBotSessionStore
 
 public sealed class JsonAppStateStore : IAppStateStore
 {
-    private const string LegacyTicketsKey = "jobs";
-    private const string LegacyTicketIdKey = "jobId";
-    private const string LegacyLastSelectedTicketIdKey = "lastSelectedJobId";
-    private const string LegacySelectedTicketIdKey = "selectedJobId";
-    private const string LegacyTicketGraphKind = "jobGraph";
+    private const string LegacyWorksKey = "jobs";
+    private const string LegacyWorkIdKey = "jobId";
+    private const string LegacyLastSelectedWorkIdKey = "lastSelectedJobId";
+    private const string LegacySelectedWorkIdKey = "selectedJobId";
+    private const string LegacyWorkGraphKind = "jobGraph";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -162,10 +162,10 @@ public sealed class JsonAppStateStore : IAppStateStore
         return null;
     }
 
-    // Automatically migrates pre-Ticket state.json payloads in memory; subsequent Save writes the new Ticket schema.
+    // Automatically migrates pre-Work state.json payloads in memory; subsequent Save writes the new Work schema.
     private static void MigrateLegacySchema(JsonObject root)
     {
-        MigratePropertyIfMissing(root, "tickets", LegacyTicketsKey);
+        MigratePropertyIfMissing(root, "tickets", LegacyWorksKey);
 
         MigrateArrayItems(root, "bots", item =>
         {
@@ -186,13 +186,13 @@ public sealed class JsonAppStateStore : IAppStateStore
 
         MigrateArrayItems(root, "worktrees", item =>
         {
-            MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);
+            MigratePropertyIfMissing(item, "ticketId", LegacyWorkIdKey);
             MigrateLegacyWorktreePrimaryBot(item);
         });
 
         MigrateArrayItems(root, "subtasks", item =>
         {
-            MigratePropertyIfMissing(item, "ticketId", LegacyTicketIdKey);
+            MigratePropertyIfMissing(item, "ticketId", LegacyWorkIdKey);
         });
 
         // Strip legacy removed collections cleanly on load.
@@ -212,17 +212,17 @@ public sealed class JsonAppStateStore : IAppStateStore
                 uiObj,
                 "lastSelectedTicketId",
                 "selectedTicketId",
-                LegacyLastSelectedTicketIdKey,
-                LegacySelectedTicketIdKey);
+                LegacyLastSelectedWorkIdKey,
+                LegacySelectedWorkIdKey);
 
             MigrateArrayItems(uiObj, "openTabs", tab =>
             {
-                MigratePropertyIfMissing(tab, "ticketId", LegacyTicketIdKey);
+                MigratePropertyIfMissing(tab, "ticketId", LegacyWorkIdKey);
 
                 if (TryGetPropertyCaseInsensitive(tab, "kind", out var kindKey, out var kindNode) &&
                     kindNode is JsonValue kindVal &&
                     kindVal.TryGetValue<string>(out var kindStr) &&
-                    string.Equals(kindStr, LegacyTicketGraphKind, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(kindStr, LegacyWorkGraphKind, StringComparison.OrdinalIgnoreCase))
                 {
                     tab[kindKey] = "ticketGraph";
                 }

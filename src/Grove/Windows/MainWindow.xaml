@@ -52,9 +52,9 @@
                                IsHitTestVisible="False" />
                 </ui:TitleBar.Header>
 
-                <!-- Centered Ticket Scope ComboBox (no redundant label, crisp padding so text never clips) -->
+                <!-- Centered Work Scope ComboBox (no redundant label, crisp padding so text never clips) -->
                 <ui:TitleBar.CenterContent>
-                    <ComboBox x:Name="TicketScopeComboBox"
+                    <ComboBox x:Name="WorkScopeComboBox"
                               Width="340"
                               Height="30"
                               MinHeight="28"
@@ -67,7 +67,7 @@
                               VerticalContentAlignment="Center"
                               ToolTip="전역 작업(Work) 스코프 선택 (전체 또는 개별 작업)"
                               shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                              AutomationProperties.AutomationId="TicketScopeComboBox"
+                              AutomationProperties.AutomationId="WorkScopeComboBox"
                               AutomationProperties.Name="전역 작업 스코프 선택" />
                 </ui:TitleBar.CenterContent>
 
@@ -78,31 +78,31 @@
                                 VerticalAlignment="Center"
                                 Margin="0,0,6,0"
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                        <ui:Button x:Name="QuickNewTicketButton"
-                                   Command="{Binding OpenQuickNewTicketCommand}"
+                        <ui:Button x:Name="QuickNewWorkButton"
+                                   Command="{Binding OpenQuickNewWorkCommand}"
                                    Appearance="Secondary"
                                    MinHeight="26"
                                    Padding="9,3"
                                    Margin="0,0,4,0"
                                    shell:WindowChrome.IsHitTestVisibleInChrome="True"
                                    ToolTip="새 작업(워크트리 묶음) 생성"
-                                   AutomationProperties.AutomationId="TitleBarQuickNewTicketButton"
+                                   AutomationProperties.AutomationId="TitleBarQuickNewWorkButton"
                                    AutomationProperties.Name="새 작업">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ui:SymbolIcon Symbol="Add16" FontSize="12" Margin="0,0,4,0" />
                                 <TextBlock Text="새 작업" FontSize="11.5" />
                             </StackPanel>
                         </ui:Button>
-                        <ui:Button x:Name="CloseActiveTicketButton"
-                                   Visibility="{Binding IsTicketScopeActive, Converter={StaticResource BoolToVisibility}}"
-                                   Command="{Binding CloseActiveTicketCommand}"
+                        <ui:Button x:Name="CloseActiveWorkButton"
+                                   Visibility="{Binding IsWorkScopeActive, Converter={StaticResource BoolToVisibility}}"
+                                   Command="{Binding CloseActiveWorkCommand}"
                                    Appearance="Transparent"
                                    MinHeight="26"
                                    Padding="8,3"
                                    Margin="0,0,4,0"
                                    shell:WindowChrome.IsHitTestVisibleInChrome="True"
                                    ToolTip="현재 작업을 종료하고 워크트리·브랜치를 정리합니다."
-                                   AutomationProperties.AutomationId="TitleBarCloseTicketButton"
+                                   AutomationProperties.AutomationId="TitleBarCloseWorkButton"
                                    AutomationProperties.Name="작업 종료">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ui:SymbolIcon Symbol="CheckmarkCircle20" FontSize="13" Margin="0,0,4,0" />

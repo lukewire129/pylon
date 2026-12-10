@@ -9,7 +9,7 @@ namespace Grove.Core.ViewModels.Features.Inspector;
 
 public enum AllScopeInspectorTab
 {
-    TicketStatus,
+    WorkStatus,
     FilesAndGit
 }
 
@@ -134,19 +134,19 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private CancellationTokenSource? _harnessLoadCts;
     private Task? _activeLoadTask;
     private string? _activeTargetId;
-    private string? _activeScopeTicketId;
+    private string? _activeScopeWorkId;
     private bool _activeTargetIsRealPath;
 
-    public ObservableCollection<TicketModel> Tickets { get; } = [];
-    public ObservableCollection<TicketOpenProjectSummary> ActiveTicketOpenProjects { get; } = [];
-    public ObservableCollection<WorktreeRunItemViewModel> ActiveTicketWorktreeRuns { get; } = [];
-    public ObservableCollection<TicketActivityEntry> ActiveTicketActivities { get; } = [];
-    public ObservableCollection<CrossRepoGitChangeItem> UnifiedTicketChanges { get; } = [];
-    public ObservableCollection<WorktreeVerifyResultItem> ActiveTicketVerifyResults { get; } = [];
+    public ObservableCollection<WorkModel> Works { get; } = [];
+    public ObservableCollection<WorkOpenProjectSummary> ActiveWorkOpenProjects { get; } = [];
+    public ObservableCollection<WorktreeRunItemViewModel> ActiveWorkWorktreeRuns { get; } = [];
+    public ObservableCollection<WorkActivityEntry> ActiveWorkActivities { get; } = [];
+    public ObservableCollection<CrossRepoGitChangeItem> UnifiedWorkChanges { get; } = [];
+    public ObservableCollection<WorktreeVerifyResultItem> ActiveWorkVerifyResults { get; } = [];
     public ObservableCollection<GitFileChange> ChangedFiles { get; } = [];
     public ObservableCollection<FileTreeNode> FileTree { get; } = [];
     public ObservableCollection<HarnessTreeNode> HarnessTree { get; } = [];
-    public ObservableCollection<TicketModel> ActiveBotTickets { get; } = [];
+    public ObservableCollection<WorkModel> ActiveBotWorks { get; } = [];
     public ObservableCollection<WorktreeModel> ActiveBotWorktrees { get; } = [];
     private readonly Dictionary<string, bool> _worktreeRunExpandedStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (DateTimeOffset LoadedAt, IReadOnlyList<GitFileChange> Changes, IReadOnlyList<FileTreeNode> Tree, GitRemoteHostKind RemoteHost)> _directorySnapshotCache = new(StringComparer.OrdinalIgnoreCase);
@@ -184,18 +184,18 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowAllScopeTicketStatus))]
+    [NotifyPropertyChangedFor(nameof(ShowAllScopeWorkStatus))]
     [NotifyPropertyChangedFor(nameof(ShowFilesAndGit))]
     [NotifyPropertyChangedFor(nameof(ShowBotInspector))]
     private bool _isAllScope = true;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowAllScopeTicketStatus))]
+    [NotifyPropertyChangedFor(nameof(ShowAllScopeWorkStatus))]
     [NotifyPropertyChangedFor(nameof(ShowFilesAndGit))]
     [NotifyPropertyChangedFor(nameof(ShowBotInspector))]
-    [NotifyPropertyChangedFor(nameof(IsTicketStatusTabSelected))]
+    [NotifyPropertyChangedFor(nameof(IsWorkStatusTabSelected))]
     [NotifyPropertyChangedFor(nameof(IsFilesTabSelected))]
-    private AllScopeInspectorTab _allScopeTab = AllScopeInspectorTab.TicketStatus;
+    private AllScopeInspectorTab _allScopeTab = AllScopeInspectorTab.WorkStatus;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBotTarget))]
@@ -272,13 +272,13 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private bool _isWorktreeRunExpanded = true;
 
     [ObservableProperty]
-    private bool _hasActiveTicketWorktreeRuns;
+    private bool _hasActiveWorkWorktreeRuns;
 
     [ObservableProperty]
-    private bool _isTicketRunsSectionExpanded = true;
+    private bool _isWorkRunsSectionExpanded = true;
 
     [ObservableProperty]
-    private bool _hasActiveTicketActivities;
+    private bool _hasActiveWorkActivities;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsChangesTabSelected))]
@@ -301,19 +301,19 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    private bool _hasUnifiedTicketChanges;
+    private bool _hasUnifiedWorkChanges;
 
     [ObservableProperty]
-    private string _unifiedTicketChangesSummary = "변경된 파일 없음";
+    private string _unifiedWorkChangesSummary = "변경된 파일 없음";
 
     [ObservableProperty]
     private bool _isLoadingUnifiedChanges;
 
     [ObservableProperty]
-    private bool _hasActiveTicketVerifyResults;
+    private bool _hasActiveWorkVerifyResults;
 
     [ObservableProperty]
-    private bool _isVerifyingTicketAll;
+    private bool _isVerifyingWorkAll;
 
     [ObservableProperty]
     private string _commitMessageDraft = string.Empty;
@@ -365,10 +365,10 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private string _pullRequestActionLabel = "PR 만들기";
 
     [ObservableProperty]
-    private bool _isActiveTicketApprovalPending;
+    private bool _isActiveWorkApprovalPending;
 
     [ObservableProperty]
-    private bool _isActiveTicketCompleted;
+    private bool _isActiveWorkCompleted;
 
     [ObservableProperty]
     private AgentType _selectedWorktreeRunAgentType = AgentType.Claude;
@@ -450,7 +450,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private string? _newHarnessEntryValidationError;
 
     [ObservableProperty]
-    private bool _hasActiveTicketOpenProjects;
+    private bool _hasActiveWorkOpenProjects;
 
     [ObservableProperty]
     private string _activeBotLaunchCommand = string.Empty;
@@ -472,7 +472,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private string? _botInspectorErrorMessage;
 
     [ObservableProperty]
-    private bool _hasActiveBotTickets;
+    private bool _hasActiveBotWorks;
 
     [ObservableProperty]
     private bool _hasActiveBotWorktrees;
@@ -515,11 +515,11 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     public bool IsBotTarget => TargetKind == InspectorTargetKind.Bot;
     public bool IsProjectTarget => TargetKind == InspectorTargetKind.Project;
-    public bool ShowAllScopeTicketStatus => IsAllScope && AllScopeTab == AllScopeInspectorTab.TicketStatus;
+    public bool ShowAllScopeWorkStatus => IsAllScope && AllScopeTab == AllScopeInspectorTab.WorkStatus;
     public bool ShowBotInspector => IsBotTarget && (!IsAllScope || AllScopeTab == AllScopeInspectorTab.FilesAndGit);
     public bool ShowFilesAndGit => !IsBotTarget && (!IsAllScope || AllScopeTab == AllScopeInspectorTab.FilesAndGit);
     public string AllScopeDetailTabLabel => IsBotTarget ? "봇 설정" : "파일 · Git";
-    public bool IsTicketStatusTabSelected => AllScopeTab == AllScopeInspectorTab.TicketStatus;
+    public bool IsWorkStatusTabSelected => AllScopeTab == AllScopeInspectorTab.WorkStatus;
     public bool IsFilesTabSelected => AllScopeTab == AllScopeInspectorTab.FilesAndGit;
     public bool ShowWorktreePurposeCard => IsWorktreeTarget;
     public bool ShowWorktreeRunCard => IsWorktreeTarget;
@@ -564,20 +564,20 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         : "새 파일 이름 (예: notes.md 또는 memory/memo.md)";
     public string NewHarnessEntryConfirmText => IsCreatingHarnessDirectory ? "폴더 생성" : "파일 생성";
 
-    public event EventHandler<string>? TicketScopeRequested;
-    public event EventHandler<string>? TicketOpenProjectSelected;
+    public event EventHandler<string>? WorkScopeRequested;
+    public event EventHandler<string>? WorkOpenProjectSelected;
     public event EventHandler<(FileTreeNode Node, FileReadResult ReadResult)>? FileOpenRequested;
     public event EventHandler<(GitFileChange Change, DiffDocument Diff)>? DiffOpenRequested;
     public event EventHandler<(BotModel Bot, string FileName)>? BotHarnessDocumentRequested;
     public event EventHandler<(BotModel Bot, HarnessTreeNode Node, FileReadResult ReadResult)>? BotHarnessFileNodeOpened;
     public event EventHandler? WorkflowProcessRequested;
     public event EventHandler<BotModel>? BotTerminalFocusRequested;
-    public event EventHandler<TicketModel>? BotTicketSelected;
+    public event EventHandler<WorkModel>? BotWorkSelected;
     public event EventHandler<WorktreeModel>? BotWorktreeSelected;
     public event EventHandler<(BotModel Bot, WorktreeModel Worktree)>? BotWorktreeLaunchRequested;
     public event EventHandler<string>? WorktreeResumeTerminalRequested;
-    public event EventHandler<string>? TicketApproveAndDispatchRequested;
-    public event EventHandler<(string TicketId, bool RemoveWorktrees)>? TicketCompleteRequested;
+    public event EventHandler<string>? WorkApproveAndDispatchRequested;
+    public event EventHandler<(string WorkId, bool RemoveWorktrees)>? WorkCompleteRequested;
     public event EventHandler<string>? WorktreeCleanupRequested;
     public event EventHandler<WorktreeVerifyResultItem>? VerifyFailureSendToTerminalRequested;
     public event EventHandler<(string Path, string Label)>? PowerShellOpenRequested;
@@ -619,78 +619,78 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
     }
 
-    public void RefreshTicketsList()
+    public void RefreshWorksList()
     {
-        Tickets.Clear();
-        foreach (var ticket in _workspaceState.GetTickets())
+        Works.Clear();
+        foreach (var work in _workspaceState.GetWorks())
         {
-            if (ticket.Status == WorkStatus.Completed &&
-                _workspaceState.GetWorktreesForTicket(ticket.Id).Count == 0)
+            if (work.Status == WorkStatus.Completed &&
+                _workspaceState.GetWorktreesForWork(work.Id).Count == 0)
             {
                 continue;
             }
 
-            Tickets.Add(ticket);
+            Works.Add(work);
         }
 
-        RefreshActiveTicketOpenProjects();
+        RefreshActiveWorkOpenProjects();
     }
 
-    public void RefreshActiveTicketOpenProjects()
+    public void RefreshActiveWorkOpenProjects()
     {
-        ActiveTicketOpenProjects.Clear();
-        if (string.IsNullOrWhiteSpace(_activeScopeTicketId))
+        ActiveWorkOpenProjects.Clear();
+        if (string.IsNullOrWhiteSpace(_activeScopeWorkId))
         {
-            HasActiveTicketOpenProjects = false;
-            ActiveTicketWorktreeRuns.Clear();
-            HasActiveTicketWorktreeRuns = false;
+            HasActiveWorkOpenProjects = false;
+            ActiveWorkWorktreeRuns.Clear();
+            HasActiveWorkWorktreeRuns = false;
             return;
         }
 
-        foreach (var summary in _workspaceState.GetOpenProjectsForTicket(_activeScopeTicketId))
+        foreach (var summary in _workspaceState.GetOpenProjectsForWork(_activeScopeWorkId))
         {
-            ActiveTicketOpenProjects.Add(summary);
+            ActiveWorkOpenProjects.Add(summary);
         }
 
-        HasActiveTicketOpenProjects = ActiveTicketOpenProjects.Count > 0;
-        RefreshActiveTicketWorktreeRuns();
+        HasActiveWorkOpenProjects = ActiveWorkOpenProjects.Count > 0;
+        RefreshActiveWorkWorktreeRuns();
     }
 
-    public void RefreshActiveTicketWorktreeRuns()
+    public void RefreshActiveWorkWorktreeRuns()
     {
-        foreach (var existing in ActiveTicketWorktreeRuns)
+        foreach (var existing in ActiveWorkWorktreeRuns)
         {
             _worktreeRunExpandedStates[existing.WorktreeId] = existing.IsExpanded;
         }
 
-        ActiveTicketWorktreeRuns.Clear();
-        ActiveTicketActivities.Clear();
-        if (string.IsNullOrWhiteSpace(_activeScopeTicketId))
+        ActiveWorkWorktreeRuns.Clear();
+        ActiveWorkActivities.Clear();
+        if (string.IsNullOrWhiteSpace(_activeScopeWorkId))
         {
-            HasActiveTicketWorktreeRuns = false;
-            HasActiveTicketActivities = false;
-            IsActiveTicketApprovalPending = false;
-            IsActiveTicketCompleted = false;
+            HasActiveWorkWorktreeRuns = false;
+            HasActiveWorkActivities = false;
+            IsActiveWorkApprovalPending = false;
+            IsActiveWorkCompleted = false;
             return;
         }
 
-        var activeTicket = _workspaceState.GetTicket(_activeScopeTicketId);
-        IsActiveTicketApprovalPending = activeTicket?.IsApprovalPending == true;
-        IsActiveTicketCompleted = activeTicket?.Status == WorkStatus.Completed;
-        if (activeTicket is not null)
+        var activeWork = _workspaceState.GetWork(_activeScopeWorkId);
+        IsActiveWorkApprovalPending = activeWork?.IsApprovalPending == true;
+        IsActiveWorkCompleted = activeWork?.Status == WorkStatus.Completed;
+        if (activeWork is not null)
         {
-            foreach (var entry in activeTicket.SafeActivityLog.OrderByDescending(e => e.CreatedAt).Take(25))
+            foreach (var entry in activeWork.SafeActivityLog.OrderByDescending(e => e.CreatedAt).Take(25))
             {
-                ActiveTicketActivities.Add(entry);
+                ActiveWorkActivities.Add(entry);
             }
         }
 
-        HasActiveTicketActivities = ActiveTicketActivities.Count > 0;
+        HasActiveWorkActivities = ActiveWorkActivities.Count > 0;
 
         var projects = _workspaceState.GetAllProjects()
             .ToDictionary(p => p.Id, p => p.Name, StringComparer.OrdinalIgnoreCase);
 
-        foreach (var wt in _workspaceState.GetWorktreesForTicket(_activeScopeTicketId))
+        foreach (var wt in _workspaceState.GetWorktreesForWork(_activeScopeWorkId))
         {
             var projectName = projects.TryGetValue(wt.ProjectId, out var name) ? name : wt.ProjectId;
             var effectiveAgent = ResolveEffectiveAgentType(wt);
@@ -699,17 +699,17 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             var isExpanded = _worktreeRunExpandedStates.TryGetValue(wt.Id, out var savedExpanded)
                 ? savedExpanded
                 : defaultExpanded;
-            ActiveTicketWorktreeRuns.Add(new WorktreeRunItemViewModel(wt, projectName, effectiveAgent, isExpanded));
+            ActiveWorkWorktreeRuns.Add(new WorktreeRunItemViewModel(wt, projectName, effectiveAgent, isExpanded));
         }
 
-        HasActiveTicketWorktreeRuns = ActiveTicketWorktreeRuns.Count > 0;
+        HasActiveWorkWorktreeRuns = ActiveWorkWorktreeRuns.Count > 0;
     }
 
-    public async Task SetScopeAsync(string? ticketId)
+    public async Task SetScopeAsync(string? workId)
     {
-        _activeScopeTicketId = ticketId;
-        RefreshTicketsList();
-        IsAllScope = string.IsNullOrWhiteSpace(ticketId);
+        _activeScopeWorkId = workId;
+        RefreshWorksList();
+        IsAllScope = string.IsNullOrWhiteSpace(workId);
 
         if (IsAllScope)
         {
@@ -719,21 +719,21 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                 TargetKind = InspectorTargetKind.None;
             }
 
-            UnifiedTicketChanges.Clear();
-            HasUnifiedTicketChanges = false;
-            UnifiedTicketChangesSummary = "변경된 파일 없음";
-            ActiveTicketVerifyResults.Clear();
-            HasActiveTicketVerifyResults = false;
+            UnifiedWorkChanges.Clear();
+            HasUnifiedWorkChanges = false;
+            UnifiedWorkChangesSummary = "변경된 파일 없음";
+            ActiveWorkVerifyResults.Clear();
+            HasActiveWorkVerifyResults = false;
 
-            AllScopeTab = AllScopeInspectorTab.TicketStatus;
+            AllScopeTab = AllScopeInspectorTab.WorkStatus;
             return;
         }
 
-        ActiveTicketVerifyResults.Clear();
-        HasActiveTicketVerifyResults = false;
+        ActiveWorkVerifyResults.Clear();
+        HasActiveWorkVerifyResults = false;
 
-        var unifiedTask = LoadUnifiedTicketChangesAsync(ticketId);
-        var firstWorktree = _workspaceState.GetWorktreesForTicket(ticketId!).FirstOrDefault();
+        var unifiedTask = LoadUnifiedWorkChangesAsync(workId);
+        var firstWorktree = _workspaceState.GetWorktreesForWork(workId!).FirstOrDefault();
         if (firstWorktree is not null)
         {
             await Task.WhenAll(LoadWorktreeAsync(firstWorktree), unifiedTask);
@@ -744,20 +744,20 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ClearTarget("연결된 워크트리가 없습니다.");
     }
 
-    public async Task LoadUnifiedTicketChangesAsync(string? ticketId)
+    public async Task LoadUnifiedWorkChangesAsync(string? workId)
     {
-        UnifiedTicketChanges.Clear();
-        if (string.IsNullOrWhiteSpace(ticketId))
+        UnifiedWorkChanges.Clear();
+        if (string.IsNullOrWhiteSpace(workId))
         {
-            HasUnifiedTicketChanges = false;
-            UnifiedTicketChangesSummary = "변경된 파일 없음";
+            HasUnifiedWorkChanges = false;
+            UnifiedWorkChangesSummary = "변경된 파일 없음";
             return;
         }
 
         IsLoadingUnifiedChanges = true;
         try
         {
-            var worktrees = _workspaceState.GetWorktreesForTicket(ticketId);
+            var worktrees = _workspaceState.GetWorktreesForWork(workId);
             var projectsById = _workspaceState.GetAllProjects()
                 .ToDictionary(p => p.Id, p => p.Name, StringComparer.OrdinalIgnoreCase);
 
@@ -806,18 +806,18 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
             foreach (var item in allItems)
             {
-                UnifiedTicketChanges.Add(item);
+                UnifiedWorkChanges.Add(item);
             }
 
-            HasUnifiedTicketChanges = UnifiedTicketChanges.Count > 0;
+            HasUnifiedWorkChanges = UnifiedWorkChanges.Count > 0;
             var projCount = allItems.Select(i => i.ProjectName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            UnifiedTicketChangesSummary = allItems.Count == 0
+            UnifiedWorkChangesSummary = allItems.Count == 0
                 ? "변경된 파일 없음"
                 : $"{projCount}개 작업공간 · 변경 {allItems.Count}개";
         }
         catch
         {
-            HasUnifiedTicketChanges = UnifiedTicketChanges.Count > 0;
+            HasUnifiedWorkChanges = UnifiedWorkChanges.Count > 0;
         }
         finally
         {
@@ -850,9 +850,9 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void RefreshUnifiedTicketChanges()
+    private void RefreshUnifiedWorkChanges()
     {
-        _ = LoadUnifiedTicketChangesAsync(_activeScopeTicketId);
+        _ = LoadUnifiedWorkChangesAsync(_activeScopeWorkId);
         _ = RefreshCurrentTargetAsync();
         if (!string.IsNullOrWhiteSpace(ActiveTargetPath))
         {
@@ -885,7 +885,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             {
                 CommitMessageDraft = string.Empty;
                 await RefreshCurrentTargetAsync();
-                await LoadUnifiedTicketChangesAsync(_activeScopeTicketId);
+                await LoadUnifiedWorkChangesAsync(_activeScopeWorkId);
             }
         }
         finally
@@ -942,7 +942,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             {
                 await RefreshCurrentTargetAsync();
                 await RefreshRemoteSyncStatusAsync(ActiveTargetPath, fetchFirst: false);
-                await LoadUnifiedTicketChangesAsync(_activeScopeTicketId);
+                await LoadUnifiedWorkChangesAsync(_activeScopeWorkId);
             }
             else
             {
@@ -1163,13 +1163,13 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     public void SetVerifyResults(IReadOnlyList<WorktreeVerifyResultItem> results)
     {
-        ActiveTicketVerifyResults.Clear();
+        ActiveWorkVerifyResults.Clear();
         foreach (var item in results)
         {
-            ActiveTicketVerifyResults.Add(item);
+            ActiveWorkVerifyResults.Add(item);
         }
 
-        HasActiveTicketVerifyResults = ActiveTicketVerifyResults.Count > 0;
+        HasActiveWorkVerifyResults = ActiveWorkVerifyResults.Count > 0;
     }
 
     public async Task LoadBotAsync(BotModel bot, bool forceRefresh = false)
@@ -1308,36 +1308,36 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ApproveAndDispatchActiveTicket()
+    private void ApproveAndDispatchActiveWork()
     {
-        if (string.IsNullOrWhiteSpace(_activeScopeTicketId))
+        if (string.IsNullOrWhiteSpace(_activeScopeWorkId))
         {
             return;
         }
 
-        TicketApproveAndDispatchRequested?.Invoke(this, _activeScopeTicketId);
+        WorkApproveAndDispatchRequested?.Invoke(this, _activeScopeWorkId);
     }
 
     [RelayCommand]
-    private void CompleteActiveTicket()
+    private void CompleteActiveWork()
     {
-        if (string.IsNullOrWhiteSpace(_activeScopeTicketId))
+        if (string.IsNullOrWhiteSpace(_activeScopeWorkId))
         {
             return;
         }
 
-        TicketCompleteRequested?.Invoke(this, (_activeScopeTicketId, false));
+        WorkCompleteRequested?.Invoke(this, (_activeScopeWorkId, false));
     }
 
     [RelayCommand]
-    private void CompleteAndTeardownActiveTicket()
+    private void CompleteAndTeardownActiveWork()
     {
-        if (string.IsNullOrWhiteSpace(_activeScopeTicketId))
+        if (string.IsNullOrWhiteSpace(_activeScopeWorkId))
         {
             return;
         }
 
-        TicketCompleteRequested?.Invoke(this, (_activeScopeTicketId, true));
+        WorkCompleteRequested?.Invoke(this, (_activeScopeWorkId, true));
     }
 
     public void RefreshActiveState()
@@ -1356,7 +1356,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                 TargetKind = InspectorTargetKind.None;
                 if (IsAllScope)
                 {
-                    AllScopeTab = AllScopeInspectorTab.TicketStatus;
+                    AllScopeTab = AllScopeInspectorTab.WorkStatus;
                 }
 
                 return;
@@ -1468,9 +1468,9 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ToggleTicketRunsSectionExpanded()
+    private void ToggleWorkRunsSectionExpanded()
     {
-        IsTicketRunsSectionExpanded = !IsTicketRunsSectionExpanded;
+        IsWorkRunsSectionExpanded = !IsWorkRunsSectionExpanded;
     }
 
     [RelayCommand]
@@ -1665,14 +1665,14 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SelectTicketOpenProject(TicketOpenProjectSummary? summary)
+    private void SelectWorkOpenProject(WorkOpenProjectSummary? summary)
     {
         if (summary is null)
         {
             return;
         }
 
-        TicketOpenProjectSelected?.Invoke(this, summary.ProjectId);
+        WorkOpenProjectSelected?.Invoke(this, summary.ProjectId);
     }
 
     [RelayCommand]
@@ -1904,14 +1904,14 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SelectBotTicket(TicketModel? ticket)
+    private void SelectBotWork(WorkModel? work)
     {
-        if (ticket is null)
+        if (work is null)
         {
             return;
         }
 
-        BotTicketSelected?.Invoke(this, ticket);
+        BotWorkSelected?.Invoke(this, work);
     }
 
     [RelayCommand]
@@ -1973,9 +1973,9 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SelectTicketStatusTab()
+    private void SelectWorkStatusTab()
     {
-        AllScopeTab = AllScopeInspectorTab.TicketStatus;
+        AllScopeTab = AllScopeInspectorTab.WorkStatus;
     }
 
     [RelayCommand]
@@ -1998,14 +1998,14 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SwitchToTicket(TicketModel? ticket)
+    private void SwitchToWork(WorkModel? work)
     {
-        if (ticket is null)
+        if (work is null)
         {
             return;
         }
 
-        TicketScopeRequested?.Invoke(this, ticket.Id);
+        WorkScopeRequested?.Invoke(this, work.Id);
     }
 
     [RelayCommand]
@@ -2585,13 +2585,13 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             BotInspectorErrorMessage = $"봇 하네스 정보를 읽지 못했습니다: {ex.Message}";
         }
 
-        ActiveBotTickets.Clear();
-        foreach (var ticket in _workspaceState.GetTicketsForBot(bot.Id))
+        ActiveBotWorks.Clear();
+        foreach (var work in _workspaceState.GetWorksForBot(bot.Id))
         {
-            ActiveBotTickets.Add(ticket);
+            ActiveBotWorks.Add(work);
         }
 
-        HasActiveBotTickets = ActiveBotTickets.Count > 0;
+        HasActiveBotWorks = ActiveBotWorks.Count > 0;
 
         ActiveBotWorktrees.Clear();
         foreach (var worktree in _workspaceState.GetWorktreesForBot(bot.Id))
@@ -2649,7 +2649,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveBotHarnessInfo = null;
         ActiveBotSession = null;
         BotInspectorErrorMessage = null;
-        ActiveBotTickets.Clear();
+        ActiveBotWorks.Clear();
         ActiveBotWorktrees.Clear();
         HarnessTree.Clear();
         HarnessTreeState = HarnessTreeLoadState.NotConfigured;
@@ -2663,7 +2663,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ChiefActiveWorkflowRuleCount = 0;
         ChiefTotalWorkflowRuleCount = 0;
         HasNoChiefWorkflowRules = false;
-        HasActiveBotTickets = false;
+        HasActiveBotWorks = false;
         HasActiveBotWorktrees = false;
         IsEditingBotSettings = false;
         BotEditValidationError = null;

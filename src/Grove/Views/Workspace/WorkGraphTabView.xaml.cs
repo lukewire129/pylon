@@ -8,13 +8,13 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Grove.Views.Workspace;
 
-public partial class TicketGraphTabView : UserControl
+public partial class WorkGraphTabView : UserControl
 {
-    private TicketGraphTabViewModel? _boundVm;
+    private WorkGraphTabViewModel? _boundVm;
     private bool _isInitialized;
     private bool _isNavigationCompleted;
 
-    public TicketGraphTabView()
+    public WorkGraphTabView()
     {
         InitializeComponent();
         GraphWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
@@ -25,7 +25,7 @@ public partial class TicketGraphTabView : UserControl
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        AttachViewModel(DataContext as TicketGraphTabViewModel);
+        AttachViewModel(DataContext as WorkGraphTabViewModel);
         if (App.ThemeService is not null)
         {
             App.ThemeService.ThemeChanged -= OnThemeChanged;
@@ -77,7 +77,7 @@ public partial class TicketGraphTabView : UserControl
 
     private async void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        AttachViewModel(e.NewValue as TicketGraphTabViewModel);
+        AttachViewModel(e.NewValue as WorkGraphTabViewModel);
         if (_isNavigationCompleted)
         {
             await PushThemeAsync();
@@ -94,7 +94,7 @@ public partial class TicketGraphTabView : UserControl
         });
     }
 
-    private void AttachViewModel(TicketGraphTabViewModel? vm)
+    private void AttachViewModel(WorkGraphTabViewModel? vm)
     {
         if (ReferenceEquals(_boundVm, vm))
         {

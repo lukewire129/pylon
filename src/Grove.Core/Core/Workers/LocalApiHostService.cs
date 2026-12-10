@@ -102,16 +102,16 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         // Projects
         app.MapGet("/api/projects", () => Results.Ok(_workspaceState.GetAllProjects()));
 
-        // Works (primary) + legacy Tickets alias (GET / POST / PUT)
-        app.MapGet("/api/works", () => Results.Ok(_workspaceState.GetTickets()));
+        // Works (primary) + legacy Works alias (GET / POST / PUT)
+        app.MapGet("/api/works", () => Results.Ok(_workspaceState.GetWorks()));
         app.MapGet("/api/works/{id}", (string id) =>
         {
-            var work = _workspaceState.GetTicket(id);
+            var work = _workspaceState.GetWork(id);
             return work is null
                 ? Results.NotFound(new { error = $"Work '{id}' not found." })
                 : Results.Ok(work);
         });
-        app.MapPost("/api/works", (TicketCreateRequest payload) =>
+        app.MapPost("/api/works", (WorkCreateRequest payload) =>
         {
             if (string.IsNullOrWhiteSpace(payload.Title))
             {
@@ -120,7 +120,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
 
             try
             {
-                var created = _workspaceState.AddTicket(payload);
+                var created = _workspaceState.AddWork(payload);
                 return Results.Created($"/api/works/{created.Id}", created);
             }
             catch (ArgumentException ex)
@@ -128,11 +128,11 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                 return Results.BadRequest(new { error = ex.Message });
             }
         });
-        app.MapPut("/api/works/{id}", (string id, TicketUpdateRequest payload) =>
+        app.MapPut("/api/works/{id}", (string id, WorkUpdateRequest payload) =>
         {
             try
             {
-                var updated = _workspaceState.UpdateTicket(id, payload);
+                var updated = _workspaceState.UpdateWork(id, payload);
                 return updated is null
                     ? Results.NotFound(new { error = $"Work '{id}' not found." })
                     : Results.Ok(updated);
@@ -143,18 +143,18 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             }
         });
 
-        // Legacy Tickets alias (GET / POST / PUT)
-        app.MapGet("/api/tickets", () => Results.Ok(_workspaceState.GetTickets()));
+        // Legacy Works alias (GET / POST / PUT)
+        app.MapGet("/api/tickets", () => Results.Ok(_workspaceState.GetWorks()));
 
         app.MapGet("/api/tickets/{id}", (string id) =>
         {
-            var ticket = _workspaceState.GetTicket(id);
-            return ticket is null
+            var work = _workspaceState.GetWork(id);
+            return work is null
                 ? Results.NotFound(new { error = $"Ticket '{id}' not found." })
-                : Results.Ok(ticket);
+                : Results.Ok(work);
         });
 
-        app.MapPost("/api/tickets", (TicketCreateRequest payload) =>
+        app.MapPost("/api/tickets", (WorkCreateRequest payload) =>
         {
             if (string.IsNullOrWhiteSpace(payload.Title))
             {
@@ -163,7 +163,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
 
             try
             {
-                var created = _workspaceState.AddTicket(payload);
+                var created = _workspaceState.AddWork(payload);
                 return Results.Created($"/api/tickets/{created.Id}", created);
             }
             catch (ArgumentException ex)
@@ -172,11 +172,11 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             }
         });
 
-        app.MapPut("/api/tickets/{id}", (string id, TicketUpdateRequest payload) =>
+        app.MapPut("/api/tickets/{id}", (string id, WorkUpdateRequest payload) =>
         {
             try
             {
-                var updated = _workspaceState.UpdateTicket(id, payload);
+                var updated = _workspaceState.UpdateWork(id, payload);
                 if (updated is null)
                 {
                     return Results.NotFound(new { error = $"Ticket '{id}' not found." });
@@ -193,10 +193,10 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         // Worktrees (GET / POST / PUT / DELETE / POST run)
         app.MapGet("/api/worktrees", (HttpRequest request) =>
         {
-            var ticketId = request.Query["ticketId"].FirstOrDefault();
-            var list = string.IsNullOrWhiteSpace(ticketId)
+            var workId = request.Query["ticketId"].FirstOrDefault();
+            var list = string.IsNullOrWhiteSpace(workId)
                 ? _workspaceState.GetAllWorktrees()
-                : _workspaceState.GetWorktreesForTicket(ticketId);
+                : _workspaceState.GetWorktreesForWork(workId);
             return Results.Ok(list);
         });
 
@@ -229,7 +229,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                         baseBranch: payload.BaseBranch,
                         targetPath: payload.Path,
                         purpose: payload.Purpose ?? payload.TaskSummary,
-                        ticketId: payload.TicketId,
+                        workId: payload.WorkId,
                         cancellationToken: ct);
                     if (createdWt is null)
                     {
@@ -252,7 +252,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             }
         });
 
-        // One-shot Orchestration: Create ticket + real git worktrees per project + dispatch workers
+        // One-shot Orchestration: Create work + real git worktrees per project + dispatch workers
         app.MapPost("/api/orchestrate", async (OrchestrateRequest payload, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(payload.Title))
@@ -290,7 +290,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            var ticket = _workspaceState.AddTicket(new TicketCreateRequest(
+            var work = _workspaceState.AddWork(new WorkCreateRequest(
                 Title: payload.Title.Trim(),
                 Summary: string.IsNullOrWhiteSpace(payload.Summary) ? payload.Title.Trim() : payload.Summary.Trim(),
                 Status: payload.AutoRun ? WorkStatus.InProgress : WorkStatus.PendingApproval,
@@ -326,7 +326,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                         baseBranch: task.BaseBranch,
                         targetPath: null,
                         purpose: task.Prompt.Trim(),
-                        ticketId: ticket.Id,
+                        workId: work.Id,
                         cancellationToken: ct);
 
                     if (gitWt is not null)
@@ -342,7 +342,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                             wtName,
                             branchName,
                             Purpose: task.Prompt.Trim(),
-                            TicketId: ticket.Id,
+                            WorkId: work.Id,
                             Path: project.RootPath,
                             TaskSummary: task.Prompt.Trim()));
                         wtMessage = $"Git 워크트리 생성 실패로 프로젝트 폴더에 연결됨 ({gitResult.Message})";
@@ -355,7 +355,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                         wtName,
                         branchName,
                         Purpose: task.Prompt.Trim(),
-                        TicketId: ticket.Id,
+                        WorkId: work.Id,
                         TaskSummary: task.Prompt.Trim()));
                     wtMessage = "워크트리 등록 완료";
                 }
@@ -369,14 +369,14 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                     wtMessage));
             }
 
-            return Results.Created($"/api/works/{ticket.Id}", new OrchestrateResponse(ticket, dispatches));
+            return Results.Created($"/api/works/{work.Id}", new OrchestrateResponse(work, dispatches));
         });
 
-        // Dynamic Invite: Add another project + real git worktree + worker into an existing ticket room
-        app.MapPost("/api/tickets/{id}/invite", async (string id, TicketInviteRequest payload, CancellationToken ct) =>
+        // Dynamic Invite: Add another project + real git worktree + worker into an existing work room
+        app.MapPost("/api/tickets/{id}/invite", async (string id, WorkInviteRequest payload, CancellationToken ct) =>
         {
-            var ticket = _workspaceState.GetTicket(id);
-            if (ticket is null)
+            var work = _workspaceState.GetWork(id);
+            if (work is null)
             {
                 return Results.NotFound(new { error = $"Ticket '{id}' not found." });
             }
@@ -394,7 +394,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                 return Results.NotFound(new { error = $"Project '{payload.Project}' not found." });
             }
 
-            _workspaceState.UpdateTicket(ticket.Id, new TicketUpdateRequest(AddProjectIds: [matchedProject.Id]));
+            _workspaceState.UpdateWork(work.Id, new WorkUpdateRequest(AddProjectIds: [matchedProject.Id]));
 
             var stamp = DateTimeOffset.UtcNow.ToString("MMddHHmm");
             var projSlug = SanitizeSlug(matchedProject.Name);
@@ -415,7 +415,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                     baseBranch: null,
                     targetPath: null,
                     purpose: payload.Prompt.Trim(),
-                    ticketId: ticket.Id,
+                    workId: work.Id,
                     cancellationToken: ct);
                 if (gitWt is not null)
                 {
@@ -430,7 +430,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                         wtName,
                         branchName,
                         Purpose: payload.Prompt.Trim(),
-                        TicketId: ticket.Id,
+                        WorkId: work.Id,
                         Path: matchedProject.RootPath,
                         TaskSummary: payload.Prompt.Trim()));
                     wtMessage = $"Git 워크트리 생성 실패로 프로젝트 폴더에 연결됨 ({gitResult.Message})";
@@ -443,14 +443,14 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                     wtName,
                     branchName,
                     Purpose: payload.Prompt.Trim(),
-                    TicketId: ticket.Id,
+                    WorkId: work.Id,
                     TaskSummary: payload.Prompt.Trim()));
                 wtMessage = "워크트리 초대 완료";
             }
 
             _workspaceState.AppendChatMessage(new ChatMessageModel(
                 $"msg-{Guid.NewGuid():N}",
-                ticket.Id,
+                work.Id,
                 ChatMessageSenderKind.System,
                 "시스템",
                 $"@{matchedProject.Name} 프로젝트가 이 티켓방에 초대되었습니다. ({payload.Prompt.Trim()})",
@@ -759,8 +759,8 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         }
         else if (eventName == "session_start")
         {
-            var work = _workspaceState.GetTicket(updated.TicketId);
-            var siblings = _workspaceState.GetWorktreesForTicket(updated.TicketId)
+            var work = _workspaceState.GetWork(updated.WorkId);
+            var siblings = _workspaceState.GetWorktreesForWork(updated.WorkId)
                 .Select(wt =>
                 {
                     var projName = _workspaceState.GetProject(wt.ProjectId)?.Name ?? wt.ProjectId;

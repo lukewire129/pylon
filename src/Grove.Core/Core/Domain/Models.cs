@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Grove.Core.Core.Services;
 namespace Grove.Core.Core.Domain;
 
@@ -454,7 +455,7 @@ public sealed record ProjectModel(
 public sealed record WorktreeModel(
     string Id,
     string ProjectId,
-    string TicketId,
+    [property: JsonPropertyName("ticketId")] string WorkId,
     string Name,
     string BranchName,
     string Path,
@@ -525,7 +526,7 @@ public sealed record WorktreeCreateRequest(
     string Name,
     string BranchName,
     string? Purpose = null,
-    string? TicketId = null,
+    [property: JsonPropertyName("ticketId")] string? WorkId = null,
     string? AssignedBotId = null,
     string? Path = null,
     string? TaskSummary = null,
@@ -557,7 +558,7 @@ public sealed record OrchestrateWorktreeDispatchResult(
     string Message);
 
 public sealed record OrchestrateResponse(
-    TicketModel Ticket,
+    [property: JsonPropertyName("ticket")] WorkModel Work,
     IReadOnlyList<OrchestrateWorktreeDispatchResult> Dispatches);
 
 public sealed record WorktreeUpdateRequest(
@@ -579,7 +580,7 @@ public sealed record WorktreeRunStartResult(
     bool IsConflict = false,
     bool IsNotFound = false);
 
-public sealed record TicketCreateRequest(
+public sealed record WorkCreateRequest(
     string Title,
     string? Summary = null,
     WorkStatus Status = WorkStatus.InProgress,
@@ -589,7 +590,7 @@ public sealed record TicketCreateRequest(
     string? PendingApprovalNote = null,
     string? FolderName = null);
 
-public sealed record TicketUpdateRequest(
+public sealed record WorkUpdateRequest(
     string? Title = null,
     string? Summary = null,
     WorkStatus? Status = null,
@@ -631,7 +632,7 @@ public sealed record GitOperationResult(
 
 public sealed record SubtaskModel(
     string Id,
-    string TicketId,
+    [property: JsonPropertyName("ticketId")] string WorkId,
     string WorktreeId,
     string AssignedBotId,
     string Title,
@@ -639,7 +640,7 @@ public sealed record SubtaskModel(
     WorkStatus Status,
     int DurationMinutes);
 
-public sealed record TicketInviteRequest(
+public sealed record WorkInviteRequest(
     string Project,
     string Prompt,
     string? Agent = null,
@@ -666,9 +667,9 @@ public sealed record ChatMessageModel(
     string? ProjectId = null,
     bool IsError = false);
 
-public sealed record TicketActivityEntry(
+public sealed record WorkActivityEntry(
     string Id,
-    string TicketId,
+    [property: JsonPropertyName("ticketId")] string WorkId,
     string? WorktreeId,
     string Source,
     string Title,
@@ -676,13 +677,13 @@ public sealed record TicketActivityEntry(
     DateTimeOffset CreatedAt,
     bool IsError = false);
 
-public sealed record TicketCompletionResult(
+public sealed record WorkCompletionResult(
     bool Succeeded,
     string Message,
     int RemovedWorktreeCount = 0,
     int FailedWorktreeCount = 0);
 
-public sealed record TicketModel(
+public sealed record WorkModel(
     string Id,
     string Title,
     string Summary,
@@ -692,23 +693,23 @@ public sealed record TicketModel(
     IReadOnlyList<string> ParticipantBotIds,
     IReadOnlyList<string> RelatedProjectIds,
     DateTimeOffset CreatedAt,
-    IReadOnlyList<TicketActivityEntry>? ActivityLog = null,
+    IReadOnlyList<WorkActivityEntry>? ActivityLog = null,
     IReadOnlyList<ChatMessageModel>? ChatMessages = null,
     string? FolderName = null)
 {
     public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
-    public IReadOnlyList<TicketActivityEntry> SafeActivityLog => ActivityLog ?? [];
+    public IReadOnlyList<WorkActivityEntry> SafeActivityLog => ActivityLog ?? [];
     public IReadOnlyList<ChatMessageModel> SafeChatMessages => ChatMessages ?? [];
     public string EffectiveFolderName => !string.IsNullOrWhiteSpace(FolderName) ? FolderName : Id;
 }
 
-public sealed record TicketScopeOption(
+public sealed record WorkScopeOption(
     string Id,
     string DisplayName,
     bool IsAll,
-    string? TicketId)
+    string? WorkId)
 {
-    public static TicketScopeOption All { get; } = new("all", "전체", true, null);
+    public static WorkScopeOption All { get; } = new("all", "전체", true, null);
 }
 
 public sealed record SidebarProjectGroup(
@@ -745,7 +746,7 @@ public sealed record SidebarProjectCategory(
     ProjectGroupModel Group,
     IReadOnlyList<SidebarProjectGroup> Projects);
 
-public sealed record TicketOpenProjectSummary(
+public sealed record WorkOpenProjectSummary(
     string ProjectId,
     string ProjectName,
     string RootPath,

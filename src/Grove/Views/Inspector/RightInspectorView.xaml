@@ -28,11 +28,11 @@
                     </Grid.ColumnDefinitions>
                     <Button Grid.Column="0"
                             Content="작업 현황"
-                            Command="{Binding SelectTicketStatusTabCommand}">
+                            Command="{Binding SelectWorkStatusTabCommand}">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsTicketStatusTabSelected}" Value="True">
+                                    <DataTrigger Binding="{Binding IsWorkStatusTabSelected}" Value="True">
                                         <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
                                         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                                         <Setter Property="FontWeight" Value="SemiBold" />
@@ -60,9 +60,9 @@
             </Border>
         </Border>
 
-        <!-- ALL SCOPE: Ticket Overview List -->
+        <!-- ALL SCOPE: Work Overview List -->
         <Grid Grid.Row="1"
-              Visibility="{Binding ShowAllScopeTicketStatus, Converter={StaticResource BoolToVisibility}}">
+              Visibility="{Binding ShowAllScopeWorkStatus, Converter={StaticResource BoolToVisibility}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -75,7 +75,7 @@
             </Border>
 
             <ListBox Grid.Row="1"
-                     ItemsSource="{Binding Tickets}"
+                     ItemsSource="{Binding Works}"
                      Background="Transparent"
                      BorderThickness="0"
                      Padding="8,0,8,12"
@@ -105,7 +105,7 @@
                                 Background="{DynamicResource AppElevatedBrush}"
                                 BorderBrush="{DynamicResource AppBorderBrush}"
                                 Padding="12,12"
-                                Command="{Binding DataContext.SwitchToTicketCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                Command="{Binding DataContext.SwitchToWorkCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                 CommandParameter="{Binding}"
                                 AutomationProperties.Name="{Binding Title}">
                             <StackPanel>
@@ -157,7 +157,7 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- Ticket-Scope Return Bar -->
+            <!-- Work-Scope Return Bar -->
             <Border Grid.Row="0"
                     Visibility="{Binding IsAllScope, Converter={StaticResource InverseBoolToVisibility}}"
                     Background="{DynamicResource AppCanvasBrush}"
@@ -1273,10 +1273,10 @@
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    Margin="0,0,0,14" />
 
-                        <!-- Participating Tickets -->
+                        <!-- Participating Works -->
                         <DockPanel Margin="0,0,0,6">
                             <TextBlock DockPanel.Dock="Right"
-                                       Text="{Binding ActiveBotTickets.Count}"
+                                       Text="{Binding ActiveBotWorks.Count}"
                                        FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Typography.NumeralAlignment="Tabular"
@@ -1286,15 +1286,15 @@
                                        Foreground="{DynamicResource TextMutedBrush}" />
                         </DockPanel>
 
-                        <ItemsControl Visibility="{Binding HasActiveBotTickets, Converter={StaticResource BoolToVisibility}}"
-                                      ItemsSource="{Binding ActiveBotTickets}"
+                        <ItemsControl Visibility="{Binding HasActiveBotWorks, Converter={StaticResource BoolToVisibility}}"
+                                      ItemsSource="{Binding ActiveBotWorks}"
                                       Margin="0,0,0,14">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Button Style="{StaticResource SidebarItemButtonStyle}"
                                             Padding="8,6"
                                             Margin="0,0,0,4"
-                                            Command="{Binding DataContext.SelectBotTicketCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            Command="{Binding DataContext.SelectBotWorkCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding}"
                                             ToolTip="{Binding Title}"
                                             AutomationProperties.Name="{Binding Title}">
@@ -1321,7 +1321,7 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <TextBlock Visibility="{Binding HasActiveBotTickets, Converter={StaticResource InverseBoolToVisibility}}"
+                        <TextBlock Visibility="{Binding HasActiveBotWorks, Converter={StaticResource InverseBoolToVisibility}}"
                                    Text="참여 중인 작업이 없습니다."
                                    FontSize="{StaticResource FontSizeSmall}"
                                    Foreground="{DynamicResource TextMutedBrush}"
@@ -1416,7 +1416,7 @@
                                    Appearance="Transparent"
                                    Padding="6,5"
                                    ToolTip="새로고침 (파일·Git 및 원격 fetch 확인)"
-                                   Command="{Binding RefreshUnifiedTicketChangesCommand}" />
+                                   Command="{Binding RefreshUnifiedWorkChangesCommand}" />
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Command="{Binding SelectFilesTreeTabCommand}"
                                     Padding="10,6"
@@ -1643,12 +1643,12 @@
                     <Grid Visibility="{Binding IsAllScope, Converter={StaticResource InverseBoolToVisibility}}">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,8">
                             <StackPanel>
-                                <TextBlock Text="{Binding UnifiedTicketChangesSummary}"
+                                <TextBlock Text="{Binding UnifiedWorkChangesSummary}"
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            Margin="4,0,4,6" />
-                                <ItemsControl ItemsSource="{Binding UnifiedTicketChanges}"
-                                              Visibility="{Binding HasUnifiedTicketChanges, Converter={StaticResource BoolToVisibility}}">
+                                <ItemsControl ItemsSource="{Binding UnifiedWorkChanges}"
+                                              Visibility="{Binding HasUnifiedWorkChanges, Converter={StaticResource BoolToVisibility}}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Button Style="{StaticResource SidebarItemButtonStyle}"

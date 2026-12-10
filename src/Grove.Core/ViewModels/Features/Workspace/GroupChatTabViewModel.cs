@@ -10,7 +10,7 @@ namespace Grove.Core.ViewModels.Features.Workspace;
 public enum GroupChatCommandKind
 {
     GeneralMessage,
-    CreateTicket,
+    CreateWork,
     InviteProjects,
     MentionWorktree
 }
@@ -38,7 +38,7 @@ public static class GroupChatCommandParser
             var body = StripLeadingToken(trimmed);
             var (mentions, cleanPrompt) = ExtractMentions(body);
             var merged = MergeProjects(preselectedProjects, mentions);
-            return new ParsedGroupChatInput(GroupChatCommandKind.CreateTicket, merged, cleanPrompt);
+            return new ParsedGroupChatInput(GroupChatCommandKind.CreateWork, merged, cleanPrompt);
         }
 
         if (trimmed.StartsWith("/invite", StringComparison.OrdinalIgnoreCase) ||
@@ -62,7 +62,7 @@ public static class GroupChatCommandParser
         if (preselectedProjects is { Count: > 0 })
         {
             return new ParsedGroupChatInput(
-                GroupChatCommandKind.CreateTicket,
+                GroupChatCommandKind.CreateWork,
                 preselectedProjects.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                 trimmed);
         }
@@ -154,14 +154,14 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
 {
     private readonly IWorkspaceStateService _workspaceState;
     private readonly object _refreshSync = new();
-    private readonly Func<IReadOnlyList<string>, string, Task> _onCreateTicket;
+    private readonly Func<IReadOnlyList<string>, string, Task> _onCreateWork;
     private readonly Func<string, IReadOnlyList<string>, string, Task> _onInviteProjects;
     private readonly Func<string, string, string, Task> _onMentionWorktree;
     private readonly Func<string, string, Task> _onSendToOrchestrator;
 
     public string RoomId { get; }
     public bool IsGeneralRoom => string.Equals(RoomId, "general", StringComparison.OrdinalIgnoreCase);
-    public bool IsTicketRoom => !IsGeneralRoom;
+    public bool IsWorkRoom => !IsGeneralRoom;
 
     public ObservableCollection<ChatMessageModel> Messages { get; } = [];
     public ObservableCollection<ChatRoomMemberBadge> RoomMembers { get; } = [];
@@ -184,7 +184,7 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
         string title,
         string subtitle,
         IWorkspaceStateService workspaceState,
-        Func<IReadOnlyList<string>, string, Task> onCreateTicket,
+        Func<IReadOnlyList<string>, string, Task> onCreateWork,
         Func<string, IReadOnlyList<string>, string, Task> onInviteProjects,
         Func<string, string, string, Task> onMentionWorktree,
         Func<string, string, Task> onSendToOrchestrator)
@@ -192,7 +192,7 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
     {
         RoomId = string.IsNullOrWhiteSpace(roomId) ? "general" : roomId.Trim();
         _workspaceState = workspaceState;
-        _onCreateTicket = onCreateTicket;
+        _onCreateWork = onCreateWork;
         _onInviteProjects = onInviteProjects;
         _onMentionWorktree = onMentionWorktree;
         _onSendToOrchestrator = onSendToOrchestrator;
@@ -230,21 +230,21 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
             var allProjects = _workspaceState.GetAllProjects();
             var activeProjectIdsInRoom = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            if (IsTicketRoom)
+            if (IsWorkRoom)
             {
-                var ticket = _workspaceState.GetTicket(RoomId);
-                if (ticket is not null)
+                var work = _workspaceState.GetWork(RoomId);
+                if (work is not null)
                 {
-                    Title = $"그룹챗 · {ticket.Title}";
-                    Subtitle = $"{ticket.StatusText} · 참여 작업공간 {ticket.RelatedProjectIds.Count}";
-                    foreach (var pid in ticket.RelatedProjectIds)
+                    Title = $"그룹챗 · {work.Title}";
+                    Subtitle = $"{work.StatusText} · 참여 작업공간 {work.RelatedProjectIds.Count}";
+                    foreach (var pid in work.RelatedProjectIds)
                     {
                         activeProjectIdsInRoom.Add(pid);
                     }
                 }
 
                 var projectsById = allProjects.ToDictionary(p => p.Id, p => p.Name, StringComparer.OrdinalIgnoreCase);
-                foreach (var wt in _workspaceState.GetWorktreesForTicket(RoomId))
+                foreach (var wt in _workspaceState.GetWorktreesForWork(RoomId))
                 {
                     activeProjectIdsInRoom.Add(wt.ProjectId);
                     var projName = projectsById.TryGetValue(wt.ProjectId, out var name) ? name : wt.ProjectId;
@@ -260,7 +260,7 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
             foreach (var project in allProjects)
             {
                 var inRoom = activeProjectIdsInRoom.Contains(project.Id);
-                if (IsTicketRoom && inRoom)
+                if (IsWorkRoom && inRoom)
                 {
                     continue;
                 }
@@ -307,7 +307,7 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
         IsBusy = true;
         try
         {
-            if (parsed.Kind == GroupChatCommandKind.CreateTicket)
+            if (parsed.Kind == GroupChatCommandKind.CreateWork)
             {
                 var projects = parsed.MentionedProjects;
                 if (projects.Count == 0)
@@ -323,16 +323,16 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
                     return;
                 }
 
-                await _onCreateTicket(projects, string.IsNullOrWhiteSpace(parsed.Prompt) ? "작업공간 조사 및 작업" : parsed.Prompt);
+                await _onCreateWork(projects, string.IsNullOrWhiteSpace(parsed.Prompt) ? "작업공간 조사 및 작업" : parsed.Prompt);
                 return;
             }
 
             if (parsed.Kind == GroupChatCommandKind.InviteProjects ||
-                (IsTicketRoom && selectedProjects.Count > 0 && parsed.Kind == GroupChatCommandKind.GeneralMessage))
+                (IsWorkRoom && selectedProjects.Count > 0 && parsed.Kind == GroupChatCommandKind.GeneralMessage))
             {
-                if (!IsTicketRoom)
+                if (!IsWorkRoom)
                 {
-                    await _onCreateTicket(parsed.MentionedProjects, parsed.Prompt);
+                    await _onCreateWork(parsed.MentionedProjects, parsed.Prompt);
                     return;
                 }
 
@@ -356,7 +356,7 @@ public sealed partial class GroupChatTabViewModel : WorkspaceTabViewModel
                 return;
             }
 
-            if (parsed.Kind == GroupChatCommandKind.MentionWorktree && IsTicketRoom && parsed.MentionedProjects.Count > 0)
+            if (parsed.Kind == GroupChatCommandKind.MentionWorktree && IsWorkRoom && parsed.MentionedProjects.Count > 0)
             {
                 await _onMentionWorktree(RoomId, parsed.MentionedProjects[0], parsed.Prompt);
                 return;

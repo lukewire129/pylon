@@ -56,21 +56,21 @@ public sealed class GroveWorkAndPluginTests
     }
 
     [Fact]
-    public void AddTicket_RejectsKoreanFolderName_AndPersistsValidFolderName()
+    public void AddWork_RejectsKoreanFolderName_AndPersistsValidFolderName()
     {
         var state = new WorkspaceStateService(new FakeGitService(), SampleWorkspaceSeed.Create());
 
-        Assert.Throws<ArgumentException>(() => state.AddTicket(new TicketCreateRequest(
+        Assert.Throws<ArgumentException>(() => state.AddWork(new WorkCreateRequest(
             Title: "로그인 버그 수정",
             FolderName: "로그인폴더")));
 
-        var created = state.AddTicket(new TicketCreateRequest(
+        var created = state.AddWork(new WorkCreateRequest(
             Title: "로그인 버그 수정",
             FolderName: "login-bugfix"));
         Assert.Equal("login-bugfix", created.FolderName);
         Assert.Equal("login-bugfix", created.EffectiveFolderName);
 
-        var autoFolder = state.AddTicket(new TicketCreateRequest(
+        var autoFolder = state.AddWork(new WorkCreateRequest(
             Title: "자동 폴더 작업",
             FolderName: ""));
         Assert.Matches(@"^\d{17}$", autoFolder.FolderName!);
@@ -145,14 +145,14 @@ public sealed class GroveWorkAndPluginTests
         try
         {
             var state = new WorkspaceStateService(new FakeGitService(), SampleWorkspaceSeed.Create());
-            var work = state.AddTicket(new TicketCreateRequest("인증 리팩토링", FolderName: "auth-refactor"));
+            var work = state.AddWork(new WorkCreateRequest("인증 리팩토링", FolderName: "auth-refactor"));
             var project = state.GetAllProjects().First();
             var wt = state.AddWorktree(new WorktreeCreateRequest(
                 project.Id,
                 "auth-wt",
                 "feat/auth",
                 Purpose: "JWT 갱신 로직 정리",
-                TicketId: work.Id,
+                WorkId: work.Id,
                 Path: Path.Combine(tempRoot, "wt-auth")));
 
             // Create a mock Claude JSONL transcript
@@ -263,7 +263,7 @@ public sealed class GroveWorkAndPluginTests
         try
         {
             var state = new WorkspaceStateService(new FakeGitService(), SampleWorkspaceSeed.Create());
-            var proj = await state.RegisterLocalProjectAsync(projDir, activeTicketId: null);
+            var proj = await state.RegisterLocalProjectAsync(projDir, activeWorkId: null);
             Assert.Equal(WorktreeRunStatus.Idle, proj.RunStatus);
             Assert.False(proj.ShowAgentStatusIndicator);
 
@@ -343,9 +343,9 @@ public sealed class GroveWorkAndPluginTests
 
             var git = new FakeGitService();
             var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create());
-            var work = state.AddTicket(new TicketCreateRequest("설정 테스트", FolderName: "settings-test"));
+            var work = state.AddWork(new WorkCreateRequest("설정 테스트", FolderName: "settings-test"));
             var project = state.GetAllProjects().First();
-            var wt = state.AddWorktree(new WorktreeCreateRequest(project.Id, "wt-settings", "feat/settings", TicketId: work.Id, Path: wtDir));
+            var wt = state.AddWorktree(new WorktreeCreateRequest(project.Id, "wt-settings", "feat/settings", WorkId: work.Id, Path: wtDir));
 
             var contextService = new WorktreeContextService(contextsDir);
             var installer = new GrovePluginInstallerService(tempHome);
@@ -508,9 +508,9 @@ public sealed class GroveWorkAndPluginTests
         try
         {
             var state = new WorkspaceStateService(new FakeGitService(), SampleWorkspaceSeed.Create());
-            var work = state.AddTicket(new TicketCreateRequest("파이프 테스트", FolderName: "pipe-test"));
+            var work = state.AddWork(new WorkCreateRequest("파이프 테스트", FolderName: "pipe-test"));
             var proj = state.GetAllProjects().First();
-            var wt = state.AddWorktree(new WorktreeCreateRequest(proj.Id, "wt-pipe", "feat/pipe", TicketId: work.Id, Path: tempRoot));
+            var wt = state.AddWorktree(new WorktreeCreateRequest(proj.Id, "wt-pipe", "feat/pipe", WorkId: work.Id, Path: tempRoot));
             var contextService = new WorktreeContextService(contextsDir);
 
             using var pipeService = new GroveHookPipeService(state, contextService, pipeName: pipeName, publishRuntimeFile: false);
@@ -573,7 +573,7 @@ public sealed class GroveWorkAndPluginTests
             var git = new FakeGitService();
             var store = new JsonAppStateStore(statePath);
             var state = new WorkspaceStateService(git, seedData: null, appStateStore: store);
-            var proj = await state.RegisterLocalProjectAsync(projDir, activeTicketId: null);
+            var proj = await state.RegisterLocalProjectAsync(projDir, activeWorkId: null);
 
             // Simulate hook recording a Claude session on the main project
             state.UpdateProjectRunState(proj.Id, WorktreeRunStatus.Completed, AgentType.Claude, "claude-sess-777", persist: true);
@@ -631,8 +631,8 @@ public sealed class GroveWorkAndPluginTests
             var git = new FakeGitService();
             var store = new JsonAppStateStore(statePath);
             var state = new WorkspaceStateService(git, seedData: null, appStateStore: store);
-            var projA = await state.RegisterLocalProjectAsync(projADir, activeTicketId: null);
-            var projB = await state.RegisterLocalProjectAsync(projBDir, activeTicketId: null);
+            var projA = await state.RegisterLocalProjectAsync(projADir, activeWorkId: null);
+            var projB = await state.RegisterLocalProjectAsync(projBDir, activeWorkId: null);
 
             state.UpdateProjectRunState(projA.Id, WorktreeRunStatus.Completed, AgentType.Claude, "sess-a", persist: true);
             state.UpdateProjectRunState(projB.Id, WorktreeRunStatus.Completed, AgentType.Codex, "sess-b", persist: true);
@@ -708,7 +708,7 @@ public sealed class GroveWorkAndPluginTests
         {
             var git = new BranchSwitchFakeGitService();
             var state = new WorkspaceStateService(git, seedData: null);
-            var proj = await state.RegisterLocalProjectAsync(projDir, activeTicketId: null);
+            var proj = await state.RegisterLocalProjectAsync(projDir, activeWorkId: null);
             Assert.Equal("main", proj.DefaultBranch);
 
             var stateChangedCount = 0;

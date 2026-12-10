@@ -13,7 +13,7 @@ using Grove.Core.ViewModels.Shell;
 
 namespace Grove.Tests;
 
-public sealed class ChiefWorkflowHarnessTicketTests
+public sealed class ChiefWorkflowHarnessWorkTests
 {
     private static readonly JsonSerializerOptions ApiJsonOptions = new()
     {
@@ -306,7 +306,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
                 "하네스 트리 검증",
                 AgentType.Claude,
                 "재귀 폴더 트리 테스트",
-                activeTicketId: null,
+                activeWorkId: null,
                 harnessPath: null,
                 rolePreset: BotRolePreset.Custom,
                 scaffoldHarness: true);
@@ -351,7 +351,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
             var inspector = new RightInspectorViewModel(state, git, fs, new DiffService(), harness);
             var shell = new MainShellViewModel(state, apiInfo, dispatcher, sidebar, workspace, inspector, botHarnessService: harness, fileSystem: fs);
 
-            await shell.ApplyScopeAsync(TicketScopeOption.All);
+            await shell.ApplyScopeAsync(WorkScopeOption.All);
             await inspector.LoadBotAsync(bot);
             Assert.True(inspector.ShowHarnessTreeLoaded);
 
@@ -396,7 +396,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
                 "테스트",
                 AgentType.ScriptOnly,
                 "폴더 없음 테스트",
-                activeTicketId: null,
+                activeWorkId: null,
                 harnessPath: missingHarnessDir,
                 rolePreset: BotRolePreset.Custom,
                 scaffoldHarness: false);
@@ -419,11 +419,11 @@ public sealed class ChiefWorkflowHarnessTicketTests
     }
 
     [Fact]
-    public async Task TicketScopeSwitch_ProjectsOpenProjectsAcrossSidebarShellInspectorAndGraph_AndSupportsInlineAttach()
+    public async Task WorkScopeSwitch_ProjectsOpenProjectsAcrossSidebarShellInspectorAndGraph_AndSupportsInlineAttach()
     {
         var git = new FakeGitService();
         var seed = SampleWorkspaceSeed.Create("C:\\nonexistent");
-        var emptyTicket = new TicketModel(
+        var emptyWork = new WorkModel(
             "ticket-empty",
             "티켓 #4 · 신규 프로젝트 연결 전",
             "아직 프로젝트가 열리지 않은 티켓",
@@ -433,7 +433,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
             ParticipantBotIds: [],
             RelatedProjectIds: [],
             CreatedAt: DateTimeOffset.Now);
-        seed.Tickets.Add(emptyTicket);
+        seed.Works.Add(emptyWork);
 
         var state = new WorkspaceStateService(git, seed);
         var dispatcher = new ImmediateUiDispatcher();
@@ -444,62 +444,62 @@ public sealed class ChiefWorkflowHarnessTicketTests
         var shell = new MainShellViewModel(state, apiInfo, dispatcher, sidebar, workspace, inspector);
 
         // Start in All scope and intentionally collapse all project groups
-        await shell.ApplyScopeAsync(TicketScopeOption.All);
-        Assert.False(shell.IsTicketScopeActive);
-        Assert.Empty(shell.ActiveTicketOpenProjects);
+        await shell.ApplyScopeAsync(WorkScopeOption.All);
+        Assert.False(shell.IsWorkScopeActive);
+        Assert.Empty(shell.ActiveWorkOpenProjects);
         foreach (var group in sidebar.GroupedProjects)
         {
             group.IsExpanded = false;
         }
 
-        // Switch All -> Ticket #1: open projects must project clearly and auto-expand groups
-        var ticket1Scope = shell.ScopeOptions.First(s => s.TicketId == SampleWorkspaceSeed.Ticket1Id);
-        await shell.ApplyScopeAsync(ticket1Scope);
+        // Switch All -> Work #1: open projects must project clearly and auto-expand groups
+        var work1Scope = shell.ScopeOptions.First(s => s.WorkId == SampleWorkspaceSeed.Work1Id);
+        await shell.ApplyScopeAsync(work1Scope);
 
-        Assert.True(shell.IsTicketScopeActive);
-        Assert.Equal(2, shell.ActiveTicketOpenProjects.Count);
-        Assert.Contains(shell.ActiveTicketOpenProjects, p => p.ProjectId == "proj-checkout" && p.OpenWorktreeCount == 3);
-        Assert.Contains(shell.ActiveTicketOpenProjects, p => p.ProjectId == "proj-agentide" && p.OpenWorktreeCount == 1);
+        Assert.True(shell.IsWorkScopeActive);
+        Assert.Equal(2, shell.ActiveWorkOpenProjects.Count);
+        Assert.Contains(shell.ActiveWorkOpenProjects, p => p.ProjectId == "proj-checkout" && p.OpenWorktreeCount == 3);
+        Assert.Contains(shell.ActiveWorkOpenProjects, p => p.ProjectId == "proj-agentide" && p.OpenWorktreeCount == 1);
 
-        Assert.Equal(2, sidebar.OpenTicketProjectCount);
-        Assert.Equal(4, sidebar.OpenTicketWorktreeCount);
+        Assert.Equal(2, sidebar.OpenWorkProjectCount);
+        Assert.Equal(4, sidebar.OpenWorkWorktreeCount);
         Assert.All(sidebar.GroupedProjects, g => Assert.True(g.IsExpanded));
 
-        Assert.True(inspector.HasActiveTicketOpenProjects);
-        Assert.Equal(2, inspector.ActiveTicketOpenProjects.Count);
+        Assert.True(inspector.HasActiveWorkOpenProjects);
+        Assert.Equal(2, inspector.ActiveWorkOpenProjects.Count);
 
-        // TicketGraph snapshot also carries OpenProjects when opened
-        shell.OpenActiveTicketGraph();
-        var graphTab = Assert.IsType<TicketGraphTabViewModel>(workspace.ActiveTab);
+        // WorkGraph snapshot also carries OpenProjects when opened
+        shell.OpenActiveWorkGraph();
+        var graphTab = Assert.IsType<WorkGraphTabViewModel>(workspace.ActiveTab);
         Assert.NotNull(graphTab.Snapshot.OpenProjects);
         Assert.Equal(2, graphTab.Snapshot.OpenProjects.Count);
 
         // Clicking an open project chip focuses that project's worktree
-        var ideSummary = shell.ActiveTicketOpenProjects.First(p => p.ProjectId == "proj-agentide");
-        shell.SelectTicketOpenProjectCommand.Execute(ideSummary);
+        var ideSummary = shell.ActiveWorkOpenProjects.First(p => p.ProjectId == "proj-agentide");
+        shell.SelectWorkOpenProjectCommand.Execute(ideSummary);
         await Task.Delay(40);
         Assert.Equal("wt-ide-main", sidebar.SelectedWorktreeId);
         Assert.Equal("agentide-main", inspector.ActiveTargetName);
 
-        // Switch to empty ticket -> shows empty-projects guidance & unattached project picker
-        var emptyScope = shell.ScopeOptions.First(s => s.TicketId == emptyTicket.Id);
+        // Switch to empty work -> shows empty-projects guidance & unattached project picker
+        var emptyScope = shell.ScopeOptions.First(s => s.WorkId == emptyWork.Id);
         await shell.ApplyScopeAsync(emptyScope);
 
-        Assert.True(shell.IsTicketScopeActive);
-        Assert.True(shell.HasNoActiveTicketOpenProjects);
-        Assert.True(sidebar.HasNoOpenTicketProjects);
-        Assert.True(sidebar.HasUnattachedProjectsForTicket);
+        Assert.True(shell.IsWorkScopeActive);
+        Assert.True(shell.HasNoActiveWorkOpenProjects);
+        Assert.True(sidebar.HasNoOpenWorkProjects);
+        Assert.True(sidebar.HasUnattachedProjectsForWork);
 
         // Attach a project inline -> immediately reflects across Sidebar, Shell, Inspector, and Graph!
-        sidebar.SelectedProjectToAttachToTicket = sidebar.UnattachedProjectsForTicket.First(p => p.Id == "proj-auth");
-        sidebar.AttachSelectedProjectToTicketCommand.Execute(null);
+        sidebar.SelectedProjectToAttachToWork = sidebar.UnattachedProjectsForWork.First(p => p.Id == "proj-auth");
+        sidebar.AttachSelectedProjectToWorkCommand.Execute(null);
 
-        Assert.False(sidebar.HasNoOpenTicketProjects);
-        Assert.Single(shell.ActiveTicketOpenProjects);
-        Assert.Equal("proj-auth", shell.ActiveTicketOpenProjects[0].ProjectId);
-        Assert.Single(inspector.ActiveTicketOpenProjects);
-        shell.OpenActiveTicketGraph();
-        var updatedGraph = Assert.IsType<TicketGraphTabViewModel>(workspace.ActiveTab);
+        Assert.False(sidebar.HasNoOpenWorkProjects);
+        Assert.Single(shell.ActiveWorkOpenProjects);
+        Assert.Equal("proj-auth", shell.ActiveWorkOpenProjects[0].ProjectId);
+        Assert.Single(inspector.ActiveWorkOpenProjects);
+        shell.OpenActiveWorkGraph();
+        var updatedGraph = Assert.IsType<WorkGraphTabViewModel>(workspace.ActiveTab);
         Assert.Single(updatedGraph.Snapshot.OpenProjects!);
         Assert.Equal("AuthGateway", updatedGraph.Snapshot.OpenProjects![0].ProjectName);
 
@@ -541,7 +541,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
             var inspector = new RightInspectorViewModel(state, git, fs, new DiffService(), harness);
             var shell = new MainShellViewModel(state, apiInfo, dispatcher, sidebar, workspace, inspector, botHarnessService: harness, fileSystem: fs);
 
-            await shell.ApplyScopeAsync(TicketScopeOption.All);
+            await shell.ApplyScopeAsync(WorkScopeOption.All);
             await inspector.LoadBotAsync(chief);
 
             // 1. >512KB text file opens read-only and blocks SaveAsync from overwriting original
@@ -605,7 +605,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
             var store = new JsonAppStateStore(statePath);
             var git = new FakeGitService();
             var seed = SampleWorkspaceSeed.Create(tempRoot, botsRoot);
-            seed.Tickets.Add(new TicketModel(
+            seed.Works.Add(new WorkModel(
                 "ticket-empty-check",
                 "티켓 #5 · 빈 티켓",
                 "프로젝트 미연결 티켓",
@@ -625,14 +625,14 @@ public sealed class ChiefWorkflowHarnessTicketTests
             var shell = new MainShellViewModel(state, apiInfo, dispatcher, sidebar, workspace, inspector, botHarnessService: harness);
 
             // 1. All scope subtitle must NOT repeat "전문 봇"
-            await shell.ApplyScopeAsync(TicketScopeOption.All);
+            await shell.ApplyScopeAsync(WorkScopeOption.All);
             Assert.Equal("전체", sidebar.BotsSectionSubtitle);
             Assert.False(sidebar.ShowAllScopeEmptyProjectsHint);
 
-            // 2. Empty ticket scope must NOT show All-scope empty projects hint (prevents overlap)
-            var emptyScope = shell.ScopeOptions.First(s => s.TicketId == "ticket-empty-check");
+            // 2. Empty work scope must NOT show All-scope empty projects hint (prevents overlap)
+            var emptyScope = shell.ScopeOptions.First(s => s.WorkId == "ticket-empty-check");
             await shell.ApplyScopeAsync(emptyScope);
-            Assert.True(sidebar.HasNoOpenTicketProjects);
+            Assert.True(sidebar.HasNoOpenWorkProjects);
             Assert.False(sidebar.ShowAllScopeEmptyProjectsHint);
 
             // 3. Role presets hide BotRolePreset.Chief for specialist bots and include it for Chief
@@ -650,7 +650,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
                 "임시 테스트",
                 AgentType.Codex,
                 "삭제 후 WORKFLOW.md 동기화 테스트",
-                activeTicketId: null,
+                activeWorkId: null,
                 harnessPath: null,
                 rolePreset: BotRolePreset.Custom,
                 scaffoldHarness: true);
@@ -706,7 +706,7 @@ public sealed class ChiefWorkflowHarnessTicketTests
             Assert.Contains(groups, g => g.Id == DefaultProjectGroupIds.Personal);
 
             Assert.Empty(state.GetAllProjects());
-            Assert.Empty(state.GetTickets());
+            Assert.Empty(state.GetWorks());
             Assert.Empty(state.GetAllWorktrees());
             Assert.Empty(state.GetWorkflowRules());
         }
