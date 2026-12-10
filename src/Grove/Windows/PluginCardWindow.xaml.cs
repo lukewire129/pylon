@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using Grove.Adapters;
 using Grove.Core.Core.Domain;
 using Grove.Core.Core.Plugins;
+using Grove.Core.Core.Plugins.AgentStart;
 using Microsoft.Web.WebView2.Core;
 using Wpf.Ui.Controls;
 
@@ -24,15 +25,17 @@ public partial class PluginCardWindow : FluentWindow
     // Injected before the page's own scripts: window.grove = { onData(cb), open(url), send(msg) }.
     private const string BridgeScript = """
         (function () {
-          var listeners = [], last = null;
+          var listeners = [], messageListeners = [], last = null;
           window.grove = {
             onData: function (cb) { listeners.push(cb); if (last) { try { cb(last); } catch (e) {} } },
+            onMessage: function (cb) { messageListeners.push(cb); },
             open: function (url) { window.chrome.webview.postMessage({ type: 'open', url: String(url) }); },
             send: function (msg) { window.chrome.webview.postMessage(msg); }
           };
           window.chrome.webview.addEventListener('message', function (e) {
             var m = e.data;
             if (m && m.type === 'data') { last = m.payload; listeners.forEach(function (cb) { try { cb(last); } catch (x) {} }); }
+            else if (m) { messageListeners.forEach(function (cb) { try { cb(m); } catch (x) {} }); }
           });
           window.chrome.webview.postMessage({ type: 'ready' });
         })();
@@ -154,12 +157,103 @@ public partial class PluginCardWindow : FluentWindow
                 case "open" when root.TryGetProperty("url", out var url):
                     OpenExternal(url.GetString());
                     break;
+                case "start-agent" when root.TryGetProperty("id", out var idEl):
+                    // Only the item id is taken from the page; its data is re-read from the plugin's own items.json.
+                    _ = StartAgentAsync(idEl.GetString());
+                    break;
             }
         }
         catch
         {
             // Malformed message from the page: ignore.
         }
+    }
+
+    private bool _startBusy;
+
+    private async Task StartAgentAsync(string? itemId)
+    {
+        if (_startBusy || string.IsNullOrWhiteSpace(itemId) || _closed)
+        {
+            return;
+        }
+
+        _startBusy = true;
+        try
+        {
+            if (App.AgentStart is not { } service)
+            {
+                PostNotice("error", "에이전트 시작 기능을 사용할 수 없습니다.");
+                return;
+            }
+
+            var item = PluginItems.TryFind(_info.PluginId, _info.ItemsFilePath, itemId);
+            if (item is null)
+            {
+                PostNotice("warn", "항목 정보를 찾을 수 없습니다. 목록이 갱신되었을 수 있으니 다시 시도해 주세요.");
+                return;
+            }
+
+            AgentStartPlan plan;
+            Mouse.OverrideCursor = Cursors.Wait;
+            try
+            {
+                plan = await service.PrepareAsync(item);
+            }
+            finally
+            {
+                Mouse.OverrideCursor = null;
+            }
+
+            if (!plan.CanStart)
+            {
+                PostNotice("warn", plan.BlockReason ?? "시작할 수 없습니다.");
+                return;
+            }
+
+            // Release Win32 focus from the WebView2 before entering a modal loop.
+            Keyboard.ClearFocus();
+            var dialog = new AgentStartDialogWindow(this, plan);
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            AgentStartResult result;
+            Mouse.OverrideCursor = Cursors.Wait;
+            try
+            {
+                result = await service.StartAsync(plan, dialog.SelectedAgent, dialog.ContextText);
+            }
+            finally
+            {
+                Mouse.OverrideCursor = null;
+            }
+
+            PostNotice(result.Succeeded ? "info" : "error", result.Message);
+            if (result.Succeeded)
+            {
+                Application.Current.MainWindow?.Activate();
+            }
+        }
+        catch (Exception ex)
+        {
+            PostNotice("error", $"에이전트를 시작하지 못했습니다: {ex.Message}");
+        }
+        finally
+        {
+            _startBusy = false;
+        }
+    }
+
+    private void PostNotice(string level, string text)
+    {
+        if (_closed || CardWebView.CoreWebView2 is not { } core)
+        {
+            return;
+        }
+
+        core.PostWebMessageAsJson(new JsonObject { ["type"] = "notice", ["level"] = level, ["text"] = text }.ToJsonString());
     }
 
     private static void OpenExternal(string? url)

@@ -4,6 +4,7 @@ using Grove.Adapters;
 using Grove.Windows;
 using Grove.Core.Core.Domain;
 using Grove.Core.Core.Plugins;
+using Grove.Core.Core.Plugins.AgentStart;
 using Grove.Core.Core.Services;
 using Grove.Core.Core.Workers;
 using Grove.Core.ViewModels.Features.Inspector;
@@ -25,6 +26,7 @@ public partial class App : Application
     public static IThemeService? ThemeService { get; private set; }
     public static WpfThemeAdapter? ThemeAdapter { get; private set; }
     public static PluginSidebarViewModel? PluginSidebar { get; private set; }
+    public static IAgentStartService? AgentStart { get; private set; }
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -100,6 +102,9 @@ public partial class App : Application
 
             var mainWindow = _host.Services.GetRequiredService<MainWindow>();
             MainWindow = mainWindow;
+
+            AgentStart = _host.Services.GetRequiredService<IAgentStartService>();
+            AgentStart.TerminalOpener = _host.Services.GetRequiredService<MainShellViewModel>();
             mainWindow.Show();
 
             if (isSmokeTest)
@@ -225,6 +230,10 @@ public partial class App : Application
             dataDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-data"),
             stateFilePath: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins.json")));
         services.AddSingleton<PluginSidebarViewModel>();
+        services.AddSingleton<IAgentStartService>(sp => new AgentStartService(
+            sp.GetRequiredService<IWorkspaceStateService>(),
+            sp.GetRequiredService<IGitService>(),
+            contextRoot: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "start-contexts")));
 
         // WPF UI Adapters
         services.AddSingleton<WpfThemeAdapter>();

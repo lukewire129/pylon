@@ -27,7 +27,7 @@ public sealed partial class QuickWorkProjectOption : ObservableObject
     }
 }
 
-public sealed partial class MainShellViewModel : ObservableObject
+public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Core.Plugins.AgentStart.IAgentTerminalOpener
 {
     private const int InspectorShutdownWaitTimeoutMs = 1500;
 
@@ -2312,6 +2312,29 @@ public sealed partial class MainShellViewModel : ObservableObject
                 ? $"세션 {worktree.RunSessionId}"
                 : "최근 세션 이어하기";
             StatusMessage = $"터미널에서 이어하기: {worktree.Name} ({tab.AgentLaunchCommand ?? "PowerShell"} · {sessionNote})";
+        });
+    }
+
+    /// <summary>
+    /// Opens the worktree's terminal and runs <paramref name="launchCommand"/> (an agent with its first prompt) in it.
+    /// Used by "start agent from a plugin card" after the user confirmed the preview.
+    /// </summary>
+    public void StartAgent(string worktreeId, AgentType agentType, string launchCommand)
+    {
+        var worktree = _workspaceState.GetWorktree(worktreeId)
+            ?? throw new InvalidOperationException("워크트리를 찾을 수 없습니다.");
+        var bot = !string.IsNullOrWhiteSpace(worktree.AssignedBotId) ? _workspaceState.GetBot(worktree.AssignedBotId) : null;
+        var projects = _workspaceState.GetAllProjects();
+        var projectRoot = _workspaceState.GetProject(worktree.ProjectId)?.RootPath;
+        var fallbackDir = !string.IsNullOrWhiteSpace(projectRoot) && Directory.Exists(projectRoot)
+            ? projectRoot
+            : (projects.FirstOrDefault(p => p.IsRealPath)?.RootPath ?? Directory.GetCurrentDirectory());
+
+        _workspaceState.SetWorktreeStatus(worktree.Id, WorkStatus.InProgress);
+        _ = OpenWorkspaceTerminalAsync(worktree.Path, worktree.Name, worktree.ProjectId, worktree.Id, openNew: () =>
+        {
+            Workspace.OpenOrFocusWorktreeResumeTerminal(worktree, agentType, launchCommand, null, bot, projects, fallbackDir);
+            StatusMessage = $"에이전트 시작: {worktree.Name} ({AgentTypeMetadata.ToBadgeText(agentType)})";
         });
     }
 

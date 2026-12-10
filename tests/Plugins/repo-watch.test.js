@@ -44,11 +44,11 @@ test('summarizePipeline', () => {
 test('normalize GitHub PR and issue', () => {
   const pr = lib.normalize('github', 'pr', 'a/b', {
     number: 7, title: 'Fix', author: { login: 'kim' }, labels: [{ name: 'bug' }], url: 'https://github.com/a/b/pull/7',
-    updatedAt: '2026-01-02T00:00:00Z', createdAt: '2026-01-01T00:00:00Z', headRefName: 'fix', isDraft: true,
+    body: 'Details here', updatedAt: '2026-01-02T00:00:00Z', createdAt: '2026-01-01T00:00:00Z', headRefName: 'fix', isDraft: true,
     isCrossRepository: true, reviewDecision: 'CHANGES_REQUESTED', statusCheckRollup: [{ conclusion: 'FAILURE' }],
   });
   assert.deepEqual(pr, {
-    id: 'a/b#7', repo: 'a/b', kind: 'pr', number: 7, title: 'Fix', author: 'kim', labels: ['bug'],
+    id: 'a/b#7', repo: 'a/b', kind: 'pr', number: 7, title: 'Fix', body: 'Details here', author: 'kim', labels: ['bug'],
     url: 'https://github.com/a/b/pull/7', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z',
     draft: true, branch: 'fix', fromFork: true, ci: 'failure', review: 'changes',
   });
@@ -103,4 +103,17 @@ test('buildSnapshot status and ordering', () => {
   assert.equal(lib.buildSnapshot({ ...base, repoResults: [bad] }).status, 'error');
   assert.equal(lib.buildSnapshot({ ...base, repoResults: [ok] }).status, 'ok');
   assert.equal(partial.repos[1].error, 'boom');
+});
+
+test('bodies are clipped, GitLab uses description, and hostName tells Grove which server to match', () => {
+  const long = 'x'.repeat(lib.MAX_BODY_CHARS + 500);
+  assert.equal(lib.normalize('github', 'issue', 'a/b', { number: 1, body: long }).body.length, lib.MAX_BODY_CHARS);
+  assert.equal(lib.normalize('gitlab', 'issue', 'g/p', { iid: 2, description: 'desc' }).body, 'desc');
+  assert.equal(lib.normalize('github', 'issue', 'a/b', { number: 3 }).body, '');
+
+  assert.equal(lib.hostNameFor('github', 'ignored'), 'github.com');
+  assert.equal(lib.hostNameFor('gitlab', ' git.example.com '), 'git.example.com');
+  assert.equal(lib.hostNameFor('gitlab', ''), 'gitlab.com');
+  const snap = lib.buildSnapshot({ host: 'gitlab', hostName: 'git.example.com', intervalSec: 60, repoResults: [], nowIso: 'n' });
+  assert.equal(snap.hostName, 'git.example.com');
 });

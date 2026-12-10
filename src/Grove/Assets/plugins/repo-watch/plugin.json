@@ -1,7 +1,7 @@
 {
   "id": "repo-watch",
   "name": "레포 감시",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "GitHub 또는 GitLab 레포의 열린 이슈와 PR/MR을 주기적으로 확인해 카드 목록으로 보여 줍니다. gh 또는 glab 로그인이 필요하고, 읽기만 합니다.",
   "requires": {
     "node": ">=22",

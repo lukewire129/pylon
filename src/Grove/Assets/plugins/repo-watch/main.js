@@ -104,7 +104,7 @@ async function main() {
 
     if (!config || repos.length === 0) {
       writeJsonAtomic(ITEMS_FILE, lib.buildSnapshot({
-        host: (config && config.host) || 'github', intervalSec, repoResults: [], nowIso: new Date().toISOString(),
+        host: (config && config.host) || 'github', hostName: lib.hostNameFor(config && config.host, config && config.gitlabHost), intervalSec, repoResults: [], nowIso: new Date().toISOString(),
         message: '감시할 레포가 설정되지 않았습니다. 플러그인 설정에서 레포를 입력해 주세요.',
       }));
       log('no repos configured; waiting');
@@ -122,7 +122,7 @@ async function main() {
       const seen = lib.applySeen(results.flatMap((r) => r.items), readJson(SEEN_FILE, null), nowIso);
       writeJsonAtomic(SEEN_FILE, seen);
       writeJsonAtomic(ITEMS_FILE, lib.buildSnapshot({
-        host: config.host, intervalSec, repoResults: results, nowIso,
+        host: config.host === 'gitlab' ? 'gitlab' : 'github', hostName: lib.hostNameFor(config.host, config.gitlabHost), intervalSec, repoResults: results, nowIso,
         message: invalid.length ? `형식이 올바르지 않아 건너뛴 항목: ${invalid.join(', ')}` : '',
       }));
     }

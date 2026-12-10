@@ -3,6 +3,7 @@
 
 const REPO_RE = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/;
 const MAX_ITEMS_PER_KIND = 100;
+const MAX_BODY_CHARS = 6000;
 
 /** "a/b\n c/d \n\n" or ["a/b"] -> { repos: ["a/b","c/d"], invalid: [...] }. Rejects anything that is not owner/repo shaped (also blocks "-flag" injection). */
 function parseRepos(input) {
@@ -29,10 +30,10 @@ function kindsToFetch(kinds) {
 function ghArgs(kind, repo) {
   if (kind === 'pr') {
     return ['pr', 'list', '-R', repo, '--state', 'open', '--limit', String(MAX_ITEMS_PER_KIND), '--json',
-      'number,title,author,labels,url,updatedAt,createdAt,headRefName,isDraft,isCrossRepository,reviewDecision,statusCheckRollup'];
+      'number,title,body,author,labels,url,updatedAt,createdAt,headRefName,isDraft,isCrossRepository,reviewDecision,statusCheckRollup'];
   }
   return ['issue', 'list', '-R', repo, '--state', 'open', '--limit', String(MAX_ITEMS_PER_KIND), '--json',
-    'number,title,author,labels,url,updatedAt,createdAt'];
+    'number,title,body,author,labels,url,updatedAt,createdAt'];
 }
 
 // glab spells the JSON switch differently: `mr list -F json` but `issue list -O json`.
@@ -71,6 +72,11 @@ function reviewFromGh(decision) {
   }
 }
 
+const clip = (text) => {
+  const t = String(text || '');
+  return t.length > MAX_BODY_CHARS ? t.slice(0, MAX_BODY_CHARS) : t;
+};
+
 const labelNames = (labels) => (Array.isArray(labels) ? labels : []).map((l) => (typeof l === 'string' ? l : l && l.name)).filter(Boolean);
 
 function normalize(host, kind, repo, raw) {
@@ -80,6 +86,7 @@ function normalize(host, kind, repo, raw) {
       id: `${repo}#${kind === 'pr' ? '!' : ''}${number}`,
       repo, kind, number,
       title: raw.title || '',
+      body: clip(raw.description),
       author: (raw.author && (raw.author.username || raw.author.name)) || '',
       labels: labelNames(raw.labels),
       url: raw.web_url || '',
@@ -97,6 +104,7 @@ function normalize(host, kind, repo, raw) {
     id: `${repo}#${raw.number}`,
     repo, kind, number: raw.number,
     title: raw.title || '',
+    body: clip(raw.body),
     author: (raw.author && raw.author.login) || '',
     labels: labelNames(raw.labels),
     url: raw.url || '',
@@ -127,7 +135,13 @@ function sortItems(items) {
   return [...items].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
-function buildSnapshot({ host, intervalSec, repoResults, nowIso, message }) {
+/** Server name Grove matches git remotes against: github.com, or the configured / default GitLab host. */
+function hostNameFor(host, gitlabHost) {
+  if (host === 'gitlab') return String(gitlabHost || '').trim() || 'gitlab.com';
+  return 'github.com';
+}
+
+function buildSnapshot({ host, hostName, intervalSec, repoResults, nowIso, message }) {
   const items = sortItems(repoResults.flatMap((r) => r.items));
   const failed = repoResults.filter((r) => !r.ok);
   return {
@@ -136,6 +150,7 @@ function buildSnapshot({ host, intervalSec, repoResults, nowIso, message }) {
     status: repoResults.length === 0 ? 'waiting' : failed.length === repoResults.length ? 'error' : failed.length ? 'partial' : 'ok',
     message: message || '',
     host,
+    hostName: hostName || hostNameFor(host, ''),
     intervalSec,
     repos: repoResults.map((r) => ({ repo: r.repo, ok: r.ok, error: r.error || null, stale: Boolean(r.stale), count: r.items.length })),
     items,
@@ -144,5 +159,5 @@ function buildSnapshot({ host, intervalSec, repoResults, nowIso, message }) {
 
 module.exports = {
   parseRepos, kindsToFetch, ghArgs, glabArgs, summarizeChecks, summarizePipeline,
-  reviewFromGh, normalize, applySeen, sortItems, buildSnapshot, MAX_ITEMS_PER_KIND,
+  reviewFromGh, normalize, applySeen, sortItems, buildSnapshot, hostNameFor, MAX_ITEMS_PER_KIND, MAX_BODY_CHARS,
 };
