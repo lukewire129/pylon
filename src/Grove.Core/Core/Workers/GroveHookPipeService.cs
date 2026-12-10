@@ -71,10 +71,10 @@ public sealed class AgentHookProcessor
             return new AgentHookEventResponse(removed, null, WorktreeRunStatus.Idle, Message: "forgotten", ProjectId: payload.ProjectId);
         }
 
-        var worktree = ResolveWorktreeForHook(payload.WorktreeId, payload.Cwd);
+        var (worktree, project) = AgentRunRules.ResolveTarget(
+            payload.WorktreeId, payload.ProjectId, payload.Cwd, _workspaceState.GetAllWorktrees(), _workspaceState.GetAllProjects());
         if (worktree is null)
         {
-            var project = ResolveProjectForHook(payload.ProjectId, payload.Cwd);
             if (project is null)
             {
                 return new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: "No matching Grove worktree or project.");
@@ -83,40 +83,10 @@ public sealed class AgentHookProcessor
             return HandleProjectHookEvent(project, payload);
         }
 
-        var eventName = (payload.Event ?? string.Empty).Trim().ToLowerInvariant();
-        var agentType = ParseHookAgentType(payload.AgentType) ?? worktree.RunAgentType ?? AgentType.Claude;
-        var now = DateTimeOffset.Now;
-
-        var nextStatus = eventName switch
-        {
-            "prompt_submit" or "user_prompt_submit" or "running" => WorktreeRunStatus.Running,
-            "notification" or "waiting" or "blocked" => WorktreeRunStatus.Waiting,
-            "stop" or "turn_complete" or "completed" => WorktreeRunStatus.Completed,
-            "failed" or "error" => WorktreeRunStatus.Failed,
-            "session_start" => worktree.RunStatus == WorktreeRunStatus.Running ? WorktreeRunStatus.Running : WorktreeRunStatus.Idle,
-            _ => worktree.RunStatus
-        };
-
-        var workStatus = nextStatus switch
-        {
-            WorktreeRunStatus.Running => WorkStatus.InProgress,
-            WorktreeRunStatus.Waiting => WorkStatus.PendingApproval,
-            _ => (WorkStatus?)null
-        };
-
-        var updated = _workspaceState.UpdateWorktreeRunState(
-            worktree.Id,
-            nextStatus,
-            // agent type and session id move together, so a resume never pairs one agent with another's id
-            runAgentType: eventName == "session_start" ? null : agentType,
-            runSessionId: AgentReviewRules.KeepUnlessSessionStart(eventName, payload.SessionId),
-            runSummary: !string.IsNullOrWhiteSpace(payload.Summary) ? payload.Summary : null,
-            runStartedAt: nextStatus == WorktreeRunStatus.Running ? now : null,
-            runCompletedAt: nextStatus is WorktreeRunStatus.Completed or WorktreeRunStatus.Failed ? now : null,
-            workStatus: workStatus,
-            clearCompletedAt: nextStatus == WorktreeRunStatus.Running,
-            persist: true,
-            runTranscriptPath: AgentReviewRules.KeepUnlessSessionStart(eventName, payload.TranscriptPath)) ?? worktree;
+        var facts = ToFacts(payload);
+        var eventName = facts.Event;
+        var agentType = facts.Agent ?? worktree.RunAgentType ?? AgentType.Claude;
+        var updated = _workspaceState.ApplyAgentHook(worktree.Id, facts) ?? worktree;
 
         if (!string.IsNullOrWhiteSpace(payload.SessionTitle))
         {
@@ -175,28 +145,10 @@ public sealed class AgentHookProcessor
 
     private AgentHookEventResponse HandleProjectHookEvent(ProjectModel project, AgentHookEventRequest payload)
     {
-        var eventName = (payload.Event ?? string.Empty).Trim().ToLowerInvariant();
-        var agentType = ParseHookAgentType(payload.AgentType) ?? project.RunAgentType ?? AgentType.Claude;
-
-        var nextStatus = eventName switch
-        {
-            "prompt_submit" or "user_prompt_submit" or "running" => WorktreeRunStatus.Running,
-            "notification" or "waiting" or "blocked" => WorktreeRunStatus.Waiting,
-            "stop" or "turn_complete" or "completed" => WorktreeRunStatus.Completed,
-            "failed" or "error" => WorktreeRunStatus.Failed,
-            "session_start" => project.RunStatus == WorktreeRunStatus.Running ? WorktreeRunStatus.Running : WorktreeRunStatus.Idle,
-            _ => project.RunStatus
-        };
-
-        var updated = _workspaceState.UpdateProjectRunState(
-            project.Id,
-            nextStatus,
-            // agent type and session id move together, so a resume never pairs one agent with another's id
-            runAgentType: eventName == "session_start" ? null : agentType,
-            runSessionId: AgentReviewRules.KeepUnlessSessionStart(eventName, payload.SessionId),
-            runTranscriptPath: AgentReviewRules.KeepUnlessSessionStart(eventName, payload.TranscriptPath),
-            // Always persist: the `grove` TUI reads run status from state.json, not from this process.
-            persist: true) ?? project;
+        var facts = ToFacts(payload);
+        var eventName = facts.Event;
+        var agentType = facts.Agent ?? project.RunAgentType ?? AgentType.Claude;
+        var updated = _workspaceState.ApplyAgentHookToProject(project.Id, facts) ?? project;
 
         var syntheticWt = new WorktreeModel(
             $"proj-{updated.Id}",
@@ -273,127 +225,8 @@ public sealed class AgentHookProcessor
             : new AgentHookEventResponse(true, wt.Id, WorktreeRunStatus.Idle, Message: $"워크트리 '{wt.Name}' ({wt.BranchName}) 생성 완료", ProjectId: payload.ProjectId);
     }
 
-    private WorktreeModel? ResolveWorktreeForHook(string? worktreeId, string? cwd)
-    {
-        if (!string.IsNullOrWhiteSpace(worktreeId))
-        {
-            var byId = _workspaceState.GetWorktree(worktreeId.Trim());
-            if (byId is not null)
-            {
-                return byId;
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(cwd))
-        {
-            return null;
-        }
-
-        string normalizedCwd;
-        try
-        {
-            normalizedCwd = Path.GetFullPath(cwd.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-        catch
-        {
-            return null;
-        }
-
-        WorktreeModel? bestMatch = null;
-        var bestLength = -1;
-        foreach (var wt in _workspaceState.GetAllWorktrees())
-        {
-            if (string.IsNullOrWhiteSpace(wt.Path))
-            {
-                continue;
-            }
-
-            try
-            {
-                var normalizedWt = Path.GetFullPath(wt.Path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                var isExact = string.Equals(normalizedCwd, normalizedWt, StringComparison.OrdinalIgnoreCase);
-                var isSubdir = normalizedCwd.StartsWith(normalizedWt + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-                if ((isExact || isSubdir) && normalizedWt.Length > bestLength)
-                {
-                    bestMatch = wt;
-                    bestLength = normalizedWt.Length;
-                }
-            }
-            catch
-            {
-                // Ignore invalid paths
-            }
-        }
-
-        return bestMatch;
-    }
-
-    private ProjectModel? ResolveProjectForHook(string? projectId, string? cwd)
-    {
-        if (!string.IsNullOrWhiteSpace(projectId))
-        {
-            var byId = _workspaceState.GetProject(projectId.Trim());
-            if (byId is not null)
-            {
-                return byId;
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(cwd))
-        {
-            return null;
-        }
-
-        string normalizedCwd;
-        try
-        {
-            normalizedCwd = Path.GetFullPath(cwd.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-        catch
-        {
-            return null;
-        }
-
-        ProjectModel? bestMatch = null;
-        var bestLength = -1;
-        foreach (var proj in _workspaceState.GetAllProjects())
-        {
-            if (string.IsNullOrWhiteSpace(proj.RootPath))
-            {
-                continue;
-            }
-
-            try
-            {
-                var normalizedRoot = Path.GetFullPath(proj.RootPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                var isExact = string.Equals(normalizedCwd, normalizedRoot, StringComparison.OrdinalIgnoreCase);
-                var isSubdir = normalizedCwd.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-                if ((isExact || isSubdir) && normalizedRoot.Length > bestLength)
-                {
-                    bestMatch = proj;
-                    bestLength = normalizedRoot.Length;
-                }
-            }
-            catch
-            {
-                // Ignore invalid paths
-            }
-        }
-
-        return bestMatch;
-    }
-
-    private static AgentType? ParseHookAgentType(string? raw)
-    {
-        return (raw ?? string.Empty).Trim().ToLowerInvariant() switch
-        {
-            "claude" or "claude-code" => AgentType.Claude,
-            "codex" or "openai-codex" => AgentType.Codex,
-            "agy" or "antigravity" or "antigravity-cli" => AgentType.Agy,
-            "copilot" => AgentType.Copilot,
-            _ => null
-        };
-    }
+    private static AgentHookFacts ToFacts(AgentHookEventRequest payload) =>
+        AgentHookFacts.From(payload.Event, payload.AgentType, payload.SessionId, payload.TranscriptPath, payload.Summary, DateTimeOffset.Now);
 }
 
 /// <summary>

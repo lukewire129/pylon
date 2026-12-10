@@ -159,14 +159,6 @@ public static class AgentReviewRules
 
         return next is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting ? false : current;
     }
-
-    /// <summary>
-    /// Session id / transcript path a hook event may record as the resume target. SessionStart is skipped:
-    /// a freshly started agent has an id but no conversation yet (no transcript until the first prompt),
-    /// so recording it would replace the real last conversation with one that can't be resumed.
-    /// </summary>
-    public static string? KeepUnlessSessionStart(string? eventName, string? value) =>
-        string.Equals(eventName?.Trim(), "session_start", StringComparison.OrdinalIgnoreCase) ? null : value;
 }
 
 public enum WorktreeRunStatus

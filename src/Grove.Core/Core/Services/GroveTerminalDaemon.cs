@@ -747,111 +747,31 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             return;
         }
 
-        var isSessionStart = evt == "session_start";
-        // A session ending (agent quit, daemon stopped) only means "not running" now: the last agent,
-        // session id and transcript stay so the folder can still be resumed later.
-
-        WorktreeRunStatus? nextStatus = evt switch
-        {
-            "prompt_submit" or "user_prompt_submit" or "running" => WorktreeRunStatus.Running,
-            "notification" or "waiting" or "blocked" => WorktreeRunStatus.Waiting,
-            "stop" or "turn_complete" or "completed" => WorktreeRunStatus.Completed,
-            "failed" or "error" => WorktreeRunStatus.Failed,
-            "session_end" or "exit" => WorktreeRunStatus.Idle,
-            _ => null
-        };
-
-        if (!nextStatus.HasValue && !isSessionStart)
-        {
-            return;
-        }
-
-        // A just-started agent has no conversation yet: keep the last real one as the resume target.
-        sessionId = AgentReviewRules.KeepUnlessSessionStart(evt, sessionId);
-        transcriptPath = AgentReviewRules.KeepUnlessSessionStart(evt, transcriptPath);
-        // Agent type and session id move together, so a resume never pairs one agent with another's id.
-        var parsedAgent = isSessionStart ? null : ParseAgentType(agentTypeRaw);
-        var normCwd = WorkspacePath.Normalize(cwd);
-        var now = DateTimeOffset.Now;
-
+        var facts = AgentHookFacts.From(evt, agentTypeRaw, sessionId, transcriptPath, summary, DateTimeOffset.Now);
         _stateStore.Update(state =>
         {
-            var worktrees = state.Worktrees.ToList();
-            var wtIndex = -1;
-            if (!string.IsNullOrWhiteSpace(wtId))
+            var (worktree, project) = AgentRunRules.ResolveTarget(wtId, projId, cwd, state.Worktrees, state.Projects);
+            if (worktree is not null)
             {
-                wtIndex = worktrees.FindIndex(w => string.Equals(w.Id, wtId, StringComparison.OrdinalIgnoreCase));
-            }
-            if (wtIndex < 0 && !string.IsNullOrEmpty(normCwd))
-            {
-                wtIndex = worktrees.FindIndex(w => !string.IsNullOrWhiteSpace(w.Path) &&
-                    WorkspacePath.IsSame(w.Path, normCwd));
-            }
-
-            if (wtIndex >= 0)
-            {
-                var wt = worktrees[wtIndex];
-                var resolvedStatus = isSessionStart
-                    ? (wt.RunStatus == WorktreeRunStatus.Running ? WorktreeRunStatus.Running : WorktreeRunStatus.Idle)
-                    : nextStatus!.Value;
-                worktrees[wtIndex] = wt with
-                {
-                    RunStatus = resolvedStatus,
-                    RunNeedsReview = AgentReviewRules.Next(wt.RunNeedsReview, wt.RunStatus, resolvedStatus),
-                    RunAgentType = parsedAgent ?? wt.RunAgentType,
-                    RunSessionId = !string.IsNullOrWhiteSpace(sessionId) ? sessionId : wt.RunSessionId,
-                    RunSummary = !string.IsNullOrWhiteSpace(summary) ? summary : wt.RunSummary,
-                    RunTranscriptPath = !string.IsNullOrWhiteSpace(transcriptPath) ? transcriptPath : wt.RunTranscriptPath,
-                    RunStartedAt = resolvedStatus == WorktreeRunStatus.Running ? now : wt.RunStartedAt,
-                    RunCompletedAt = resolvedStatus is WorktreeRunStatus.Completed or WorktreeRunStatus.Failed
-                        ? now
-                        : (resolvedStatus == WorktreeRunStatus.Running ? null : wt.RunCompletedAt)
-                };
+                var updated = AgentRunRules.Apply(worktree, facts);
+                if (Equals(updated, worktree)) return null;
+                var worktrees = state.Worktrees.ToList();
+                worktrees[worktrees.IndexOf(worktree)] = updated;
                 return state with { Worktrees = worktrees };
             }
 
-            var projects = state.Projects.ToList();
-            var projIndex = -1;
-            if (!string.IsNullOrWhiteSpace(projId))
+            if (project is not null)
             {
-                projIndex = projects.FindIndex(p => string.Equals(p.Id, projId, StringComparison.OrdinalIgnoreCase));
-            }
-            if (projIndex < 0 && !string.IsNullOrEmpty(normCwd))
-            {
-                projIndex = projects.FindIndex(p => !string.IsNullOrWhiteSpace(p.RootPath) &&
-                    WorkspacePath.IsSame(p.RootPath, normCwd));
-            }
-
-            if (projIndex >= 0)
-            {
-                var proj = projects[projIndex];
-                var resolvedStatus = isSessionStart
-                    ? (proj.RunStatus == WorktreeRunStatus.Running ? WorktreeRunStatus.Running : WorktreeRunStatus.Idle)
-                    : nextStatus!.Value;
-                projects[projIndex] = proj with
-                {
-                    RunStatus = resolvedStatus,
-                    RunNeedsReview = AgentReviewRules.Next(proj.RunNeedsReview, proj.RunStatus, resolvedStatus),
-                    RunAgentType = parsedAgent ?? proj.RunAgentType,
-                    RunSessionId = !string.IsNullOrWhiteSpace(sessionId) ? sessionId : proj.RunSessionId,
-                    // Buffered hooks come from the Grove-filtered hook script, so a new id here is Grove-owned.
-                    RunSessionFromGrove = !string.IsNullOrWhiteSpace(sessionId) || proj.RunSessionFromGrove,
-                    RunTranscriptPath = !string.IsNullOrWhiteSpace(transcriptPath) ? transcriptPath : proj.RunTranscriptPath
-                };
+                var updated = AgentRunRules.Apply(project, facts);
+                if (Equals(updated, project)) return null;
+                var projects = state.Projects.ToList();
+                projects[projects.IndexOf(project)] = updated;
                 return state with { Projects = projects };
             }
 
             return null;
         });
     }
-
-    private static AgentType? ParseAgentType(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant() switch
-    {
-        "claude" => AgentType.Claude,
-        "codex" => AgentType.Codex,
-        "antigravity" or "agy" => AgentType.Agy,
-        _ => null
-    };
 
     private bool HasRunningHookTarget() => _runningHookTargets.Values.Any(v => v);
 

@@ -90,6 +90,10 @@ public interface IWorkspaceStateService
         string? runSessionId = null,
         string? runTranscriptPath = null,
         bool persist = false);
+    /// <summary>Applies an agent hook event to a worktree's run record (AgentRunRules) and persists it.</summary>
+    WorktreeModel? ApplyAgentHook(string worktreeId, AgentHookFacts facts);
+    /// <summary>Applies an agent hook event to a project's run record (AgentRunRules) and persists it.</summary>
+    ProjectModel? ApplyAgentHookToProject(string projectId, AgentHookFacts facts);
     /// <summary>Clears "검토 요청" for a worktree or project run and persists it. Returns true when it was set.</summary>
     bool MarkAgentRunReviewed(string? worktreeId, string? projectId);
     ProjectModel? UpdateProjectRemoteSync(
@@ -2051,6 +2055,59 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         StateChanged?.Invoke(this, EventArgs.Empty);
+        return updated;
+    }
+
+    public WorktreeModel? ApplyAgentHook(string worktreeId, AgentHookFacts facts)
+    {
+        WorktreeModel current;
+        WorktreeModel updated;
+        lock (_sync)
+        {
+            var idx = _worktrees.FindIndex(w => string.Equals(w.Id, worktreeId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            current = _worktrees[idx];
+            updated = AgentRunRules.Apply(current, facts);
+            _worktrees[idx] = updated;
+        }
+
+        if (!Equals(updated, current))
+        {
+            // Always persist: the `grove` TUI reads run status from state.json, not from this process.
+            PersistIfStoreConfigured();
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        return updated;
+    }
+
+    public ProjectModel? ApplyAgentHookToProject(string projectId, AgentHookFacts facts)
+    {
+        ProjectModel current;
+        ProjectModel updated;
+        lock (_sync)
+        {
+            var idx = _projects.FindIndex(p => string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            current = _projects[idx];
+            updated = AgentRunRules.Apply(current, facts);
+            _projects[idx] = updated;
+        }
+
+        if (!Equals(updated, current))
+        {
+            PersistIfStoreConfigured();
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
         return updated;
     }
 
