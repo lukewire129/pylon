@@ -2,9 +2,15 @@ using Grove.Core.Core.Domain;
 
 namespace Grove.Core.Core.Services;
 
+/// <summary>A workspace (project) removed from the list, with the worktrees that went with it.</summary>
+public sealed record ProjectDeletedEventArgs(ProjectModel Project, IReadOnlyList<WorktreeModel> Worktrees);
+
 public interface IWorkspaceStateService
 {
     event EventHandler? StateChanged;
+
+    /// <summary>Raised after <see cref="DeleteProject"/> removes a workspace, so its open terminals can be closed.</summary>
+    event EventHandler<ProjectDeletedEventArgs>? ProjectDeleted;
 
     AppUiState? InitialUiState { get; }
     bool HasLoadedPersistedState { get; }
@@ -154,6 +160,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private AppUiState _lastUiState;
 
     public event EventHandler? StateChanged;
+    public event EventHandler<ProjectDeletedEventArgs>? ProjectDeleted;
 
     public AppUiState? InitialUiState { get; }
     public bool HasLoadedPersistedState { get; }
@@ -497,16 +504,22 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             return false;
         }
 
+        ProjectModel removedProject;
+        List<WorktreeModel> removedWorktrees;
         lock (_sync)
         {
-            var removed = _projects.RemoveAll(p => string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
-            if (removed == 0)
+            var found = _projects.FirstOrDefault(p => string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            if (found is null)
             {
                 return false;
             }
 
-            var removedWtIds = _worktrees
+            removedProject = found;
+            _projects.RemoveAll(p => string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            removedWorktrees = _worktrees
                 .Where(w => string.Equals(w.ProjectId, projectId, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var removedWtIds = removedWorktrees
                 .Select(w => w.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -529,6 +542,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         PersistIfStoreConfigured();
+        ProjectDeleted?.Invoke(this, new ProjectDeletedEventArgs(removedProject, removedWorktrees));
         StateChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }

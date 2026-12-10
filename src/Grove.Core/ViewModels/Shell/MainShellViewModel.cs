@@ -270,6 +270,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         Workspace.WorktreeSessionTitleChanged += OnWorktreeSessionTitleChanged;
 
         _workspaceState.StateChanged += OnWorkspaceStateChanged;
+        _workspaceState.ProjectDeleted += OnProjectDeleted;
         _worktreeContextService.UsageChanged += OnUsageChanged;
         _agentQuotaService.QuotasChanged += OnQuotasChanged;
         _gitHeadWatcher.BranchChanged += OnGitHeadBranchChanged;
@@ -2323,6 +2324,87 @@ public sealed partial class MainShellViewModel : ObservableObject
         });
         return closedAny;
     }
+
+    /// <summary>
+    /// A workspace was removed from the list: close its terminals (and its worktrees' terminals),
+    /// then end whatever is still left for it in the terminal daemon (detached agents, other windows).
+    /// </summary>
+    private void OnProjectDeleted(object? sender, ProjectDeletedEventArgs args)
+    {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        var project = args.Project;
+        var worktreeIds = args.Worktrees.Select(w => w.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var removedKeys = worktreeIds.Select(AgentActivityBoard.WorktreeKey)
+            .Append(AgentActivityBoard.ProjectKey(project.Id))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var closedCount = 0;
+        _dispatcher.Invoke(() =>
+        {
+            var matchingTabs = Workspace.Tabs
+                .Where(t =>
+                    (t is TerminalTabViewModel term &&
+                     (string.Equals(term.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) ||
+                      (term.WorktreeId is { } wtId && worktreeIds.Contains(wtId)))) ||
+                    worktreeIds.Any(id => string.Equals(t.TabKey, $"wt-resume:{id}", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            foreach (var tab in matchingTabs)
+            {
+                Workspace.CloseTab(tab);
+                closedCount++;
+            }
+
+            foreach (var key in removedKeys)
+            {
+                Sidebar.ClearDetachedAgent(key);
+            }
+        });
+
+        if (!Workspace.UsesTerminalDaemon)
+        {
+            return;
+        }
+
+        // Projects/worktrees still in the list stay in the lookup so a nested workspace keeps its own sessions.
+        var projects = _workspaceState.GetAllProjects().Append(project).ToList();
+        var worktrees = _workspaceState.GetAllWorktrees().Concat(args.Worktrees).ToList();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(300); // let the sessions closed above go first
+                var sessions = await GroveTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
+                var killed = 0;
+                foreach (var session in sessions)
+                {
+                    var key = AgentActivityBoard.ResolveBoardKeyForDirectory(session.WorkingDirectory, projects, worktrees);
+                    if (key is not null && removedKeys.Contains(key) &&
+                        await GroveTerminalDaemonClient.KillSessionAsync(session.SessionKey))
+                    {
+                        killed++;
+                    }
+                }
+
+                if (closedCount + killed > 0)
+                {
+                    _dispatcher.Invoke(() =>
+                    {
+                        Sidebar.RefreshAgentActivities();
+                        StatusMessage = $"작업공간 '{project.Name}'을(를) 제거하고 터미널 {closedCount + killed}개를 닫았습니다.";
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _dispatcher.Invoke(() => StatusMessage = $"작업공간 '{project.Name}' 터미널 정리 중 오류: {ex.Message}");
+            }
+        });
+    }
+
 
     /// <summary>The worktree's own terminal tab ("wt-resume:&lt;id&gt;"), resuming its agent when it opens a new session.</summary>
     private TerminalTabViewModel OpenWorktreeResumeTab(WorktreeModel worktree)

@@ -105,6 +105,31 @@ public sealed class MainShellScopeAndTabTests
     }
 
     [Fact]
+    public async Task DeleteProject_ClosesTerminalsOfThatWorkspaceAndItsWorktrees()
+    {
+        var (shell, state, sessionFactory) = CreateShell();
+        await shell.InitializeAsync(SampleWorkspaceSeed.Work1Id);
+
+        var wt = state.GetWorktree("wt-payment-core")!;
+        shell.Sidebar.SelectWorktreeCommand.Execute(wt);
+        await Task.Delay(50);
+        var wtTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var wtSession = sessionFactory.CreatedSessions.Last();
+
+        var otherBot = state.GetBot("bot-arch")!;
+        shell.Sidebar.SelectBotCommand.Execute(otherBot);
+        var botTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+
+        shell.Sidebar.DeleteProjectCommand.Execute(state.GetProject(wt.ProjectId));
+
+        Assert.DoesNotContain(wtTab, shell.Workspace.Tabs);
+        Assert.True(wtSession.IsDisposed);
+        Assert.Equal(
+            string.Equals(botTab.ProjectId, wt.ProjectId, StringComparison.OrdinalIgnoreCase) || botTab.WorktreeId == wt.Id,
+            !shell.Workspace.Tabs.Contains(botTab));
+    }
+
+    [Fact]
     public async Task WorkspaceTabs_CreateReuseFocusAndClose_AcrossAllFiveTabKinds()
     {
         var (shell, state, sessionFactory) = CreateShell();
