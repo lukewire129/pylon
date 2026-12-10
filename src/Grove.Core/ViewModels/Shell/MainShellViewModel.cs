@@ -2223,13 +2223,14 @@ public sealed partial class MainShellViewModel : ObservableObject
             ? _workspaceState.GetBot(worktree.AssignedBotId)
             : null;
         var agentType = worktree.RunAgentType ?? bot?.AgentType ?? AgentType.Claude;
+        var launch = AgentResume.For(worktree, _worktreeContextService);
         var projects = _workspaceState.GetAllProjects();
         var projectRoot = _workspaceState.GetProject(worktree.ProjectId)?.RootPath;
         var fallbackDir = !string.IsNullOrWhiteSpace(projectRoot) && Directory.Exists(projectRoot)
             ? projectRoot
             : (projects.FirstOrDefault(p => p.IsRealPath)?.RootPath ?? Directory.GetCurrentDirectory());
 
-        return Workspace.OpenOrFocusWorktreeResumeTerminal(worktree, agentType, bot, projects, fallbackDir);
+        return Workspace.OpenOrFocusWorktreeResumeTerminal(worktree, agentType, launch.Command, launch.SessionId, bot, projects, fallbackDir);
     }
 
     public void ResumeWorktreeInTerminal(string worktreeId)
@@ -2958,7 +2959,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             {
                 var effectiveSessionId = resumeId ?? term.LastAgentSessionId;
                 var sessionResumeCmd = activeAgent.HasValue && !string.IsNullOrWhiteSpace(effectiveSessionId)
-                    ? AgentTypeMetadata.GetWorktreeInteractiveLaunchCommand(activeAgent.Value, effectiveSessionId)
+                    ? AgentTypeMetadata.GetResumeLaunchCommand(activeAgent.Value, effectiveSessionId)
                     : null;
                 var fallbackCmd = activeAgent switch
                 {
@@ -3003,31 +3004,13 @@ public sealed partial class MainShellViewModel : ObservableObject
 
     private (string? LaunchCommand, string? SessionId) ResolveResumeCommandForDirectory(string workingDirectory)
     {
-        var matchedWt = _workspaceState.GetAllWorktrees().FirstOrDefault(w =>
-            !string.IsNullOrWhiteSpace(w.RunSessionId) &&
-            WorkspacePath.IsSame(w.Path, workingDirectory));
-        if (matchedWt is not null)
-        {
-            var agent = matchedWt.RunAgentType ?? AgentType.Claude;
-            var sessionId = ResolveLiveSessionId(agent, matchedWt.RunSessionId, matchedWt.Id);
-            return (AgentTypeMetadata.GetWorktreeInteractiveLaunchCommand(agent, sessionId), sessionId);
-        }
-
-        var matchedProj = _workspaceState.GetAllProjects().FirstOrDefault(p =>
-            p.ResumableSessionId is not null &&
-            WorkspacePath.IsSame(p.RootPath, workingDirectory));
-        if (matchedProj is not null)
-        {
-            var agent = matchedProj.RunAgentType ?? AgentType.Claude;
-            var sessionId = ResolveLiveSessionId(agent, matchedProj.ResumableSessionId, $"proj-{matchedProj.Id}");
-            return (AgentTypeMetadata.GetWorktreeInteractiveLaunchCommand(agent, sessionId), sessionId);
-        }
-
-        return (null, null);
+        var launch = _workspaceState.GetAllWorktrees().FirstOrDefault(w => WorkspacePath.IsSame(w.Path, workingDirectory)) is { } worktree
+            ? AgentResume.For(worktree, _worktreeContextService)
+            : _workspaceState.GetAllProjects().FirstOrDefault(p => WorkspacePath.IsSame(p.RootPath, workingDirectory)) is { } project
+                ? AgentResume.For(project, _worktreeContextService)
+                : AgentResume.Launch.PlainTerminal;
+        return (launch.Command, launch.SessionId);
     }
-
-    private string? ResolveLiveSessionId(AgentType agent, string? recordedSessionId, string contextKey) =>
-        AgentSessionLocator.ResolveResumable(agent, recordedSessionId, contextKey, _worktreeContextService);
 
     private void OpenPowerShellForPath(string path, string label)
         => OpenPowerShellForPath(path, label, null, null, null);

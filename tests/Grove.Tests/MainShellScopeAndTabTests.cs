@@ -77,7 +77,7 @@ public sealed class MainShellScopeAndTabTests
         Assert.True(checkoutGroup.Worktrees.Count >= 2);
 
         var activeTerm = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
-        Assert.True(activeTerm.IsAgentTerminal);
+        Assert.False(activeTerm.IsAgentTerminal); // no conversation to resume yet: a plain terminal
 
         shell.OpenActiveWorkGraph();
         var activeGraph = Assert.IsType<WorkGraphTabViewModel>(shell.Workspace.ActiveTab);
@@ -128,12 +128,12 @@ public sealed class MainShellScopeAndTabTests
         shell.Sidebar.SelectBotCommand.Execute(bot);
         Assert.Equal(2, shell.Workspace.Tabs.Count);
 
-        // 3. Worktree click resumes/focuses its agent terminal; explicit PowerShell button opens pure PowerShell tab
+        // 3. Worktree click focuses its terminal (plain: nothing to resume); explicit PowerShell button opens another
         var wt = state.GetWorktree("wt-payment-core")!;
         shell.Sidebar.SelectWorktreeCommand.Execute(wt);
         await Task.Delay(50);
         var resumedTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
-        Assert.True(resumedTab.IsAgentTerminal);
+        Assert.False(resumedTab.IsAgentTerminal);
         Assert.Equal(2, shell.Workspace.Tabs.Count);
 
         shell.Inspector.OpenActiveTargetPowerShellCommand.Execute(null);

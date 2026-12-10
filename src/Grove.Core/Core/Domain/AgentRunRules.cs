@@ -22,6 +22,9 @@ public static class AgentRunRules
 {
     public const string SessionStartEvent = "session_start";
 
+    /// <summary>The user ended the agent (quit it, or closed its terminal). Sent by Grove, not by the agents.</summary>
+    public const string SessionEndEvent = "session_end";
+
     public static string NormalizeEvent(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant();
 
     public static AgentType? ParseAgent(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant() switch
@@ -43,7 +46,7 @@ public static class AgentRunRules
         // A new session doesn't end a turn still marked running (resume while working).
         SessionStartEvent => current == WorktreeRunStatus.Running ? WorktreeRunStatus.Running : WorktreeRunStatus.Idle,
         // The agent quit: only "not running" now; agent, session id and transcript stay for a later resume.
-        "session_end" or "exit" => WorktreeRunStatus.Idle,
+        SessionEndEvent or "exit" => WorktreeRunStatus.Idle,
         _ => null
     };
 
@@ -80,6 +83,7 @@ public static class AgentRunRules
             RunCompletedAt = completed,
             RunExitCode = status == WorktreeRunStatus.Running ? null : worktree.RunExitCode,
             DurationMinutes = duration,
+            RunEnded = NextEnded(facts.Event, worktree.RunEnded),
             Status = status switch
             {
                 WorktreeRunStatus.Running => WorkStatus.InProgress,
@@ -106,7 +110,8 @@ public static class AgentRunRules
             RunSessionId = sessionId ?? project.RunSessionId,
             // Hook events come only from Grove-launched agents (the hook script filters the rest).
             RunSessionFromGrove = sessionId is not null || project.RunSessionFromGrove,
-            RunTranscriptPath = Keep(isStart, facts.TranscriptPath) ?? project.RunTranscriptPath
+            RunTranscriptPath = Keep(isStart, facts.TranscriptPath) ?? project.RunTranscriptPath,
+            RunEnded = NextEnded(facts.Event, project.RunEnded)
         };
     }
 
@@ -132,6 +137,17 @@ public static class AgentRunRules
                       projects.Where(p => WorkspacePath.IsSameOrUnder(cwd, p.RootPath)).MaxBy(p => WorkspacePath.Normalize(p.RootPath).Length);
         return (null, project);
     }
+
+    /// <summary>
+    /// "Ended by the user" sticks until the agent works again; a late stop/notification from the ended run
+    /// must not clear it.
+    /// </summary>
+    private static bool NextEnded(string evt, bool current) => evt switch
+    {
+        SessionEndEvent or "exit" => true,
+        SessionStartEvent or "prompt_submit" or "user_prompt_submit" or "running" => false,
+        _ => current
+    };
 
     private static string? Keep(bool isStart, string? value) =>
         isStart || string.IsNullOrWhiteSpace(value) ? null : value.Trim();

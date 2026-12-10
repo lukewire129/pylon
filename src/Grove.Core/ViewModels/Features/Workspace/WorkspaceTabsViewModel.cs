@@ -606,11 +606,12 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     public TerminalTabViewModel OpenOrFocusWorktreeResumeTerminal(
         WorktreeModel worktree,
         AgentType agentType,
+        string? launchCommand,
+        string? sessionId,
         BotModel? bot,
         IReadOnlyList<ProjectModel> registeredProjects,
         string fallbackWorkingDirectory)
     {
-        var launchCommand = AgentTypeMetadata.GetWorktreeInteractiveLaunchCommand(agentType, worktree.RunSessionId);
         var key = TerminalSessionKey.ForWorktree(worktree.Id);
 
         // A terminal already open for this worktree (whatever opened it) is where its agent lives:
@@ -654,9 +655,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             env["GROVE_BOT_HARNESS"] = bot.HarnessPath;
         }
 
-        if (!string.IsNullOrWhiteSpace(worktree.RunSessionId))
+        if (!string.IsNullOrWhiteSpace(sessionId))
         {
-            env["GROVE_SESSION_ID"] = worktree.RunSessionId;
+            env["GROVE_SESSION_ID"] = sessionId;
         }
 
         var title = $"{worktree.Name} ({agentBadge})";
@@ -667,15 +668,16 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             _sessionFactory,
             _dispatcher,
             env,
-            bot: bot,
+            // Nothing to resume: a plain terminal, not the bot's agent.
+            bot: launchCommand is null ? null : bot,
             label: $"{worktree.Name} ({agentBadge})",
             botSessionStore: null,
             restoredSession: null,
             worktreeId: worktree.Id,
             persistGlobalSession: false,
             overrideLaunchCommand: launchCommand,
-            overrideAgentBadge: agentBadge,
-            initialSessionId: worktree.RunSessionId);
+            overrideAgentBadge: launchCommand is null ? null : agentBadge,
+            initialSessionId: sessionId);
 
         tab.ProjectId = worktree.ProjectId;
         tab.SessionTitleChanged += (_, newTitle) =>

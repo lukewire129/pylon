@@ -1132,17 +1132,8 @@ internal static class GroveTuiApp
                 knownProjects = projects;
                 knownWorktrees = worktrees;
 
+                // Same rule as the app (AgentResume): resume unless the user ended the agent.
                 var resumeContexts = new WorktreeContextService();
-                string? BuildResumeCommand(AgentType? agentType, string? sessionId, string contextKey)
-                {
-                    // No Grove-recorded session: nothing to resume, open a plain shell.
-                    if (string.IsNullOrWhiteSpace(sessionId)) return null;
-                    var agent = agentType ?? AgentType.Claude;
-                    // Same rule as the app: the recorded conversation, or the last one the Stop hook saved
-                    // when the record points at a session that never got a transcript.
-                    var resumable = AgentSessionLocator.ResolveResumable(agent, sessionId, contextKey, resumeContexts);
-                    return resumable is null ? null : AgentTypeMetadata.GetWorktreeInteractiveLaunchCommand(agent, resumable);
-                }
 
                 // Live agents = every daemon session running an agent (WPF tabs included), then our own cards.
                 var liveAgents = AgentActivityBoard.MapDaemonAgents(daemonSessions, projects, worktrees);
@@ -1198,7 +1189,7 @@ internal static class GroveTuiApp
                     var boardKey = AgentActivityBoard.ProjectKey(p.Id);
                     var (glyph, color) = WorkspaceDot(statusByKey.GetValueOrDefault(boardKey), liveAgents.ContainsKey(boardKey));
                     next.Add(new SidebarEntry("ws", p.Name, glyph, color, key, norm, p.RunStatus, IsHeader: false,
-                        ResumeCommand: BuildResumeCommand(p.RunAgentType, p.ResumableSessionId, $"proj-{p.Id}"), BoardKey: boardKey));
+                        ResumeCommand: AgentResume.For(p, resumeContexts).Command, BoardKey: boardKey));
                     // Same column as the name ("▸ ● name" → text starts at col 4); worktrees show only their name.
                     AddBranchLine(next, "    ", CurrentBranch(p.RootPath) ?? KnownBranch(p.DefaultBranch));
 
@@ -1212,7 +1203,7 @@ internal static class GroveTuiApp
                         var (wtGlyph, wtColor) = WorkspaceDot(statusByKey.GetValueOrDefault(wtBoardKey), liveAgents.ContainsKey(wtBoardKey));
                         // Worktrees: dot sits right before the name, indented under the project name column.
                         next.Add(new SidebarEntry("ws", wt.Name, wtGlyph, wtColor, wtKey, wtPath, wt.RunStatus, IsHeader: false,
-                            ResumeCommand: BuildResumeCommand(wt.RunAgentType, wt.RunSessionId, wt.Id), BoardKey: wtBoardKey, Indent: 2));
+                            ResumeCommand: AgentResume.For(wt, resumeContexts).Command, BoardKey: wtBoardKey, Indent: 2));
                     }
                 }
 
@@ -1246,8 +1237,8 @@ internal static class GroveTuiApp
                         var dir = NormalizePath(!string.IsNullOrWhiteSpace(wt?.Path) ? wt!.Path : proj?.RootPath ?? string.Empty);
                         var (key, _) = ResolveSessionForDir(dir);
                         var resume = wt is not null
-                            ? BuildResumeCommand(wt.RunAgentType, wt.RunSessionId, wt.Id)
-                            : BuildResumeCommand(proj?.RunAgentType, proj?.ResumableSessionId, $"proj-{proj?.Id}");
+                            ? AgentResume.For(wt, resumeContexts).Command
+                            : proj is not null ? AgentResume.For(proj, resumeContexts).Command : null;
                         var badge = item.AgentType.HasValue ? $"  {AgentTypeMetadata.ToBadgeText(item.AgentType.Value)}" : string.Empty;
                         next.Add(new SidebarEntry("agent", item.DisplayText + badge, "●", StatusColorAnsi(item.StatusColorKey), key, dir,
                             wt?.RunStatus ?? proj?.RunStatus ?? WorktreeRunStatus.Idle, IsHeader: false, ResumeCommand: resume, BoardKey: item.Key));

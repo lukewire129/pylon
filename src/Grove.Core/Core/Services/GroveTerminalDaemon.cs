@@ -488,7 +488,8 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             workingDir,
             inner,
             _replayBufferMaxChars,
-            onSessionExited: OnManagedSessionExited);
+            onSessionExited: OnManagedSessionExited,
+            onAgentEnded: ReportAgentEnded);
         created.NoteLaunchCommand(request.StartupCommand);
 
         if (!_sessions.TryAdd(sessionKey, created))
@@ -520,10 +521,53 @@ public sealed class GroveTerminalDaemonServer : IDisposable
     {
         if (_sessions.TryRemove(sessionKey, out var session))
         {
+            // A client killed it: the user closed its terminal, which ends the agent running there.
+            if (session.ActiveAgent is { } agent)
+            {
+                ReportAgentEnded(session.WorkingDirectory, agent);
+            }
+
             session.Dispose();
         }
 
         ResetIdleShutdownTimerIfEmpty();
+    }
+
+    /// <summary>
+    /// Records that the user ended the agent in <paramref name="workingDirectory"/> (it quit, or its terminal was
+    /// closed), so the workspace opens a plain terminal next time instead of resuming. Not sent when the daemon
+    /// or the app just stops: an agent cut off that way is resumed. Delivered like a hook: to the running app,
+    /// which owns state.json, otherwise buffered here and written to state.json.
+    /// </summary>
+    private void ReportAgentEnded(string workingDirectory, AgentType agent)
+    {
+        _ = Task.Run(async () =>
+        {
+            var state = _stateStore?.Load();
+            var (worktree, project) = state is null
+                ? (null, null)
+                : AgentRunRules.ResolveTarget(null, null, workingDirectory, state.Worktrees, state.Projects);
+            if (worktree is null && project is null)
+            {
+                return;
+            }
+
+            if (await AgentReviewNotifier.SendToAppAsync(AgentRunRules.SessionEndEvent, worktree?.Id, project?.Id, null).ConfigureAwait(false) is not null)
+            {
+                return;
+            }
+
+            var raw = JsonSerializer.Serialize(new
+            {
+                @event = AgentRunRules.SessionEndEvent,
+                agentType = AgentTypeMetadata.ToBadgeText(agent),
+                worktreeId = worktree?.Id,
+                projectId = project?.Id,
+                cwd = workingDirectory
+            });
+            _bufferedHooks.Enqueue(raw);
+            TrackBufferedHookState(raw);
+        });
     }
 
     private void DisposeAllSessions()
@@ -911,13 +955,15 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             string workingDirectory,
             IPowerShellSession session,
             int replayBufferMaxChars,
-            Action<string, int> onSessionExited)
+            Action<string, int> onSessionExited,
+            Action<string, AgentType>? onAgentEnded = null)
         {
             SessionKey = sessionKey;
             WorkingDirectory = workingDirectory;
             _session = session;
             _replayBufferMaxChars = replayBufferMaxChars;
             _onSessionExited = onSessionExited;
+            _onAgentEnded = onAgentEnded;
 
             _session.OutputReceived += OnOutputReceived;
             _session.Exited += OnExited;
@@ -1005,6 +1051,9 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             _agentPresence.ActiveAgent?.ToString());
 
         private readonly AgentPresenceTracker _agentPresence = new();
+        private readonly Action<string, AgentType>? _onAgentEnded;
+
+        public AgentType? ActiveAgent => _agentPresence.ActiveAgent;
 
         public void NoteLaunchCommand(string? startupCommand) => _agentPresence.OnLaunchCommand(startupCommand);
 
@@ -1015,7 +1064,12 @@ public sealed class GroveTerminalDaemonServer : IDisposable
                 return;
             }
 
+            var agentBefore = _agentPresence.ActiveAgent;
             _agentPresence.OnOutput(chunk);
+            if (agentBefore is { } ended && _agentPresence.ActiveAgent is null)
+            {
+                _onAgentEnded?.Invoke(WorkingDirectory, ended); // back at the shell prompt: the user quit the agent
+            }
 
             List<DaemonClientSubscriber> targets;
             lock (_bufferSync)

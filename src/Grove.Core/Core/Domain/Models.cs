@@ -111,25 +111,6 @@ public static class AgentTypeMetadata
         };
     }
 
-    public static string? GetWorktreeInteractiveLaunchCommand(AgentType agentType, string? sessionId)
-    {
-        var trimmedSessionId = AgentSessionLocator.KeepIfExists(agentType, sessionId);
-        return agentType switch
-        {
-            AgentType.Claude => trimmedSessionId is not null
-                ? $"claude --resume {trimmedSessionId}"
-                : "claude",
-            AgentType.Codex => trimmedSessionId is not null
-                ? $"codex resume {trimmedSessionId}"
-                : "codex",
-            AgentType.Agy => trimmedSessionId is not null
-                ? $"agy --resume {trimmedSessionId}"
-                : "agy",
-            AgentType.Copilot => "gh copilot",
-            AgentType.ScriptOnly => null,
-            _ => null
-        };
-    }
 }
 
 /// <summary>
@@ -413,7 +394,9 @@ public sealed record ProjectModel(
     int RemoteAheadCount = 0,
     int RemoteBehindCount = 0,
     bool RunNeedsReview = false,
-    bool RunSessionFromGrove = false)
+    bool RunSessionFromGrove = false,
+    // The user ended the agent (quit it, or closed its terminal): open a plain terminal next time, don't resume.
+    bool RunEnded = false)
 {
     /// <summary>
     /// The session Grove may offer to resume for this project folder. Only ids recorded by the
@@ -467,7 +450,9 @@ public sealed record WorktreeModel(
     int? RunExitCode = null,
     string SessionTitle = "",
     string? RunTranscriptPath = null,
-    bool RunNeedsReview = false)
+    bool RunNeedsReview = false,
+    // The user ended the agent (quit it, or closed its terminal): open a plain terminal next time, don't resume.
+    bool RunEnded = false)
 {
     public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
     public string RunStatusText => WorktreeRunStatusMetadata.ToDisplayText(RunStatus);

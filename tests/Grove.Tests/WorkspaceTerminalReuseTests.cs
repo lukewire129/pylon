@@ -27,13 +27,15 @@ public sealed class WorkspaceTerminalReuseTests
                 new WorkspaceTabsViewModel(sessions, dispatcher, new MarkdownRenderService(), api),
                 new RightInspectorViewModel(state, gitService, new FileSystemService(), new DiffService()));
             var wt = state.AddWorktree(new WorktreeCreateRequest("proj-checkout", "reuse", "feat/reuse", Path: dir.FullName));
+            // A Claude conversation ran here and wasn't ended by the user (e.g. the app was closed).
+            state.ApplyAgentHook(wt.Id, AgentHookFacts.From("stop", "claude", "sess-1", null, null, DateTimeOffset.Now));
 
             shell.ResumeWorktreeInTerminal(wt.Id);
             var agentTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
-            Assert.Equal("claude", agentTab.AgentLaunchCommand);
+            Assert.Equal("claude --resume sess-1", agentTab.AgentLaunchCommand);
 
             // Resuming through the other path ("open terminal" with a resume command) reuses the same tab.
-            Assert.Same(agentTab, shell.Workspace.OpenOrFocusPowerShell(dir.FullName, "reuse", startupCommand: "claude"));
+            Assert.Same(agentTab, shell.Workspace.OpenOrFocusPowerShell(dir.FullName, "reuse", startupCommand: "claude --resume sess-1"));
 
             // An explicit plain shell in the same folder is allowed: it runs no agent.
             var plain = shell.Workspace.OpenOrFocusPowerShell(dir.FullName, "shell");
@@ -51,11 +53,13 @@ public sealed class WorkspaceTerminalReuseTests
             Assert.Same(plain, shell.Workspace.ActiveTab);
             Assert.Equal(2, sessions.CreatedSessions.Count);
 
-            // Nothing left open for the workspace: then a click resumes its agent.
+            // Closing the agent's terminal ended it (the daemon reports session_end): with nothing left open,
+            // the next click opens a plain terminal instead of resuming.
             shell.Workspace.CloseTabByUser(plain);
+            state.ApplyAgentHook(wt.Id, AgentHookFacts.From(AgentRunRules.SessionEndEvent, "claude", null, null, null, DateTimeOffset.Now));
             shell.ResumeWorktreeInTerminal(wt.Id);
             Assert.Equal(3, sessions.CreatedSessions.Count);
-            Assert.Equal("claude", Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab).AgentLaunchCommand);
+            Assert.Null(Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab).AgentLaunchCommand);
         }
         finally
         {
