@@ -108,4 +108,38 @@ public sealed class WorkspaceTerminalReuseTests
             root.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Terminal_in_a_sibling_folder_belongs_to_its_own_project_not_the_one_sharing_the_name_prefix()
+    {
+        var root = Directory.CreateTempSubdirectory("grove-sibling-");
+        var repo = Directory.CreateDirectory(Path.Combine(root.FullName, "EdgeManager")).FullName;
+        var repoWeb = Directory.CreateDirectory(Path.Combine(root.FullName, "EdgeManagerWeb")).FullName;
+        try
+        {
+            var gitService = new GitService();
+            var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create("C:\\nonexistent-demo-path"));
+            var first = await state.RegisterLocalProjectAsync(repo, activeWorkId: null);
+            var second = await state.RegisterLocalProjectAsync(repoWeb, activeWorkId: null);
+            var dispatcher = new ImmediateUiDispatcher();
+            var api = new FakeLocalApiInfo();
+            var shell = new MainShellViewModel(
+                state, api, dispatcher,
+                new LeftSidebarViewModel(state, new FakeFolderPickerService()),
+                new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), api),
+                new RightInspectorViewModel(state, gitService, new FileSystemService(), new DiffService()));
+
+            // "Open PowerShell" on the EdgeManagerWeb target: the tab's project is found from its folder.
+            await shell.Inspector.LoadProjectAsync(second);
+            shell.Inspector.OpenActiveTargetPowerShellCommand.Execute(null);
+
+            var tab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            Assert.Equal(second.Id, tab.ProjectId);
+            Assert.NotEqual(first.Id, tab.ProjectId);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
 }

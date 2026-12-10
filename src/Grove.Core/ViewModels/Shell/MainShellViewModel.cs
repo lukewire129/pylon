@@ -515,19 +515,14 @@ public sealed partial class MainShellViewModel : ObservableObject
 
         if (usage is null && !string.IsNullOrWhiteSpace(term.WorkingDirectory))
         {
-            var normalizedDir = term.WorkingDirectory.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var matchedWt = _workspaceState.GetAllWorktrees().FirstOrDefault(w =>
-                !string.IsNullOrWhiteSpace(w.Path) &&
-                string.Equals(w.Path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), normalizedDir, StringComparison.OrdinalIgnoreCase));
+            var matchedWt = _workspaceState.GetAllWorktrees().FirstOrDefault(w => WorkspacePath.IsSame(w.Path, term.WorkingDirectory));
             if (matchedWt is not null)
             {
                 usage = _worktreeContextService.GetTargetUsage(matchedWt.Id);
             }
             else
             {
-                var matchedProj = _workspaceState.GetAllProjects().FirstOrDefault(p =>
-                    !string.IsNullOrWhiteSpace(p.RootPath) &&
-                    string.Equals(p.RootPath.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), normalizedDir, StringComparison.OrdinalIgnoreCase));
+                var matchedProj = _workspaceState.GetAllProjects().FirstOrDefault(p => WorkspacePath.IsSame(p.RootPath, term.WorkingDirectory));
                 if (matchedProj is not null)
                 {
                     usage = _worktreeContextService.GetTargetUsage($"proj-{matchedProj.Id}");
@@ -1690,10 +1685,7 @@ public sealed partial class MainShellViewModel : ObservableObject
                 string? splitResumeSessionId = null;
                 if (!string.IsNullOrWhiteSpace(entry.TerminalSplitWorkingDirectory) &&
                     Directory.Exists(entry.TerminalSplitWorkingDirectory) &&
-                    !string.Equals(
-                        entry.TerminalSplitWorkingDirectory.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                        restoredTerminal.WorkingDirectory.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                        StringComparison.OrdinalIgnoreCase))
+                    !WorkspacePath.IsSame(entry.TerminalSplitWorkingDirectory, restoredTerminal.WorkingDirectory))
                 {
                     (splitResumeCmd, splitResumeSessionId) = ResolveResumeCommandForDirectory(entry.TerminalSplitWorkingDirectory);
                 }
@@ -2427,13 +2419,9 @@ public sealed partial class MainShellViewModel : ObservableObject
 
         if (!string.IsNullOrWhiteSpace(node.FullPath))
         {
-            foreach (var proj in _workspaceState.GetAllProjects())
+            if (FindProjectContaining(node.FullPath) is { } proj)
             {
-                if (!string.IsNullOrWhiteSpace(proj.RootPath) &&
-                    node.FullPath.StartsWith(proj.RootPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    return (proj.Id, proj.Name);
-                }
+                return (proj.Id, proj.Name);
             }
         }
 
@@ -2708,12 +2696,8 @@ public sealed partial class MainShellViewModel : ObservableObject
 
         if (!termTab.IsAgentTerminal && !string.IsNullOrWhiteSpace(termTab.WorkingDirectory))
         {
-            var normalizedDir = termTab.WorkingDirectory.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var matchedProject = _workspaceState.GetAllProjects().FirstOrDefault(p =>
-                string.Equals(
-                    ResolveEffectivePowerShellPath(p.RootPath).Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                    normalizedDir,
-                    StringComparison.OrdinalIgnoreCase));
+                WorkspacePath.IsSame(ResolveEffectivePowerShellPath(p.RootPath), termTab.WorkingDirectory));
             if (matchedProject is not null)
             {
                 Sidebar.SelectedProjectId = matchedProject.Id;
@@ -2941,7 +2925,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             {
                 if (_lastClosedAgentInfo is { } info &&
                     (worktree is not null
-                        ? info.WorkingDirectory.StartsWith(worktree.Path, StringComparison.OrdinalIgnoreCase)
+                        ? WorkspacePath.IsSameOrUnder(info.WorkingDirectory, worktree.Path)
                         : string.Equals(info.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase)))
                 {
                     _lastClosedAgentInfo = null;
@@ -3019,12 +3003,9 @@ public sealed partial class MainShellViewModel : ObservableObject
 
     private (string? LaunchCommand, string? SessionId) ResolveResumeCommandForDirectory(string workingDirectory)
     {
-        var normalized = workingDirectory.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
         var matchedWt = _workspaceState.GetAllWorktrees().FirstOrDefault(w =>
-            !string.IsNullOrWhiteSpace(w.Path) &&
             !string.IsNullOrWhiteSpace(w.RunSessionId) &&
-            string.Equals(w.Path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), normalized, StringComparison.OrdinalIgnoreCase));
+            WorkspacePath.IsSame(w.Path, workingDirectory));
         if (matchedWt is not null)
         {
             var agent = matchedWt.RunAgentType ?? AgentType.Claude;
@@ -3033,9 +3014,8 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
 
         var matchedProj = _workspaceState.GetAllProjects().FirstOrDefault(p =>
-            !string.IsNullOrWhiteSpace(p.RootPath) &&
             p.ResumableSessionId is not null &&
-            string.Equals(p.RootPath.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), normalized, StringComparison.OrdinalIgnoreCase));
+            WorkspacePath.IsSame(p.RootPath, workingDirectory));
         if (matchedProj is not null)
         {
             var agent = matchedProj.RunAgentType ?? AgentType.Claude;
@@ -3075,15 +3055,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             return null;
         }
 
-        var normalized = path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return _workspaceState.GetAllWorktrees()
-            .Where(w => !string.IsNullOrWhiteSpace(w.Path))
-            .Select(w => (w.Id, Root: w.Path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
-            .Where(w => string.Equals(normalized, w.Root, StringComparison.OrdinalIgnoreCase) ||
-                        normalized.StartsWith(w.Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(w => w.Root.Length)
-            .Select(w => w.Id)
-            .FirstOrDefault();
+        return FindWorktreeContaining(path)?.Id;
     }
 
     private string? ResolveProjectIdForPath(string? path)
@@ -3093,26 +3065,20 @@ public sealed partial class MainShellViewModel : ObservableObject
             return Workspace.ActiveProjectId;
         }
 
-        foreach (var wt in _workspaceState.GetAllWorktrees())
-        {
-            if (!string.IsNullOrWhiteSpace(wt.Path) &&
-                path.StartsWith(wt.Path, StringComparison.OrdinalIgnoreCase))
-            {
-                return wt.ProjectId;
-            }
-        }
-
-        foreach (var proj in _workspaceState.GetAllProjects())
-        {
-            if (!string.IsNullOrWhiteSpace(proj.RootPath) &&
-                path.StartsWith(proj.RootPath, StringComparison.OrdinalIgnoreCase))
-            {
-                return proj.Id;
-            }
-        }
-
-        return Workspace.ActiveProjectId;
+        return FindWorktreeContaining(path)?.ProjectId ?? FindProjectContaining(path)?.Id ?? Workspace.ActiveProjectId;
     }
+
+    // The innermost workspace holding a path: a project nested in another resolves to the inner one,
+    // and "C:\repo2" never counts as inside "C:\repo".
+    private WorktreeModel? FindWorktreeContaining(string? path) =>
+        _workspaceState.GetAllWorktrees()
+            .Where(w => WorkspacePath.IsSameOrUnder(path, w.Path))
+            .MaxBy(w => WorkspacePath.Normalize(w.Path).Length);
+
+    private ProjectModel? FindProjectContaining(string? path) =>
+        _workspaceState.GetAllProjects()
+            .Where(p => WorkspacePath.IsSameOrUnder(path, p.RootPath))
+            .MaxBy(p => WorkspacePath.Normalize(p.RootPath).Length);
 
     private void OnWorkspaceStateChanged(object? sender, EventArgs e)
     {
