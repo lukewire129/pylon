@@ -312,7 +312,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     public string WorktreeDialogConfirmButtonText => IsNewWorktreeMode ? "워크트리 생성" : "브랜치 생성";
 
     public event EventHandler<BotModel>? BotClicked;
-    public event EventHandler? WorkflowProcessRequested;
     public event EventHandler<ProjectModel>? ProjectClicked;
     public event EventHandler<WorktreeModel>? WorktreeClicked;
     public event EventHandler<WorktreeModel>? WorktreeCreated;
@@ -715,12 +714,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(HasAgentActivities));
-    }
-
-    [RelayCommand]
-    private void OpenWorkflowProcess()
-    {
-        WorkflowProcessRequested?.Invoke(this, EventArgs.Empty);
     }
 
     [RelayCommand(CanExecute = nameof(CanAttachSelectedProjectToWork))]

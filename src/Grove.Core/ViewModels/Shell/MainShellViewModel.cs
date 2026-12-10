@@ -225,7 +225,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         _isDarkTheme = _themeService.IsDarkTheme;
 
         Sidebar.BotClicked += OnBotClicked;
-        Sidebar.WorkflowProcessRequested += OnWorkflowProcessRequested;
         Sidebar.ProjectClicked += OnProjectClicked;
         Sidebar.WorktreeClicked += OnWorktreeClicked;
         Workspace.WorktreeIdForPath = FindWorktreeIdForPath;
@@ -241,7 +240,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Inspector.HistoryOpenRequested += OnHistoryOpenRequested;
         Inspector.BotHarnessDocumentRequested += OnBotHarnessFileRequested;
         Inspector.BotHarnessFileNodeOpened += OnBotHarnessFileNodeOpened;
-        Inspector.WorkflowProcessRequested += OnWorkflowProcessRequested;
         Inspector.BotTerminalFocusRequested += OnBotTerminalFocusRequested;
         Inspector.BotWorkSelected += OnBotWorkSelected;
         Inspector.BotWorktreeSelected += OnBotWorktreeSelected;
@@ -281,12 +279,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
     private void ToggleTheme()
     {
         _themeService.ToggleTheme();
-    }
-
-    [RelayCommand]
-    public void OpenWorkflowProcess()
-    {
-        StatusMessage = "봇·업무 프로세스 탭은 제거되었습니다.";
     }
 
     [RelayCommand]
@@ -1665,9 +1657,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
 
                     break;
 
-                case PersistedTabKind.WorkflowProcess:
-                    OpenWorkflowProcess();
-                    break;
             }
 
             if (restoredTerminal is not null && entry.HasTerminalSplit)
@@ -2558,11 +2547,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         }
 
         return (Workspace.ActiveProjectId, "Workspace");
-    }
-
-    private void OnWorkflowProcessRequested(object? sender, EventArgs e)
-    {
-        OpenWorkflowProcess();
     }
 
     private void OnBotHarnessFileNodeOpened(object? sender, (BotModel Bot, HarnessTreeNode Node, FileReadResult ReadResult) args)

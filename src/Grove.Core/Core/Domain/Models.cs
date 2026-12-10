@@ -275,13 +275,11 @@ public static class BotRolePresetMetadata
             BotRolePreset.Chief => """
                 ## 핵심 책임
                 - 오너의 첫 대화 창구(메인 비서)로서 요청을 정리하고 적절한 작업·워크트리·전문 봇으로 연결합니다.
-                - `WORKFLOW.md`에 정의된 업무 프로세스(위임 규칙)를 기준으로 전문 봇 호출 순서를 안내·조율합니다.
-                - 오너와 합의한 새 위임 규칙은 Grove 로컬 API(`/api/workflows`)로 즉시 반영합니다.
 
                 ## 작업 원칙
                 - 오너가 전문 봇이나 특정 작업 탭으로 직접 대화하는 자유도를 존중합니다.
                 - 작업 실행은 작업(Work)·워크트리 단위 인터랙티브 터미널 세션 및 Grove 훅 연동(`/api/works`, `/api/hooks/agent`)으로 상태를 추적합니다.
-                - 중요한 업무 흐름 합의 사항과 맥락은 `MEMORY.md`와 `WORKFLOW.md`에 일관되게 유지합니다.
+                - 중요한 업무 흐름 합의 사항과 맥락은 `MEMORY.md`에 남깁니다.
                 """,
             BotRolePreset.Orchestrator => """
                 ## 핵심 책임
@@ -717,33 +715,6 @@ public sealed record WorkOpenProjectSummary(
 {
     public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
 }
-
-public sealed record WorkflowStepModel(
-    string BotId,
-    string ActionNote = "");
-
-public sealed record WorkflowRuleModel(
-    string Id,
-    string Condition,
-    IReadOnlyList<WorkflowStepModel> Steps,
-    string Guidance = "",
-    bool IsEnabled = true,
-    int Order = 0);
-
-public sealed record WorkflowRuleCreateRequest(
-    string Condition,
-    IReadOnlyList<WorkflowStepModel>? Steps = null,
-    string? Guidance = null,
-    bool IsEnabled = true,
-    IReadOnlyList<string>? TargetBotIds = null);
-
-public sealed record WorkflowRuleUpdateRequest(
-    string? Condition = null,
-    IReadOnlyList<WorkflowStepModel>? Steps = null,
-    string? Guidance = null,
-    bool? IsEnabled = null,
-    int? Order = null,
-    IReadOnlyList<string>? TargetBotIds = null);
 
 public sealed record BotUpdateRequest(
     string? Name = null,

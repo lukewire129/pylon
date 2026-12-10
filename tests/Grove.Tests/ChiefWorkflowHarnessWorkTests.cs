@@ -33,7 +33,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
 
         try
         {
-            // Write a legacy v3 state.json WITHOUT Chief bot and WITHOUT workflowRules
+            // Write a legacy v3 state.json WITHOUT Chief bot
             const string v3Json = """
             {
               "schemaVersion": 3,
@@ -107,20 +107,18 @@ public sealed class ChiefWorkflowHarnessWorkTests
             Assert.Equal(DefaultBotIds.Chief, allBots[0].Id);
             Assert.Contains(allBots, b => b.Id == "bot-backend" && !b.IsChief);
 
-            // Chief harness scaffolded including WORKFLOW.md
+            // Chief harness scaffolded
             var chief = state.GetChiefBot();
             Assert.True(Directory.Exists(chief.HarnessPath));
             Assert.True(File.Exists(Path.Combine(chief.HarnessPath, BotHarnessService.BotConfigFileName)));
             Assert.True(File.Exists(Path.Combine(chief.HarnessPath, BotHarnessService.SoulFileName)));
             Assert.True(File.Exists(Path.Combine(chief.HarnessPath, BotHarnessService.MemoryFileName)));
             Assert.True(File.Exists(Path.Combine(chief.HarnessPath, BotHarnessService.AgentsFileName)));
-            Assert.True(File.Exists(Path.Combine(chief.HarnessPath, BotHarnessService.WorkflowFileName)));
 
             // Saved state.json upgraded to schemaVersion 4
             using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(statePath, Encoding.UTF8)))
             {
                 Assert.Equal(AppPersistedState.CurrentSchemaVersion, doc.RootElement.GetProperty("schemaVersion").GetInt32());
-                Assert.True(doc.RootElement.TryGetProperty("workflowRules", out _));
             }
 
             // 2. Chief is protected from deletion both in service and in Kestrel API (409 Conflict)
@@ -138,7 +136,6 @@ public sealed class ChiefWorkflowHarnessWorkTests
             Assert.True(editedChief.IsChief);
             Assert.Equal("수석 비서", editedChief.Name);
             Assert.Equal(AgentType.Codex, editedChief.AgentType);
-            Assert.True(File.Exists(Path.Combine(customChiefHarness, BotHarnessService.WorkflowFileName)));
 
             // 4. Cold start in All scope opens Chief terminal as default entry point
             var sessionFactory = new FakePowerShellSessionFactory();
@@ -163,118 +160,6 @@ public sealed class ChiefWorkflowHarnessWorkTests
             Assert.Equal("bot-backend", specialistTerminal.BotId);
 
             shell.Shutdown();
-        }
-        finally
-        {
-            if (Directory.Exists(tempRoot))
-            {
-                Directory.Delete(tempRoot, recursive: true);
-            }
-        }
-    }
-
-    [Fact]
-    public async Task WorkflowProcess_CrudReorderToggle_SyncsWorkflowMd_AndSupportsKestrelApiEndToEnd()
-    {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-wf-e2e-{Guid.NewGuid():N}");
-        var statePath = Path.Combine(tempRoot, "state.json");
-        var botsRoot = Path.Combine(tempRoot, "bots");
-        Directory.CreateDirectory(tempRoot);
-
-        try
-        {
-            var store = new JsonAppStateStore(statePath);
-            var harness = new BotHarnessService(botsRoot);
-            var git = new FakeGitService();
-            var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create(botsRootDirectory: harness.BaseBotsDirectory), harness, store);
-
-            var apiHost = new LocalApiHostService(state);
-            using var cts = new CancellationTokenSource();
-            var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            apiHost.Ready += (_, _) => readyTcs.TrySetResult();
-            await apiHost.StartAsync(cts.Token);
-            await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-            try
-            {
-                var dispatcher = new ImmediateUiDispatcher();
-                var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService(), harness, git);
-                var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), apiHost, botHarnessService: harness);
-                var inspector = new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService(), harness);
-                var shell = new MainShellViewModel(state, apiHost, dispatcher, sidebar, workspace, inspector, botHarnessService: harness);
-
-                var createdRule = state.AddWorkflowRule(new WorkflowRuleCreateRequest(
-                    Condition: "DB 스키마 마이그레이션 요청",
-                    Steps:
-                    [
-                        new WorkflowStepModel("bot-arch", "마이그레이션 설계"),
-                        new WorkflowStepModel("bot-qa", "무손실 롤백 검증")
-                    ],
-                    Guidance: "운영 데이터 백업 절차를 반드시 명시합니다."));
-
-                // WORKFLOW.md in Chief's harness synced immediately
-                var chief = state.GetChiefBot();
-                var workflowMdPath = Path.Combine(chief.HarnessPath, BotHarnessService.WorkflowFileName);
-                Assert.True(File.Exists(workflowMdPath));
-                var mdAfterCreate = await File.ReadAllTextAsync(workflowMdPath, Encoding.UTF8);
-                Assert.Contains("DB 스키마 마이그레이션 요청", mdAfterCreate);
-                Assert.Contains("마이그레이션 설계", mdAfterCreate);
-
-                // 2. Toggle enabled
-                state.UpdateWorkflowRule(createdRule.Id, new WorkflowRuleUpdateRequest(IsEnabled: false));
-                Assert.False(state.GetWorkflowRule(createdRule.Id)!.IsEnabled);
-
-                // 3. Kestrel API GET/POST/PUT/DELETE /api/workflows syncs WORKFLOW.md
-                using var http = new HttpClient { BaseAddress = new Uri(apiHost.BaseUrl) };
-                http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, apiHost.SessionToken);
-
-                var badPost = await http.PostAsJsonAsync(
-                    "/api/workflows",
-                    new WorkflowRuleCreateRequest(Condition: "", Steps: []),
-                    ApiJsonOptions);
-                Assert.Equal(HttpStatusCode.BadRequest, badPost.StatusCode);
-
-                var postResp = await http.PostAsJsonAsync(
-                    "/api/workflows",
-                    new WorkflowRuleCreateRequest(
-                        Condition: "긴급 장애 핫픽스 요청",
-                        Steps: [new WorkflowStepModel("bot-sec", "원인 격리"), new WorkflowStepModel("bot-ci", "즉시 빌드")],
-                        Guidance: "핫픽스 브랜치에서 최소 패치 후 즉시 회귀 점검"),
-                    ApiJsonOptions);
-                Assert.Equal(HttpStatusCode.Created, postResp.StatusCode);
-                var apiRule = await postResp.Content.ReadFromJsonAsync<WorkflowRuleModel>(ApiJsonOptions);
-                Assert.NotNull(apiRule);
-                Assert.Contains(state.GetWorkflowRules(), r => r.Id == apiRule.Id && r.Condition == "긴급 장애 핫픽스 요청");
-
-                var putResp = await http.PutAsJsonAsync(
-                    $"/api/workflows/{apiRule.Id}",
-                    new WorkflowRuleUpdateRequest(Condition: "긴급 장애 핫픽스 (v2)", IsEnabled: false),
-                    ApiJsonOptions);
-                Assert.Equal(HttpStatusCode.OK, putResp.StatusCode);
-                var mdAfterPut = await File.ReadAllTextAsync(workflowMdPath, Encoding.UTF8);
-                Assert.Contains("긴급 장애 핫픽스 (v2)", mdAfterPut);
-                Assert.Contains("[비활성] 긴급 장애 핫픽스 (v2)", mdAfterPut);
-
-                var getList = await http.GetFromJsonAsync<List<WorkflowRuleModel>>("/api/workflows", ApiJsonOptions);
-                Assert.NotNull(getList);
-                Assert.Contains(getList, r => r.Id == apiRule.Id && !r.IsEnabled);
-
-                var delResp = await http.DeleteAsync($"/api/workflows/{apiRule.Id}");
-                Assert.Equal(HttpStatusCode.OK, delResp.StatusCode);
-                Assert.DoesNotContain(state.GetWorkflowRules(), r => r.Id == apiRule.Id);
-
-                var mdAfterDelete = await File.ReadAllTextAsync(workflowMdPath, Encoding.UTF8);
-                Assert.DoesNotContain("긴급 장애 핫픽스 (v2)", mdAfterDelete);
-
-                // 4. Cold reload persists workflow rules cleanly
-                shell.Shutdown();
-                var reloadedState = new WorkspaceStateService(git, seedData: null, harness, new JsonAppStateStore(statePath));
-                Assert.Contains(reloadedState.GetWorkflowRules(), r => r.Condition == "DB 스키마 마이그레이션 요청" && !r.IsEnabled);
-            }
-            finally
-            {
-                await apiHost.StopAsync(CancellationToken.None);
-            }
         }
         finally
         {
@@ -592,7 +477,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
     }
 
     [Fact]
-    public async Task SidebarEmptyHintAndSubtitles_RolePresetFiltering_AndBotDeleteWorkflowSync_BehaveCleanly()
+    public async Task SidebarEmptyHintAndSubtitles_RolePresetFiltering_BehaveCleanly()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-ux-reg-{Guid.NewGuid():N}");
         var botsRoot = Path.Combine(tempRoot, "bots");
@@ -644,28 +529,6 @@ public sealed class ChiefWorkflowHarnessWorkTests
             await inspector.LoadBotAsync(chief);
             Assert.Contains(BotRolePreset.Chief, inspector.AvailableBotRolePresets);
 
-            // 4. Approving a specialist bot deletion immediately re-syncs WORKFLOW.md
-            var removableBot = state.AddBot(
-                "임시전문봇",
-                "임시 테스트",
-                AgentType.Codex,
-                "삭제 후 WORKFLOW.md 동기화 테스트",
-                activeWorkId: null,
-                harnessPath: null,
-                rolePreset: BotRolePreset.Custom,
-                scaffoldHarness: true);
-            state.AddWorkflowRule(new WorkflowRuleCreateRequest(
-                "임시 전문 봇 위임 규칙",
-                [new WorkflowStepModel(removableBot.Id, "임시 실행")]));
-
-            var workflowMdPath = Path.Combine(chief.HarnessPath, BotHarnessService.WorkflowFileName);
-            Assert.Contains("임시전문봇", await File.ReadAllTextAsync(workflowMdPath, Encoding.UTF8));
-
-            Assert.True(state.DeleteBot(removableBot.Id, preserveHarnessOnDisk: true));
-
-            var syncedMd = await File.ReadAllTextAsync(workflowMdPath, Encoding.UTF8);
-            Assert.DoesNotContain("임시전문봇", syncedMd);
-
             shell.Shutdown();
         }
         finally
@@ -708,7 +571,6 @@ public sealed class ChiefWorkflowHarnessWorkTests
             Assert.Empty(state.GetAllProjects());
             Assert.Empty(state.GetWorks());
             Assert.Empty(state.GetAllWorktrees());
-            Assert.Empty(state.GetWorkflowRules());
         }
         finally
         {

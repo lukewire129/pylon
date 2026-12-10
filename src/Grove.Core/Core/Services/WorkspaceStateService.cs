@@ -31,12 +31,6 @@ public interface IWorkspaceStateService
     IReadOnlyList<WorkModel> GetWorks();
     WorkModel AddWork(WorkCreateRequest request);
     WorkModel? UpdateWork(string workId, WorkUpdateRequest request);
-    IReadOnlyList<WorkflowRuleModel> GetWorkflowRules();
-    WorkflowRuleModel? GetWorkflowRule(string ruleId);
-    WorkflowRuleModel AddWorkflowRule(WorkflowRuleCreateRequest request);
-    WorkflowRuleModel? UpdateWorkflowRule(string ruleId, WorkflowRuleUpdateRequest request);
-    bool DeleteWorkflowRule(string ruleId);
-    bool MoveWorkflowRule(string ruleId, int delta);
 
     BotModel? GetBot(string botId);
     ProjectModel? GetProject(string projectId);
@@ -155,7 +149,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private readonly List<WorktreeModel> _worktrees;
     private readonly List<SubtaskModel> _subtasks;
     private readonly List<WorkModel> _works;
-    private readonly List<WorkflowRuleModel> _workflowRules;
     private readonly List<ChatMessageModel> _generalChatMessages = [];
     private AppUiState _lastUiState;
 
@@ -201,17 +194,13 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _worktrees = loaded.Worktrees ?? [];
             _subtasks = loaded.Subtasks ?? [];
             _works = loaded.Works ?? [];
-            _workflowRules = loaded.WorkflowRules is not null
-                ? loaded.WorkflowRules.ToList()
-                : [];
             var migrated = loaded.SchemaVersion < AppPersistedState.CurrentSchemaVersion;
             var chiefInserted = EnsureChiefBotLocked();
             NormalizeAllWorktreesLocked();
-            NormalizeWorkflowRulesLocked();
 
             if (_enableDiskHarnessSync)
             {
-                InitializeChiefHarnessAndWorkflowDoc();
+                InitializeChiefHarness();
             }
 
             // Write the Idle reset back so other clients (the `grove` TUI) don't keep showing stale runs.
@@ -233,9 +222,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _worktrees = seedData.Worktrees;
             _subtasks = seedData.Subtasks;
             _works = seedData.Works;
-            _workflowRules = seedData.WorkflowRules is not null
-                ? seedData.WorkflowRules.ToList()
-                : SampleWorkspaceSeed.CreateDefaultWorkflowRules();
         }
         else
         {
@@ -245,15 +231,13 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _worktrees = [];
             _subtasks = [];
             _works = [];
-            _workflowRules = [];
         }
         EnsureChiefBotLocked();
         NormalizeAllWorktreesLocked();
-        NormalizeWorkflowRulesLocked();
 
         if (_enableDiskHarnessSync)
         {
-            InitializeChiefHarnessAndWorkflowDoc();
+            InitializeChiefHarness();
         }
 
         var initialUi = new AppUiState(
@@ -1490,11 +1474,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         BotHarnessService.SyncBotMetadataIfExists(updated);
-        if (_enableDiskHarnessSync)
-        {
-            SyncWorkflowDocumentSafe();
-        }
-
         PersistIfStoreConfigured();
         StateChanged?.Invoke(this, EventArgs.Empty);
         return updated;
@@ -1551,11 +1530,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         if (!preserveHarnessOnDisk)
         {
             _botHarnessService.DeleteHarnessDirectory(removedBot.HarnessPath);
-        }
-
-        if (_enableDiskHarnessSync)
-        {
-            SyncWorkflowDocumentSafe();
         }
 
         PersistIfStoreConfigured();
@@ -1643,8 +1617,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 _worktrees.ToList(),
                 _subtasks.ToList(),
                 _works.ToList(),
-                uiState,
-                _workflowRules.OrderBy(r => r.Order).ToList());
+                uiState);
         }
     }
 
@@ -2392,135 +2365,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return changed;
     }
 
-    public IReadOnlyList<WorkflowRuleModel> GetWorkflowRules()
-    {
-        lock (_sync)
-        {
-            return _workflowRules.OrderBy(r => r.Order).ToList();
-        }
-    }
-
-    public WorkflowRuleModel? GetWorkflowRule(string ruleId)
-    {
-        if (string.IsNullOrWhiteSpace(ruleId))
-        {
-            return null;
-        }
-
-        lock (_sync)
-        {
-            return _workflowRules.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
-        }
-    }
-
-    public WorkflowRuleModel AddWorkflowRule(WorkflowRuleCreateRequest request)
-    {
-        var condition = request.Condition?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(condition))
-        {
-            throw new ArgumentException("상황/조건(When)을 입력해 주세요.", nameof(request));
-        }
-
-        WorkflowRuleModel created;
-        lock (_sync)
-        {
-            var steps = ResolveWorkflowStepsLocked(request.Steps, request.TargetBotIds);
-            if (steps.Count == 0)
-            {
-                throw new ArgumentException("최소 1개 이상의 대상 봇 단계를 지정해 주세요.", nameof(request));
-            }
-
-            created = new WorkflowRuleModel(
-                $"wf-{Guid.NewGuid().ToString("N")[..8]}",
-                condition,
-                steps,
-                request.Guidance?.Trim() ?? string.Empty,
-                request.IsEnabled,
-                Order: _workflowRules.Count);
-
-            _workflowRules.Add(created);
-            NormalizeWorkflowRulesLocked();
-            created = _workflowRules.First(r => r.Id == created.Id);
-        }
-
-        if (_enableDiskHarnessSync)
-        {
-            SyncWorkflowDocumentSafe();
-        }
-
-        PersistIfStoreConfigured();
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        return created;
-    }
-
-    public WorkflowRuleModel? UpdateWorkflowRule(string ruleId, WorkflowRuleUpdateRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(ruleId))
-        {
-            return null;
-        }
-
-        WorkflowRuleModel updated;
-        lock (_sync)
-        {
-            var idx = _workflowRules.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0)
-            {
-                return null;
-            }
-
-            var current = _workflowRules[idx];
-            var nextCondition = request.Condition is null ? current.Condition : request.Condition.Trim();
-            if (string.IsNullOrWhiteSpace(nextCondition))
-            {
-                throw new ArgumentException("상황/조건(When)을 입력해 주세요.", nameof(request));
-            }
-
-            IReadOnlyList<WorkflowStepModel> nextSteps;
-            if (request.Steps is not null || request.TargetBotIds is not null)
-            {
-                nextSteps = ResolveWorkflowStepsLocked(request.Steps, request.TargetBotIds);
-                if (nextSteps.Count == 0)
-                {
-                    throw new ArgumentException("최소 1개 이상의 대상 봇 단계를 지정해 주세요.", nameof(request));
-                }
-            }
-            else
-            {
-                nextSteps = current.Steps;
-            }
-
-            updated = current with
-            {
-                Condition = nextCondition,
-                Steps = nextSteps,
-                Guidance = request.Guidance is null ? current.Guidance : request.Guidance.Trim(),
-                IsEnabled = request.IsEnabled ?? current.IsEnabled,
-                Order = request.Order ?? current.Order
-            };
-
-            _workflowRules[idx] = updated;
-            if (request.Order.HasValue)
-            {
-                var clampedIndex = Math.Clamp(request.Order.Value, 0, _workflowRules.Count - 1);
-                _workflowRules.RemoveAt(idx);
-                _workflowRules.Insert(clampedIndex, updated);
-            }
-
-            NormalizeWorkflowRulesLocked();
-            updated = _workflowRules.First(r => string.Equals(r.Id, current.Id, StringComparison.OrdinalIgnoreCase));
-        }
-
-        if (_enableDiskHarnessSync)
-        {
-            SyncWorkflowDocumentSafe();
-        }
-
-        PersistIfStoreConfigured();
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        return updated;
-    }
-
     public ProjectModel? UpdateProjectRemoteSync(string projectId, int aheadCount, int behindCount)
     {
         if (string.IsNullOrWhiteSpace(projectId))
@@ -2635,76 +2479,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return updated;
     }
 
-    public bool DeleteWorkflowRule(string ruleId)
-    {
-        if (string.IsNullOrWhiteSpace(ruleId))
-        {
-            return false;
-        }
-
-        lock (_sync)
-        {
-            var idx = _workflowRules.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0)
-            {
-                return false;
-            }
-
-            _workflowRules.RemoveAt(idx);
-            NormalizeWorkflowRulesLocked();
-        }
-
-        if (_enableDiskHarnessSync)
-        {
-            SyncWorkflowDocumentSafe();
-        }
-
-        PersistIfStoreConfigured();
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        return true;
-    }
-
-    public bool MoveWorkflowRule(string ruleId, int delta)
-    {
-        if (string.IsNullOrWhiteSpace(ruleId) || delta == 0)
-        {
-            return false;
-        }
-
-        lock (_sync)
-        {
-            var ordered = _workflowRules.OrderBy(r => r.Order).ToList();
-            var idx = ordered.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0)
-            {
-                return false;
-            }
-
-            var targetIdx = Math.Clamp(idx + delta, 0, ordered.Count - 1);
-            if (targetIdx == idx)
-            {
-                return false;
-            }
-
-            var moving = ordered[idx];
-            ordered.RemoveAt(idx);
-            ordered.Insert(targetIdx, moving);
-
-            _workflowRules.Clear();
-            _workflowRules.AddRange(ordered);
-            NormalizeWorkflowRulesLocked();
-        }
-
-        if (_enableDiskHarnessSync)
-        {
-            SyncWorkflowDocumentSafe();
-        }
-
-        PersistIfStoreConfigured();
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        return true;
-    }
-
     private bool EnsureChiefBotLocked()
     {
         var chiefIdx = _bots.FindIndex(b => b.IsChief);
@@ -2747,104 +2521,21 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return inserted;
     }
 
-    private void InitializeChiefHarnessAndWorkflowDoc()
+    private void InitializeChiefHarness()
     {
         try
         {
             BotModel chief;
-            List<WorkflowRuleModel> rulesSnapshot;
-            List<BotModel> botsSnapshot;
             lock (_sync)
             {
                 chief = _bots.First(b => b.IsChief);
-                rulesSnapshot = _workflowRules.OrderBy(r => r.Order).ToList();
-                botsSnapshot = _bots.ToList();
             }
 
             _botHarnessService.ScaffoldHarness(chief);
-            _botHarnessService.SyncWorkflowDocument(chief, rulesSnapshot, botsSnapshot);
         }
         catch
         {
             // Keep initialization resilient if harness path is temporarily inaccessible.
-        }
-    }
-
-    private void SyncWorkflowDocumentSafe()
-    {
-        try
-        {
-            BotModel? chief;
-            List<WorkflowRuleModel> rulesSnapshot;
-            List<BotModel> botsSnapshot;
-            lock (_sync)
-            {
-                chief = _bots.FirstOrDefault(b => b.IsChief);
-                rulesSnapshot = _workflowRules.OrderBy(r => r.Order).ToList();
-                botsSnapshot = _bots.ToList();
-            }
-
-            if (chief is null)
-            {
-                return;
-            }
-
-            _botHarnessService.SyncWorkflowDocument(chief, rulesSnapshot, botsSnapshot);
-        }
-        catch
-        {
-            // Keep state mutations resilient even if WORKFLOW.md is locked externally.
-        }
-    }
-
-    private IReadOnlyList<WorkflowStepModel> ResolveWorkflowStepsLocked(
-        IReadOnlyList<WorkflowStepModel>? rawSteps,
-        IReadOnlyList<string>? fallbackBotIds)
-    {
-        var steps = new List<WorkflowStepModel>();
-        if (rawSteps is { Count: > 0 })
-        {
-            foreach (var raw in rawSteps)
-            {
-                if (string.IsNullOrWhiteSpace(raw.BotId))
-                {
-                    continue;
-                }
-
-                var trimmedId = raw.BotId.Trim();
-                var matched = _bots.FirstOrDefault(b => string.Equals(b.Id, trimmedId, StringComparison.OrdinalIgnoreCase));
-                var canonicalId = matched?.Id ?? trimmedId;
-                steps.Add(new WorkflowStepModel(canonicalId, raw.ActionNote?.Trim() ?? string.Empty));
-            }
-        }
-        else if (fallbackBotIds is { Count: > 0 })
-        {
-            foreach (var rawId in fallbackBotIds)
-            {
-                if (string.IsNullOrWhiteSpace(rawId))
-                {
-                    continue;
-                }
-
-                var trimmedId = rawId.Trim();
-                var matched = _bots.FirstOrDefault(b => string.Equals(b.Id, trimmedId, StringComparison.OrdinalIgnoreCase));
-                var canonicalId = matched?.Id ?? trimmedId;
-                steps.Add(new WorkflowStepModel(canonicalId));
-            }
-        }
-
-        return steps;
-    }
-
-    private void NormalizeWorkflowRulesLocked()
-    {
-        for (var i = 0; i < _workflowRules.Count; i++)
-        {
-            var rule = _workflowRules[i];
-            if (rule.Order != i)
-            {
-                _workflowRules[i] = rule with { Order = i };
-            }
         }
     }
 

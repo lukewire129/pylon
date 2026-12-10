@@ -60,7 +60,6 @@ public sealed class TabKindToSymbolConverter : IValueConverter
         return value switch
         {
             WorkspaceTabKind.WorkGraph => SymbolRegular.Share24,
-            WorkspaceTabKind.WorkflowProcess => SymbolRegular.Organization20,
             WorkspaceTabKind.AgentTerminal => SymbolRegular.Bot24,
             WorkspaceTabKind.PowerShellTerminal => SymbolRegular.WindowConsole20,
             WorkspaceTabKind.CodeViewer => SymbolRegular.Code24,

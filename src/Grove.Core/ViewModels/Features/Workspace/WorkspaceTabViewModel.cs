@@ -7,7 +7,6 @@ public enum WorkspaceTabKind
 {
     GroupChat,
     WorkGraph,
-    WorkflowProcess,
     AgentTerminal,
     PowerShellTerminal,
     DocumentWorkspace,

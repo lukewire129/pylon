@@ -314,7 +314,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return true;
         }
 
-        if (tab.Kind is WorkspaceTabKind.WorkGraph or WorkspaceTabKind.WorkflowProcess or WorkspaceTabKind.GroupChat)
+        if (tab.Kind is WorkspaceTabKind.WorkGraph or WorkspaceTabKind.GroupChat)
         {
             return true;
         }
