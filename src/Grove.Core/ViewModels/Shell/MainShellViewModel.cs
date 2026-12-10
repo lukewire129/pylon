@@ -2903,17 +2903,22 @@ public sealed partial class MainShellViewModel : ObservableObject
                 return;
             }
 
+            // This window's terminals for it are closed as part of the cleanup; anything else still open blocks it.
+            var ownSessions = Workspace.Tabs.OfType<TerminalTabViewModel>()
+                .Where(t => string.Equals(t.WorktreeId, worktree.Id, StringComparison.OrdinalIgnoreCase))
+                .Select(t => t.TabKey)
+                .ToList();
+            if (await IsWorkspaceInUseAsync(AgentActivityBoard.WorktreeKey(worktree.Id), ownSessions, openInThisWindowOnly: () => false))
+            {
+                NotifyWorkspaceCleanup?.Invoke(title, $"'{worktree.Name}'이(가) 아직 다른 화면에 열려 있거나 에이전트가 실행 중이라 정리하지 않았습니다.");
+                return;
+            }
+
             var cleanup = new WorkspaceCleanupService(_gitService);
             var check = await cleanup.CheckWorktreeAsync(worktree, project);
             if (!check.CanProceed)
             {
                 NotifyWorkspaceCleanup?.Invoke(check.Title, check.Message);
-                return;
-            }
-
-            var message = check.Message.Replace("의 카드를 모두 닫았습니다. ", "의 ", StringComparison.Ordinal);
-            if (!ConfirmWorkspaceCleanup(check.Title, message + "\n\n열려 있는 이 워크트리의 터미널은 닫힙니다."))
-            {
                 return;
             }
 
@@ -2928,11 +2933,8 @@ public sealed partial class MainShellViewModel : ObservableObject
                 _workspaceState.DeleteWorktree(worktree.Id);
                 Sidebar.RefreshForScope(SelectedScope?.WorkId);
             }
-            else
-            {
-                NotifyWorkspaceCleanup?.Invoke(check.Title, result.Message);
-            }
 
+            NotifyWorkspaceCleanup?.Invoke(check.Title, result.Message);
             StatusMessage = result.Message;
         }
         catch (Exception ex)
@@ -2946,6 +2948,22 @@ public sealed partial class MainShellViewModel : ObservableObject
     /// refused while there are uncommitted changes or unpushed commits, branch deleted only if merged —
     /// or to drop a main repository from the list (files untouched).
     /// </summary>
+    /// <summary>
+    /// The shared "still open somewhere" rule (WorkspaceCleanupService.IsWorkspaceInUse) over the terminal
+    /// daemon, which sees every window. Without the daemon only this window is visible.
+    /// </summary>
+    private async Task<bool> IsWorkspaceInUseAsync(string boardKey, IReadOnlyCollection<string> endingSessionKeys, Func<bool> openInThisWindowOnly)
+    {
+        if (!Workspace.UsesTerminalDaemon)
+        {
+            return openInThisWindowOnly();
+        }
+
+        var sessions = await GroveTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
+        return WorkspaceCleanupService.IsWorkspaceInUse(
+            sessions, boardKey, _workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees(), endingSessionKeys);
+    }
+
     private async Task OfferCleanupAfterLastCardClosedAsync(WorkspaceTabViewModel closed)
     {
         if (_isShuttingDown || ConfirmWorkspaceCleanup is null)
@@ -2969,12 +2987,15 @@ public sealed partial class MainShellViewModel : ObservableObject
                 worktree = null; // the main checkout is handled as the project itself
             }
 
-            // Still open somewhere (another tab, or an agent kept running detached)? Then it's not the last card.
-            var stillOpen = worktree is not null
+            // Still open somewhere (another tab here, a TUI card, an agent left running)? Then it's not the last card.
+            var stillOpenHere = worktree is not null
                 ? Workspace.Tabs.OfType<TerminalTabViewModel>().Any(t => string.Equals(t.WorktreeId, worktree.Id, StringComparison.OrdinalIgnoreCase))
-                  || Sidebar.AgentActivityGroups.SelectMany(g => g.Items).Any(i => string.Equals(i.WorktreeId, worktree.Id, StringComparison.OrdinalIgnoreCase) && i.Bucket != AgentActivityBucket.NeedsReview && i.Bucket != AgentActivityBucket.IdleOrReviewed)
                 : Workspace.Tabs.Any(t => string.Equals(t.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase));
-            if (stillOpen)
+            var boardKey = worktree is not null ? AgentActivityBoard.WorktreeKey(worktree.Id) : AgentActivityBoard.ProjectKey(project.Id);
+            if (stillOpenHere || await IsWorkspaceInUseAsync(boardKey, [closed.TabKey], openInThisWindowOnly: () =>
+                    worktree is not null && Sidebar.AgentActivityGroups.SelectMany(g => g.Items).Any(i =>
+                        string.Equals(i.WorktreeId, worktree.Id, StringComparison.OrdinalIgnoreCase) &&
+                        i.Bucket is AgentActivityBucket.Running or AgentActivityBucket.WaitingForUser)))
             {
                 return;
             }
@@ -3002,11 +3023,15 @@ public sealed partial class MainShellViewModel : ObservableObject
                 return;
             }
 
-            var confirmed = false;
-            _dispatcher.Invoke(() => confirmed = ConfirmWorkspaceCleanup(check.Title, check.Message));
-            if (!confirmed)
+            // Nothing would be lost by removing a worktree (the check passed), so it goes without asking.
+            if (check.AsksFirst)
             {
-                return;
+                var confirmed = false;
+                _dispatcher.Invoke(() => confirmed = ConfirmWorkspaceCleanup(check.Title, check.Message));
+                if (!confirmed)
+                {
+                    return;
+                }
             }
 
             string message;
@@ -3017,10 +3042,8 @@ public sealed partial class MainShellViewModel : ObservableObject
                 {
                     _workspaceState.DeleteWorktree(worktree.Id);
                 }
-                else
-                {
-                    _dispatcher.Invoke(() => NotifyWorkspaceCleanup?.Invoke(check.Title, result.Message));
-                }
+
+                _dispatcher.Invoke(() => NotifyWorkspaceCleanup?.Invoke(check.Title, result.Message));
                 message = result.Message;
             }
             else

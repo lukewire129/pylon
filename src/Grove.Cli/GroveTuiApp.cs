@@ -896,7 +896,7 @@ internal static class GroveTuiApp
                         AgentActivityBoard.ResolveBoardKeyForDirectory(s.WorkingDirectory, knownProjects, knownWorktrees),
                         boardKey, StringComparison.OrdinalIgnoreCase))
                     .ToList();
-                if (mine.Any(s => s.ClientCount > 0 || !string.IsNullOrWhiteSpace(s.ActiveAgent)))
+                if (WorkspaceCleanupService.IsWorkspaceInUse(sessions, boardKey, knownProjects, knownWorktrees))
                 {
                     Notice("정리 보류", "이 작업공간이 아직 다른 화면에 열려 있거나 에이전트가 실행 중이라 정리하지 않았습니다.");
                     return; // still open in the app, or an agent is working there
@@ -927,7 +927,7 @@ internal static class GroveTuiApp
                 }
 
                 var targetWt = wt;
-                pendingPrompt = (check.Title, check.Message, async () =>
+                async Task RunCleanupAsync()
                 {
                     foreach (var s in mine)
                     {
@@ -953,8 +953,17 @@ internal static class GroveTuiApp
                     pendingPrompt = (check.Title, message, null);
                     dirty = true;
                     await ReloadEntriesAsync();
-                });
-                dirty = true;
+                }
+
+                if (check.AsksFirst)
+                {
+                    pendingPrompt = (check.Title, check.Message, RunCleanupAsync);
+                    dirty = true;
+                }
+                else
+                {
+                    await RunCleanupAsync(); // nothing would be lost: remove it now, then say what was done
+                }
             }
             catch
             {

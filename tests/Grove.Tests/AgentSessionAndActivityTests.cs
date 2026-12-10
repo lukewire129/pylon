@@ -263,7 +263,7 @@ public sealed class AgentSessionAndActivityTests
     }
 
     [Fact]
-    public async Task Cleanup_RefusesDirtyOrUnpushedWorktree_AndNeverTouchesMain()
+    public async Task Cleanup_RefusesDirtyWorktree_OrBranchWithCommitsMainLacks_AndNeverTouchesMain()
     {
         var (project, worktree, root) = CleanupFixture();
         try
@@ -279,10 +279,13 @@ public sealed class AgentSessionAndActivityTests
             Assert.Contains("커밋하지 않은 변경 1개", dirty.Message);
 
             git.ChangedFiles = [];
-            git.UnpushedCount = 2;
-            var unpushed = await service.CheckWorktreeAsync(worktree, project);
-            Assert.False(unpushed.CanProceed);
-            Assert.Contains("푸시하지 않은 커밋 2개", unpushed.Message);
+            git.CommitsNotInMain = ("main", 2);
+            var ahead = await service.CheckWorktreeAsync(worktree, project);
+            Assert.False(ahead.CanProceed);
+            Assert.Contains("main에 없는 커밋 2개", ahead.Message);
+
+            git.CommitsNotInMain = null; // neither main nor master: nothing to compare with, so keep it
+            Assert.False((await service.CheckWorktreeAsync(worktree, project)).CanProceed);
 
             var main = worktree with { Path = project.RootPath };
             Assert.False((await service.CheckWorktreeAsync(main, project)).CanProceed);
@@ -296,22 +299,43 @@ public sealed class AgentSessionAndActivityTests
     }
 
     [Fact]
-    public async Task Cleanup_RemovesCleanWorktree_WithoutForce_AndDeletesBranchOnlyIfMerged()
+    public async Task Cleanup_WorktreeSameAsMain_IsRemovedWithoutAsking_WithItsBranch()
     {
         var (project, worktree, root) = CleanupFixture();
         try
         {
             var git = new FakeGitService();
             var service = new WorkspaceCleanupService(git);
-            Assert.True((await service.CheckWorktreeAsync(worktree, project)).CanProceed);
+            var check = await service.CheckWorktreeAsync(worktree, project);
+            Assert.True(check.CanProceed);
+            Assert.False(check.AsksFirst); // nothing would be lost
+            Assert.True(WorkspaceCleanupService.CheckProject(new ProjectModel("p1", "Alpha", @"C:\repo", "main", "", IsRealPath: true), 0).AsksFirst);
 
-            git.NextDeleteBranchResult = new GitOperationResult(false, "not fully merged");
             var result = await service.RemoveWorktreeAsync(worktree, project);
 
             Assert.True(result.Succeeded);
+            Assert.True(result.BranchDeleted);
+            Assert.Equal((project.RootPath, worktree.Path, false), git.RemoveWorktreeCalls.Single()); // folder: never forced
+            Assert.True(git.DeleteBranchCalls.Single().Force); // all its commits are in main
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Cleanup_BranchWithOwnCommits_IsOnlyDeletedIfGitConsidersItMerged()
+    {
+        var (project, worktree, root) = CleanupFixture();
+        try
+        {
+            var git = new FakeGitService { CommitsNotInMain = ("main", 1), NextDeleteBranchResult = new GitOperationResult(false, "not fully merged") };
+            var result = await new WorkspaceCleanupService(git).RemoveWorktreeAsync(worktree, project);
+
+            Assert.True(result.Succeeded);
             Assert.False(result.BranchDeleted);
-            Assert.Equal((project.RootPath, worktree.Path, false), git.RemoveWorktreeCalls.Single());
-            Assert.False(git.DeleteBranchCalls.Single().Force); // `git branch -d`, never -D
+            Assert.False(git.DeleteBranchCalls.Single().Force); // `git branch -d`
         }
         finally
         {

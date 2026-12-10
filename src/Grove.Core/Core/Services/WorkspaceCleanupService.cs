@@ -1,11 +1,12 @@
 using Grove.Core.Core.Domain;
+using Grove.Core.ViewModels.Features.Sidebar;
 
 namespace Grove.Core.Core.Services;
 
 /// <summary>What closing the last card of a workspace may offer to clean up.</summary>
 public enum WorkspaceCleanupKind
 {
-    /// <summary>A git worktree other than the main checkout: folder removed, branch deleted only if merged.</summary>
+    /// <summary>A git worktree other than the main checkout: folder and branch removed when nothing would be lost.</summary>
     RemoveWorktree,
 
     /// <summary>The main repository: only dropped from Grove's list, files untouched.</summary>
@@ -16,14 +17,21 @@ public sealed record WorkspaceCleanupCheck(
     WorkspaceCleanupKind Kind,
     bool CanProceed,
     string Title,
-    string Message);
+    string Message)
+{
+    /// <summary>
+    /// A worktree is removed without asking once the check passed (nothing would be lost: no uncommitted
+    /// changes, no commits main/master lacks); only dropping a project from the list is asked first.
+    /// </summary>
+    public bool AsksFirst => Kind == WorkspaceCleanupKind.ForgetProject;
+}
 
 public sealed record WorkspaceCleanupResult(bool Succeeded, string Message, bool BranchDeleted = false);
 
 /// <summary>
 /// Shared by the WPF app and the `grove` TUI so both apply the same safety rules:
-/// never clean the main checkout, refuse while there are uncommitted changes or unpushed commits,
-/// delete the branch only when git considers it merged (`git branch -d`).
+/// never clean a workspace still open somewhere, never the main checkout, refuse while there are
+/// uncommitted changes or commits main/master doesn't have (they'd be lost with the branch).
 /// </summary>
 public sealed class WorkspaceCleanupService
 {
@@ -62,17 +70,23 @@ public sealed class WorkspaceCleanupService
                 $"'{worktree.Name}'에 커밋하지 않은 변경 {changes.Count}개가 있어 정리하지 않았습니다. 커밋하거나 되돌린 뒤 다시 닫아 주세요.");
         }
 
-        var unpushed = await _git.GetUnpushedCommitCountAsync(worktree.Path, cancellationToken).ConfigureAwait(false);
-        if (unpushed > 0)
+        var branch = string.IsNullOrWhiteSpace(worktree.BranchName) ? "(브랜치 없음)" : worktree.BranchName;
+        var notInMain = await _git.GetCommitsNotInMainAsync(worktree.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (notInMain is not { } diff)
         {
             return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, false, title,
-                $"'{worktree.Name}'에 푸시하지 않은 커밋 {unpushed}개가 있어 정리하지 않았습니다. 푸시한 뒤 다시 닫아 주세요.");
+                $"main / master 브랜치를 찾지 못해 '{branch}'를 비교할 수 없습니다. 정리하지 않았습니다.");
         }
 
-        var branch = string.IsNullOrWhiteSpace(worktree.BranchName) ? "(브랜치 없음)" : worktree.BranchName;
+        if (diff.Count > 0)
+        {
+            return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, false, title,
+                $"브랜치 '{branch}'가 {diff.BaseBranch}와 다릅니다 ({diff.BaseBranch}에 없는 커밋 {diff.Count}개). " +
+                "병합하거나 확인한 뒤 다시 닫아 주세요. 정리하지 않았습니다.");
+        }
+
         return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, true, title,
-            $"'{worktree.Name}'의 카드를 모두 닫았습니다. 워크트리 폴더를 삭제할까요?\n\n" +
-            $"폴더: {worktree.Path}\n브랜치: {branch} (main에 병합된 경우에만 함께 삭제)");
+            $"'{worktree.Name}'은(는) {diff.BaseBranch}와 같습니다. 폴더 {worktree.Path}와 브랜치 '{branch}'를 삭제합니다.");
     }
 
     public static WorkspaceCleanupCheck CheckProject(ProjectModel project, int registeredWorktreeCount)
@@ -89,7 +103,10 @@ public sealed class WorkspaceCleanupService
             $"폴더와 파일은 그대로 둡니다: {project.RootPath}");
     }
 
-    /// <summary>Removes the worktree on disk (never forced) and deletes its branch if merged. State is not touched.</summary>
+    /// <summary>
+    /// Removes the worktree on disk (never forced) and its branch when main/master already has all of its
+    /// commits (otherwise only when git considers it merged). State is not touched.
+    /// </summary>
     public async Task<WorkspaceCleanupResult> RemoveWorktreeAsync(
         WorktreeModel worktree,
         ProjectModel project,
@@ -99,6 +116,10 @@ public sealed class WorkspaceCleanupService
         {
             return new WorkspaceCleanupResult(false, "main 저장소는 정리하지 않습니다.");
         }
+
+        // Compared before the folder goes: the branch's own commits are read in the worktree.
+        var branchInMain = worktree.IsRealPath && Directory.Exists(worktree.Path) &&
+                           await _git.GetCommitsNotInMainAsync(worktree.Path, cancellationToken: cancellationToken).ConfigureAwait(false) is { Count: 0 };
 
         if (worktree.IsRealPath && Directory.Exists(worktree.Path))
         {
@@ -124,14 +145,31 @@ public sealed class WorkspaceCleanupService
         var branchDeleted = false;
         if (!string.IsNullOrWhiteSpace(worktree.BranchName))
         {
-            // `git branch -d` refuses unmerged branches: exactly "delete only when merged".
-            var branchResult = await _git.DeleteLocalBranchAsync(project.RootPath, worktree.BranchName, force: false, cancellationToken).ConfigureAwait(false);
+            // Every commit is in main/master: safe to force (`-d` alone would also check the main checkout's
+            // current branch, which may be something else). Otherwise `-d` keeps unmerged branches.
+            var branchResult = await _git.DeleteLocalBranchAsync(project.RootPath, worktree.BranchName, force: branchInMain, cancellationToken).ConfigureAwait(false);
             branchDeleted = branchResult.Succeeded;
         }
 
         var message = branchDeleted
-            ? $"워크트리 '{worktree.Name}'와 병합된 브랜치 '{worktree.BranchName}'를 정리했습니다."
+            ? $"워크트리 '{worktree.Name}'의 폴더와 브랜치 '{worktree.BranchName}'를 삭제했습니다."
             : $"워크트리 '{worktree.Name}'를 정리했습니다. 브랜치 '{worktree.BranchName}'는 병합되지 않아 남겨 두었습니다.";
         return new WorkspaceCleanupResult(true, message, branchDeleted);
     }
+
+    /// <summary>
+    /// The workspace still has a terminal open (an app tab or a TUI card, agent or plain shell) or an agent
+    /// running there. Sessions in <paramref name="endingSessionKeys"/> are being closed right now and don't count.
+    /// </summary>
+    public static bool IsWorkspaceInUse(
+        IEnumerable<DaemonSessionInfo> sessions,
+        string boardKey,
+        IReadOnlyCollection<ProjectModel> projects,
+        IReadOnlyCollection<WorktreeModel> worktrees,
+        IReadOnlyCollection<string>? endingSessionKeys = null) =>
+        sessions.Any(s =>
+            s.IsRunning &&
+            (endingSessionKeys is null || !endingSessionKeys.Contains(s.SessionKey, StringComparer.OrdinalIgnoreCase)) &&
+            (s.ClientCount > 0 || !string.IsNullOrWhiteSpace(s.ActiveAgent)) &&
+            string.Equals(AgentActivityBoard.ResolveBoardKeyForDirectory(s.WorkingDirectory, projects, worktrees), boardKey, StringComparison.OrdinalIgnoreCase));
 }

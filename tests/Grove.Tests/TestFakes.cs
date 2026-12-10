@@ -129,6 +129,12 @@ internal sealed class FakeGitService : IGitService
     public Task<int> GetUnpushedCommitCountAsync(string workingDirectory, CancellationToken cancellationToken = default) =>
         Task.FromResult(UnpushedCount);
 
+    /// <summary>Commits the worktree has that main doesn't; null = no main/master to compare with.</summary>
+    public (string BaseBranch, int Count)? CommitsNotInMain { get; set; } = ("main", 0);
+
+    public Task<(string BaseBranch, int Count)?> GetCommitsNotInMainAsync(string workingDirectory, string revision = "HEAD", CancellationToken cancellationToken = default) =>
+        Task.FromResult(CommitsNotInMain);
+
     public Task<GitOperationResult> RemoveWorktreeAsync(string repositoryPath, string worktreePath, bool force = false, CancellationToken cancellationToken = default)
     {
         RemoveWorktreeCalls.Add((repositoryPath, worktreePath, force));

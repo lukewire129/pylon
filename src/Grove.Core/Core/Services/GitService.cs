@@ -101,6 +101,15 @@ public interface IGitService
     Task<int> GetUnpushedCommitCountAsync(
         string workingDirectory,
         CancellationToken cancellationToken = default) => Task.FromResult(0);
+
+    /// <summary>
+    /// How many commits <paramref name="revision"/> has that main (or master) doesn't, with the base used;
+    /// null when the repository has neither (then nothing can be compared).
+    /// </summary>
+    Task<(string BaseBranch, int Count)?> GetCommitsNotInMainAsync(
+        string workingDirectory,
+        string revision = "HEAD",
+        CancellationToken cancellationToken = default) => Task.FromResult<(string, int)?>(null);
 }
 
 public sealed class GitService : IGitService
@@ -788,6 +797,33 @@ public sealed class GitService : IGitService
         }
 
         return 0;
+    }
+
+    public async Task<(string BaseBranch, int Count)?> GetCommitsNotInMainAsync(
+        string workingDirectory,
+        string revision = "HEAD",
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            return null;
+        }
+
+        // The local branch first; a clone that never checked main out still has origin/main.
+        foreach (var candidate in new[] { "main", "master", "origin/main", "origin/master" })
+        {
+            var refName = candidate.StartsWith("origin/", StringComparison.Ordinal) ? $"refs/remotes/{candidate}" : $"refs/heads/{candidate}";
+            var exists = await RunGitAsync(workingDirectory, ["rev-parse", "--verify", "--quiet", refName], GitReadTimeoutMs, cancellationToken);
+            if (exists.ExitCode != 0)
+            {
+                continue;
+            }
+
+            var count = await RunGitAsync(workingDirectory, ["rev-list", "--count", $"{candidate}..{revision}"], GitReadTimeoutMs, cancellationToken);
+            return count.ExitCode == 0 && int.TryParse(count.StdOut.Trim(), out var n) ? (candidate, n) : null;
+        }
+
+        return null;
     }
 
     public IReadOnlyList<string> DiscoverExternalReferencedGitRepos(string workingDirectory)
