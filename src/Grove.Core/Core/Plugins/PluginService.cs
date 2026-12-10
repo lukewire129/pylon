@@ -1,0 +1,634 @@
+using System.Text.Json;
+using Grove.Core.Core.Services;
+
+namespace Grove.Core.Core.Plugins;
+
+public enum PluginStatus
+{
+    /// <summary>Installed but switched off.</summary>
+    Disabled,
+    /// <summary>Switched on, process is up.</summary>
+    Running,
+    /// <summary>Switched on, process is starting or waiting to restart.</summary>
+    Starting,
+    /// <summary>Switched on but keeps crashing; stopped until toggled again.</summary>
+    Failed,
+    /// <summary>Cannot run: broken plugin.json or required Node.js missing.</summary>
+    Unavailable
+}
+
+public sealed record PluginInfo(
+    string Id,
+    string Name,
+    string Version,
+    string Description,
+    bool IsEnabled,
+    PluginStatus Status,
+    string Detail,
+    bool HasCard,
+    string Directory)
+{
+    public bool CanToggle => Status != PluginStatus.Unavailable || IsEnabled;
+}
+
+public interface IPluginService : IDisposable
+{
+    IReadOnlyList<PluginInfo> Plugins { get; }
+    NodeRuntimeInfo Node { get; }
+    string PluginsDirectory { get; }
+    event Action? Changed;
+
+    /// <summary>Re-checks Node.js, syncs bundled plugins into ~/.grove/plugins and rescans the folder.</summary>
+    void Refresh();
+    /// <summary>Starts every plugin the user switched on (call once at app start).</summary>
+    void StartEnabled();
+    bool SetEnabled(string id, bool enabled);
+    IReadOnlyList<string> GetLogs(string id);
+    void StopAll();
+}
+
+public sealed class PluginService : IPluginService
+{
+    private const int MaxLogLines = 500;
+    private const int MaxConsecutiveFailures = 3;
+    private static readonly TimeSpan HealthyRunTime = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan[] DefaultBackoff = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
+
+    private sealed class Slot
+    {
+        public string Id = "";
+        public string Directory = "";
+        public PluginManifest? Manifest;
+        public string? ManifestError;
+        public IPluginProcess? Process;
+        public int Generation;
+        public int Failures;
+        public DateTimeOffset StartedAt;
+        public bool Failed;
+        public bool RestartPending;
+        public CancellationTokenSource? RestartCts;
+        public readonly Queue<string> Logs = new();
+    }
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _enabled = new(StringComparer.Ordinal);
+    // Stopped processes are disposed outside _gate: Process.Dispose can wait for output/exit callbacks, and those take _gate.
+    private readonly List<IPluginProcess> _graveyard = [];
+    private readonly IPluginProcessLauncher _launcher;
+    private readonly INodeRuntimeProbe _nodeProbe;
+    private readonly string? _bundledDirectory;
+    private readonly string _dataDirectory;
+    private readonly string _stateFilePath;
+    private readonly TimeSpan[] _backoff;
+    private bool _disposed;
+    private bool _started;
+    private IReadOnlyList<PluginInfo> _snapshot = [];
+
+    public string PluginsDirectory { get; }
+    public NodeRuntimeInfo Node { get; private set; } = NodeRuntimeInfo.Missing;
+    public IReadOnlyList<PluginInfo> Plugins { get { lock (_gate) { return _snapshot; } } }
+    public event Action? Changed;
+
+    public PluginService(
+        IPluginProcessLauncher launcher,
+        INodeRuntimeProbe nodeProbe,
+        string? pluginsDirectory = null,
+        string? bundledDirectory = null,
+        string? dataDirectory = null,
+        string? stateFilePath = null,
+        TimeSpan[]? restartBackoff = null)
+    {
+        _backoff = restartBackoff is { Length: > 0 } ? restartBackoff : DefaultBackoff;
+        _launcher = launcher;
+        _nodeProbe = nodeProbe;
+        PluginsDirectory = pluginsDirectory ?? Path.Combine(GrovePaths.UserRootDirectory, "plugins");
+        _bundledDirectory = bundledDirectory;
+        _dataDirectory = dataDirectory ?? Path.Combine(GrovePaths.UserRootDirectory, "plugin-data");
+        _stateFilePath = stateFilePath ?? Path.Combine(GrovePaths.UserRootDirectory, "plugins.json");
+        LoadEnabledState();
+    }
+
+    public void Refresh()
+    {
+        var node = _nodeProbe.Probe();
+        List<Slot> removed = [];
+
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            Node = node;
+            SyncBundledPlugins();
+
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            if (Directory.Exists(PluginsDirectory))
+            {
+                foreach (var dir in Directory.GetDirectories(PluginsDirectory))
+                {
+                    var id = Path.GetFileName(dir);
+                    found.Add(id);
+                    if (!_slots.TryGetValue(id, out var slot))
+                    {
+                        slot = new Slot { Id = id };
+                        _slots[id] = slot;
+                    }
+
+                    slot.Directory = dir;
+                    var parsed = PluginManifestParser.ParseFile(dir);
+                    slot.Manifest = parsed.Manifest;
+                    slot.ManifestError = parsed.Error;
+                }
+            }
+
+            foreach (var id in _slots.Keys.Where(k => !found.Contains(k)).ToList())
+            {
+                removed.Add(_slots[id]);
+                _slots.Remove(id);
+            }
+
+            foreach (var slot in _slots.Values)
+            {
+                // A manifest that became invalid or a Node that disappeared must not keep a stale process alive.
+                if (slot.Process is not null && !CanRun(slot, out _))
+                {
+                    StopLocked(slot);
+                }
+            }
+        }
+
+        lock (_gate)
+        {
+            foreach (var slot in removed)
+            {
+                StopLocked(slot);
+            }
+
+            // After startup, a rescan also (re)starts enabled plugins: Node just got installed, or a bundled update replaced files.
+            if (_started)
+            {
+                foreach (var slot in _slots.Values.Where(s => _enabled.Contains(s.Id) && !s.Failed))
+                {
+                    StartLocked(slot);
+                }
+            }
+        }
+
+        PublishSnapshot();
+    }
+
+    public void StartEnabled()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _started = true;
+            foreach (var slot in _slots.Values.Where(s => _enabled.Contains(s.Id)))
+            {
+                StartLocked(slot);
+            }
+        }
+
+        PublishSnapshot();
+    }
+
+    public bool SetEnabled(string id, bool enabled)
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_slots.TryGetValue(id, out var slot))
+            {
+                return false;
+            }
+
+            if (enabled)
+            {
+                if (!CanRun(slot, out _))
+                {
+                    return false;
+                }
+
+                _enabled.Add(id);
+                slot.Failures = 0;
+                slot.Failed = false;
+                StartLocked(slot);
+            }
+            else
+            {
+                _enabled.Remove(id);
+                StopLocked(slot);
+            }
+
+            SaveEnabledState();
+        }
+
+        PublishSnapshot();
+        return true;
+    }
+
+    public IReadOnlyList<string> GetLogs(string id)
+    {
+        lock (_gate)
+        {
+            return _slots.TryGetValue(id, out var slot) ? slot.Logs.ToArray() : [];
+        }
+    }
+
+    public void StopAll()
+    {
+        lock (_gate)
+        {
+            foreach (var slot in _slots.Values)
+            {
+                StopLocked(slot);
+            }
+        }
+
+        PublishSnapshot();
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            foreach (var slot in _slots.Values)
+            {
+                StopLocked(slot);
+            }
+        }
+
+        DrainGraveyard();
+    }
+
+    // ---- internals (all *Locked members require _gate) ----
+
+    private bool CanRun(Slot slot, out string reason)
+    {
+        if (slot.Manifest is null)
+        {
+            reason = slot.ManifestError ?? "plugin.json 오류";
+            return false;
+        }
+
+        if (!Node.IsAvailable)
+        {
+            reason = "Node.js가 설치되어 있지 않습니다.";
+            return false;
+        }
+
+        if (!Node.Meets(slot.Manifest.MinNodeMajor))
+        {
+            reason = $"Node.js {slot.Manifest.MinNodeMajor} 이상이 필요합니다. (현재 {Node.Version})";
+            return false;
+        }
+
+        reason = string.Empty;
+        return true;
+    }
+
+    private void StartLocked(Slot slot)
+    {
+        if (_disposed || slot.Process is not null || slot.RestartPending || slot.Manifest is null || !CanRun(slot, out _))
+        {
+            return;
+        }
+
+        var manifest = slot.Manifest;
+        var dataDir = Path.Combine(_dataDirectory, slot.Id);
+        try
+        {
+            Directory.CreateDirectory(dataDir);
+        }
+        catch
+        {
+            // Plugin can still run without a data dir; it will fail on its own if it needs one.
+        }
+
+        var generation = ++slot.Generation;
+        var spec = new PluginLaunchSpec(
+            Node.Path!,
+            manifest.Run.Args,
+            slot.Directory,
+            new Dictionary<string, string>
+            {
+                ["GROVE_PLUGIN_ID"] = slot.Id,
+                ["GROVE_PLUGIN_DIR"] = slot.Directory,
+                ["GROVE_PLUGIN_DATA_DIR"] = dataDir
+            });
+
+        try
+        {
+            slot.StartedAt = DateTimeOffset.UtcNow;
+            slot.Process = _launcher.Start(
+                spec,
+                line => OnOutput(slot, generation, line),
+                code => OnExited(slot, generation, code));
+            AppendLog(slot, $"[grove] 시작됨 (node {Node.Version})");
+        }
+        catch (Exception ex)
+        {
+            slot.Process = null;
+            AppendLog(slot, $"[grove] 시작 실패: {ex.Message}");
+            RegisterFailureLocked(slot, TimeSpan.Zero);
+        }
+    }
+
+    private void StopLocked(Slot slot)
+    {
+        slot.Generation++; // invalidates callbacks of the old process
+        slot.RestartCts?.Cancel();
+        slot.RestartCts = null;
+        slot.RestartPending = false;
+        var process = slot.Process;
+        slot.Process = null;
+        if (process is not null)
+        {
+            AppendLog(slot, "[grove] 중지됨");
+            _graveyard.Add(process);
+        }
+    }
+
+    /// <summary>Kills and disposes processes that were stopped under the lock. Call without holding _gate.</summary>
+    private void DrainGraveyard()
+    {
+        IPluginProcess[] dead;
+        lock (_gate)
+        {
+            dead = _graveyard.ToArray();
+            _graveyard.Clear();
+        }
+
+        foreach (var process in dead)
+        {
+            try { process.Dispose(); } catch { /* already gone */ }
+        }
+    }
+
+    private void OnOutput(Slot slot, int generation, string line)
+    {
+        lock (_gate)
+        {
+            if (slot.Generation == generation)
+            {
+                AppendLog(slot, line);
+            }
+        }
+    }
+
+    private void OnExited(Slot slot, int generation, int exitCode)
+    {
+        lock (_gate)
+        {
+            if (_disposed || slot.Generation != generation)
+            {
+                return; // intentional stop or superseded process
+            }
+
+            var ranFor = DateTimeOffset.UtcNow - slot.StartedAt;
+            if (slot.Process is not null)
+            {
+                _graveyard.Add(slot.Process);
+            }
+
+            slot.Process = null;
+            AppendLog(slot, $"[grove] 종료됨 (코드 {exitCode}, {ranFor.TotalSeconds:0}초 실행)");
+            RegisterFailureLocked(slot, ranFor);
+        }
+
+        DrainGraveyard();
+        PublishSnapshot();
+    }
+
+    private void RegisterFailureLocked(Slot slot, TimeSpan ranFor)
+    {
+        if (!_enabled.Contains(slot.Id))
+        {
+            return;
+        }
+
+        slot.Failures = ranFor >= HealthyRunTime ? 1 : slot.Failures + 1;
+        if (slot.Failures > MaxConsecutiveFailures)
+        {
+            slot.Failed = true;
+            AppendLog(slot, $"[grove] 연속 {MaxConsecutiveFailures}회 비정상 종료되어 재시작을 멈춥니다. 끄고 다시 켜면 재시도합니다.");
+            return;
+        }
+
+        var delay = _backoff[Math.Min(slot.Failures - 1, _backoff.Length - 1)];
+        slot.RestartPending = true;
+        var cts = new CancellationTokenSource();
+        slot.RestartCts = cts;
+        var generation = slot.Generation;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                if (_disposed || slot.Generation != generation || !_enabled.Contains(slot.Id))
+                {
+                    return;
+                }
+
+                slot.RestartPending = false;
+                slot.RestartCts = null;
+                StartLocked(slot);
+            }
+
+            PublishSnapshot();
+        });
+    }
+
+    private static void AppendLog(Slot slot, string line)
+    {
+        slot.Logs.Enqueue(line);
+        while (slot.Logs.Count > MaxLogLines)
+        {
+            slot.Logs.Dequeue();
+        }
+    }
+
+    private void PublishSnapshot()
+    {
+        DrainGraveyard();
+        lock (_gate)
+        {
+            _snapshot = _slots.Values
+                .OrderBy(s => s.Manifest?.Name ?? s.Id, StringComparer.CurrentCultureIgnoreCase)
+                .Select(BuildInfo)
+                .ToList();
+        }
+
+        Changed?.Invoke();
+    }
+
+    private PluginInfo BuildInfo(Slot slot)
+    {
+        var enabled = _enabled.Contains(slot.Id);
+        var name = slot.Manifest?.Name ?? slot.Id;
+        var version = slot.Manifest?.Version ?? string.Empty;
+        var description = slot.Manifest?.Description ?? string.Empty;
+        var hasCard = slot.Manifest?.Card is not null;
+
+        PluginStatus status;
+        string detail;
+        if (!CanRun(slot, out var reason))
+        {
+            status = PluginStatus.Unavailable;
+            detail = reason;
+        }
+        else if (!enabled)
+        {
+            status = PluginStatus.Disabled;
+            detail = "사용 안 함";
+        }
+        else if (slot.Failed)
+        {
+            status = PluginStatus.Failed;
+            detail = "오류로 중지됨";
+        }
+        else if (slot.Process is not null && !slot.Process.HasExited)
+        {
+            status = PluginStatus.Running;
+            detail = "실행 중";
+        }
+        else
+        {
+            status = PluginStatus.Starting;
+            detail = slot.RestartPending ? "재시작 대기 중" : "시작 중";
+        }
+
+        return new PluginInfo(slot.Id, name, version, description, enabled, status, detail, hasCard, slot.Directory);
+    }
+
+    private void SyncBundledPlugins()
+    {
+        if (string.IsNullOrWhiteSpace(_bundledDirectory) || !Directory.Exists(_bundledDirectory))
+        {
+            return;
+        }
+
+        foreach (var source in Directory.GetDirectories(_bundledDirectory))
+        {
+            try
+            {
+                var id = Path.GetFileName(source);
+                var target = Path.Combine(PluginsDirectory, id);
+                var bundled = PluginManifestParser.ParseFile(source).Manifest;
+                if (bundled is null)
+                {
+                    continue;
+                }
+
+                var installed = Directory.Exists(target) ? PluginManifestParser.ParseFile(target).Manifest : null;
+                if (installed is not null && !IsNewer(bundled.Version, installed.Version))
+                {
+                    continue;
+                }
+
+                if (_slots.TryGetValue(id, out var slot))
+                {
+                    StopLocked(slot); // files are about to change; it restarts below if enabled
+                }
+
+                CopyDirectory(source, target);
+                if (slot is not null && _enabled.Contains(id))
+                {
+                    slot.Failures = 0;
+                    slot.Failed = false;
+                }
+            }
+            catch
+            {
+                // A broken bundled copy must not block the other plugins.
+            }
+        }
+    }
+
+    private static bool IsNewer(string candidate, string current)
+        => Version.TryParse(candidate, out var a) && Version.TryParse(current, out var b)
+            ? a > b
+            : !string.Equals(candidate, current, StringComparison.Ordinal);
+
+    private static void CopyDirectory(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        foreach (var file in Directory.GetFiles(source))
+        {
+            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
+        }
+
+        foreach (var dir in Directory.GetDirectories(source))
+        {
+            CopyDirectory(dir, Path.Combine(target, Path.GetFileName(dir)));
+        }
+    }
+
+    private void LoadEnabledState()
+    {
+        try
+        {
+            if (!File.Exists(_stateFilePath))
+            {
+                return;
+            }
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(_stateFilePath));
+            if (doc.RootElement.TryGetProperty("enabled", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } id)
+                    {
+                        _enabled.Add(id);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Corrupt state file: start with everything off rather than failing startup.
+        }
+    }
+
+    private void SaveEnabledState()
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(_stateFilePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            var json = JsonSerializer.Serialize(new { enabled = _enabled.OrderBy(x => x, StringComparer.Ordinal).ToArray() });
+            var tmp = _stateFilePath + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, _stateFilePath, overwrite: true);
+        }
+        catch
+        {
+            // Best effort; the toggle still applies for this session.
+        }
+    }
+}

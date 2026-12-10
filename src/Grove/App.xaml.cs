@@ -3,9 +3,11 @@ using System.Windows.Threading;
 using Grove.Adapters;
 using Grove.Windows;
 using Grove.Core.Core.Domain;
+using Grove.Core.Core.Plugins;
 using Grove.Core.Core.Services;
 using Grove.Core.Core.Workers;
 using Grove.Core.ViewModels.Features.Inspector;
+using Grove.Core.ViewModels.Features.Plugins;
 using Grove.Core.ViewModels.Features.Sidebar;
 using Grove.Core.ViewModels.Features.Workspace;
 using Grove.Core.ViewModels.Shell;
@@ -22,6 +24,7 @@ public partial class App : Application
     public static WebView2EnvironmentProvider WebViewEnvironment { get; private set; } = new();
     public static IThemeService? ThemeService { get; private set; }
     public static WpfThemeAdapter? ThemeAdapter { get; private set; }
+    public static PluginSidebarViewModel? PluginSidebar { get; private set; }
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -66,6 +69,25 @@ public partial class App : Application
             ThemeAdapter.ApplyCurrentTheme();
 
             await _host.StartAsync();
+
+            PluginSidebar = _host.Services.GetRequiredService<PluginSidebarViewModel>();
+            if (!isSmokeTest)
+            {
+                // Node detection spawns a process, so keep it off the UI thread.
+                var plugins = _host.Services.GetRequiredService<IPluginService>();
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        plugins.Refresh();
+                        plugins.StartEnabled();
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"Plugin startup failed: {ex.Message}");
+                    }
+                });
+            }
 
             try
             {
@@ -124,6 +146,15 @@ public partial class App : Application
                 // Ignore if already shut down.
             }
 
+            try
+            {
+                _host.Services.GetRequiredService<IPluginService>().StopAll();
+            }
+            catch
+            {
+                // Plugin processes also die with the job object; never block exit.
+            }
+
             await _host.StopAsync();
             _host.Dispose();
         }
@@ -179,6 +210,21 @@ public partial class App : Application
             publishRuntimeFile: true));
         services.AddSingleton<ILocalApiInfo>(sp => sp.GetRequiredService<GroveHookPipeService>());
         services.AddHostedService(sp => sp.GetRequiredService<GroveHookPipeService>());
+
+        // Plugins (out-of-process Node plugins; isolated next to the state file when --state-path is used)
+        var pluginRoot = !string.IsNullOrWhiteSpace(statePathOverride)
+            ? System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(statePathOverride.Trim()))
+            : null;
+        services.AddSingleton<IPluginProcessLauncher, JobObjectPluginProcessLauncher>();
+        services.AddSingleton<INodeRuntimeProbe>(_ => new NodeRuntimeProbe());
+        services.AddSingleton<IPluginService>(sp => new PluginService(
+            sp.GetRequiredService<IPluginProcessLauncher>(),
+            sp.GetRequiredService<INodeRuntimeProbe>(),
+            pluginsDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins"),
+            bundledDirectory: System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "plugins"),
+            dataDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-data"),
+            stateFilePath: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins.json")));
+        services.AddSingleton<PluginSidebarViewModel>();
 
         // WPF UI Adapters
         services.AddSingleton<WpfThemeAdapter>();
