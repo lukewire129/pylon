@@ -500,20 +500,111 @@ public sealed class ConPtyAndPersistenceTests
             using var savedDoc = System.Text.Json.JsonDocument.Parse(savedJson);
             var root = savedDoc.RootElement;
             Assert.Equal(AppPersistedState.CurrentSchemaVersion, root.GetProperty("schemaVersion").GetInt32());
-            Assert.True(root.TryGetProperty("tickets", out var worksProp));
+            Assert.True(root.TryGetProperty("works", out var worksProp));
             Assert.Equal(1, worksProp.GetArrayLength());
             Assert.False(root.TryGetProperty("jobs", out _));
-            Assert.True(root.GetProperty("worktrees")[0].TryGetProperty("ticketId", out _));
+            Assert.True(root.GetProperty("worktrees")[0].TryGetProperty("workId", out _));
             Assert.False(root.GetProperty("worktrees")[0].TryGetProperty("jobId", out _));
-            Assert.True(root.GetProperty("subtasks")[0].TryGetProperty("ticketId", out _));
-            Assert.True(root.GetProperty("ui").TryGetProperty("lastSelectedTicketId", out var selectedWorkProp));
+            Assert.True(root.GetProperty("subtasks")[0].TryGetProperty("workId", out _));
+            Assert.True(root.GetProperty("ui").TryGetProperty("lastSelectedWorkId", out var selectedWorkProp));
             Assert.Equal("job-1", selectedWorkProp.GetString());
             Assert.False(root.GetProperty("ui").TryGetProperty("lastSelectedJobId", out _));
             var openTabKinds = root.GetProperty("ui").GetProperty("openTabs")
                 .EnumerateArray()
                 .Select(t => t.GetProperty("kind").GetString())
                 .ToList();
-            Assert.Contains("ticketGraph", openTabKinds);
+            Assert.Contains("workGraph", openTabKinds);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void AppStatePersistence_MigratesTicketKeysToWork_SavesOnlyWorkKeys_AndBacksUpOnce()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-ticket-migrate-{Guid.NewGuid():N}");
+        var statePath = Path.Combine(tempRoot, "state.json");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            // A state file written before "ticket" was renamed to "work".
+            const string ticketJson = """
+                {
+                  "schemaVersion": 2,
+                  "savedAt": "2026-12-09T10:00:00+09:00",
+                  "bots": [],
+                  "projectGroups": [],
+                  "projects": [],
+                  "worktrees": [
+                    { "id": "wt-1", "projectId": "p1", "ticketId": "ticket-a", "name": "a", "branchName": "feat/a",
+                      "path": "C:\\repo\\a", "assignedBotId": "", "taskSummary": "", "status": "inProgress",
+                      "durationMinutes": 1, "changedFilesCount": 0, "isRealPath": false }
+                  ],
+                  "subtasks": [
+                    { "id": "st-1", "ticketId": "ticket-a", "worktreeId": "wt-1", "assignedBotId": "", "title": "t",
+                      "description": "", "status": "planned", "durationMinutes": 0 }
+                  ],
+                  "tickets": [
+                    {
+                      "id": "ticket-a",
+                      "title": "옛 작업",
+                      "summary": "",
+                      "status": "inProgress",
+                      "isApprovalPending": false,
+                      "pendingApprovalNote": null,
+                      "participantBotIds": [],
+                      "relatedProjectIds": [],
+                      "createdAt": "2026-12-09T09:00:00+09:00",
+                      "activityLog": [
+                        { "id": "act-1", "ticketId": "ticket-a", "worktreeId": "wt-1", "source": "s", "title": "t",
+                          "body": "b", "createdAt": "2026-12-09T09:30:00+09:00" }
+                      ]
+                    }
+                  ],
+                  "ui": {
+                    "themeMode": "dark",
+                    "lastSelectedTicketId": "ticket-a",
+                    "isAllScope": false,
+                    "openTabs": [
+                      { "tabKey": "graph:ticket-a", "kind": "ticketGraph", "title": "g", "ticketId": "ticket-a" }
+                    ],
+                    "activeTabKey": null
+                  }
+                }
+                """;
+            File.WriteAllText(statePath, ticketJson, Encoding.UTF8);
+
+            var store = new JsonAppStateStore(statePath);
+            var loaded = store.Load()!;
+            Assert.Equal("ticket-a", Assert.Single(loaded.Works).Id);
+            Assert.Equal("ticket-a", loaded.Works[0].SafeActivityLog.Single().WorkId);
+            Assert.Equal("ticket-a", loaded.Worktrees.Single().WorkId);
+            Assert.Equal("ticket-a", loaded.Subtasks.Single().WorkId);
+            Assert.Equal("ticket-a", loaded.Ui.LastSelectedWorkId);
+            var tab = loaded.Ui.OpenTabs.Single();
+            Assert.Equal(PersistedTabKind.WorkGraph, tab.Kind);
+            Assert.Equal("ticket-a", tab.WorkId);
+
+            // The untouched original is kept once, before the first rewrite.
+            var backupPath = statePath + ".bak-tickets";
+            Assert.Equal(ticketJson, File.ReadAllText(backupPath, Encoding.UTF8));
+
+            store.Save(loaded);
+            var saved = File.ReadAllText(statePath, Encoding.UTF8);
+            Assert.DoesNotContain("ticketId", saved, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("\"tickets\"", saved, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("ticketGraph", saved, StringComparison.OrdinalIgnoreCase);
+
+            // An older build writing "tickets" again must not overwrite the first backup.
+            File.WriteAllText(statePath, ticketJson.Replace("옛 작업", "다시 쓴 작업"), Encoding.UTF8);
+            Assert.Equal("다시 쓴 작업", store.Load()!.Works.Single().Title);
+            Assert.Equal(ticketJson, File.ReadAllText(backupPath, Encoding.UTF8));
         }
         finally
         {

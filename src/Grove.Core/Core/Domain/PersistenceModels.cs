@@ -1,11 +1,10 @@
-using System.Text.Json.Serialization;
 namespace Grove.Core.Core.Domain;
 
 public enum PersistedTabKind
 {
     AgentTerminal,
     PowerShellTerminal,
-    [JsonStringEnumMemberName("ticketGraph")] WorkGraph,
+    WorkGraph,
     WorkflowProcess
 }
 
@@ -24,7 +23,7 @@ public sealed record PersistedTabEntry(
     string? BotId = null,
     string? WorkingDirectory = null,
     string? Label = null,
-    [property: JsonPropertyName("ticketId")] string? WorkId = null,
+    string? WorkId = null,
     bool IsInSplitPane = false,
     bool HasTerminalSplit = false,
     string? TerminalSplitOrientation = null,
@@ -32,7 +31,7 @@ public sealed record PersistedTabEntry(
 
 public sealed record AppUiState(
     AppThemeMode ThemeMode,
-    [property: JsonPropertyName("lastSelectedTicketId")] string? LastSelectedWorkId,
+    string? LastSelectedWorkId,
     bool IsAllScope,
     List<PersistedTabEntry> OpenTabs,
     string? ActiveTabKey,
@@ -47,7 +46,7 @@ public sealed record AppPersistedState(
     List<ProjectModel> Projects,
     List<WorktreeModel> Worktrees,
     List<SubtaskModel> Subtasks,
-    [property: JsonPropertyName("tickets")] List<WorkModel> Works,
+    List<WorkModel> Works,
     AppUiState Ui,
     List<WorkflowRuleModel>? WorkflowRules = null)
 {

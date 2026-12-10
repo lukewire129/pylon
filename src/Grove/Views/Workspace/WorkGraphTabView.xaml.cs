@@ -45,7 +45,7 @@ public partial class WorkGraphTabView : UserControl
             GraphWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
             GraphWebView.NavigationCompleted += OnNavigationCompleted;
 
-            var htmlPath = Path.Combine(AppContext.BaseDirectory, "Assets", "ticket-graph.html");
+            var htmlPath = Path.Combine(AppContext.BaseDirectory, "Assets", "work-graph.html");
             if (File.Exists(htmlPath))
             {
                 var html = await File.ReadAllTextAsync(htmlPath);

@@ -58,7 +58,7 @@ public sealed class WorkGraphAndApprovalTests
         Assert.Equal("wt-payment-ui", shell.Inspector.ActiveTargetName);
 
         // Approve work from graph banner -> clears approval & transitions status
-        graphTab.HandleWebMessage("{\"type\":\"approveTicket\"}");
+        graphTab.HandleWebMessage("{\"type\":\"approveWork\"}");
         Assert.False(graphTab.Snapshot.IsApprovalPending);
         Assert.Equal(WorkStatus.InProgress, graphTab.Snapshot.WorkStatus);
         Assert.False(state.GetWork(SampleWorkspaceSeed.Work1Id)!.IsApprovalPending);

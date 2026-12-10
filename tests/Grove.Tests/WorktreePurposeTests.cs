@@ -259,7 +259,7 @@ public sealed class WorktreePurposeTests
             Assert.Equal("업데이트된 디버깅 메모", state.GetWorktree(created.Id)!.Purpose);
 
             var listResp = await http.GetFromJsonAsync<List<WorktreeModel>>(
-                $"/api/worktrees?ticketId={SampleWorkspaceSeed.Work1Id}",
+                $"/api/worktrees?workId={SampleWorkspaceSeed.Work1Id}",
                 ApiJsonOptions);
             Assert.NotNull(listResp);
             Assert.Contains(listResp, w => w.Id == created.Id && w.Purpose == "업데이트된 디버깅 메모");

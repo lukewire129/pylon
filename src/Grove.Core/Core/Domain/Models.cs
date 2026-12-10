@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 using Grove.Core.Core.Services;
 namespace Grove.Core.Core.Domain;
 
@@ -455,7 +454,7 @@ public sealed record ProjectModel(
 public sealed record WorktreeModel(
     string Id,
     string ProjectId,
-    [property: JsonPropertyName("ticketId")] string WorkId,
+    string WorkId,
     string Name,
     string BranchName,
     string Path,
@@ -526,7 +525,7 @@ public sealed record WorktreeCreateRequest(
     string Name,
     string BranchName,
     string? Purpose = null,
-    [property: JsonPropertyName("ticketId")] string? WorkId = null,
+    string? WorkId = null,
     string? AssignedBotId = null,
     string? Path = null,
     string? TaskSummary = null,
@@ -558,7 +557,7 @@ public sealed record OrchestrateWorktreeDispatchResult(
     string Message);
 
 public sealed record OrchestrateResponse(
-    [property: JsonPropertyName("ticket")] WorkModel Work,
+    WorkModel Work,
     IReadOnlyList<OrchestrateWorktreeDispatchResult> Dispatches);
 
 public sealed record WorktreeUpdateRequest(
@@ -632,7 +631,7 @@ public sealed record GitOperationResult(
 
 public sealed record SubtaskModel(
     string Id,
-    [property: JsonPropertyName("ticketId")] string WorkId,
+    string WorkId,
     string WorktreeId,
     string AssignedBotId,
     string Title,
@@ -669,7 +668,7 @@ public sealed record ChatMessageModel(
 
 public sealed record WorkActivityEntry(
     string Id,
-    [property: JsonPropertyName("ticketId")] string WorkId,
+    string WorkId,
     string? WorktreeId,
     string Source,
     string Title,

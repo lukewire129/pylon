@@ -117,7 +117,7 @@ public sealed class GroupChatTests
                 // 2. Dynamically invite SharedProto via POST /api/works/{id}/invite
                 using var http = new HttpClient { BaseAddress = new Uri(host.BaseUrl) };
                 http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, host.SessionToken);
-                var inviteResp = await http.PostAsJsonAsync($"/api/tickets/{workId}/invite", new
+                var inviteResp = await http.PostAsJsonAsync($"/api/works/{workId}/invite", new
                 {
                     project = "SharedProto",
                     prompt = "공통 패킷 스키마 버전 불일치 확인해줘",

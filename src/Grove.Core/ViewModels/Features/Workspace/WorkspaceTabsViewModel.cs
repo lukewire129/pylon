@@ -654,7 +654,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ["AGENTIDE_WORKTREE_NAME"] = worktree.Name,
             ["AGENTIDE_WORKTREE_PATH"] = worktree.Path,
             ["AGENTIDE_WORKTREE_BRANCH"] = worktree.BranchName,
-            ["AGENTIDE_TICKET_ID"] = worktree.WorkId
+            ["AGENTIDE_WORK_ID"] = worktree.WorkId
         };
 
         if (bot is not null)

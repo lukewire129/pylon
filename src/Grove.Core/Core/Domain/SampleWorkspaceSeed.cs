@@ -11,9 +11,9 @@ public sealed record SeedData(
 
 public static class SampleWorkspaceSeed
 {
-    public const string Work1Id = "ticket-1";
-    public const string Work2Id = "ticket-2";
-    public const string Work3Id = "ticket-3";
+    public const string Work1Id = "work-1";
+    public const string Work2Id = "work-2";
+    public const string Work3Id = "work-3";
 
     public static BotModel CreateDefaultChiefBot(string? harnessPath = null)
     {

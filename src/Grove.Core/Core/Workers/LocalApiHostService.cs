@@ -102,98 +102,56 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         // Projects
         app.MapGet("/api/projects", () => Results.Ok(_workspaceState.GetAllProjects()));
 
-        // Works (primary) + legacy Works alias (GET / POST / PUT)
-        app.MapGet("/api/works", () => Results.Ok(_workspaceState.GetWorks()));
-        app.MapGet("/api/works/{id}", (string id) =>
+        // Works (GET / POST / PUT). "/api/tickets" is the name used before 2026-12; agents started
+        // with older bot instructions still call it.
+        foreach (var route in new[] { "/api/works", "/api/tickets" })
         {
-            var work = _workspaceState.GetWork(id);
-            return work is null
-                ? Results.NotFound(new { error = $"Work '{id}' not found." })
-                : Results.Ok(work);
-        });
-        app.MapPost("/api/works", (WorkCreateRequest payload) =>
-        {
-            if (string.IsNullOrWhiteSpace(payload.Title))
+            app.MapGet(route, () => Results.Ok(_workspaceState.GetWorks()));
+            app.MapGet($"{route}/{{id}}", (string id) =>
             {
-                return Results.BadRequest(new { error = "title is required." });
-            }
-
-            try
-            {
-                var created = _workspaceState.AddWork(payload);
-                return Results.Created($"/api/works/{created.Id}", created);
-            }
-            catch (ArgumentException ex)
-            {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        });
-        app.MapPut("/api/works/{id}", (string id, WorkUpdateRequest payload) =>
-        {
-            try
-            {
-                var updated = _workspaceState.UpdateWork(id, payload);
-                return updated is null
+                var work = _workspaceState.GetWork(id);
+                return work is null
                     ? Results.NotFound(new { error = $"Work '{id}' not found." })
-                    : Results.Ok(updated);
-            }
-            catch (ArgumentException ex)
+                    : Results.Ok(work);
+            });
+            app.MapPost(route, (WorkCreateRequest payload) =>
             {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        });
-
-        // Legacy Works alias (GET / POST / PUT)
-        app.MapGet("/api/tickets", () => Results.Ok(_workspaceState.GetWorks()));
-
-        app.MapGet("/api/tickets/{id}", (string id) =>
-        {
-            var work = _workspaceState.GetWork(id);
-            return work is null
-                ? Results.NotFound(new { error = $"Ticket '{id}' not found." })
-                : Results.Ok(work);
-        });
-
-        app.MapPost("/api/tickets", (WorkCreateRequest payload) =>
-        {
-            if (string.IsNullOrWhiteSpace(payload.Title))
-            {
-                return Results.BadRequest(new { error = "title is required." });
-            }
-
-            try
-            {
-                var created = _workspaceState.AddWork(payload);
-                return Results.Created($"/api/tickets/{created.Id}", created);
-            }
-            catch (ArgumentException ex)
-            {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        });
-
-        app.MapPut("/api/tickets/{id}", (string id, WorkUpdateRequest payload) =>
-        {
-            try
-            {
-                var updated = _workspaceState.UpdateWork(id, payload);
-                if (updated is null)
+                if (string.IsNullOrWhiteSpace(payload.Title))
                 {
-                    return Results.NotFound(new { error = $"Ticket '{id}' not found." });
+                    return Results.BadRequest(new { error = "title is required." });
                 }
 
-                return Results.Ok(updated);
-            }
-            catch (ArgumentException ex)
+                try
+                {
+                    var created = _workspaceState.AddWork(payload);
+                    return Results.Created($"/api/works/{created.Id}", created);
+                }
+                catch (ArgumentException ex)
+                {
+                    return Results.BadRequest(new { error = ex.Message });
+                }
+            });
+            app.MapPut($"{route}/{{id}}", (string id, WorkUpdateRequest payload) =>
             {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        });
+                try
+                {
+                    var updated = _workspaceState.UpdateWork(id, payload);
+                    return updated is null
+                        ? Results.NotFound(new { error = $"Work '{id}' not found." })
+                        : Results.Ok(updated);
+                }
+                catch (ArgumentException ex)
+                {
+                    return Results.BadRequest(new { error = ex.Message });
+                }
+            });
+        }
 
         // Worktrees (GET / POST / PUT / DELETE / POST run)
         app.MapGet("/api/worktrees", (HttpRequest request) =>
         {
-            var workId = request.Query["ticketId"].FirstOrDefault();
+            // "ticketId" is the query name used before 2026-12.
+            var workId = request.Query["workId"].FirstOrDefault() ?? request.Query["ticketId"].FirstOrDefault();
             var list = string.IsNullOrWhiteSpace(workId)
                 ? _workspaceState.GetAllWorktrees()
                 : _workspaceState.GetWorktreesForWork(workId);
@@ -373,12 +331,12 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         });
 
         // Dynamic Invite: Add another project + real git worktree + worker into an existing work room
-        app.MapPost("/api/tickets/{id}/invite", async (string id, WorkInviteRequest payload, CancellationToken ct) =>
+        var invite = async (string id, WorkInviteRequest payload, CancellationToken ct) =>
         {
             var work = _workspaceState.GetWork(id);
             if (work is null)
             {
-                return Results.NotFound(new { error = $"Ticket '{id}' not found." });
+                return Results.NotFound(new { error = $"Work '{id}' not found." });
             }
 
             if (string.IsNullOrWhiteSpace(payload.Project) || string.IsNullOrWhiteSpace(payload.Prompt))
@@ -465,7 +423,9 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
                 gitCreated,
                 RunStarted: false,
                 wtMessage));
-        });
+        };
+        app.MapPost("/api/works/{id}/invite", invite);
+        app.MapPost("/api/tickets/{id}/invite", invite); // name used before 2026-12 (older bot instructions)
 
         app.MapPut("/api/worktrees/{id}", (string id, WorktreeUpdateRequest payload) =>
         {

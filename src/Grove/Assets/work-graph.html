@@ -99,22 +99,22 @@
     z-index: 10;
   }
 
-  /* Top-Left Ticket Summary + Approval Banner */
-  #ticket-summary-card {
+  /* Top-Left Work Summary + Approval Banner */
+  #work-summary-card {
     top: 12px;
     left: 12px;
     max-width: 440px;
     padding: 12px 16px;
   }
 
-  .ticket-header-row {
+  .work-header-row {
     display: flex;
     align-items: center;
     gap: 8px;
     margin-bottom: 4px;
   }
 
-  .ticket-title {
+  .work-title {
     font-size: 14px;
     font-weight: 600;
     color: var(--text);
@@ -140,13 +140,13 @@
     display: inline-block;
   }
 
-  .ticket-desc {
+  .work-desc {
     color: var(--muted);
     font-size: 12px;
     line-height: 1.45;
   }
 
-  .ticket-meta {
+  .work-meta {
     margin-top: 8px;
     display: flex;
     gap: 12px;
@@ -593,18 +593,18 @@
 <body>
   <canvas id="graph-canvas"></canvas>
 
-  <div id="ticket-summary-card" class="hud-card">
-    <div class="ticket-header-row">
-      <span id="ticket-title" class="ticket-title">작업 그래프 불러오는 중...</span>
-      <span id="ticket-status-pill" class="status-pill">
-        <span id="ticket-status-dot" class="status-dot"></span>
-        <span id="ticket-status-text">대기</span>
+  <div id="work-summary-card" class="hud-card">
+    <div class="work-header-row">
+      <span id="work-title" class="work-title">작업 그래프 불러오는 중...</span>
+      <span id="work-status-pill" class="status-pill">
+        <span id="work-status-dot" class="status-dot"></span>
+        <span id="work-status-text">대기</span>
       </span>
     </div>
-    <div id="ticket-summary" class="ticket-desc"></div>
-    <div id="ticket-meta" class="ticket-meta"></div>
-    <div id="ticket-open-projects" class="open-projects-wrap"></div>
-    <div id="ticket-worktree-runs" class="wt-runs-wrap" style="display:none;"></div>
+    <div id="work-summary" class="work-desc"></div>
+    <div id="work-meta" class="work-meta"></div>
+    <div id="work-open-projects" class="open-projects-wrap"></div>
+    <div id="work-worktree-runs" class="wt-runs-wrap" style="display:none;"></div>
     <div id="approval-banner">
       <div id="approval-text" class="approval-text"></div>
       <button id="btn-approve" class="btn btn-accent" type="button">승인</button>
@@ -809,7 +809,7 @@
 
   function kindLabel(kind) {
     switch (kind) {
-      case 'ticketHub': return '작업 허브';
+      case 'workHub': return '작업 허브';
       case 'bot': return '봇 에이전트';
       case 'project': return '프로젝트';
       case 'worktree': return 'Git 워크트리';
@@ -823,7 +823,7 @@
       ? (node.connectionCount || 1)
       : (node.durationMinutes || 4);
 
-    if (node.kind === 'ticketHub') {
+    if (node.kind === 'workHub') {
       return 34;
     }
 
@@ -862,7 +862,7 @@
     }
 
     const byKind = {
-      ticketHub: [],
+      workHub: [],
       bot: [],
       project: [],
       worktree: [],
@@ -892,7 +892,7 @@
     }
 
     // Hub at origin
-    for (const hub of byKind.ticketHub) {
+    for (const hub of byKind.workHub) {
       place(hub, 0, 0);
     }
 
@@ -971,11 +971,11 @@
             const push = (minDist - dist) * 0.25;
             const nx = dx / dist;
             const ny = dy / dist;
-            if (a.kind !== 'ticketHub') {
+            if (a.kind !== 'workHub') {
               a.x -= nx * push;
               a.y -= ny * push;
             }
-            if (b.kind !== 'ticketHub') {
+            if (b.kind !== 'workHub') {
               b.x += nx * push;
               b.y += ny * push;
             }
@@ -1038,20 +1038,20 @@
     const snap = state.snapshot;
     if (!snap) return;
 
-    document.getElementById('ticket-title').textContent = snap.ticketTitle;
-    document.getElementById('ticket-summary').textContent = snap.ticketSummary;
-    document.getElementById('ticket-status-text').textContent = statusLabel(snap.ticketStatus);
-    document.getElementById('ticket-status-dot').style.background = statusColor(snap.ticketStatus);
+    document.getElementById('work-title').textContent = snap.workTitle;
+    document.getElementById('work-summary').textContent = snap.workSummary;
+    document.getElementById('work-status-text').textContent = statusLabel(snap.workStatus);
+    document.getElementById('work-status-dot').style.background = statusColor(snap.workStatus);
 
     const wtNodes = state.nodes.filter(n => n.kind === 'worktree');
     const wtCount = wtNodes.length;
     const runningCount = wtNodes.filter(n => n.runStatus === 'running').length;
     const completedCount = wtNodes.filter(n => n.runStatus === 'completed').length;
     const projList = Array.isArray(snap.openProjects) ? snap.openProjects : [];
-    document.getElementById('ticket-meta').textContent =
+    document.getElementById('work-meta').textContent =
       `열린 프로젝트 ${projList.length} · 워크트리 ${wtCount} · 실행 중 ${runningCount} · 완료 ${completedCount}`;
 
-    const projectsHost = document.getElementById('ticket-open-projects');
+    const projectsHost = document.getElementById('work-open-projects');
     if (projectsHost) {
       projectsHost.innerHTML = '';
       if (projList.length > 0) {
@@ -1094,7 +1094,7 @@
       }
     }
 
-    const runsHost = document.getElementById('ticket-worktree-runs');
+    const runsHost = document.getElementById('work-worktree-runs');
     if (runsHost) {
       runsHost.innerHTML = '';
       if (wtNodes.length > 0) {
@@ -1419,7 +1419,7 @@
     ctx.beginPath();
     ctx.arc(node.x, node.y, node.r, 0, Math.PI * 2);
 
-    if (node.kind === 'ticketHub') {
+    if (node.kind === 'workHub') {
       ctx.fillStyle = p.hubFill;
       ctx.fill();
       ctx.lineWidth = 2.6;
@@ -1469,7 +1469,7 @@
         ? `${node.connectionCount}`
         : `${node.durationMinutes}m`;
       ctx.fillText(innerText, node.x, node.y);
-    } else if (node.kind === 'ticketHub') {
+    } else if (node.kind === 'workHub') {
       ctx.fillStyle = p.centerText;
       ctx.font = '600 11px "Segoe UI Variable", sans-serif';
       ctx.textAlign = 'center';
@@ -1478,7 +1478,7 @@
     }
 
     // Label beneath node
-    const labelText = node.kind === 'ticketHub'
+    const labelText = node.kind === 'workHub'
       ? node.label.split('·')[0].trim()
       : node.label;
     ctx.font = node.kind === 'subtask'
@@ -1635,7 +1635,7 @@
 
   // UI Control Buttons
   document.getElementById('btn-approve').addEventListener('click', () => {
-    postToHost({ type: 'approveTicket' });
+    postToHost({ type: 'approveWork' });
   });
 
   document.getElementById('hud-close').addEventListener('click', () => {
@@ -1682,7 +1682,7 @@
     },
     setPayload(payload) {
       if (!payload || !payload.snapshot) return;
-      const isNewTicket = !state.snapshot || state.snapshot.ticketId !== payload.snapshot.ticketId;
+      const isNewWork = !state.snapshot || state.snapshot.workId !== payload.snapshot.workId;
       state.snapshot = payload.snapshot;
       state.sizeMode = payload.sizeMode || 'duration';
       state.isMotionPaused = Boolean(payload.isMotionPaused);
@@ -1691,7 +1691,7 @@
       }
 
       layoutNodes(payload.snapshot.nodes || [], payload.snapshot.edges || []);
-      if (isNewTicket) {
+      if (isNewWork) {
         fitToView();
       }
       updateSummaryCard();

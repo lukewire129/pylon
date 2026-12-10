@@ -977,7 +977,7 @@ public sealed class BotHarnessService : IBotHarnessService
 
             ## 작업 규칙
             - 중요한 설계 결정이나 회귀 위험 요소는 작업 종료 전 `MEMORY.md`에 짧게 남깁니다.
-            - 티켓·워크트리 상태 변경 및 `-p` 비대화형 실행은 AgentIde 로컬 API(`/api/tickets`, `/api/worktrees`)를 통해 동기화합니다.
+            - 티켓·워크트리 상태 변경 및 `-p` 비대화형 실행은 AgentIde 로컬 API(`/api/works`, `/api/worktrees`)를 통해 동기화합니다.
             """;
     }
 
@@ -1033,7 +1033,7 @@ public sealed class BotHarnessService : IBotHarnessService
 
             ## 결과 수신 및 동적 초대 규칙 (Zero-Protocol)
             - 워커 에이전트에게 별도 API 호출이나 JSON 규격을 강요하지 마세요. 워커는 각 워크트리에서 평소처럼 조사/코딩하고 자연어로 결과만 남기면 됩니다.
-            - 진행 중 다른 등록 프로젝트도 추가로 확인이 필요하면 `POST $env:AGENTIDE_API/api/tickets/{ticketId}/invite` (`{ project, prompt, autoRun: true }`)로 해당 프로젝트를 이 티켓방에 바로 초대하세요.
+            - 진행 중 다른 등록 프로젝트도 추가로 확인이 필요하면 `POST $env:AGENTIDE_API/api/works/{workId}/invite` (`{ project, prompt, autoRun: true }`)로 해당 프로젝트를 이 티켓방에 바로 초대하세요.
             - 모든 워크트리 워커가 종료되면 AgentIde가 자동으로 각 워크트리의 결과 요약을 이 대화창으로 전달(Wake-up)합니다.
             - 전달받은 프로젝트별 결과를 교차 분석해 사용자에게 최종 결론과 수정 제안을 보고하세요.
             """;

@@ -132,7 +132,7 @@ public sealed partial class WorkGraphTabViewModel : WorkspaceTabViewModel
                     break;
                 }
 
-                case "approveTicket":
+                case "approveWork":
                 {
                     _onApproveWork(WorkId);
                     break;

@@ -1,9 +1,8 @@
-using System.Text.Json.Serialization;
 namespace Grove.Core.Core.Domain;
 
 public enum GraphNodeKind
 {
-    [JsonStringEnumMemberName("ticketHub")] WorkHub,
+    WorkHub,
     Bot,
     Project,
     Worktree,
@@ -58,10 +57,10 @@ public sealed record GraphEdge(
     bool IsAnimated);
 
 public sealed record WorkGraphSnapshot(
-    [property: JsonPropertyName("ticketId")] string WorkId,
-    [property: JsonPropertyName("ticketTitle")] string WorkTitle,
-    [property: JsonPropertyName("ticketSummary")] string WorkSummary,
-    [property: JsonPropertyName("ticketStatus")] WorkStatus WorkStatus,
+    string WorkId,
+    string WorkTitle,
+    string WorkSummary,
+    WorkStatus WorkStatus,
     bool IsApprovalPending,
     string? PendingApprovalNote,
     IReadOnlyList<GraphNode> Nodes,
