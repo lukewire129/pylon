@@ -2,6 +2,12 @@
 ; Installs:
 ;   - Desktop App (WPF): {app}\app\Grove.exe (with Desktop & Start Menu shortcuts + app icon)
 ;   - Terminal CLI / TUI / Daemon: {app}\cli\grove.exe (registered into User PATH)
+; Before installing:
+;   - Stops the grove daemon and asks to close every other running Grove (any build, any folder)
+;   - Warns when ~/.grove/state.json is in a format this version cannot read
+;   - Backs up ~/.grove/state.json as state.json.bak-<old>-to-<new> (keeps the newest 5)
+; After installing:
+;   - Runs "grove doctor" and offers to open its report when it finds a problem
 ; Uninstalls:
 ;   - Stops running grove daemon
 ;   - Removes Desktop & Start Menu shortcuts
@@ -67,6 +73,187 @@ Filename: "{app}\cli\{#MyCliExeName}"; Parameters: "--daemon stop"; Flags: runhi
 [Code]
 const
   EnvironmentKey = 'Environment';
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8D4F6E2A-9B31-4C5E-A2E1-7F9C3B4D1E60}_is1';
+  StateBackupsToKeep = 5;
+
+function GroveHome: string;
+begin
+  Result := ExpandConstant('{%USERPROFILE}\.grove');
+end;
+
+function InstalledVersion: string;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, UninstallKey, 'DisplayVersion', Result) then
+    if not RegQueryStringValue(HKEY_LOCAL_MACHINE, UninstallKey, 'DisplayVersion', Result) then
+      Result := 'none';
+end;
+
+{ Every running grove.exe / Grove.exe (app, TUI, daemon), wherever it was started from:
+  development builds outside the install folder also rewrite ~/.grove/state.json. }
+function RunningGroveProcesses(var Pids: TArrayOfString): string;
+var
+  Locator, Service, Items, Item: Variant;
+  I: Integer;
+  ExePath: string;
+begin
+  Result := '';
+  SetArrayLength(Pids, 0);
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Items := Service.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name = ''grove.exe''');
+    for I := 0 to Items.Count - 1 do
+    begin
+      Item := Items.ItemIndex(I);
+      SetArrayLength(Pids, GetArrayLength(Pids) + 1);
+      Pids[GetArrayLength(Pids) - 1] := IntToStr(Item.ProcessId);
+      ExePath := '(경로 확인 불가)';
+      if not VarIsNull(Item.ExecutablePath) then
+        ExePath := Item.ExecutablePath;
+      Result := Result + '  pid ' + IntToStr(Item.ProcessId) + '  ' + ExePath + #13#10;
+    end;
+  except
+    Log('Could not list running Grove processes: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure StopGroveDaemon;
+var
+  ResultCode: Integer;
+begin
+  if FileExists(ExpandConstant('{app}\cli\grove.exe')) then
+    Exec(ExpandConstant('{app}\cli\grove.exe'), '--daemon stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+{ Empty when no Grove is left running, otherwise the reason setup stops. }
+function CloseRunningGrove: string;
+var
+  Pids: TArrayOfString;
+  List: string;
+  I, Answer, ResultCode: Integer;
+begin
+  Result := '';
+  StopGroveDaemon;
+  while True do
+  begin
+    List := RunningGroveProcesses(Pids);
+    if GetArrayLength(Pids) = 0 then
+      Exit;
+
+    Answer := SuppressibleMsgBox(
+      'Grove가 실행 중입니다. 설치하려면 모두 종료해야 합니다.' + #13#10 +
+      '(옛 빌드가 남아 있으면 저장 파일을 자기 형식으로 덮어씁니다)' + #13#10#13#10 +
+      List + #13#10 +
+      '예: 지금 모두 종료하고 계속' + #13#10 +
+      '아니요: 직접 닫은 뒤 다시 확인' + #13#10 +
+      '취소: 설치 중단',
+      mbConfirmation, MB_YESNOCANCEL, IDYES);
+
+    if Answer = IDCANCEL then
+    begin
+      Result := 'Grove가 실행 중이라 설치를 중단했습니다.';
+      Exit;
+    end;
+
+    if Answer = IDYES then
+      for I := 0 to GetArrayLength(Pids) - 1 do
+        Exec(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + Pids[I] + ' /T /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+end;
+
+{ Same rule as "grove doctor": "tickets" without "works" is the layout from before the work
+  rename, which this version no longer reads. }
+function ConfirmStateFormat: string;
+var
+  Content: AnsiString;
+begin
+  Result := '';
+  if not LoadStringFromFile(GroveHome + '\state.json', Content) then
+    Exit;
+  if (Pos('"tickets"', Content) > 0) and (Pos('"works"', Content) = 0) then
+    if SuppressibleMsgBox(
+      '기존 데이터(' + GroveHome + '\state.json)가 작업 이름 변경 전 형식입니다.' + #13#10 +
+      '이 버전은 그 형식의 작업 목록을 읽지 못합니다. 설치 전에 백업은 만들어 둡니다.' + #13#10#13#10 +
+      '그래도 설치할까요?',
+      mbError, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDNO then
+      Result := '기존 데이터 형식 때문에 설치를 중단했습니다.';
+end;
+
+procedure PruneStateBackups;
+var
+  Rec: TFindRec;
+  Names: TArrayOfString;
+  Highs, Lows: array of Cardinal;
+  Count, I, Oldest: Integer;
+begin
+  Count := 0;
+  if FindFirst(GroveHome + '\state.json.bak-*-to-*', Rec) then
+  try
+    repeat
+      SetArrayLength(Names, Count + 1);
+      SetArrayLength(Highs, Count + 1);
+      SetArrayLength(Lows, Count + 1);
+      Names[Count] := Rec.Name;
+      Highs[Count] := Rec.LastWriteTime.dwHighDateTime;
+      Lows[Count] := Rec.LastWriteTime.dwLowDateTime;
+      Count := Count + 1;
+    until not FindNext(Rec);
+  finally
+    FindClose(Rec);
+  end;
+
+  while Count > StateBackupsToKeep do
+  begin
+    Oldest := -1;
+    for I := 0 to GetArrayLength(Names) - 1 do
+      if Names[I] <> '' then
+        if (Oldest < 0) or (Highs[I] < Highs[Oldest]) or ((Highs[I] = Highs[Oldest]) and (Lows[I] < Lows[Oldest])) then
+          Oldest := I;
+    DeleteFile(GroveHome + '\' + Names[Oldest]);
+    Names[Oldest] := '';
+    Count := Count - 1;
+  end;
+end;
+
+procedure BackupState;
+var
+  Source, Target: string;
+begin
+  Source := GroveHome + '\state.json';
+  if not FileExists(Source) then
+    Exit;
+  Target := Source + '.bak-' + InstalledVersion + '-to-{#MyAppVersion}';
+  if FileCopy(Source, Target, False) then
+    PruneStateBackups
+  else
+    Log('Could not back up ' + Source);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := CloseRunningGrove;
+  if Result = '' then
+    Result := ConfirmStateFormat;
+  if Result = '' then
+    BackupState;
+end;
+
+{ "grove doctor" exits 2 for problems and 1 for warnings only (e.g. a hook script the app
+  rewrites on its first start), so only problems interrupt setup. }
+procedure RunDoctor;
+var
+  Report: string;
+  ResultCode, Ignored: Integer;
+begin
+  Report := GroveHome + '\doctor-report.txt';
+  if not Exec(ExpandConstant('{app}\cli\grove.exe'), 'doctor --report "' + Report + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Exit;
+  if (ResultCode >= 2) and FileExists(Report) then
+    if SuppressibleMsgBox(
+      '설치 후 점검(grove doctor)에서 문제가 발견되었습니다.' + #13#10 + '점검 결과를 열어 볼까요?',
+      mbError, MB_YESNO, IDNO) = IDYES then
+      ShellExec('open', ExpandConstant('{win}\notepad.exe'), '"' + Report + '"', '', SW_SHOWNORMAL, ewNoWait, Ignored);
+end;
 
 function TrimSemicolons(const S: string): string;
 var
@@ -169,9 +356,11 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
+  if CurStep = ssPostInstall then
   begin
-    EnvAddPath(ExpandConstant('{app}\cli'));
+    if WizardIsTaskSelected('addtopath') then
+      EnvAddPath(ExpandConstant('{app}\cli'));
+    RunDoctor;
   end;
 end;
 
