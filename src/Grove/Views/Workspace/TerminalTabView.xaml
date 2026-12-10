@@ -3,7 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-             xmlns:workspace="clr-namespace:Grove.Views.Workspace"
              Background="{DynamicResource AppCanvasBrush}">
     <Border Background="{DynamicResource AppCanvasBrush}" Padding="0">
 
@@ -55,28 +54,6 @@
                                         Orientation="Horizontal"
                                         VerticalAlignment="Center"
                                         Margin="6,0,0,0">
-                                <Button Visibility="{Binding SupportsChatView, Converter={StaticResource BoolToVisibility}}"
-                                        Command="{Binding ToggleChatViewCommand}"
-                                        ToolTip="터미널 UI / Chat UI 전환"
-                                        Background="Transparent"
-                                        BorderThickness="0"
-                                        Padding="4,2"
-                                        Cursor="Hand"
-                                        Foreground="{DynamicResource TextMutedBrush}"
-                                        AutomationProperties.Name="터미널 UI와 Chat UI 전환">
-                                    <ui:SymbolIcon FontSize="12">
-                                        <ui:SymbolIcon.Style>
-                                            <Style TargetType="ui:SymbolIcon">
-                                                <Setter Property="Symbol" Value="Chat20" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsChatViewShown}" Value="True">
-                                                        <Setter Property="Symbol" Value="WindowConsole20" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </ui:SymbolIcon.Style>
-                                    </ui:SymbolIcon>
-                                </Button>
                                 <Button Command="{Binding SplitHorizontalCommand}"
                                         ToolTip="터미널 좌/우 분할 (Alt+Shift+=)"
                                         Background="Transparent"
@@ -158,10 +135,6 @@
                         <wv2:WebView2 x:Name="TerminalWebView"
                                       HorizontalAlignment="Stretch"
                                       VerticalAlignment="Stretch" />
-
-                        <!-- Chat view of the same agent session; the WebView is hidden (not covered) while it shows. -->
-                        <workspace:AgentChatView x:Name="ChatView"
-                                                 Visibility="Collapsed" />
 
                         <Border x:Name="FallbackBanner"
                                 Visibility="Collapsed"

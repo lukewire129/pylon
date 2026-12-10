@@ -55,24 +55,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     [NotifyPropertyChangedFor(nameof(AgentType))]
     [NotifyPropertyChangedFor(nameof(HasAgentLogo))]
     [NotifyPropertyChangedFor(nameof(PaneDisplayName))]
-    [NotifyPropertyChangedFor(nameof(SupportsChatView))]
-    [NotifyPropertyChangedFor(nameof(IsChatViewShown))]
     private AgentType? _activeAgentType;
-
-    /// <summary>When the agent now running in this pane started; null when it was already running as the pane opened.</summary>
-    public DateTimeOffset? AgentStartedAt { get; private set; }
-
-    /// <summary>The user's view choice for this pane; it only takes effect while a chat-capable agent runs.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsChatViewShown))]
-    private bool _isChatViewPreferred;
-
-    private AgentChatViewModel? _chat;
-    private bool _chatDefaultApplied;
-
-    public AgentChatViewModel Chat => _chat ??= new AgentChatViewModel(this, _dispatcher);
-    public bool SupportsChatView => ActiveAgentType is Core.Domain.AgentType.Claude or Core.Domain.AgentType.Codex;
-    public bool IsChatViewShown => IsChatViewPreferred && SupportsChatView;
 
     public AgentType? AgentType => ActiveAgentType;
     public bool HasAgentLogo => ActiveAgentType is Core.Domain.AgentType.Claude
@@ -86,28 +69,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         Core.Domain.AgentType.Agy => "Antigravity",
         _ => string.IsNullOrWhiteSpace(ShellName) ? "PowerShell" : ShellName
     };
-
-    partial void OnActiveAgentTypeChanged(AgentType? oldValue, AgentType? newValue)
-    {
-        if (newValue.HasValue && newValue != oldValue)
-        {
-            AgentStartedAt = DateTimeOffset.UtcNow;
-        }
-
-        // Only the first agent in a pane follows the default; after that the user's toggle sticks,
-        // even when agent detection briefly drops and comes back.
-        if (newValue.HasValue && !_chatDefaultApplied)
-        {
-            _chatDefaultApplied = true;
-            IsChatViewPreferred = AgentViewPreference.Default == AgentViewMode.Chat;
-        }
-    }
-
-    [RelayCommand]
-    private void ToggleChatView()
-    {
-        IsChatViewPreferred = !IsChatViewPreferred;
-    }
 
     partial void OnActiveAgentTypeChanged(AgentType? value)
     {
@@ -238,8 +199,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         if (_activeAgentType.HasValue)
         {
             _lastAgentActivatedAt = DateTimeOffset.UtcNow;
-            _isChatViewPreferred = AgentViewPreference.Default == AgentViewMode.Chat;
-            _chatDefaultApplied = true;
         }
 
         if (!isSplitChild)
@@ -926,7 +885,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
 
         _closed = true;
-        _chat?.Stop();
 
         if (SplitPaneTerminal is not null)
         {

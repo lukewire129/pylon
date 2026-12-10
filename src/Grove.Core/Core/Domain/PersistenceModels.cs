@@ -36,8 +36,7 @@ public sealed record AppUiState(
     List<PersistedTabEntry> OpenTabs,
     string? ActiveTabKey,
     string? SplitTabKey = null,
-    string? SplitOrientation = null,
-    AgentViewMode DefaultAgentView = AgentViewMode.Terminal);
+    string? SplitOrientation = null);
 
 public sealed record AppPersistedState(
     int SchemaVersion,
