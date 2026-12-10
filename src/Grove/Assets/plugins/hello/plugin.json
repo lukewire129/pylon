@@ -1,0 +1,8 @@
+{
+  "id": "hello",
+  "name": "예제: 상태 확인",
+  "version": "1.0.0",
+  "description": "플러그인이 정상적으로 켜지고 꺼지는지 확인하는 예제입니다. 10초마다 로그를 남깁니다. 필요 없으면 삭제해도 됩니다.",
+  "requires": { "node": ">=22" },
+  "run": { "command": "node", "args": ["main.js"] }
+}

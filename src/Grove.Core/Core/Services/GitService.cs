@@ -33,6 +33,8 @@ public sealed record GitRemoteSyncStatus(int AheadCount, int BehindCount, bool H
     }
 }
 
+public sealed record GitRemoteInfo(string Name, string Url);
+
 public interface IGitService
 {
     Task<string> GetCurrentBranchAsync(string directoryPath, CancellationToken cancellationToken = default);
@@ -96,6 +98,19 @@ public interface IGitService
         string directoryPath,
         bool isRealPath,
         CancellationToken cancellationToken = default) => Task.FromResult(GitRemoteHostKind.None);
+    /// <summary>Remotes of the repository with their fetch URLs (empty when there are none or it is not a repository).</summary>
+    Task<IReadOnlyList<GitRemoteInfo>> GetRemotesAsync(
+        string repositoryPath,
+        CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<GitRemoteInfo>>([]);
+    /// <summary>
+    /// `git fetch --no-tags &lt;remote&gt; &lt;refspec&gt;`: only adds objects and refs, never touches the working tree or the
+    /// checked-out branch. Remote and refspec are validated; anything unusual is refused.
+    /// </summary>
+    Task<GitOperationResult> FetchRefAsync(
+        string repositoryPath,
+        string remote,
+        string refspec,
+        CancellationToken cancellationToken = default) => Task.FromResult(new GitOperationResult(false, "fetch가 지원되지 않습니다."));
     IReadOnlyList<string> DiscoverExternalReferencedGitRepos(string workingDirectory) => [];
     Task<int> GetUnpushedCommitCountAsync(
         string workingDirectory,
@@ -734,6 +749,103 @@ public sealed class GitService : IGitService
             : sourceBranch.Trim();
 
         return BuildPullRequestCreateUrl(remoteResult.StdOut.Trim(), effectiveSource, targetBranch);
+    }
+
+    public async Task<IReadOnlyList<GitRemoteInfo>> GetRemotesAsync(
+        string repositoryPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(repositoryPath) || !Directory.Exists(repositoryPath))
+        {
+            return [];
+        }
+
+        var result = await RunGitAsync(repositoryPath, ["remote", "-v"], GitReadTimeoutMs, cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            return [];
+        }
+
+        // "origin\thttps://host/o/r.git (fetch)"
+        var remotes = new List<GitRemoteInfo>();
+        foreach (var line in result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!line.EndsWith("(fetch)", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var parts = line[..^"(fetch)".Length].Trim().Split(['\t', ' '], 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (parts.Length == 2 && !remotes.Any(r => r.Name == parts[0] && r.Url == parts[1]))
+            {
+                remotes.Add(new GitRemoteInfo(parts[0], parts[1]));
+            }
+        }
+
+        // `git remote -v` shows URLs after `insteadOf` rewriting; also report the configured ones so a
+        // remote can be recognised by either form (an alias like gh:owner/repo, or the rewritten URL).
+        var configured = await RunGitAsync(repositoryPath, ["config", "--get-regexp", @"^remote\..+\.url$"], GitReadTimeoutMs, cancellationToken);
+        if (configured.ExitCode == 0)
+        {
+            foreach (var line in configured.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var parts = line.Split([' ', '\t'], 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (parts.Length != 2 || !parts[0].StartsWith("remote.", StringComparison.Ordinal) || !parts[0].EndsWith(".url", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var name = parts[0]["remote.".Length..^".url".Length];
+                if (!remotes.Any(r => r.Name == name && r.Url == parts[1]))
+                {
+                    remotes.Add(new GitRemoteInfo(name, parts[1]));
+                }
+            }
+        }
+
+        return remotes;
+    }
+
+    private const int GitFetchTimeoutMs = 90_000;
+
+    public async Task<GitOperationResult> FetchRefAsync(
+        string repositoryPath,
+        string remote,
+        string refspec,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(repositoryPath) || !Directory.Exists(repositoryPath))
+        {
+            return new GitOperationResult(false, "프로젝트 폴더를 찾을 수 없습니다.");
+        }
+
+        if (!IsSafeRemoteName(remote) || !IsSafeRefspec(refspec))
+        {
+            return new GitOperationResult(false, "fetch 대상이 올바르지 않습니다.");
+        }
+
+        var result = await RunGitAsync(repositoryPath, ["fetch", "--no-tags", remote, refspec], GitFetchTimeoutMs, cancellationToken);
+        return result.ExitCode == 0
+            ? new GitOperationResult(true, $"{remote}에서 {refspec}을(를) 가져왔습니다.")
+            : new GitOperationResult(false, FormatGitFailureMessage("Git fetch에 실패했습니다", result.StdErr, result.StdOut));
+    }
+
+    public static bool IsSafeRemoteName(string? remote)
+        => !string.IsNullOrWhiteSpace(remote)
+            && !remote.StartsWith('-')
+            && remote.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+
+    public static bool IsSafeRefspec(string? refspec)
+    {
+        if (string.IsNullOrWhiteSpace(refspec) || refspec.StartsWith('-') || refspec.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // "[+]src[:dst]" built from letters, digits and ./_- only (no spaces, globs or option-like parts).
+        return refspec.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/' or ':' or '+')
+            && refspec.Count(c => c == ':') <= 1
+            && refspec.LastIndexOf('+') <= 0;
     }
 
     public async Task<GitRemoteHostKind> DetectRemoteHostKindAsync(
