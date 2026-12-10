@@ -505,6 +505,97 @@
         return true;
       });
 
+      // Ctrl+click links: URLs and file paths in the output (VS Code terminal style).
+      const URL_RE = /https?:\/\/[^\s"'<>`]+/g;
+      const PATH_RE = /(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\w.-]+[\\/])[^\s"'<>|`*?]*\.[A-Za-z0-9]+(?::\d+(?::\d+)?)?/g;
+      const TRAILING_PUNCT = /[)\]}.,;:'"]+$/;
+
+      term.registerLinkProvider({
+        provideLinks: function (y, callback) {
+          const line = term.buffer.active.getLine(y - 1);
+          if (!line) {
+            callback(undefined);
+            return;
+          }
+
+          // Map string index -> 1-based cell x, so wide (Korean) characters line up.
+          let text = '';
+          const cellOfIndex = [];
+          for (let x = 0; x < line.length; x++) {
+            const cell = line.getCell(x);
+            if (!cell || cell.getWidth() === 0) {
+              continue;
+            }
+            const chars = cell.getChars() || ' ';
+            for (let i = 0; i < chars.length; i++) {
+              cellOfIndex.push(x + 1);
+            }
+            text += chars;
+          }
+
+          const links = [];
+          const taken = [];
+          [URL_RE, PATH_RE].forEach(function (re) {
+            re.lastIndex = 0;
+            let m;
+            while ((m = re.exec(text)) !== null) {
+              const target = m[0].replace(TRAILING_PUNCT, '');
+              const start = m.index;
+              const end = start + target.length - 1;
+              if (target.length < 4 || taken.some(function (r) { return start <= r[1] && end >= r[0]; })) {
+                continue;
+              }
+              taken.push([start, end]);
+              links.push({
+                range: { start: { x: cellOfIndex[start], y: y }, end: { x: cellOfIndex[end], y: y } },
+                text: target,
+                decorations: { underline: true, pointerCursor: true },
+                activate: function (ev, linkText) {
+                  if (ev.ctrlKey || ev.metaKey) {
+                    postToHost({ type: 'openLink', target: linkText });
+                  }
+                }
+              });
+            }
+          });
+          callback(links.length ? links : undefined);
+        }
+      });
+
+      // Plain click -> host: agent TUIs (Claude Code, Codex) don't read the mouse through ConPTY,
+      // so the host turns a click on a menu option or the prompt line into keys.
+      let clickStart = null;
+      root.addEventListener('mousedown', function (ev) {
+        clickStart = ev.button === 0 ? { x: ev.clientX, y: ev.clientY } : null;
+      });
+      root.addEventListener('mouseup', function (ev) {
+        const start = clickStart;
+        clickStart = null;
+        if (!start || ev.button !== 0 || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.metaKey ||
+            Math.abs(ev.clientX - start.x) > 3 || Math.abs(ev.clientY - start.y) > 3) {
+          return;
+        }
+        const buf = term.buffer.active;
+        if (buf.viewportY !== buf.baseY) {
+          return; // scrolled back: the click isn't on the live screen
+        }
+        const screen = root.querySelector('.xterm-screen');
+        if (!screen) {
+          return;
+        }
+        const rect = screen.getBoundingClientRect();
+        const col = Math.floor((ev.clientX - rect.left) / (rect.width / term.cols));
+        const row = Math.floor((ev.clientY - rect.top) / (rect.height / term.rows));
+        if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) {
+          return;
+        }
+        setTimeout(function () {
+          if (!term.hasSelection()) {
+            postToHost({ type: 'screenClick', row: row, col: col });
+          }
+        }, 15);
+      });
+
       // Auto-copy on drag selection (Windows Terminal / PuTTY style)
       root.addEventListener('mouseup', function (ev) {
         if (ev.button !== 0) {

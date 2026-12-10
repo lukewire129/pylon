@@ -1,6 +1,7 @@
 using System.Text;
 using Grove.Core.Core.Domain;
 using Grove.Core.Core.Services;
+using Grove.Core.Core.Terminal;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -57,6 +58,11 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     [NotifyPropertyChangedFor(nameof(PaneDisplayName))]
     private AgentType? _activeAgentType;
 
+    // Screen model of the live output, so a click can be turned into keys for an agent TUI
+    // (menu option -> arrows + Enter, prompt line -> caret moves).
+    private readonly VtScreenBuffer _screen = new(120, 30);
+    private readonly object _screenSync = new();
+
     public AgentType? AgentType => ActiveAgentType;
     public bool HasAgentLogo => ActiveAgentType is Core.Domain.AgentType.Claude
         or Core.Domain.AgentType.Codex
@@ -69,6 +75,21 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         Core.Domain.AgentType.Agy => "Antigravity",
         _ => string.IsNullOrWhiteSpace(ShellName) ? "PowerShell" : ShellName
     };
+
+    /// <summary>A plain click on the terminal at a live-screen cell (0-based).</summary>
+    public void HandleScreenClick(int row, int col)
+    {
+        string? keys;
+        lock (_screenSync)
+        {
+            keys = TerminalClick.KeysFor(_screen, row, col);
+        }
+
+        if (keys is not null)
+        {
+            _ = SendRawInputAsync(keys);
+        }
+    }
 
     partial void OnActiveAgentTypeChanged(AgentType? value)
     {
@@ -413,6 +434,10 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
 
         _session.Resize(cols, rows);
+        lock (_screenSync)
+        {
+            _screen.Resize(cols, rows);
+        }
     }
 
     public void RestartSession()
@@ -977,6 +1002,11 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
 
         var detectedCwd = _transcript.Append(chunk);
+        lock (_screenSync)
+        {
+            _screen.Feed(chunk);
+        }
+
         var detectedTitle = TerminalTranscriptBuffer.TryExtractOscTitle(chunk);
         _hasUnsavedTranscript = true;
 

@@ -335,6 +335,60 @@ internal static class GroveTuiApp
             }
         }
 
+        // Left click inside a card's content (the border takes 1 cell on each side). Only the live screen is
+        // clickable; a scrolled-back view shows rows that no longer match what the app draws.
+        async Task ClickInPaneAsync(PaneRect pr, int mouseX, int mouseY, bool ctrl)
+        {
+            var pane = pr.Pane;
+            string? keys = null;
+            string? open = null;
+            lock (renderLock)
+            {
+                var buf = pane.Buffer;
+                var col = mouseX - pr.X - 1;
+                var row = mouseY - pr.Y - 1;
+                if (buf.ScrollOffset != 0 || col < 0 || row < 0 || col >= buf.Cols || row >= buf.Rows)
+                {
+                    return;
+                }
+
+                if (buf.MouseTrackingEnabled)
+                {
+                    keys = buf.MouseSgrEncoding
+                        ? $"\x1b[<0;{col + 1};{row + 1}M\x1b[<0;{col + 1};{row + 1}m"
+                        : $"\x1b[M{(char)32}{(char)(32 + Math.Min(col + 1, 223))}{(char)(32 + Math.Min(row + 1, 223))}" +
+                          $"\x1b[M{(char)35}{(char)(32 + Math.Min(col + 1, 223))}{(char)(32 + Math.Min(row + 1, 223))}";
+                }
+                else if (ctrl)
+                {
+                    if (TerminalLinks.FindAt(buf, row, col) is { } link)
+                    {
+                        open = TerminalLinks.ToOpenTarget(link, pane.WorkingDirectory);
+                    }
+                }
+                else
+                {
+                    keys = TerminalClick.KeysFor(buf, row, col);
+                }
+            }
+
+            if (open is not null)
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(open) { UseShellExecute = true });
+                }
+                catch (Exception)
+                {
+                    // No handler for this target: nothing to do for a click.
+                }
+            }
+            else if (keys is not null)
+            {
+                await pane.Session.SendInputAsync(keys);
+            }
+        }
+
         TerminalPane CreatePane(string title, string workingDir, string sessionKey, int cols, int rows, string? startupCommand = null, string? boardKey = null)
         {
             var buf = new VtScreenBuffer(cols, rows);
@@ -1696,10 +1750,17 @@ internal static class GroveTuiApp
 
                                 if (hit.Pane is not null)
                                 {
+                                    // The first click on another card only focuses it, so it can't pick a menu option by accident.
+                                    var wasFocused = focus == FocusRegion.Terminal && ReferenceEquals(focusedPane, hit.Pane);
                                     focusedPane = hit.Pane;
                                     focus = FocusRegion.Terminal;
                                     RecordLastView(hit.Pane.BoardKey);
                                     dirty = true;
+                                    if (wasFocused)
+                                    {
+                                        await ClickInPaneAsync(hit, m.dwMousePosition.X, m.dwMousePosition.Y,
+                                            (m.dwControlKeyState & (Win32Console.LEFT_CTRL_PRESSED | Win32Console.RIGHT_CTRL_PRESSED)) != 0);
+                                    }
                                 }
                             }
                         }

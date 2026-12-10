@@ -501,6 +501,23 @@ public partial class TerminalTabView : UserControl
             }
 
             var type = typeProp.GetString();
+            if (string.Equals(type, "screenClick", StringComparison.Ordinal))
+            {
+                if (root.TryGetProperty("row", out var rowProp) && root.TryGetProperty("col", out var colProp))
+                {
+                    _boundVm?.HandleScreenClick(rowProp.GetInt32(), colProp.GetInt32());
+                }
+
+                return;
+            }
+
+            if (string.Equals(type, "openLink", StringComparison.Ordinal))
+            {
+                var target = root.TryGetProperty("target", out var targetProp) ? targetProp.GetString() : null;
+                Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
+                return;
+            }
+
             if (string.Equals(type, "input", StringComparison.Ordinal))
             {
                 var data = root.TryGetProperty("data", out var dataProp) ? dataProp.GetString() : null;

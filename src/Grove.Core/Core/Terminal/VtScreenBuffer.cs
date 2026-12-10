@@ -20,6 +20,8 @@ public sealed class VtScreenBuffer
         public string? Text;
         public string Sgr;
         public bool IsWideContinuation;
+        /// <summary>Drawn in reverse video: TUIs that hide the real cursor (Claude Code) draw their caret this way.</summary>
+        public bool Inverse;
     }
 
     private Cell[,] _grid;
@@ -185,6 +187,17 @@ public sealed class VtScreenBuffer
 
         return sb.ToString().TrimEnd();
     }
+
+    public bool IsInverseCell(int row, int col) =>
+        row >= 0 && row < Rows && col >= 0 && col < Cols && _grid[row, col].Inverse;
+
+    /// <summary>True for blank cells and the right half of a wide (e.g. Korean) character.</summary>
+    public bool IsBlankOrContinuation(int row, int col) =>
+        row < 0 || row >= Rows || col < 0 || col >= Cols ||
+        _grid[row, col].IsWideContinuation || string.IsNullOrWhiteSpace(_grid[row, col].Text);
+
+    public bool IsWideContinuation(int row, int col) =>
+        row >= 0 && row < Rows && col >= 0 && col < Cols && _grid[row, col].IsWideContinuation;
 
     /// <summary>True when the cursor sits on an idle PowerShell prompt ("PS C:\path> ").</summary>
     public bool IsAtShellPrompt()
@@ -501,10 +514,10 @@ public sealed class VtScreenBuffer
             _grid[CursorRow, CursorCol + width] = BlankCell();
         }
 
-        _grid[CursorRow, CursorCol] = new Cell { Text = text, Sgr = _currentSgr, IsWideContinuation = false };
+        _grid[CursorRow, CursorCol] = new Cell { Text = text, Sgr = _currentSgr, IsWideContinuation = false, Inverse = _sgr.Inverse };
         if (width == 2 && CursorCol + 1 < Cols)
         {
-            _grid[CursorRow, CursorCol + 1] = new Cell { Text = null, Sgr = _currentSgr, IsWideContinuation = true };
+            _grid[CursorRow, CursorCol + 1] = new Cell { Text = null, Sgr = _currentSgr, IsWideContinuation = true, Inverse = _sgr.Inverse };
         }
 
         if (CursorCol + width >= Cols)
