@@ -193,6 +193,11 @@ public sealed class GrovePluginInstallerService : IGrovePluginInstallerService
         return false;
     }
 
+    /// <summary>True when the hook script on disk is exactly the one this build writes.</summary>
+    public bool IsHookScriptCurrent() =>
+        File.Exists(HookScriptPath) &&
+        string.Equals(File.ReadAllText(HookScriptPath, Encoding.UTF8), BuildHookPowerShellScript(), StringComparison.Ordinal);
+
     public void EnsureHookScript()
     {
         Directory.CreateDirectory(_hooksDir);

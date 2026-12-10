@@ -91,6 +91,9 @@ switch (command)
     case "daemon":
         return await HandleDaemonCommandAsync(args.Skip(1).ToArray());
 
+    case "doctor":
+        return await RunDoctorAsync(args.Skip(1).ToArray());
+
     default:
         Console.Error.WriteLine($"Unknown command: '{args[0]}'");
         PrintUsage();
@@ -423,6 +426,43 @@ static string? ResolveDesktopUiExecutable()
     return null;
 }
 
+// grove doctor [--report <file>]: exit code 0 = fine, 1 = warnings, 2 = problems.
+// The installer runs it after setup and opens the report when the code is not 0.
+static async Task<int> RunDoctorAsync(string[] subArgs)
+{
+    var findings = GroveDoctor.Check(await GroveDoctor.GatherAsync());
+    var marks = new Dictionary<DoctorLevel, string>
+    {
+        [DoctorLevel.Ok] = "[정상]",
+        [DoctorLevel.Warn] = "[주의]",
+        [DoctorLevel.Error] = "[문제]"
+    };
+
+    var text = new StringBuilder();
+    text.AppendLine($"Grove 점검 · {Environment.ProcessPath}");
+    foreach (var f in findings)
+    {
+        text.AppendLine($"{marks[f.Level]} {f.Title}: {f.Detail}");
+        if (!string.IsNullOrWhiteSpace(f.Fix))
+        {
+            text.AppendLine($"       → {f.Fix}");
+        }
+    }
+
+    text.AppendLine($"결과: 문제 {findings.Count(f => f.Level == DoctorLevel.Error)} · 주의 {findings.Count(f => f.Level == DoctorLevel.Warn)}");
+
+    Console.OutputEncoding = Encoding.UTF8;
+    Console.Write(text);
+
+    var reportIndex = Array.FindIndex(subArgs, a => string.Equals(a, "--report", StringComparison.OrdinalIgnoreCase));
+    if (reportIndex >= 0 && reportIndex + 1 < subArgs.Length)
+    {
+        File.WriteAllText(subArgs[reportIndex + 1], text.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+    }
+
+    return GroveDoctor.ExitCode(findings);
+}
+
 static void PrintUsage()
 {
     Console.WriteLine("Grove CLI — Terminal Workspace, Agent Hook & PTY Daemon Manager");
@@ -433,6 +473,7 @@ static void PrintUsage()
     Console.WriteLine("  grove --install <claude|codex|agy|all>     Install Grove lifecycle hooks");
     Console.WriteLine("  grove --uninstall <claude|codex|agy|all>   Remove Grove lifecycle hooks");
     Console.WriteLine("  grove --status                             Show Grove paths, daemon, and hook status");
+    Console.WriteLine("  grove doctor [--report <file>]             Check state file, running Grove builds, hooks, PATH");
     Console.WriteLine("  grove --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");
     Console.WriteLine("  grove --daemon attach [index|query]        Mirror a running Grove terminal session");
     Console.WriteLine("  grove --help                               Show this help message");
