@@ -615,6 +615,11 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         return string.IsNullOrWhiteSpace(folderName) ? fallback : folderName;
     }
 
+    public bool HasActiveAgentInAnyPane()
+    {
+        return RootTab.EnumeratePanes().Any(p => p.IsSessionRunning && p.ActiveAgentType.HasValue);
+    }
+
     public AgentType? GetFirstActiveAgentInAnyPane()
     {
         foreach (var pane in RootTab.EnumeratePanes())
