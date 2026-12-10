@@ -24,6 +24,12 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     private readonly object _persistSync = new();
     private readonly StringBuilder _pendingBeforeAttach = new();
 
+    // Everything the terminal printed (bounded), so a view created again for this tab — switching to another
+    // workspace and back rebuilds it — repaints the screen instead of starting blank (an idle agent prints nothing).
+    private const int ReplayMaxChars = 256 * 1024;
+    private readonly StringBuilder _replay = new();
+    private bool _rendererAttachedBefore;
+
     private string? _restoredTranscript;
     private DateTimeOffset? _restoredActiveAt;
     private bool _isRendererAttached;
@@ -247,7 +253,13 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         lock (_streamSync)
         {
             _isRendererAttached = true;
+            if (_rendererAttachedBefore)
+            {
+                _pendingBeforeAttach.Clear();
+                return _replay.ToString();
+            }
 
+            _rendererAttachedBefore = true;
             var sb = new StringBuilder();
             if (!string.IsNullOrWhiteSpace(_restoredTranscript))
             {
@@ -263,7 +275,10 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
                 _pendingBeforeAttach.Clear();
             }
 
-            return sb.ToString();
+            // The replay already holds the pending chunks; put the restored part in front of them.
+            var initial = sb.ToString();
+            _replay.Clear().Append(initial);
+            return initial;
         }
     }
 
@@ -338,6 +353,11 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         if (_closed)
         {
             return;
+        }
+
+        lock (_streamSync)
+        {
+            _replay.Clear();
         }
 
         ClearTerminalRequested?.Invoke(this, EventArgs.Empty);
@@ -1088,6 +1108,12 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         bool shouldEmitLive;
         lock (_streamSync)
         {
+            _replay.Append(chunk);
+            if (_replay.Length > ReplayMaxChars)
+            {
+                _replay.Remove(0, _replay.Length - ReplayMaxChars * 3 / 4);
+            }
+
             shouldEmitLive = _isRendererAttached;
             if (!shouldEmitLive)
             {
