@@ -424,7 +424,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
         var git = new FakeGitService();
         var seed = SampleWorkspaceSeed.Create("C:\\nonexistent");
         var emptyWork = new WorkModel(
-            "ticket-empty",
+            "work-empty",
             "작업 #4 · 신규 프로젝트 연결 전",
             "아직 프로젝트가 열리지 않은 작업",
             WorkStatus.Planned,
@@ -606,7 +606,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
             var git = new FakeGitService();
             var seed = SampleWorkspaceSeed.Create(tempRoot, botsRoot);
             seed.Works.Add(new WorkModel(
-                "ticket-empty-check",
+                "work-empty-check",
                 "작업 #5 · 빈 작업",
                 "프로젝트 미연결 작업",
                 WorkStatus.Planned,
@@ -630,7 +630,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
             Assert.False(sidebar.ShowAllScopeEmptyProjectsHint);
 
             // 2. Empty work scope must NOT show All-scope empty projects hint (prevents overlap)
-            var emptyScope = shell.ScopeOptions.First(s => s.WorkId == "ticket-empty-check");
+            var emptyScope = shell.ScopeOptions.First(s => s.WorkId == "work-empty-check");
             await shell.ApplyScopeAsync(emptyScope);
             Assert.True(sidebar.HasNoOpenWorkProjects);
             Assert.False(sidebar.ShowAllScopeEmptyProjectsHint);
