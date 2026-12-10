@@ -371,11 +371,19 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
     private void WireDocumentEvents(WorkspaceTabViewModel doc)
     {
         doc.PropertyChanged += OnInnerDocumentPropertyChanged;
+        if (doc is GitHistoryTabViewModel history)
+        {
+            history.HostPane = this;
+        }
     }
 
     private void UnwireDocumentEvents(WorkspaceTabViewModel doc)
     {
         doc.PropertyChanged -= OnInnerDocumentPropertyChanged;
+        if (doc is GitHistoryTabViewModel history && ReferenceEquals(history.HostPane, this))
+        {
+            history.HostPane = null;
+        }
     }
 
     private void OnInnerDocumentPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

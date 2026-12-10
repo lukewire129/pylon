@@ -1492,6 +1492,37 @@
                                                FontSize="16"
                                                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                             </Button>
+
+                            <Button Command="{Binding OpenHistoryCommand}"
+                                    Padding="10,6"
+                                    Background="Transparent"
+                                    Cursor="Hand"
+                                    ToolTip="커밋 기록 (카드로 열기)"
+                                    AutomationProperties.AutomationId="InspectorHistoryTabButton"
+                                    AutomationProperties.Name="커밋 기록">
+                                <Button.Style>
+                                    <Style TargetType="Button">
+                                        <Setter Property="BorderThickness" Value="0,0,0,2" />
+                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border Background="{TemplateBinding Background}"
+                                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                                            Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </Button.Style>
+                                <ui:SymbolIcon Symbol="History20"
+                                               FontSize="16"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </Button>
                         </StackPanel>
                     </DockPanel>
                     <TextBlock Visibility="{Binding ErrorMessage, Converter={StaticResource StringToVisibility}}"

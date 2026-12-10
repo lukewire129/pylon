@@ -486,6 +486,37 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return tab;
     }
 
+    /// <summary>
+    /// Shows the commit history of <paramref name="repoPath"/> as a card (one per folder, with the card header,
+    /// tiling and split like a diff card), reloading it.
+    /// </summary>
+    public DocumentWorkspaceTabViewModel OpenOrFocusGitHistory(string repoPath, string? projectId, string projectName, Func<GitHistoryTabViewModel> create)
+    {
+        var cardKey = $"history-card:{GitHistoryTabViewModel.KeyFor(repoPath)}";
+        if (FindTab<DocumentWorkspaceTabViewModel>(cardKey) is { } existing)
+        {
+            FocusExistingOrRestoreVisible(existing);
+            TabsChanged?.Invoke(this, EventArgs.Empty);
+            if (existing.Document is GitHistoryTabViewModel shown)
+            {
+                _ = shown.RefreshAsync();
+            }
+
+            return existing;
+        }
+
+        var history = create();
+        var effectiveProjectId = string.IsNullOrWhiteSpace(projectId) ? ActiveProjectId : projectId.Trim();
+        history.ProjectId = effectiveProjectId;
+        var container = new DocumentWorkspaceTabViewModel(cardKey, projectName, effectiveProjectId, history);
+        WireDocumentWorkspace(container);
+        Tabs.Add(container);
+        ActiveTab = container;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        _ = history.RefreshAsync();
+        return container;
+    }
+
     public void RefreshOpenWorkflowTabs()
     {
     }

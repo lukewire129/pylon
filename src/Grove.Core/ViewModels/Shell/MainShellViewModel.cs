@@ -238,6 +238,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         Inspector.WorkOpenProjectSelected += OnWorkOpenProjectSelected;
         Inspector.FileOpenRequested += OnFileOpenRequested;
         Inspector.DiffOpenRequested += OnDiffOpenRequested;
+        Inspector.HistoryOpenRequested += OnHistoryOpenRequested;
         Inspector.BotHarnessDocumentRequested += OnBotHarnessFileRequested;
         Inspector.BotHarnessFileNodeOpened += OnBotHarnessFileNodeOpened;
         Inspector.WorkflowProcessRequested += OnWorkflowProcessRequested;
@@ -2490,6 +2491,18 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
 
         return (Workspace.ActiveProjectId, "Workspace");
+    }
+
+    private void OnHistoryOpenRequested(object? sender, (string Path, string Label) args)
+    {
+        var project = FindProjectContaining(args.Path);
+        Workspace.OpenOrFocusGitHistory(args.Path, project?.Id, project?.Name ?? args.Label, () => new GitHistoryTabViewModel(
+            args.Path,
+            args.Label,
+            _gitService,
+            new DiffService(),
+            (change, diff) => OnDiffOpenRequested(this, (change, diff))));
+        StatusMessage = $"커밋 기록 열기: {args.Label}";
     }
 
     private void OnDiffOpenRequested(object? sender, (GitFileChange Change, DiffDocument Diff) args)

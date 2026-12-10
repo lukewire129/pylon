@@ -109,6 +109,25 @@ public interface IGitService
         string workingDirectory,
         string revision = "HEAD",
         CancellationToken cancellationToken = default) => Task.FromResult<(string, int)?>(null);
+
+    /// <summary>The latest <paramref name="maxCount"/> commits reachable from HEAD, newest first.</summary>
+    Task<IReadOnlyList<GitCommitInfo>> GetCommitHistoryAsync(
+        string workingDirectory,
+        int maxCount = 200,
+        CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<GitCommitInfo>>([]);
+
+    /// <summary>The files <paramref name="hash"/> changed against its first parent.</summary>
+    Task<IReadOnlyList<GitCommitFile>> GetCommitFilesAsync(
+        string workingDirectory,
+        string hash,
+        CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<GitCommitFile>>([]);
+
+    /// <summary>A file before (first parent) and after <paramref name="hash"/>.</summary>
+    Task<DiffPair> GetCommitFileDiffAsync(
+        string workingDirectory,
+        string hash,
+        GitCommitFile file,
+        CancellationToken cancellationToken = default) => Task.FromResult(new DiffPair(string.Empty, string.Empty, file.StatusCode));
 }
 
 public sealed class GitService : IGitService
@@ -823,6 +842,72 @@ public sealed class GitService : IGitService
         }
 
         return null;
+    }
+
+    public async Task<IReadOnlyList<GitCommitInfo>> GetCommitHistoryAsync(
+        string workingDirectory,
+        int maxCount = 200,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            return [];
+        }
+
+        var result = await RunGitAsync(
+            workingDirectory,
+            ["log", $"--max-count={maxCount}", $"--format={GitHistoryParser.LogFormat}"],
+            GitReadTimeoutMs,
+            cancellationToken);
+        return result.ExitCode == 0 ? GitHistoryParser.ParseLog(result.StdOut) : [];
+    }
+
+    public async Task<IReadOnlyList<GitCommitFile>> GetCommitFilesAsync(
+        string workingDirectory,
+        string hash,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            return [];
+        }
+
+        // --root lists the first commit's files; -m --first-parent gives a merge its changes against the branch it merged into.
+        var result = await RunGitAsync(
+            workingDirectory,
+            ["diff-tree", "-r", "--root", "-M", "--name-status", "--no-commit-id", "-m", "--first-parent", hash],
+            GitReadTimeoutMs,
+            cancellationToken);
+        return result.ExitCode == 0 ? GitHistoryParser.ParseNameStatus(result.StdOut) : [];
+    }
+
+    public async Task<DiffPair> GetCommitFileDiffAsync(
+        string workingDirectory,
+        string hash,
+        GitCommitFile file,
+        CancellationToken cancellationToken = default)
+    {
+        var oldContent = string.Empty;
+        if (file.StatusCode != "A")
+        {
+            var before = await RunGitAsync(workingDirectory, ["show", $"{hash}^:{file.OldPath ?? file.Path}"], GitReadTimeoutMs, cancellationToken);
+            if (before.ExitCode == 0)
+            {
+                oldContent = before.StdOut;
+            }
+        }
+
+        var newContent = string.Empty;
+        if (file.StatusCode != "D")
+        {
+            var after = await RunGitAsync(workingDirectory, ["show", $"{hash}:{file.Path}"], GitReadTimeoutMs, cancellationToken);
+            if (after.ExitCode == 0)
+            {
+                newContent = after.StdOut;
+            }
+        }
+
+        return new DiffPair(oldContent, newContent, file.StatusCode);
     }
 
     public IReadOnlyList<string> DiscoverExternalReferencedGitRepos(string workingDirectory)

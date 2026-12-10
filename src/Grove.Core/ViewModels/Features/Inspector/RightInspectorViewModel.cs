@@ -274,6 +274,18 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public bool IsChangesTabSelected => FilesGitTab == FilesGitInspectorTab.Changes;
     public bool IsFilesTreeTabSelected => FilesGitTab == FilesGitInspectorTab.Files;
 
+    /// <summary>The commit history card of the selected workspace: (folder, label).</summary>
+    public event EventHandler<(string Path, string Label)>? HistoryOpenRequested;
+
+    [RelayCommand]
+    private void OpenHistory()
+    {
+        if (!string.IsNullOrWhiteSpace(ActiveTargetPath) && _activeTargetIsRealPath)
+        {
+            HistoryOpenRequested?.Invoke(this, (ActiveTargetPath, ActiveTargetName));
+        }
+    }
+
     [RelayCommand]
     private void SelectChangesTab()
     {

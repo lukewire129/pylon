@@ -66,6 +66,7 @@ public sealed class TabKindToSymbolConverter : IValueConverter
             WorkspaceTabKind.CodeViewer => SymbolRegular.Code24,
             WorkspaceTabKind.MarkdownViewer => SymbolRegular.DocumentText24,
             WorkspaceTabKind.GitDiff => SymbolRegular.BranchCompare24,
+            WorkspaceTabKind.GitHistory => SymbolRegular.History24,
             _ => SymbolRegular.Document24
         };
     }

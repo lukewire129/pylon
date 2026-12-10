@@ -13,7 +13,8 @@ public enum WorkspaceTabKind
     DocumentWorkspace,
     CodeViewer,
     MarkdownViewer,
-    GitDiff
+    GitDiff,
+    GitHistory
 }
 
 public abstract partial class WorkspaceTabViewModel : ObservableObject
