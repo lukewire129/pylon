@@ -130,6 +130,32 @@ public sealed partial class MainShellViewModel : ObservableObject
     [ObservableProperty]
     private bool _isSettingsDialogOpen;
 
+    /// <summary>Settings: newly started agents open in chat view instead of the terminal.</summary>
+    public bool IsChatDefaultAgentView
+    {
+        get => AgentViewPreference.Default == AgentViewMode.Chat;
+        set => SetDefaultAgentView(value ? AgentViewMode.Chat : AgentViewMode.Terminal);
+    }
+
+    public bool IsTerminalDefaultAgentView
+    {
+        get => AgentViewPreference.Default == AgentViewMode.Terminal;
+        set => SetDefaultAgentView(value ? AgentViewMode.Terminal : AgentViewMode.Chat);
+    }
+
+    private void SetDefaultAgentView(AgentViewMode mode)
+    {
+        if (AgentViewPreference.Default == mode)
+        {
+            return;
+        }
+
+        AgentViewPreference.Default = mode;
+        OnPropertyChanged(nameof(IsChatDefaultAgentView));
+        OnPropertyChanged(nameof(IsTerminalDefaultAgentView));
+        PersistAppState();
+    }
+
     [ObservableProperty]
     private string? _settingsStatusMessage;
 
@@ -222,6 +248,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         if (_workspaceState.InitialUiState is { } savedUi)
         {
             _themeService.SetTheme(savedUi.ThemeMode);
+            AgentViewPreference.Default = savedUi.DefaultAgentView;
         }
 
         _isDarkTheme = _themeService.IsDarkTheme;
@@ -1604,7 +1631,8 @@ public sealed partial class MainShellViewModel : ObservableObject
                 Workspace.CapturePersistedTabs(),
                 Workspace.ActiveTab?.TabKey,
                 Workspace.HasSplitTab ? Workspace.SplitTab?.TabKey : null,
-                Workspace.HasSplitTab ? Workspace.SplitOrientation.ToString() : null);
+                Workspace.HasSplitTab ? Workspace.SplitOrientation.ToString() : null,
+                AgentViewPreference.Default);
 
             _workspaceState.PersistState(uiState);
         }

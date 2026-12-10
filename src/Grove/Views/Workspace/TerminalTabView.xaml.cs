@@ -33,6 +33,7 @@ public partial class TerminalTabView : UserControl
     {
         InitializeComponent();
         TerminalWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
+        ChatView.DataContext = null; // gets the pane's AgentChatViewModel only while shown
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -55,7 +56,8 @@ public partial class TerminalTabView : UserControl
 
     private void OnPrimaryHostSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_isDisposed || !IsVisible)
+        // The hidden terminal is refit when it comes back from chat view.
+        if (_isDisposed || !IsVisible || _boundVm?.IsChatViewShown == true)
         {
             return;
         }
@@ -321,6 +323,7 @@ public partial class TerminalTabView : UserControl
             _boundVm.ClearTerminalRequested += OnClearTerminalRequested;
             _boundVm.FocusTerminalRequested += OnFocusTerminalRequested;
             UpdateInTabSplitLayout();
+            ApplyChatViewState();
             if (_isTerminalReady)
             {
                 PushPaneState();
@@ -389,6 +392,49 @@ public partial class TerminalTabView : UserControl
         else if (e.PropertyName is nameof(TerminalTabViewModel.CanCloseSelf) or nameof(TerminalTabViewModel.ActiveAgentType))
         {
             Dispatcher.Invoke(PushPaneState);
+        }
+
+        if (e.PropertyName is nameof(TerminalTabViewModel.IsChatViewShown))
+        {
+            Dispatcher.Invoke(ApplyChatViewState);
+        }
+    }
+
+    private void ApplyChatViewState()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        var showChat = _boundVm?.IsChatViewShown == true;
+        if (showChat)
+        {
+            ChatView.DataContext = _boundVm!.Chat;
+            ChatView.Visibility = Visibility.Visible;
+            // A collapsed WebView2 never finishes initializing, so it is hidden only once xterm is ready.
+            if (_isTerminalReady)
+            {
+                TerminalWebView.Visibility = Visibility.Collapsed;
+            }
+            if (IsVisible)
+            {
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, ChatView.FocusInput);
+            }
+
+            return;
+        }
+
+        ChatView.Visibility = Visibility.Collapsed;
+        ChatView.DataContext = null;
+        if (TerminalWebView.Visibility != Visibility.Visible)
+        {
+            TerminalWebView.Visibility = Visibility.Visible;
+            if (_isTerminalReady)
+            {
+                PostFitMessage(force: true);
+                OnFocusTerminalRequested(this, EventArgs.Empty);
+            }
         }
     }
 
@@ -617,6 +663,7 @@ public partial class TerminalTabView : UserControl
                 _lastFitCols = cols;
                 _lastFitRows = rows;
                 _isTerminalReady = true;
+                ApplyChatViewState();
 
                 _boundVm?.ResizeTerminal(cols, rows);
                 PushCurrentTheme();

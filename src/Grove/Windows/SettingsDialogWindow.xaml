@@ -33,6 +33,49 @@
                       VerticalScrollBarVisibility="Auto"
                       Padding="18,12,18,12">
             <StackPanel>
+                <!-- Section 0: Agent View -->
+                <TextBlock Text="에이전트 화면"
+                           FontSize="{StaticResource FontSizeBody}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                <TextBlock Text="에이전트(Claude · Codex)가 시작될 때 처음 보여 줄 화면입니다. 탭 머리의 버튼으로 언제든 바꿀 수 있습니다."
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,8" />
+                <Border Background="{DynamicResource AppCanvasBrush}"
+                        BorderBrush="{DynamicResource AppBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,8"
+                        Margin="0,0,0,16">
+                    <StackPanel>
+                        <RadioButton GroupName="DefaultAgentView"
+                                     IsChecked="{Binding IsTerminalDefaultAgentView}"
+                                     Margin="0,0,0,6"
+                                     AutomationProperties.AutomationId="SettingsAgentViewTerminal">
+                            <StackPanel>
+                                <TextBlock Text="터미널 UI"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="에이전트 CLI 화면을 그대로 보여 줍니다."
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton GroupName="DefaultAgentView"
+                                     IsChecked="{Binding IsChatDefaultAgentView}"
+                                     AutomationProperties.AutomationId="SettingsAgentViewChat">
+                            <StackPanel>
+                                <TextBlock Text="Chat UI"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="대화 기록을 말풍선으로 보여 주고, 입력창에서 같은 세션에 프롬프트를 보냅니다."
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                            </StackPanel>
+                        </RadioButton>
+                    </StackPanel>
+                </Border>
+
                 <!-- Section 1: Agent Hook Plugins -->
                 <DockPanel Margin="0,0,0,8">
                     <ui:Button DockPanel.Dock="Right"
