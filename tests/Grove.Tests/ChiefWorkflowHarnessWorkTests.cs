@@ -68,9 +68,9 @@ public sealed class ChiefWorkflowHarnessWorkTests
               ],
               "worktrees": [],
               "subtasks": [],
-              "tickets": [
+              "works": [
                 {
-                  "id": "ticket-1",
+                  "id": "work-1",
                   "title": "작업 #1",
                   "summary": "기존 작업",
                   "status": "inProgress",
@@ -85,7 +85,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
               "botProposals": [],
               "ui": {
                 "themeMode": "dark",
-                "lastSelectedTicketId": null,
+                "lastSelectedWorkId": null,
                 "isAllScope": true,
                 "openTabs": [],
                 "activeTabKey": null

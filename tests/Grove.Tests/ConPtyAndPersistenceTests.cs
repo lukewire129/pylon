@@ -525,97 +525,6 @@ public sealed class ConPtyAndPersistenceTests
     }
 
     [Fact]
-    public void AppStatePersistence_MigratesTicketKeysToWork_SavesOnlyWorkKeys_AndBacksUpOnce()
-    {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"grove-ticket-migrate-{Guid.NewGuid():N}");
-        var statePath = Path.Combine(tempRoot, "state.json");
-        Directory.CreateDirectory(tempRoot);
-
-        try
-        {
-            // A state file written before "ticket" was renamed to "work".
-            const string ticketJson = """
-                {
-                  "schemaVersion": 2,
-                  "savedAt": "2026-12-09T10:00:00+09:00",
-                  "bots": [],
-                  "projectGroups": [],
-                  "projects": [],
-                  "worktrees": [
-                    { "id": "wt-1", "projectId": "p1", "ticketId": "ticket-a", "name": "a", "branchName": "feat/a",
-                      "path": "C:\\repo\\a", "assignedBotId": "", "taskSummary": "", "status": "inProgress",
-                      "durationMinutes": 1, "changedFilesCount": 0, "isRealPath": false }
-                  ],
-                  "subtasks": [
-                    { "id": "st-1", "ticketId": "ticket-a", "worktreeId": "wt-1", "assignedBotId": "", "title": "t",
-                      "description": "", "status": "planned", "durationMinutes": 0 }
-                  ],
-                  "tickets": [
-                    {
-                      "id": "ticket-a",
-                      "title": "옛 작업",
-                      "summary": "",
-                      "status": "inProgress",
-                      "isApprovalPending": false,
-                      "pendingApprovalNote": null,
-                      "participantBotIds": [],
-                      "relatedProjectIds": [],
-                      "createdAt": "2026-12-09T09:00:00+09:00",
-                      "activityLog": [
-                        { "id": "act-1", "ticketId": "ticket-a", "worktreeId": "wt-1", "source": "s", "title": "t",
-                          "body": "b", "createdAt": "2026-12-09T09:30:00+09:00" }
-                      ]
-                    }
-                  ],
-                  "ui": {
-                    "themeMode": "dark",
-                    "lastSelectedTicketId": "ticket-a",
-                    "isAllScope": false,
-                    "openTabs": [
-                      { "tabKey": "graph:ticket-a", "kind": "ticketGraph", "title": "g", "ticketId": "ticket-a" }
-                    ],
-                    "activeTabKey": null
-                  }
-                }
-                """;
-            File.WriteAllText(statePath, ticketJson, Encoding.UTF8);
-
-            var store = new JsonAppStateStore(statePath);
-            var loaded = store.Load()!;
-            Assert.Equal("ticket-a", Assert.Single(loaded.Works).Id);
-            Assert.Equal("ticket-a", loaded.Works[0].SafeActivityLog.Single().WorkId);
-            Assert.Equal("ticket-a", loaded.Worktrees.Single().WorkId);
-            Assert.Equal("ticket-a", loaded.Subtasks.Single().WorkId);
-            Assert.Equal("ticket-a", loaded.Ui.LastSelectedWorkId);
-            var tab = loaded.Ui.OpenTabs.Single();
-            Assert.Equal(PersistedTabKind.WorkGraph, tab.Kind);
-            Assert.Equal("ticket-a", tab.WorkId);
-
-            // The untouched original is kept once, before the first rewrite.
-            var backupPath = statePath + ".bak-tickets";
-            Assert.Equal(ticketJson, File.ReadAllText(backupPath, Encoding.UTF8));
-
-            store.Save(loaded);
-            var saved = File.ReadAllText(statePath, Encoding.UTF8);
-            Assert.DoesNotContain("ticketId", saved, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("\"tickets\"", saved, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("ticketGraph", saved, StringComparison.OrdinalIgnoreCase);
-
-            // An older build writing "tickets" again must not overwrite the first backup.
-            File.WriteAllText(statePath, ticketJson.Replace("옛 작업", "다시 쓴 작업"), Encoding.UTF8);
-            Assert.Equal("다시 쓴 작업", store.Load()!.Works.Single().Title);
-            Assert.Equal(ticketJson, File.ReadAllText(backupPath, Encoding.UTF8));
-        }
-        finally
-        {
-            if (Directory.Exists(tempRoot))
-            {
-                Directory.Delete(tempRoot, recursive: true);
-            }
-        }
-    }
-
-    [Fact]
     public void AppStatePersistence_PrefersNewWorkKeysOverLegacyKeys_AndSupportsSelectedJobIdFallback()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"agentide-state-pref-{Guid.NewGuid():N}");
@@ -633,9 +542,9 @@ public sealed class ConPtyAndPersistenceTests
                   "projects": [],
                   "worktrees": [],
                   "subtasks": [],
-                  "tickets": [
+                  "works": [
                     {
-                      "id": "ticket-new",
+                      "id": "work-new",
                       "title": "작업 #1 · 신규 스키마 우선",
                       "summary": "신규 키가 우선 적용됩니다.",
                       "status": "inProgress",
@@ -663,7 +572,7 @@ public sealed class ConPtyAndPersistenceTests
                   "botProposals": [],
                   "ui": {
                     "themeMode": "dark",
-                    "selectedJobId": "ticket-new",
+                    "selectedJobId": "work-new",
                     "isAllScope": false,
                     "openTabs": [],
                     "activeTabKey": null
@@ -677,8 +586,8 @@ public sealed class ConPtyAndPersistenceTests
             var loaded = store.Load();
             Assert.NotNull(loaded);
             Assert.Single(loaded.Works);
-            Assert.Equal("ticket-new", loaded.Works[0].Id);
-            Assert.Equal("ticket-new", loaded.Ui.LastSelectedWorkId);
+            Assert.Equal("work-new", loaded.Works[0].Id);
+            Assert.Equal("work-new", loaded.Ui.LastSelectedWorkId);
         }
         finally
         {
@@ -738,7 +647,7 @@ public sealed class ConPtyAndPersistenceTests
                     {
                       "id": "wt-with-bot",
                       "projectId": "proj-checkout",
-                      "ticketId": "ticket-1",
+                      "workId": "work-1",
                       "name": "wt-with-bot",
                       "branchName": "feat/with-bot",
                       "path": "C:\\workspaces\\CheckoutPlatform\\.wt\\with-bot",
@@ -753,7 +662,7 @@ public sealed class ConPtyAndPersistenceTests
                     {
                       "id": "wt-empty-bot",
                       "projectId": "proj-checkout",
-                      "ticketId": "ticket-1",
+                      "workId": "work-1",
                       "name": "wt-empty-bot",
                       "branchName": "feat/empty-bot",
                       "path": "C:\\workspaces\\CheckoutPlatform\\.wt\\empty-bot",
@@ -768,7 +677,7 @@ public sealed class ConPtyAndPersistenceTests
                     {
                       "id": "wt-stale-bot",
                       "projectId": "proj-checkout",
-                      "ticketId": "ticket-1",
+                      "workId": "work-1",
                       "name": "wt-stale-bot",
                       "branchName": "feat/stale-bot",
                       "path": "C:\\workspaces\\CheckoutPlatform\\.wt\\stale-bot",
@@ -782,9 +691,9 @@ public sealed class ConPtyAndPersistenceTests
                     }
                   ],
                   "subtasks": [],
-                  "tickets": [
+                  "works": [
                     {
-                      "id": "ticket-1",
+                      "id": "work-1",
                       "title": "작업 #1",
                       "summary": "마이그레이션 테스트",
                       "status": "inProgress",
@@ -799,7 +708,7 @@ public sealed class ConPtyAndPersistenceTests
                   "botProposals": [],
                   "ui": {
                     "themeMode": "dark",
-                    "lastSelectedTicketId": "ticket-1",
+                    "lastSelectedWorkId": "work-1",
                     "isAllScope": false,
                     "openTabs": [],
                     "activeTabKey": null

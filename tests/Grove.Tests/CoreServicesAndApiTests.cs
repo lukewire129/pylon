@@ -96,16 +96,12 @@ public sealed class CoreServicesAndApiTests
             var projectsResp = await http.GetAsync("/api/projects");
             Assert.Equal(HttpStatusCode.OK, projectsResp.StatusCode);
 
-            // Works live under /api/works; /api/tickets (the name before 2026-12) still answers.
-            foreach (var route in new[] { "/api/works", "/api/tickets" })
-            {
-                var worksResp = await http.GetAsync(route);
-                Assert.Equal(HttpStatusCode.OK, worksResp.StatusCode);
+            var worksResp = await http.GetAsync("/api/works");
+            Assert.Equal(HttpStatusCode.OK, worksResp.StatusCode);
 
-                var inviteResp = await http.PostAsJsonAsync($"{route}/no-such-work/invite", new { project = "p", prompt = "x" });
-                Assert.Equal(HttpStatusCode.NotFound, inviteResp.StatusCode);
-                Assert.Contains("Work 'no-such-work' not found", await inviteResp.Content.ReadAsStringAsync());
-            }
+            var inviteResp = await http.PostAsJsonAsync("/api/works/no-such-work/invite", new { project = "p", prompt = "x" });
+            Assert.Equal(HttpStatusCode.NotFound, inviteResp.StatusCode);
+            Assert.Contains("Work 'no-such-work' not found", await inviteResp.Content.ReadAsStringAsync());
 
             async Task<List<string>> WorktreeIdsAsync(string query)
             {
@@ -113,9 +109,7 @@ public sealed class CoreServicesAndApiTests
                 return doc.RootElement.EnumerateArray().Select(w => w.GetProperty("id").GetString()!).ToList();
             }
 
-            var byWorkId = await WorktreeIdsAsync("workId");
-            Assert.NotEmpty(byWorkId);
-            Assert.Equal(byWorkId, await WorktreeIdsAsync("ticketId"));
+            Assert.NotEmpty(await WorktreeIdsAsync("workId"));
 
             var a2aResp = await http.PostAsync("/a2a", content: null);
             Assert.Equal(HttpStatusCode.NotFound, a2aResp.StatusCode);

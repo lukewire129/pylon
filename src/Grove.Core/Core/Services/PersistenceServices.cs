@@ -29,13 +29,6 @@ public sealed class JsonAppStateStore : IAppStateStore
     private const string LegacySelectedWorkIdKey = "selectedJobId";
     private const string LegacyWorkGraphKind = "jobGraph";
 
-    // Names used before "ticket" was renamed to "work" (state written by Grove builds up to 2026-12).
-    private const string TicketsKey = "tickets";
-    private const string TicketIdKey = "ticketId";
-    private const string LastSelectedTicketIdKey = "lastSelectedTicketId";
-    private const string SelectedTicketIdKey = "selectedTicketId";
-    private const string TicketGraphKind = "ticketGraph";
-
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -150,7 +143,6 @@ public sealed class JsonAppStateStore : IAppStateStore
                 var node = JsonNode.Parse(json);
                 if (node is JsonObject root)
                 {
-                    BackupBeforeTicketMigration(sourcePath, root);
                     MigrateLegacySchema(root);
                     return root.Deserialize<AppPersistedState>(JsonOptions);
                 }
@@ -173,11 +165,7 @@ public sealed class JsonAppStateStore : IAppStateStore
     // Automatically migrates pre-Work state.json payloads in memory; subsequent Save writes the new Work schema.
     private static void MigrateLegacySchema(JsonObject root)
     {
-        MigratePropertyIfMissing(root, "works", TicketsKey, LegacyWorksKey);
-
-        MigrateArrayItems(root, "works", work =>
-            MigrateArrayItems(work, "activityLog", entry =>
-                MigratePropertyIfMissing(entry, "workId", TicketIdKey, LegacyWorkIdKey)));
+        MigratePropertyIfMissing(root, "works", LegacyWorksKey);
 
         MigrateArrayItems(root, "bots", item =>
         {
@@ -198,13 +186,13 @@ public sealed class JsonAppStateStore : IAppStateStore
 
         MigrateArrayItems(root, "worktrees", item =>
         {
-            MigratePropertyIfMissing(item, "workId", TicketIdKey, LegacyWorkIdKey);
+            MigratePropertyIfMissing(item, "workId", LegacyWorkIdKey);
             MigrateLegacyWorktreePrimaryBot(item);
         });
 
         MigrateArrayItems(root, "subtasks", item =>
         {
-            MigratePropertyIfMissing(item, "workId", TicketIdKey, LegacyWorkIdKey);
+            MigratePropertyIfMissing(item, "workId", LegacyWorkIdKey);
         });
 
         // Strip legacy removed collections cleanly on load.
@@ -223,51 +211,21 @@ public sealed class JsonAppStateStore : IAppStateStore
             MigratePropertyIfMissing(
                 uiObj,
                 "lastSelectedWorkId",
-                LastSelectedTicketIdKey,
-                SelectedTicketIdKey,
                 LegacyLastSelectedWorkIdKey,
                 LegacySelectedWorkIdKey);
 
             MigrateArrayItems(uiObj, "openTabs", tab =>
             {
-                MigratePropertyIfMissing(tab, "workId", TicketIdKey, LegacyWorkIdKey);
+                MigratePropertyIfMissing(tab, "workId", LegacyWorkIdKey);
 
                 if (TryGetPropertyCaseInsensitive(tab, "kind", out var kindKey, out var kindNode) &&
                     kindNode is JsonValue kindVal &&
                     kindVal.TryGetValue<string>(out var kindStr) &&
-                    (string.Equals(kindStr, LegacyWorkGraphKind, StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(kindStr, TicketGraphKind, StringComparison.OrdinalIgnoreCase)))
+                    string.Equals(kindStr, LegacyWorkGraphKind, StringComparison.OrdinalIgnoreCase))
                 {
                     tab[kindKey] = "workGraph";
                 }
             });
-        }
-    }
-
-    /// <summary>
-    /// Keeps one copy of a state file still in the "tickets" format before it is first rewritten as
-    /// "works". Older Grove builds (TUI, daemon, installed app) only know "tickets" and would save an
-    /// empty list over the new format, so the original stays recoverable.
-    /// </summary>
-    private static void BackupBeforeTicketMigration(string sourcePath, JsonObject root)
-    {
-        if (!TryGetPropertyCaseInsensitive(root, TicketsKey, out _, out _) ||
-            TryGetPropertyCaseInsensitive(root, "works", out _, out _))
-        {
-            return;
-        }
-
-        var backupPath = sourcePath + ".bak-tickets";
-        try
-        {
-            if (!File.Exists(backupPath))
-            {
-                File.Copy(sourcePath, backupPath);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // The backup is a safety copy only; failing to write it must not stop the state from loading.
         }
     }
 

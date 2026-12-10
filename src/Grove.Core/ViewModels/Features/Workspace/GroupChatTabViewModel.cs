@@ -32,10 +32,7 @@ public static class GroupChatCommandParser
             return new ParsedGroupChatInput(GroupChatCommandKind.GeneralMessage, [], string.Empty);
         }
 
-        // "/ticket" and "/티켓" are the names used before 2026-12; still accepted out of habit.
-        if (FirstTokenIs(trimmed, "/work", "/작업") ||
-            trimmed.StartsWith("/ticket", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith("/티켓", StringComparison.OrdinalIgnoreCase))
+        if (FirstTokenIs(trimmed, "/work", "/작업"))
         {
             var body = StripLeadingToken(trimmed);
             var (mentions, cleanPrompt) = ExtractMentions(body);

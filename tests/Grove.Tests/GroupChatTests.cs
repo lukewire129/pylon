@@ -21,13 +21,9 @@ public sealed class GroupChatTests
         Assert.Equal(["LiveEdge", "EdgeManager"], workCmd.MentionedProjects);
         Assert.Equal("연동 버그 조사해줘", workCmd.Prompt);
 
-        // Korean name, and the names used before 2026-12, start a work too.
-        foreach (var command in new[] { "/작업", "/ticket", "/티켓" })
-        {
-            var cmd = GroupChatCommandParser.Parse($"{command} @LiveEdge 확인");
-            Assert.Equal(GroupChatCommandKind.CreateWork, cmd.Kind);
-            Assert.Equal("확인", cmd.Prompt);
-        }
+        var koreanCmd = GroupChatCommandParser.Parse("/작업 @LiveEdge 확인");
+        Assert.Equal(GroupChatCommandKind.CreateWork, koreanCmd.Kind);
+        Assert.Equal("확인", koreanCmd.Prompt);
 
         // Only the whole first word counts as the command.
         Assert.Equal(GroupChatCommandKind.GeneralMessage, GroupChatCommandParser.Parse("/workflow 규칙이 뭐야?").Kind);
