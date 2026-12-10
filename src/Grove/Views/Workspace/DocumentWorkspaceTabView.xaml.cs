@@ -165,12 +165,10 @@ public partial class DocumentWorkspaceTabView : UserControl
         if (mainWindow is not null)
         {
             mainWindow.BeginTileDrag(
-                this,
                 _boundVm,
                 _boundVm.DocumentTitle,
                 _boundVm.DocumentSubtitle,
-                sourceElement: PrimaryDocumentHost,
-                dimTarget: PrimaryDocumentHost);
+                sourceElement: PrimaryDocumentHost);
         }
         else
         {

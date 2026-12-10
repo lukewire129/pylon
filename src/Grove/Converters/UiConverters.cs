@@ -53,59 +53,6 @@ public sealed class StringNullOrEmptyToVisibilityConverter : IValueConverter
     }
 }
 
-public sealed class StatusToBrushConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        var resourceKey = value switch
-        {
-            WorkStatus.InProgress => "StatusInfoBrush",
-            WorkStatus.PendingApproval => "StatusWarningBrush",
-            WorkStatus.Completed => "StatusSuccessBrush",
-            WorkStatus.Planned => "TextMutedBrush",
-            BotStatus.Working => "StatusInfoBrush",
-            BotStatus.WaitingApproval => "StatusWarningBrush",
-            BotStatus.Idle => "StatusSuccessBrush",
-            BotStatus.Offline => "TextMutedBrush",
-            WorktreeRunStatus.Running => "StatusInfoBrush",
-            WorktreeRunStatus.Waiting => "StatusWarningBrush",
-            WorktreeRunStatus.Completed => "StatusSuccessBrush",
-            WorktreeRunStatus.Failed => "StatusDangerBrush",
-            WorktreeRunStatus.Idle => "TextMutedBrush",
-            _ => "TextMutedBrush"
-        };
-
-        return Application.Current.TryFindResource(resourceKey) ?? Brushes.Gray;
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        throw new NotSupportedException();
-    }
-}
-
-public sealed class DiffKindToBackgroundConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        var resourceKey = value switch
-        {
-            DiffLineKind.Inserted => "DiffInsertedBgBrush",
-            DiffLineKind.Deleted => "DiffDeletedBgBrush",
-            DiffLineKind.Modified => "DiffModifiedBgBrush",
-            DiffLineKind.Imaginary => "DiffImaginaryBgBrush",
-            _ => "TransparentBrush"
-        };
-
-        return Application.Current.TryFindResource(resourceKey) ?? Brushes.Transparent;
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        throw new NotSupportedException();
-    }
-}
-
 public sealed class TabKindToSymbolConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)

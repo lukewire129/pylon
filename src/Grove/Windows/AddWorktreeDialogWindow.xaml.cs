@@ -8,19 +8,6 @@ using Wpf.Ui.Controls;
 
 namespace Grove.Windows;
 
-public sealed class InverseBoolConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        return value is bool b && !b;
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        return value is bool b && !b;
-    }
-}
-
 public partial class AddWorktreeDialogWindow : FluentWindow
 {
     private readonly LeftSidebarViewModel _viewModel;

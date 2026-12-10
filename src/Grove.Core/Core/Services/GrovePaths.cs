@@ -16,11 +16,7 @@ public static partial class GrovePaths
     public static string DefaultBotsDirectory => Path.Combine(UserRootDirectory, "bots");
     public static string DefaultWorksDirectory => Path.Combine(UserRootDirectory, "works");
     public static string DefaultContextsDirectory => Path.Combine(UserRootDirectory, "contexts");
-    public static string DefaultHooksDirectory => Path.Combine(UserRootDirectory, "hooks");
     public static string RuntimeInfoFilePath => Path.Combine(UserRootDirectory, "runtime.json");
-
-    public static string LocalAppDataDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Grove");
 
     private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
     {

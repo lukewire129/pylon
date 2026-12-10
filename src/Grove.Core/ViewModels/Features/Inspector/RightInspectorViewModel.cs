@@ -40,11 +40,7 @@ public sealed record WorktreeVerifyResultItem(
     string Command,
     bool Passed,
     double ElapsedSeconds,
-    string Output)
-{
-    public string StatusBadge => Passed ? $"✅ {ElapsedSeconds:0.0}s" : $"❌ {ElapsedSeconds:0.0}s";
-    public bool HasFailureOutput => !Passed && !string.IsNullOrWhiteSpace(Output);
-}
+    string Output);
 
 public sealed partial class WorktreeRunItemViewModel : ObservableObject
 {
@@ -55,13 +51,9 @@ public sealed partial class WorktreeRunItemViewModel : ObservableObject
     public WorktreeRunStatus RunStatus { get; }
     public string RunStatusText { get; }
     public string AgentBadge { get; }
-    public bool HasAgentBadge => !string.IsNullOrWhiteSpace(AgentBadge);
     public string? RunSessionId { get; }
-    public bool HasSessionId => !string.IsNullOrWhiteSpace(RunSessionId);
     public string SummaryText { get; }
-    public bool HasSummaryText => !string.IsNullOrWhiteSpace(SummaryText);
     public string TimeText { get; }
-    public bool HasTimeText => !string.IsNullOrWhiteSpace(TimeText);
     public bool IsRunActive => RunStatus is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting;
     public string ResumeCommandPreview { get; }
 
@@ -269,13 +261,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private string _activeWorktreeResumeCommandPreview = "claude";
 
     [ObservableProperty]
-    private bool _isWorktreeRunExpanded = true;
-
-    [ObservableProperty]
     private bool _hasActiveWorkWorktreeRuns;
-
-    [ObservableProperty]
-    private bool _isWorkRunsSectionExpanded = true;
 
     [ObservableProperty]
     private bool _hasActiveWorkActivities;
@@ -575,11 +561,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public event EventHandler<WorkModel>? BotWorkSelected;
     public event EventHandler<WorktreeModel>? BotWorktreeSelected;
     public event EventHandler<(BotModel Bot, WorktreeModel Worktree)>? BotWorktreeLaunchRequested;
-    public event EventHandler<string>? WorktreeResumeTerminalRequested;
-    public event EventHandler<string>? WorkApproveAndDispatchRequested;
-    public event EventHandler<(string WorkId, bool RemoveWorktrees)>? WorkCompleteRequested;
     public event EventHandler<string>? WorktreeCleanupRequested;
-    public event EventHandler<WorktreeVerifyResultItem>? VerifyFailureSendToTerminalRequested;
     public event EventHandler<(string Path, string Label)>? PowerShellOpenRequested;
     public event EventHandler<string>? StatusNotice;
 
@@ -923,7 +905,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
     public async Task PullActiveTargetAsync()
     {
         if (string.IsNullOrWhiteSpace(ActiveTargetPath))
@@ -955,7 +936,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
     public async Task FetchActiveTargetAsync()
     {
         if (string.IsNullOrWhiteSpace(ActiveTargetPath))
@@ -1152,15 +1132,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         return $"⚠ 참고: 외부 참조 레포({string.Join(", ", dirtyNames)})에도 미반영 변경사항이 있습니다.";
     }
 
-    [RelayCommand]
-    private void SendVerifyFailureToTerminal(WorktreeVerifyResultItem? item)
-    {
-        if (item is not null)
-        {
-            VerifyFailureSendToTerminalRequested?.Invoke(this, item);
-        }
-    }
-
     public void SetVerifyResults(IReadOnlyList<WorktreeVerifyResultItem> results)
     {
         ActiveWorkVerifyResults.Clear();
@@ -1289,57 +1260,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         PowerShellOpenRequested?.Invoke(this, (ActiveTargetPath, label));
     }
 
-    [RelayCommand]
-    private void SaveActiveProjectVerifyCommand()
-    {
-        if (!IsProjectTarget || string.IsNullOrWhiteSpace(_activeTargetId))
-        {
-            return;
-        }
-
-        var updated = _workspaceState.UpdateProjectVerifyCommand(_activeTargetId, ActiveProjectVerifyCommand);
-        if (updated is not null)
-        {
-            ActiveProjectVerifyCommand = updated.VerifyCommand;
-            StatusNotice?.Invoke(this, string.IsNullOrWhiteSpace(updated.VerifyCommand)
-                ? $"작업공간 '{updated.Name}' 자동 검증 커맨드를 해제했습니다."
-                : $"작업공간 '{updated.Name}' 자동 검증 커맨드 저장: {updated.VerifyCommand}");
-        }
-    }
-
-    [RelayCommand]
-    private void ApproveAndDispatchActiveWork()
-    {
-        if (string.IsNullOrWhiteSpace(_activeScopeWorkId))
-        {
-            return;
-        }
-
-        WorkApproveAndDispatchRequested?.Invoke(this, _activeScopeWorkId);
-    }
-
-    [RelayCommand]
-    private void CompleteActiveWork()
-    {
-        if (string.IsNullOrWhiteSpace(_activeScopeWorkId))
-        {
-            return;
-        }
-
-        WorkCompleteRequested?.Invoke(this, (_activeScopeWorkId, false));
-    }
-
-    [RelayCommand]
-    private void CompleteAndTeardownActiveWork()
-    {
-        if (string.IsNullOrWhiteSpace(_activeScopeWorkId))
-        {
-            return;
-        }
-
-        WorkCompleteRequested?.Invoke(this, (_activeScopeWorkId, true));
-    }
-
     public void RefreshActiveState()
     {
         if (TargetKind == InspectorTargetKind.Bot)
@@ -1452,62 +1372,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
 
         IsEditingWorktreePurpose = false;
-    }
-
-    [RelayCommand]
-    private void CancelEditWorktreePurpose()
-    {
-        IsEditingWorktreePurpose = false;
-        WorktreePurposeDraft = ActiveWorktreePurpose;
-    }
-
-    [RelayCommand]
-    private void ToggleWorktreeRunExpanded()
-    {
-        IsWorktreeRunExpanded = !IsWorktreeRunExpanded;
-    }
-
-    [RelayCommand]
-    private void ToggleWorkRunsSectionExpanded()
-    {
-        IsWorkRunsSectionExpanded = !IsWorkRunsSectionExpanded;
-    }
-
-    [RelayCommand]
-    private void ResumeActiveWorktreeInTerminal()
-    {
-        if (!IsWorktreeTarget || string.IsNullOrWhiteSpace(ActiveWorktreeId))
-        {
-            return;
-        }
-
-        WorktreeResumeTerminalRequested?.Invoke(this, ActiveWorktreeId);
-    }
-
-    [RelayCommand]
-    private void ResumeWorktreeInTerminal(string? worktreeId)
-    {
-        if (string.IsNullOrWhiteSpace(worktreeId))
-        {
-            return;
-        }
-
-        WorktreeResumeTerminalRequested?.Invoke(this, worktreeId.Trim());
-    }
-
-    [RelayCommand]
-    private async Task SelectWorktreeFromRunItemAsync(WorktreeRunItemViewModel? item)
-    {
-        if (item is null)
-        {
-            return;
-        }
-
-        var wt = _workspaceState.GetWorktree(item.WorktreeId);
-        if (wt is not null)
-        {
-            await LoadWorktreeAsync(wt);
-        }
     }
 
     [RelayCommand]

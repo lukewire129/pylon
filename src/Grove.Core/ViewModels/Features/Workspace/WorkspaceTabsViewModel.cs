@@ -693,22 +693,6 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return tab;
     }
 
-    public TerminalTabViewModel? FindBotTerminalTab(string botId)
-    {
-        if (string.IsNullOrWhiteSpace(botId))
-        {
-            return null;
-        }
-
-        return FindTab<TerminalTabViewModel>($"agent-term:{botId}");
-    }
-
-    public TerminalTabViewModel? FindPowerShellTab(string workingDirectory)
-    {
-        var key = TerminalSessionKey.ForFolder(workingDirectory);
-        return FindTab<TerminalTabViewModel>(key);
-    }
-
     public int RestartAllTerminalTabs()
     {
         var terminals = Tabs.OfType<TerminalTabViewModel>().ToList();
@@ -1137,17 +1121,6 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         }
     }
 
-    public void MoveTab(WorkspaceTabViewModel source, WorkspaceTabViewModel target)
-    {
-        if (ReferenceEquals(source, target))
-        {
-            return;
-        }
-
-        var targetInSplit = SplitTabs.Contains(target);
-        MoveTabToPane(source, targetInSplit, target);
-    }
-
     public void MoveTabToPane(WorkspaceTabViewModel source, bool toSplitPane, WorkspaceTabViewModel? insertBefore = null)
     {
         if (source is null || !Tabs.Contains(source))
@@ -1319,7 +1292,6 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
     public void CloseSplitPane()
     {
         if (SplitTabs.Count > 0)
@@ -1392,33 +1364,6 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return container;
     }
 
-    public GitDiffTabViewModel OpenOrFocusDiff(GitFileChange change, DiffDocument document)
-    {
-        var key = $"diff:{change.WorktreeId}:{change.RelativePath}".ToLowerInvariant();
-        var fileName = Path.GetFileName(change.RelativePath);
-
-        if (FindTab<GitDiffTabViewModel>(key) is { } existing)
-        {
-            var index = Tabs.IndexOf(existing);
-            var replacement = new GitDiffTabViewModel(key, fileName, document)
-            {
-                IsSideBySide = existing.IsSideBySide,
-                ProjectId = existing.ProjectId ?? ActiveProjectId
-            };
-            Tabs[index] = replacement;
-            ActiveTab = replacement;
-            return replacement;
-        }
-
-        var diffTab = new GitDiffTabViewModel(key, fileName, document)
-        {
-            ProjectId = ActiveProjectId
-        };
-        Tabs.Add(diffTab);
-        ActiveTab = diffTab;
-        return diffTab;
-    }
-
     public void DetachTab(TerminalTabViewModel? tab)
     {
         if (tab is null)
@@ -1465,7 +1410,6 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         TabClosedByUser?.Invoke(this, tab);
     }
 
-    [RelayCommand]
     public void CloseTab(WorkspaceTabViewModel? tab)
     {
         if (tab is null)

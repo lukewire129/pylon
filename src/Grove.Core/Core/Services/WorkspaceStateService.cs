@@ -2980,32 +2980,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return GrovePaths.BuildDefaultWorktreePath(workFolderName, projectName, worktreeName);
     }
 
-    private static string BuildSafeFolderSegment(string rawName)
-    {
-        var invalidChars = Path.GetInvalidFileNameChars().ToHashSet();
-        var chars = new List<char>(rawName.Length);
-        var prevDash = false;
-
-        foreach (var ch in rawName.Trim())
-        {
-            if (char.IsLetterOrDigit(ch) && !invalidChars.Contains(ch))
-            {
-                chars.Add(ch);
-                prevDash = false;
-                continue;
-            }
-
-            if ((char.IsWhiteSpace(ch) || ch is '-' or '_' or '.' or '/' or '\\') && !prevDash && chars.Count > 0)
-            {
-                chars.Add('-');
-                prevDash = true;
-            }
-        }
-
-        var segment = new string(chars.ToArray()).Trim('-');
-        return string.IsNullOrWhiteSpace(segment) ? $"wt-{Guid.NewGuid().ToString("N")[..6]}" : segment;
-    }
-
     private static bool PathsEqual(string leftPath, string rightPath)
     {
         if (string.IsNullOrWhiteSpace(leftPath) || string.IsNullOrWhiteSpace(rightPath))

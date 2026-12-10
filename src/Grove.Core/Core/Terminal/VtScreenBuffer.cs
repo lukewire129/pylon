@@ -102,7 +102,6 @@ public sealed class VtScreenBuffer
 
     /// <summary>Lines scrolled back from the live bottom (0 = following live output).</summary>
     public int ScrollOffset { get; private set; }
-    public int ScrollbackCount => _scrollback.Count;
 
     public VtScreenBuffer(int cols, int rows)
     {

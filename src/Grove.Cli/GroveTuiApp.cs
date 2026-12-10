@@ -2217,7 +2217,6 @@ internal static class GroveTuiApp
         public const ushort VK_DOWN = 0x28;
         public const ushort VK_DELETE = 0x2E;
         public const ushort VK_B = 0x42;
-        public const ushort VK_C = 0x43;
         public const ushort VK_L = 0x4C;
         public const ushort VK_Q = 0x51;
         public const ushort VK_R = 0x52;

@@ -144,11 +144,6 @@ public sealed partial class ChatProjectChipViewModel : ObservableObject
         IsAlreadyInRoom = isAlreadyInRoom;
     }
 
-    [RelayCommand]
-    private void ToggleSelected()
-    {
-        IsSelected = !IsSelected;
-    }
 }
 
 public sealed record ChatRoomMemberBadge(

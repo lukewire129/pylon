@@ -181,24 +181,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(AttachSelectedProjectToWorkCommand))]
     private ProjectModel? _selectedProjectToAttachToWork;
 
-    public IReadOnlyList<AgentType> AvailableAgentTypes { get; } =
-    [
-        AgentType.Claude,
-        AgentType.Codex,
-        AgentType.Agy,
-        AgentType.Copilot,
-        AgentType.ScriptOnly
-    ];
-
-    public IReadOnlyList<BotRolePreset> AvailableRolePresets { get; } =
-    [
-        BotRolePreset.Orchestrator,
-        BotRolePreset.Backend,
-        BotRolePreset.Frontend,
-        BotRolePreset.QA,
-        BotRolePreset.Custom
-    ];
-
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowAllScopeEmptyProjectsHint))]
     private bool _isAllScope = true;
@@ -330,10 +312,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     public string WorktreeDialogConfirmButtonText => IsNewWorktreeMode ? "워크트리 생성" : "브랜치 생성";
 
     public event EventHandler<BotModel>? BotClicked;
-    public event EventHandler<(BotModel Bot, string FileName)>? BotHarnessFileRequested;
     public event EventHandler? WorkflowProcessRequested;
     public event EventHandler<ProjectModel>? ProjectClicked;
-    public event EventHandler<ProjectModel>? ProjectTerminalOpenRequested;
     public event EventHandler<WorktreeModel>? WorktreeClicked;
     public event EventHandler<WorktreeModel>? WorktreeCreated;
 
@@ -738,26 +718,9 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SelectChiefBot()
-    {
-        if (ChiefBot is null)
-        {
-            ChiefBot = _workspaceState.GetChiefBot();
-        }
-
-        SelectBot(ChiefBot);
-    }
-
-    [RelayCommand]
     private void OpenWorkflowProcess()
     {
         WorkflowProcessRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    [RelayCommand]
-    private void OpenBotWorkflow(BotModel? bot)
-    {
-        RequestBotHarnessFile(bot ?? ChiefBot, BotHarnessService.WorkflowFileName);
     }
 
     [RelayCommand(CanExecute = nameof(CanAttachSelectedProjectToWork))]
@@ -867,30 +830,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenBotSoul(BotModel? bot)
-    {
-        RequestBotHarnessFile(bot, BotHarnessService.SoulFileName);
-    }
-
-    [RelayCommand]
-    private void OpenBotMemory(BotModel? bot)
-    {
-        RequestBotHarnessFile(bot, BotHarnessService.MemoryFileName);
-    }
-
-    [RelayCommand]
-    private void OpenBotAgents(BotModel? bot)
-    {
-        RequestBotHarnessFile(bot, BotHarnessService.AgentsFileName);
-    }
-
-    [RelayCommand]
-    private void OpenBotConfig(BotModel? bot)
-    {
-        RequestBotHarnessFile(bot, BotHarnessService.BotConfigFileName);
-    }
-
-    [RelayCommand]
     private void SelectProject(ProjectModel? project)
     {
         if (project is null)
@@ -902,20 +841,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         SelectedProjectId = project.Id;
         SelectedWorktreeId = null;
         ProjectClicked?.Invoke(this, project);
-    }
-
-    [RelayCommand]
-    private void OpenProjectTerminal(ProjectModel? project)
-    {
-        if (project is null)
-        {
-            return;
-        }
-
-        SelectedBotId = null;
-        SelectedProjectId = project.Id;
-        SelectedWorktreeId = null;
-        ProjectTerminalOpenRequested?.Invoke(this, project);
     }
 
     [RelayCommand]
@@ -1054,26 +979,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void BrowseBotHarnessFolder()
-    {
-        var picked = _folderPicker.PickFolder("봇 하네스 폴더 선택");
-        if (string.IsNullOrWhiteSpace(picked))
-        {
-            return;
-        }
-
-        _hasManualHarnessPath = true;
-        SetHarnessPathProgrammatically(picked);
-    }
-
-    [RelayCommand]
-    private void CancelAddBot()
-    {
-        IsAddBotDialogOpen = false;
-        AddBotValidationError = null;
-    }
-
-    [RelayCommand]
     private void ConfirmAddBot()
     {
         if (string.IsNullOrWhiteSpace(NewBotName))
@@ -1192,22 +1097,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         var project = await _workspaceState.RegisterLocalProjectAsync(NewProjectFolderPath, _activeWorkId, groupId);
         IsAddProjectDialogOpen = false;
         AddProjectValidationError = null;
-        RefreshForScope(_activeWorkId);
-        StatusNotice?.Invoke(this, $"작업공간 '{project.Name}' ({project.DefaultBranch})을(를) 등록했습니다.");
-        ProjectClicked?.Invoke(this, project);
-    }
-
-    [RelayCommand]
-    private async Task AddLocalProjectAsync()
-    {
-        var pickedFolder = _folderPicker.PickFolder("등록할 로컬 Git 작업공간 폴더 선택");
-        if (string.IsNullOrWhiteSpace(pickedFolder))
-        {
-            return;
-        }
-
-        var defaultGroupId = _workspaceState.GetProjectGroups().FirstOrDefault()?.Id;
-        var project = await _workspaceState.RegisterLocalProjectAsync(pickedFolder, _activeWorkId, defaultGroupId);
         RefreshForScope(_activeWorkId);
         StatusNotice?.Invoke(this, $"작업공간 '{project.Name}' ({project.DefaultBranch})을(를) 등록했습니다.");
         ProjectClicked?.Invoke(this, project);
@@ -1528,16 +1417,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         {
             IsCreatingWorktreeOrBranch = false;
         }
-    }
-
-    private void RequestBotHarnessFile(BotModel? bot, string fileName)
-    {
-        if (bot is null)
-        {
-            return;
-        }
-
-        BotHarnessFileRequested?.Invoke(this, (bot, fileName));
     }
 
     private void SetHarnessPathProgrammatically(string path)

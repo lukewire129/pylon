@@ -495,12 +495,6 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
     [GeneratedRegex(@"(\d+(?:\.\d+)?)\s*%", RegexOptions.Compiled)]
     private static partial Regex PercentRegex();
 
-    public static (QuotaWindowSnapshot FiveHour, QuotaWindowSnapshot SevenDay, string? PlanName) ParseAgyUsageOutputWithPlan(string output)
-    {
-        var (five, seven, plan, _) = ParseAgyUsageOutputWithGroups(output);
-        return (five, seven, plan);
-    }
-
     public static (QuotaWindowSnapshot FiveHour, QuotaWindowSnapshot SevenDay, string? PlanName, IReadOnlyList<QuotaGroupSnapshot> Groups) ParseAgyUsageOutputWithGroups(string output)
     {
         // 1. Try structured JSON first (`agy -p /usage --output-format json`)

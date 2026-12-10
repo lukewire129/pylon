@@ -19,17 +19,6 @@ public sealed partial class TerminalTranscriptBuffer
         _maxLines = maxLines;
     }
 
-    public bool HasContent
-    {
-        get
-        {
-            lock (_sync)
-            {
-                return _buffer.Length > 0;
-            }
-        }
-    }
-
     public string? Append(string chunk)
     {
         if (string.IsNullOrEmpty(chunk))
@@ -192,33 +181,6 @@ public sealed partial class TerminalTranscriptBuffer
 
         var plain = AnsiEscapeRegex().Replace(chunk, string.Empty);
         return PowerShellPromptRegex().IsMatch(plain);
-    }
-
-    public static AgentType? TryDetectAgentFromOutput(string chunk)
-    {
-        if (string.IsNullOrEmpty(chunk))
-        {
-            return null;
-        }
-
-        var plain = AnsiEscapeRegex().Replace(chunk, string.Empty);
-        if (plain.Contains("Claude Code", StringComparison.OrdinalIgnoreCase))
-        {
-            return AgentType.Claude;
-        }
-
-        if (plain.Contains("OpenAI Codex", StringComparison.OrdinalIgnoreCase))
-        {
-            return AgentType.Codex;
-        }
-
-        if (plain.Contains("Google Antigravity", StringComparison.OrdinalIgnoreCase) ||
-            plain.Contains("Antigravity CLI", StringComparison.OrdinalIgnoreCase))
-        {
-            return AgentType.Agy;
-        }
-
-        return null;
     }
 
     private void TrimLocked()

@@ -65,7 +65,6 @@ public sealed partial class WorkGraphTabViewModel : WorkspaceTabViewModel
         RebuildJson();
     }
 
-    [RelayCommand]
     private void ToggleSizeMode(string? mode)
     {
         if (string.Equals(mode, "connections", StringComparison.OrdinalIgnoreCase))
@@ -83,13 +82,6 @@ public sealed partial class WorkGraphTabViewModel : WorkspaceTabViewModel
                 : GraphSizeMode.Duration;
         }
 
-        RebuildJson();
-    }
-
-    [RelayCommand]
-    private void ToggleMotion()
-    {
-        IsMotionPaused = !IsMotionPaused;
         RebuildJson();
     }
 

@@ -19,7 +19,6 @@
                  WindowCornerPreference="Round"
                  PreviewKeyDown="OnPreviewKeyDown">
     <ui:FluentWindow.Resources>
-        <local:InverseBoolConverter x:Key="InverseBool" />
         <DataTemplate x:Key="BaseBranchItemTemplate">
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="{Binding Name}"

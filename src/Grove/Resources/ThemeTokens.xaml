@@ -18,8 +18,6 @@
     <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
     <conv:BoolToVisibilityConverter x:Key="InverseBoolToVisibility" Invert="True" />
     <conv:StringNullOrEmptyToVisibilityConverter x:Key="StringToVisibility" />
-    <conv:StatusToBrushConverter x:Key="StatusToBrush" />
-    <conv:DiffKindToBackgroundConverter x:Key="DiffKindToBackground" />
     <conv:TabKindToSymbolConverter x:Key="TabKindToSymbol" />
     <conv:AgentTypeToDisplayConverter x:Key="AgentTypeToDisplay" />
     <conv:BotRolePresetToDisplayConverter x:Key="BotRolePresetToDisplay" />
@@ -331,26 +329,6 @@
             </DataTrigger>
             <DataTrigger Binding="{Binding Project.RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Failed}">
                 <Setter Property="Fill" Value="{DynamicResource StatusDangerBrush}" />
-            </DataTrigger>
-        </Style.Triggers>
-    </Style>
-
-    <Style x:Key="WorktreeRunStatusTextStyle" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-        <Style.Triggers>
-            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Running}">
-                <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Waiting}">
-                <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Completed}">
-                <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Failed}">
-                <Setter Property="Foreground" Value="{DynamicResource StatusDangerBrush}" />
             </DataTrigger>
         </Style.Triggers>
     </Style>

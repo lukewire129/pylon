@@ -122,8 +122,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         ? $"실행 중 (PID {DaemonPid} · 세션 {DaemonSessionCount}개)"
         : "실행 중이 아님 (터미널 열면 자동 기동)";
 
-    public event EventHandler? ExitApplicationRequested;
-
     [ObservableProperty]
     private bool _isRefreshingQuotas;
 
@@ -227,10 +225,8 @@ public sealed partial class MainShellViewModel : ObservableObject
         _isDarkTheme = _themeService.IsDarkTheme;
 
         Sidebar.BotClicked += OnBotClicked;
-        Sidebar.BotHarnessFileRequested += OnBotHarnessFileRequested;
         Sidebar.WorkflowProcessRequested += OnWorkflowProcessRequested;
         Sidebar.ProjectClicked += OnProjectClicked;
-        Sidebar.ProjectTerminalOpenRequested += OnProjectTerminalOpenRequested;
         Sidebar.WorktreeClicked += OnWorktreeClicked;
         Workspace.WorktreeIdForPath = FindWorktreeIdForPath;
         Sidebar.WorktreeCreated += OnWorktreeCreated;
@@ -249,11 +245,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         Inspector.BotWorkSelected += OnBotWorkSelected;
         Inspector.BotWorktreeSelected += OnBotWorktreeSelected;
         Inspector.BotWorktreeLaunchRequested += OnBotWorktreeLaunchRequested;
-        Inspector.WorktreeResumeTerminalRequested += OnWorktreeResumeTerminalRequested;
-        Inspector.WorkApproveAndDispatchRequested += OnWorkApproveAndDispatchRequested;
-        Inspector.WorkCompleteRequested += OnWorkCompleteRequested;
         Inspector.WorktreeCleanupRequested += OnWorktreeCleanupRequested;
-        Inspector.VerifyFailureSendToTerminalRequested += OnVerifyFailureSendToTerminalRequested;
         Inspector.PowerShellOpenRequested += OnPowerShellOpenRequested;
         Inspector.StatusNotice += (_, msg) => StatusMessage = msg;
 
@@ -297,13 +289,6 @@ public sealed partial class MainShellViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenChiefTerminal()
-    {
-        var chief = _workspaceState.GetChiefBot();
-        OnBotClicked(this, chief);
-    }
-
-    [RelayCommand]
     public void ToggleQuotaPopup()
     {
         IsQuotaPopupOpen = !IsQuotaPopupOpen;
@@ -344,29 +329,6 @@ public sealed partial class MainShellViewModel : ObservableObject
             }
 
             OnPropertyChanged(nameof(HasDaemonSessions));
-        });
-    }
-
-    [RelayCommand]
-    public async Task StopDaemonAsync()
-    {
-        IsDaemonPopupOpen = false;
-        var stopped = await GroveTerminalDaemonClient.StopDaemonAsync(timeoutMs: 1000).ConfigureAwait(false);
-        await RefreshDaemonStatusAsync().ConfigureAwait(false);
-        _dispatcher.Invoke(() =>
-        {
-            StatusMessage = stopped ? "터미널 데몬을 중지했습니다." : "실행 중인 터미널 데몬이 없습니다.";
-        });
-    }
-
-    [RelayCommand]
-    public async Task StopDaemonAndExitAsync()
-    {
-        IsDaemonPopupOpen = false;
-        await GroveTerminalDaemonClient.StopDaemonAsync(timeoutMs: 1000).ConfigureAwait(false);
-        _dispatcher.Invoke(() =>
-        {
-            ExitApplicationRequested?.Invoke(this, EventArgs.Empty);
         });
     }
 
@@ -422,7 +384,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         IsSettingsDialogOpen = false;
     }
 
-    [RelayCommand]
     public void RefreshSettingsStatus()
     {
         PluginStatuses.Clear();
@@ -467,16 +428,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         var results = _pluginInstaller.Uninstall(effectiveTarget);
         RefreshSettingsStatus();
         SettingsStatusMessage = string.Join(" / ", results.Select(r => r.Message));
-        StatusMessage = SettingsStatusMessage;
-    }
-
-    [RelayCommand]
-    public void RestartAllTerminals()
-    {
-        var count = Workspace.RestartAllTerminalTabs();
-        SettingsStatusMessage = count == 0
-            ? "현재 열려 있는 터미널 탭이 없습니다."
-            : $"열린 터미널 {count}개를 재시작했습니다.";
         StatusMessage = SettingsStatusMessage;
     }
 
@@ -996,7 +947,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
     public async Task<IReadOnlyList<WorktreeVerifyResultItem>> VerifyActiveWorkAllAsync()
     {
         var workId = SelectedScope?.IsAll == false ? SelectedScope.WorkId : null;
@@ -1101,31 +1051,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         return string.Empty;
     }
 
-    private void OnVerifyFailureSendToTerminalRequested(object? sender, WorktreeVerifyResultItem item)
-    {
-        var wt = _workspaceState.GetWorktree(item.WorktreeId);
-        if (wt is null)
-        {
-            return;
-        }
-
-        ResumeWorktreeInTerminal(wt.Id);
-        var tab = Workspace.ActiveTab as TerminalTabViewModel;
-        if (tab is not null)
-        {
-            var brief = item.Output.Replace("\r", " ").Replace("\n", " ").Trim();
-            if (brief.Length > 300)
-            {
-                brief = brief[..300] + "...";
-            }
-
-            _ = tab.SendCommandAsync($"# [{item.ProjectName}] '{item.Command}' 실패: {brief}");
-        }
-
-        StatusMessage = $"실패 로그를 '{wt.Name}' 터미널로 전달했습니다.";
-    }
-
-    [RelayCommand]
     public void OpenActiveWorkGraph()
     {
         var workId = SelectedScope?.IsAll == false ? SelectedScope.WorkId : null;
@@ -1664,32 +1589,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         Inspector.CancelPendingOperations(InspectorShutdownWaitTimeoutMs);
     }
 
-    public bool HasActiveAgentSessions()
-    {
-        if (Workspace.Tabs.OfType<TerminalTabViewModel>().Any(t => t.HasActiveAgentInAnyPane()))
-        {
-            return true;
-        }
-
-        foreach (var project in _workspaceState.GetAllProjects())
-        {
-            if (project.RunStatus == WorktreeRunStatus.Running)
-            {
-                return true;
-            }
-        }
-
-        foreach (var wt in _workspaceState.GetAllWorktrees())
-        {
-            if (wt.RunStatus == WorktreeRunStatus.Running)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     public void PersistAppState(bool force = false)
     {
         if (!force && (!_isInitialized || _isShuttingDown))
@@ -2010,17 +1909,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         StatusMessage = $"PowerShell 열기: {args.Label}";
     }
 
-    private void OnProjectTerminalOpenRequested(object? sender, ProjectModel project)
-    {
-        Sidebar.SelectedBotId = null;
-        Sidebar.SelectedProjectId = project.Id;
-        Sidebar.SelectedWorktreeId = null;
-        Workspace.SwitchProjectScope(project.Id);
-        LastViewStore.Write(project.Id, null, "app");
-        OpenPowerShellForPath(project.RootPath, project.Name, projectId: project.Id);
-        StatusMessage = $"작업공간 터미널 열기: {project.Name}";
-    }
-
     private void OnBranchCreated(object? sender, (ProjectModel Project, string BranchName, bool CheckedOut) args)
     {
         Inspector.RefreshActiveState();
@@ -2060,21 +1948,6 @@ public sealed partial class MainShellViewModel : ObservableObject
     private void OnBotWorktreeLaunchRequested(object? sender, (BotModel Bot, WorktreeModel Worktree) args)
     {
         OpenAgentTerminal(args.Bot, args.Worktree);
-    }
-
-    private void OnWorktreeResumeTerminalRequested(object? sender, string worktreeId)
-    {
-        ResumeWorktreeInTerminal(worktreeId);
-    }
-
-    private void OnWorkApproveAndDispatchRequested(object? sender, string workId)
-    {
-        ApproveWorkFromGraph(workId);
-    }
-
-    private void OnWorkCompleteRequested(object? sender, (string WorkId, bool RemoveWorktrees) args)
-    {
-        _ = CompleteWorkAsync(args.WorkId, args.RemoveWorktrees);
     }
 
     public async Task<WorkCompletionResult> CompleteWorkAsync(string workId, bool removeWorktrees)

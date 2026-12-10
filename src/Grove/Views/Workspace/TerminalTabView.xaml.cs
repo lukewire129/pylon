@@ -151,12 +151,10 @@ public partial class TerminalTabView : UserControl
         if (mainWindow is not null)
         {
             mainWindow.BeginTileDrag(
-                this,
                 _boundVm,
                 _boundVm.PaneDisplayName,
                 _boundVm.WorkingDirectory,
-                sourceElement: PrimaryTerminalHost,
-                dimTarget: PrimaryTerminalHost);
+                sourceElement: PrimaryTerminalHost);
         }
         else
         {

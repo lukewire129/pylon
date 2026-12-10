@@ -423,7 +423,6 @@ public sealed record ProjectModel(
     };
     public string RemoteBehindTooltip => $"원격에서 Pull 받을 커밋 {RemoteBehindCount}개 (원격보다 뒤처짐)";
     public string RemoteAheadTooltip => $"원격으로 Push 할 커밋 {RemoteAheadCount}개 (로컬이 앞섬)";
-    public string RemoteSyncTooltip => $"현재 브랜치: Pull ↓{RemoteBehindCount} · Push ↑{RemoteAheadCount}";
 }
 
 public sealed record WorktreeModel(
@@ -542,19 +541,6 @@ public sealed record WorktreeUpdateRequest(
     string? TaskSummary = null,
     WorkStatus? Status = null,
     string? AssignedBotId = null);
-
-public sealed record WorktreeRunRequest(
-    string? Agent = null,
-    string Prompt = "",
-    string? BotId = null,
-    string? ResumeSessionId = null);
-
-public sealed record WorktreeRunStartResult(
-    bool Succeeded,
-    string Message,
-    WorktreeModel? Worktree = null,
-    bool IsConflict = false,
-    bool IsNotFound = false);
 
 public sealed record WorkCreateRequest(
     string Title,
@@ -693,8 +679,6 @@ public sealed record SidebarProjectGroup(
     IReadOnlyList<WorktreeModel> Worktrees,
     bool ShowWorktrees)
 {
-    public int WorktreeCount => Worktrees.Count;
-    public bool HasWorktrees => Worktrees.Count > 0;
     public bool IsGitRepository => HasGitMetadata(Project.RootPath);
     public bool ShowEmptyWorktreesHint => ShowWorktrees && Worktrees.Count == 0 && IsGitRepository;
     public string WorktreeCountBadgeText => Worktrees.Count == 0 ? "워크트리 없음" : $"워크트리 {Worktrees.Count}";
@@ -732,9 +716,6 @@ public sealed record WorkOpenProjectSummary(
     bool IsRealPath)
 {
     public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
-    public string WorktreeCountLabel => OpenWorktreeCount == 0
-        ? "워크트리 없음"
-        : $"워크트리 {OpenWorktreeCount}";
 }
 
 public sealed record WorkflowStepModel(
@@ -849,15 +830,5 @@ public sealed record AgentUsageSummary(
     long TotalOutputTokens,
     DateTimeOffset? LastActiveAt)
 {
-    public string AgentName => AgentType switch
-    {
-        AgentType.Claude => "Claude Code",
-        AgentType.Codex => "Codex",
-        AgentType.Agy => "Antigravity CLI",
-        _ => AgentTypeMetadata.ToBadgeText(AgentType)
-    };
 
-    public string UsageDetailText => TurnCount == 0
-        ? "기록된 세션 없음"
-        : $"세션 {SessionCount} · 턴 {TurnCount} · 입력 {AgentContextUsage.FormatTokens(TotalInputTokens)} · 출력 {AgentContextUsage.FormatTokens(TotalOutputTokens)}";
 }

@@ -64,7 +64,6 @@ public partial class MainWindow : FluentWindow
             System.Windows.MessageBox.Show(this, message, title,
                 System.Windows.MessageBoxButton.OK,
                 System.Windows.MessageBoxImage.Information);
-        _viewModel.ExitApplicationRequested += OnExitApplicationRequested;
     }
 
     private bool OnConfirmForceRemoveWorktree(string worktreeName, string reason)
@@ -446,11 +445,6 @@ public partial class MainWindow : FluentWindow
         _viewModel.ExecutePrefixCommand(direction is "left" or "up" ? "prevPane" : "nextPane");
     }
 
-    private void OnExitApplicationRequested(object? sender, EventArgs e)
-    {
-        Close();
-    }
-
     private void OnCopyDaemonSessionKeyClick(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string sessionKey } && !string.IsNullOrWhiteSpace(sessionKey))
@@ -587,7 +581,6 @@ public partial class MainWindow : FluentWindow
         _viewModel.Sidebar.PropertyChanged -= OnSidebarPropertyChanged;
         _viewModel.PropertyChanged -= OnShellPropertyChanged;
         _viewModel.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
-        _viewModel.ExitApplicationRequested -= OnExitApplicationRequested;
         _viewModel.Shutdown();
         base.OnClosing(e);
     }
@@ -764,12 +757,10 @@ public partial class MainWindow : FluentWindow
     }
 
     internal void BeginTileDrag(
-        DependencyObject dragSource,
         WorkspaceTabViewModel tab,
         string? previewTitle = null,
         string? previewSubtitle = null,
-        FrameworkElement? sourceElement = null,
-        UIElement? dimTarget = null)
+        FrameworkElement? sourceElement = null)
     {
         if (_activeTileDrag is not null)
         {
@@ -842,7 +833,7 @@ public partial class MainWindow : FluentWindow
         StartDragCaptureHooks();
     }
 
-    internal void BeginFileDrag(DependencyObject dragSource, FileTreeNode fileNode)
+    internal void BeginFileDrag(FileTreeNode fileNode)
     {
         if (_activeTileDrag is not null)
         {

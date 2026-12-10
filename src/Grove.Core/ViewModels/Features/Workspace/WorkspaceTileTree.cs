@@ -18,7 +18,6 @@ public enum TileDropZone
 /// </summary>
 public sealed partial class WorkspaceTileNode : ObservableObject
 {
-    public Guid NodeId { get; } = Guid.NewGuid();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLeaf))]
@@ -248,11 +247,6 @@ public sealed class WorkspaceTileTreeManager
             ? null
             : snapshot.ScopeKey;
         return InsertRelativeTo(scopeId, snapshot.SiblingAnchor, snapshot.DetachedContent, snapshot.RestoreZone);
-    }
-
-    public void ClearScope(string? projectId)
-    {
-        _roots.Remove(NormalizeScope(projectId));
     }
 
     public void ClearAll()

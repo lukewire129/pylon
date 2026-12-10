@@ -31,22 +31,4 @@ internal static class OwnedWindowPositioner
         modal.Height = Math.Max(280, bounds.Height);
     }
 
-    public static void AnchorBottomRight(Window floating, Window owner, double rightMargin = 20, double bottomMargin = 40)
-    {
-        var bounds = GetOwnerBoundsInDips(owner);
-        var width = floating.ActualWidth > 0 ? floating.ActualWidth : floating.Width;
-        var height = floating.ActualHeight > 0 ? floating.ActualHeight : floating.Height;
-        if (double.IsNaN(width) || width <= 0)
-        {
-            width = 400;
-        }
-
-        if (double.IsNaN(height) || height <= 0)
-        {
-            height = 170;
-        }
-
-        floating.Left = bounds.Right - width - rightMargin;
-        floating.Top = bounds.Bottom - height - bottomMargin;
-    }
 }

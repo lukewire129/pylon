@@ -34,7 +34,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public bool IsAgentTerminal => _bot is not null || !string.IsNullOrWhiteSpace(_agentBadgeOverride);
     public string? BotId => _bot?.Id;
     public string? BotName => _bot?.Name;
-    public string? BotRole => _bot?.Role;
     public string? AgentBadge => _bot?.AgentBadge ?? _agentBadgeOverride;
     public string? WorktreeId { get; }
     public string? AgentLaunchCommand { get; }
@@ -483,11 +482,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         PersistBotSession(force: true);
     }
 
-    public string GetTranscriptSnapshot()
-    {
-        return _transcript.GetSnapshot();
-    }
-
     public void PersistBotSession(bool force = false)
     {
         if (!_persistGlobalSession || _bot is null || _botSessionStore is null)
@@ -790,7 +784,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         EndSessionOnClose();
     }
 
-    [RelayCommand]
     public void CloseSplitPane()
     {
         CloseDirectChildPane(promoteGrandChild: false);

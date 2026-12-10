@@ -56,7 +56,7 @@ public partial class RightInspectorView : UserControl
 
         if (Window.GetWindow(this) is Grove.Windows.MainWindow mainWindow)
         {
-            mainWindow.BeginFileDrag(WorkspaceFileTree, draggedNode);
+            mainWindow.BeginFileDrag(draggedNode);
         }
         else
         {

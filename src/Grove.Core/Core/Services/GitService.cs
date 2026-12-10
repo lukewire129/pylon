@@ -21,7 +21,6 @@ public sealed record GitRemoteSyncStatus(int AheadCount, int BehindCount, bool H
 {
     public static GitRemoteSyncStatus None { get; } = new(0, 0, false);
     public bool HasDifference => AheadCount > 0 || BehindCount > 0;
-    public bool IsBehind => BehindCount > 0;
     public string CompactBadgeText
     {
         get
