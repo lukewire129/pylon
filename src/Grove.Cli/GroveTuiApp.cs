@@ -1114,7 +1114,7 @@ internal static class GroveTuiApp
 
                 (string Key, DaemonSessionInfo? Session) ResolveSessionForDir(string normDir)
                 {
-                    var pwshKey = $"pwsh:{normDir.ToLowerInvariant()}";
+                    var pwshKey = TerminalSessionKey.ForFolder(normDir);
                     if (activeByKey.TryGetValue(pwshKey, out var exact))
                     {
                         return (exact.SessionKey, exact);
@@ -2076,15 +2076,9 @@ internal static class GroveTuiApp
         return candidates[Math.Clamp(pos + delta, 0, candidates.Count - 1)];
     }
 
-    private static string NormalizePath(string path)
-    {
-        var trimmed = (path ?? string.Empty).Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (trimmed.Length == 2 && trimmed[1] == ':')
-        {
-            return trimmed + Path.DirectorySeparatorChar;
-        }
-        return string.IsNullOrEmpty(trimmed) ? Environment.CurrentDirectory : trimmed;
-    }
+    // Blank paths mean "here" in the TUI (a project without a recorded root opens where grove was started).
+    private static string NormalizePath(string path) =>
+        WorkspacePath.Normalize(path) is { Length: > 0 } normalized ? normalized : Environment.CurrentDirectory;
 
     private static string TruncatePlain(string text, int maxWidth, out int usedCols)
     {

@@ -36,7 +36,7 @@ public sealed class WorkspaceCleanupService
 
     public static bool IsMainCheckout(WorktreeModel worktree, ProjectModel project) =>
         string.IsNullOrWhiteSpace(worktree.Path) ||
-        string.Equals(NormalizePath(worktree.Path), NormalizePath(project.RootPath), StringComparison.OrdinalIgnoreCase);
+        WorkspacePath.IsSame(worktree.Path, project.RootPath);
 
     public async Task<WorkspaceCleanupCheck> CheckWorktreeAsync(
         WorktreeModel worktree,
@@ -134,9 +134,4 @@ public sealed class WorkspaceCleanupService
             : $"워크트리 '{worktree.Name}'를 정리했습니다. 브랜치 '{worktree.BranchName}'는 병합되지 않아 남겨 두었습니다.";
         return new WorkspaceCleanupResult(true, message, branchDeleted);
     }
-
-    private static string NormalizePath(string? path) =>
-        string.IsNullOrWhiteSpace(path)
-            ? string.Empty
-            : Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 }

@@ -611,7 +611,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         string fallbackWorkingDirectory)
     {
         var launchCommand = AgentTypeMetadata.GetWorktreeInteractiveLaunchCommand(agentType, worktree.RunSessionId);
-        var key = $"wt-resume:{worktree.Id}";
+        var key = TerminalSessionKey.ForWorktree(worktree.Id);
 
         // A terminal already open for this worktree (whatever opened it) is where its agent lives:
         // show it instead of resuming the same conversation in a second process.
@@ -725,8 +725,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         string? initialSessionId = null,
         string? projectId = null)
     {
-        var normalized = NormalizePowerShellDirectory(workingDirectory);
-        var key = BuildPowerShellTabKey(normalized);
+        var normalized = WorkspacePath.Normalize(workingDirectory);
+        var key = TerminalSessionKey.ForFolder(normalized);
         // Resuming an agent reuses any terminal already open in the folder; a plain shell request may add one.
         var sameFolder = string.IsNullOrWhiteSpace(startupCommand) ? null : FindTerminalForDirectory(normalized);
         if ((FindTab<TerminalTabViewModel>(key) ?? sameFolder) is { } existing)
@@ -789,9 +789,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return null;
         }
 
-        var target = NormalizeDirectoryForMatch(directory);
         return Tabs.OfType<TerminalTabViewModel>()
-            .Where(t => string.Equals(NormalizeDirectoryForMatch(t.InitialWorkingDirectory), target, StringComparison.OrdinalIgnoreCase))
+            .Where(t => WorkspacePath.IsSame(t.InitialWorkingDirectory, directory))
             .OrderByDescending(t => t.GetFirstActiveAgentInAnyPane().HasValue)
             .FirstOrDefault();
     }
@@ -829,22 +828,6 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         ActiveTab = tab;
         TabsChanged?.Invoke(this, EventArgs.Empty);
         return tab;
-    }
-
-    public static bool IsSameDirectory(string? a, string? b) =>
-        !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) &&
-        string.Equals(NormalizeDirectoryForMatch(a), NormalizeDirectoryForMatch(b), StringComparison.OrdinalIgnoreCase);
-
-    private static string NormalizeDirectoryForMatch(string path)
-    {
-        try
-        {
-            return Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
     }
 
     private void FocusExistingOrRestoreVisible(WorkspaceTabViewModel tab)
@@ -1051,22 +1034,6 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         DocumentFileDropRequested?.Invoke(this, args);
     }
 
-    private static string NormalizePowerShellDirectory(string workingDirectory)
-    {
-        var trimmed = workingDirectory.Trim();
-        var withoutTrailing = trimmed.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (withoutTrailing.Length == 2 && withoutTrailing[1] == ':')
-        {
-            return withoutTrailing + Path.DirectorySeparatorChar;
-        }
-
-        return string.IsNullOrEmpty(withoutTrailing) ? trimmed : withoutTrailing;
-    }
-
-    private static string BuildPowerShellTabKey(string workingDirectory)
-    {
-        return $"pwsh:{NormalizePowerShellDirectory(workingDirectory).ToLowerInvariant()}";
-    }
 
     private string ResolvePipeName()
     {

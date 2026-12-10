@@ -771,7 +771,7 @@ public sealed class GroveTerminalDaemonServer : IDisposable
         transcriptPath = AgentReviewRules.KeepUnlessSessionStart(evt, transcriptPath);
         // Agent type and session id move together, so a resume never pairs one agent with another's id.
         var parsedAgent = isSessionStart ? null : ParseAgentType(agentTypeRaw);
-        var normCwd = NormalizeHookPath(cwd);
+        var normCwd = WorkspacePath.Normalize(cwd);
         var now = DateTimeOffset.Now;
 
         _stateStore.Update(state =>
@@ -785,7 +785,7 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             if (wtIndex < 0 && !string.IsNullOrEmpty(normCwd))
             {
                 wtIndex = worktrees.FindIndex(w => !string.IsNullOrWhiteSpace(w.Path) &&
-                    string.Equals(NormalizeHookPath(w.Path), normCwd, StringComparison.OrdinalIgnoreCase));
+                    WorkspacePath.IsSame(w.Path, normCwd));
             }
 
             if (wtIndex >= 0)
@@ -819,7 +819,7 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             if (projIndex < 0 && !string.IsNullOrEmpty(normCwd))
             {
                 projIndex = projects.FindIndex(p => !string.IsNullOrWhiteSpace(p.RootPath) &&
-                    string.Equals(NormalizeHookPath(p.RootPath), normCwd, StringComparison.OrdinalIgnoreCase));
+                    WorkspacePath.IsSame(p.RootPath, normCwd));
             }
 
             if (projIndex >= 0)
@@ -852,23 +852,6 @@ public sealed class GroveTerminalDaemonServer : IDisposable
         "antigravity" or "agy" => AgentType.Agy,
         _ => null
     };
-
-    private static string NormalizeHookPath(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return string.Empty;
-        }
-
-        try
-        {
-            return Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-        catch
-        {
-            return path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-    }
 
     private bool HasRunningHookTarget() => _runningHookTargets.Values.Any(v => v);
 

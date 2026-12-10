@@ -151,15 +151,15 @@ public static class AgentActivityBoard
         IReadOnlyCollection<ProjectModel> projects,
         IReadOnlyCollection<WorktreeModel> worktrees)
     {
-        var dir = NormalizeDir(directory);
+        var dir = WorkspacePath.Normalize(directory);
         if (dir.Length == 0)
         {
             return null;
         }
 
         var wt = worktrees
-            .Where(w => IsSameOrUnder(dir, NormalizeDir(w.Path)))
-            .OrderByDescending(w => NormalizeDir(w.Path).Length)
+            .Where(w => WorkspacePath.IsSameOrUnder(dir, w.Path))
+            .OrderByDescending(w => WorkspacePath.Normalize(w.Path).Length)
             .FirstOrDefault();
         if (wt is not null)
         {
@@ -167,21 +167,11 @@ public static class AgentActivityBoard
         }
 
         var project = projects
-            .Where(p => IsSameOrUnder(dir, NormalizeDir(p.RootPath)))
-            .OrderByDescending(p => NormalizeDir(p.RootPath).Length)
+            .Where(p => WorkspacePath.IsSameOrUnder(dir, p.RootPath))
+            .OrderByDescending(p => WorkspacePath.Normalize(p.RootPath).Length)
             .FirstOrDefault();
         return project is null ? null : ProjectKey(project.Id);
     }
-
-    private static string NormalizeDir(string? path) =>
-        string.IsNullOrWhiteSpace(path)
-            ? string.Empty
-            : path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-    private static bool IsSameOrUnder(string dir, string root) =>
-        root.Length > 0 &&
-        (string.Equals(dir, root, StringComparison.OrdinalIgnoreCase) ||
-         dir.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
 
     private static string ResolveStatusColorKey(AgentActivityBucket bucket, WorktreeRunStatus status)
     {

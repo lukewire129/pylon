@@ -1623,8 +1623,6 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
     }
 
-    private const string WorktreeResumeTabKeyPrefix = "wt-resume:";
-
     private void RestoreOpenTabs(AppUiState savedUi)
     {
         var splitTabKeys = new List<string>();
@@ -1654,8 +1652,8 @@ public sealed partial class MainShellViewModel : ObservableObject
                 // A worktree's tab comes back under its own key, so it reattaches to its daemon session
                 // (detached when the app closed) instead of resuming the agent again in a second session.
                 case PersistedTabKind.PowerShellTerminal
-                    when entry.TabKey.StartsWith(WorktreeResumeTabKeyPrefix, StringComparison.OrdinalIgnoreCase) &&
-                         _workspaceState.GetWorktree(entry.TabKey[WorktreeResumeTabKeyPrefix.Length..]) is { } resumeWorktree:
+                    when TerminalSessionKey.TryGetWorktreeId(entry.TabKey, out var resumeWorktreeId) &&
+                         _workspaceState.GetWorktree(resumeWorktreeId) is { } resumeWorktree:
                     restoredTerminal = OpenWorktreeResumeTab(resumeWorktree);
                     break;
 
@@ -1852,7 +1850,7 @@ public sealed partial class MainShellViewModel : ObservableObject
             }
 
             var live = sessions
-                .Where(s => s.IsRunning && WorkspaceTabsViewModel.IsSameDirectory(s.WorkingDirectory, path))
+                .Where(s => s.IsRunning && WorkspacePath.IsSame(s.WorkingDirectory, path))
                 .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
                 .FirstOrDefault();
             if (live is not null && Workspace.FindTerminalForDirectory(path) is null)
@@ -2214,7 +2212,7 @@ public sealed partial class MainShellViewModel : ObservableObject
         {
             var matchingTabs = Workspace.Tabs
                 .Where(t =>
-                    string.Equals(t.TabKey, $"wt-resume:{worktreeId}", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(t.TabKey, TerminalSessionKey.ForWorktree(worktreeId), StringComparison.OrdinalIgnoreCase) ||
                     (t is TerminalTabViewModel term && string.Equals(term.WorktreeId, worktreeId, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
             foreach (var tab in matchingTabs)
