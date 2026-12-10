@@ -667,6 +667,7 @@ internal static class GroveTuiApp
             return FindLeafNode(node.First, target) ?? FindLeafNode(node.Second, target);
         }
 
+        // Layout only: the caller decides whether the removed card's session ends or stays in the daemon.
         bool RemoveLeaf(ref TuiTileNode? node, TerminalPane target, out TerminalPane? fallbackFocus)
         {
             fallbackFocus = null;
@@ -675,7 +676,6 @@ internal static class GroveTuiApp
             {
                 if (ReferenceEquals(node.Pane, target))
                 {
-                    node.Pane.Session.Detach();
                     node = null;
                     return true;
                 }
@@ -684,7 +684,6 @@ internal static class GroveTuiApp
 
             if (node.First is { IsLeaf: true } f && ReferenceEquals(f.Pane, target))
             {
-                f.Pane!.Session.Detach();
                 node = node.Second;
                 fallbackFocus = FirstLeafPane(node);
                 return true;
@@ -692,7 +691,6 @@ internal static class GroveTuiApp
 
             if (node.Second is { IsLeaf: true } s && ReferenceEquals(s.Pane, target))
             {
-                s.Pane!.Session.Detach();
                 node = node.First;
                 fallbackFocus = FirstLeafPane(node);
                 return true;
@@ -790,6 +788,7 @@ internal static class GroveTuiApp
                 return;
             }
 
+            var closedPane = focusedPane;
             var closedBoardKey = focusedPane.BoardKey;
             TerminalPane? nextFocus;
             lock (renderLock)
@@ -805,7 +804,26 @@ internal static class GroveTuiApp
 
             SyncAllPaneSizes();
             dirty = true;
-            _ = OfferCleanupAfterCloseAsync(closedBoardKey);
+            _ = EndClosedPaneSessionThenOfferCleanupAsync(closedPane, closedBoardKey);
+        }
+
+        // Closing a card ends its shell (and any agent in it) like closing a tab in the app, unless the app
+        // still shows the same session: then only this card lets go, so the app's terminal keeps running.
+        // Quitting the TUI is different: every card detaches so the sessions can be picked up again.
+        async Task EndClosedPaneSessionThenOfferCleanupAsync(TerminalPane pane, string? boardKey)
+        {
+            var sessions = await GroveTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
+            var info = sessions.FirstOrDefault(s => string.Equals(s.SessionKey, pane.SessionKey, StringComparison.Ordinal));
+            if (info is { ClientCount: > 1 })
+            {
+                pane.Session.Detach();
+            }
+            else
+            {
+                pane.Session.Dispose(); // tells the daemon to kill the session
+            }
+
+            await OfferCleanupAfterCloseAsync(boardKey);
         }
 
         // Last card of a workspace closed: offer to remove a non-main worktree (refused while there are
@@ -831,6 +849,7 @@ internal static class GroveTuiApp
                         foreach (var pane in EnumeratePanes(rootTile).Where(p => string.Equals(p.BoardKey, boardKey, StringComparison.OrdinalIgnoreCase)).ToList())
                         {
                             RemoveLeaf(ref rootTile, pane, out var next);
+                            pane.Session.Detach(); // shells end only if the cleanup is confirmed below
                             if (ReferenceEquals(focusedPane, pane)) focusedPane = next ?? FirstLeafPane(rootTile);
                         }
 
