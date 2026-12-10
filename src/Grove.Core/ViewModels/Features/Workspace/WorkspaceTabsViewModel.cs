@@ -613,16 +613,6 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         var launchCommand = AgentTypeMetadata.GetWorktreeInteractiveLaunchCommand(agentType, worktree.RunSessionId);
         var key = $"wt-resume:{worktree.Id}";
 
-        if (FindTab<TerminalTabViewModel>(key) is { } existing)
-        {
-            if (string.Equals(existing.AgentLaunchCommand, launchCommand, StringComparison.Ordinal))
-            {
-                ActiveTab = existing;
-                return existing;
-            }
-
-            CloseTab(existing);
-        }
 
         var effectiveWorkingDir = !string.IsNullOrWhiteSpace(worktree.Path) && Directory.Exists(worktree.Path)
             ? worktree.Path
@@ -730,7 +720,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     {
         var normalized = NormalizePowerShellDirectory(workingDirectory);
         var key = BuildPowerShellTabKey(normalized);
-        if (FindTab<TerminalTabViewModel>(key) is { } existing)
+        // Resuming an agent reuses any terminal already open in the folder; a plain shell request may add one.
+        var sameFolder = string.IsNullOrWhiteSpace(startupCommand) ? null : FindTerminalForDirectory(normalized);
+        if ((FindTab<TerminalTabViewModel>(key) ?? sameFolder) is { } existing)
         {
             if (string.IsNullOrWhiteSpace(existing.ProjectId) && !string.IsNullOrWhiteSpace(projectId))
             {
@@ -777,6 +769,75 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         ActiveTab = tab;
         TabsChanged?.Invoke(this, EventArgs.Empty);
         return tab;
+    }
+
+    /// <summary>
+    /// The open terminal tab whose session runs in <paramref name="directory"/> (one with an agent first),
+    /// so a workspace keeps one terminal however it was opened (sidebar click, resume, "open terminal").
+    /// </summary>
+    public TerminalTabViewModel? FindTerminalForDirectory(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return null;
+        }
+
+        var target = NormalizeDirectoryForMatch(directory);
+        return Tabs.OfType<TerminalTabViewModel>()
+            .Where(t => string.Equals(NormalizeDirectoryForMatch(t.InitialWorkingDirectory), target, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(t => t.GetFirstActiveAgentInAnyPane().HasValue)
+            .FirstOrDefault();
+    }
+
+    public void FocusTerminal(TerminalTabViewModel tab) => FocusExistingOrRestoreVisible(tab);
+
+    /// <summary>
+    /// Opens a tab on a terminal session that already runs in the daemon (e.g. started from the TUI),
+    /// attaching to it as it is: no startup command, so its agent isn't launched a second time.
+    /// </summary>
+    public TerminalTabViewModel AttachToDaemonSession(string sessionKey, string workingDirectory, string label, string? projectId, string? worktreeId)
+    {
+        if (FindTab<TerminalTabViewModel>(sessionKey) is { } existing)
+        {
+            FocusExistingOrRestoreVisible(existing);
+            return existing;
+        }
+
+        var tab = new TerminalTabViewModel(
+            sessionKey,
+            label,
+            workingDirectory,
+            _sessionFactory,
+            _dispatcher,
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            label: label,
+            worktreeId: worktreeId,
+            persistGlobalSession: false);
+
+        tab.ProjectId = projectId ?? ActiveProjectId;
+        tab.SplitPaneChanged += (_, _) => TabsChanged?.Invoke(this, EventArgs.Empty);
+        WireTerminalNavigation(tab);
+
+        Tabs.Add(tab);
+        ActiveTab = tab;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return tab;
+    }
+
+    public static bool IsSameDirectory(string? a, string? b) =>
+        !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) &&
+        string.Equals(NormalizeDirectoryForMatch(a), NormalizeDirectoryForMatch(b), StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeDirectoryForMatch(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
     }
 
     private void FocusExistingOrRestoreVisible(WorkspaceTabViewModel tab)

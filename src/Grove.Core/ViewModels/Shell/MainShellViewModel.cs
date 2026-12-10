@@ -551,9 +551,12 @@ public sealed partial class MainShellViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(Sidebar.SelectedWorktreeId) &&
             _workspaceState.GetWorktree(Sidebar.SelectedWorktreeId) is { } wt)
         {
-            var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(wt.Path);
-            OpenPowerShellForPath(wt.Path, wt.Name, resumeCmd, resumeId, wt.ProjectId);
-            StatusMessage = $"터미널 열기: {wt.Name}";
+            _ = OpenWorkspaceTerminalAsync(wt.Path, wt.Name, wt.ProjectId, wt.Id, openNew: () =>
+            {
+                var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(wt.Path);
+                OpenPowerShellForPath(wt.Path, wt.Name, resumeCmd, resumeId, wt.ProjectId);
+                StatusMessage = $"터미널 열기: {wt.Name}";
+            });
             return;
         }
 
@@ -565,9 +568,12 @@ public sealed partial class MainShellViewModel : ObservableObject
 
         if (project is not null)
         {
-            var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
-            OpenPowerShellForPath(project.RootPath, project.Name, resumeCmd, resumeId, project.Id);
-            StatusMessage = $"터미널 열기: {project.Name}";
+            _ = OpenWorkspaceTerminalAsync(project.RootPath, project.Name, project.Id, worktreeId: null, openNew: () =>
+            {
+                var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
+                OpenPowerShellForPath(project.RootPath, project.Name, resumeCmd, resumeId, project.Id);
+                StatusMessage = $"터미널 열기: {project.Name}";
+            });
             return;
         }
 
@@ -584,15 +590,18 @@ public sealed partial class MainShellViewModel : ObservableObject
             return;
         }
 
-        var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(info.WorkingDirectory);
-        var effectiveCmd = resumeCmd ?? info.ResumeCommand;
-        var effectiveSessionId = resumeId ?? info.SessionId;
-        if (!string.IsNullOrWhiteSpace(info.ProjectId))
+        _ = OpenWorkspaceTerminalAsync(info.WorkingDirectory, info.Label, info.ProjectId, FindWorktreeIdForPath(info.WorkingDirectory), openNew: () =>
         {
-            Workspace.SwitchProjectScope(info.ProjectId, FindWorktreeIdForPath(info.WorkingDirectory));
-        }
+            var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(info.WorkingDirectory);
+            var effectiveCmd = resumeCmd ?? info.ResumeCommand;
+            var effectiveSessionId = resumeId ?? info.SessionId;
+            if (!string.IsNullOrWhiteSpace(info.ProjectId))
+            {
+                Workspace.SwitchProjectScope(info.ProjectId, FindWorktreeIdForPath(info.WorkingDirectory));
+            }
 
-        OpenPowerShellForPath(info.WorkingDirectory, info.Label, effectiveCmd, effectiveSessionId, info.ProjectId);
+            OpenPowerShellForPath(info.WorkingDirectory, info.Label, effectiveCmd, effectiveSessionId, info.ProjectId);
+        });
         _lastClosedAgentInfo = null;
         LastClosedAgentLabel = null;
         OnPropertyChanged(nameof(HasLastClosedAgentSession));
@@ -1614,6 +1623,8 @@ public sealed partial class MainShellViewModel : ObservableObject
         }
     }
 
+    private const string WorktreeResumeTabKeyPrefix = "wt-resume:";
+
     private void RestoreOpenTabs(AppUiState savedUi)
     {
         var splitTabKeys = new List<string>();
@@ -1638,6 +1649,14 @@ public sealed partial class MainShellViewModel : ObservableObject
                             .FirstOrDefault(t => string.Equals(t.TabKey, entry.TabKey, StringComparison.OrdinalIgnoreCase));
                     }
 
+                    break;
+
+                // A worktree's tab comes back under its own key, so it reattaches to its daemon session
+                // (detached when the app closed) instead of resuming the agent again in a second session.
+                case PersistedTabKind.PowerShellTerminal
+                    when entry.TabKey.StartsWith(WorktreeResumeTabKeyPrefix, StringComparison.OrdinalIgnoreCase) &&
+                         _workspaceState.GetWorktree(entry.TabKey[WorktreeResumeTabKeyPrefix.Length..]) is { } resumeWorktree:
+                    restoredTerminal = OpenWorktreeResumeTab(resumeWorktree);
                     break;
 
                 case PersistedTabKind.PowerShellTerminal when !string.IsNullOrWhiteSpace(entry.WorkingDirectory):
@@ -1789,11 +1808,67 @@ public sealed partial class MainShellViewModel : ObservableObject
         Workspace.SwitchProjectScope(project.Id);
         LastViewStore.Write(project.Id, null, "app");
         _ = Inspector.LoadProjectAsync(project);
-        var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
-        OpenPowerShellForPath(project.RootPath, project.Name, resumeCmd, resumeId, project.Id);
-        StatusMessage = !string.IsNullOrWhiteSpace(resumeCmd)
-            ? $"작업공간 에이전트 복구: {project.Name}"
-            : $"작업공간 터미널 열기: {project.Name}";
+        _ = OpenWorkspaceTerminalAsync(project.RootPath, project.Name, project.Id, worktreeId: null, openNew: () =>
+        {
+            var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
+            OpenPowerShellForPath(project.RootPath, project.Name, resumeCmd, resumeId, project.Id);
+            StatusMessage = !string.IsNullOrWhiteSpace(resumeCmd)
+                ? $"작업공간 에이전트 복구: {project.Name}"
+                : $"작업공간 터미널 열기: {project.Name}";
+        });
+    }
+
+    private int _workspaceTerminalRequest;
+
+    /// <summary>
+    /// Shows the terminal of a workspace folder. One live terminal per workspace: an open tab there is
+    /// focused, a session still running in the daemon (another window, the TUI) is attached as it is,
+    /// and only when neither exists does <paramref name="openNew"/> open one (resuming its agent).
+    /// Without this, a second process would resume the same conversation, and a closed terminal would
+    /// come back on the next sidebar click.
+    /// </summary>
+    private async Task OpenWorkspaceTerminalAsync(string path, string label, string? projectId, string? worktreeId, Action openNew)
+    {
+        // Only the latest request counts: a click made while an earlier one waits on the daemon must not
+        // be overtaken by it (that would open/focus the earlier workspace's terminal on top of this one).
+        var request = ++_workspaceTerminalRequest;
+        if (Workspace.FindTerminalForDirectory(path) is { } open)
+        {
+            if (!string.IsNullOrWhiteSpace(projectId))
+            {
+                Workspace.SwitchProjectScope(projectId, worktreeId);
+            }
+
+            Workspace.FocusTerminal(open);
+            return;
+        }
+
+        if (Workspace.UsesTerminalDaemon)
+        {
+            var sessions = await GroveTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
+            if (request != _workspaceTerminalRequest)
+            {
+                return;
+            }
+
+            var live = sessions
+                .Where(s => s.IsRunning && WorkspaceTabsViewModel.IsSameDirectory(s.WorkingDirectory, path))
+                .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
+                .FirstOrDefault();
+            if (live is not null && Workspace.FindTerminalForDirectory(path) is null)
+            {
+                if (!string.IsNullOrWhiteSpace(projectId))
+                {
+                    Workspace.SwitchProjectScope(projectId, worktreeId);
+                }
+
+                Workspace.AttachToDaemonSession(live.SessionKey, live.WorkingDirectory, label, projectId, worktreeId);
+                StatusMessage = $"실행 중인 터미널에 연결: {label}";
+                return;
+            }
+        }
+
+        openNew();
     }
 
     private void OnWorktreeClicked(object? sender, WorktreeModel worktree)
@@ -2151,14 +2226,9 @@ public sealed partial class MainShellViewModel : ObservableObject
         return closedAny;
     }
 
-    public void ResumeWorktreeInTerminal(string worktreeId)
+    /// <summary>The worktree's own terminal tab ("wt-resume:&lt;id&gt;"), resuming its agent when it opens a new session.</summary>
+    private TerminalTabViewModel OpenWorktreeResumeTab(WorktreeModel worktree)
     {
-        var worktree = _workspaceState.GetWorktree(worktreeId);
-        if (worktree is null)
-        {
-            return;
-        }
-
         var bot = !string.IsNullOrWhiteSpace(worktree.AssignedBotId)
             ? _workspaceState.GetBot(worktree.AssignedBotId)
             : null;
@@ -2169,19 +2239,26 @@ public sealed partial class MainShellViewModel : ObservableObject
             ? projectRoot
             : (projects.FirstOrDefault(p => p.IsRealPath)?.RootPath ?? Directory.GetCurrentDirectory());
 
-        var tab = Workspace.OpenOrFocusWorktreeResumeTerminal(
-            worktree,
-            agentType,
-            bot,
-            projects,
-            fallbackDir);
+        return Workspace.OpenOrFocusWorktreeResumeTerminal(worktree, agentType, bot, projects, fallbackDir);
+    }
+
+    public void ResumeWorktreeInTerminal(string worktreeId)
+    {
+        var worktree = _workspaceState.GetWorktree(worktreeId);
+        if (worktree is null)
+        {
+            return;
+        }
 
         _workspaceState.SetWorktreeStatus(worktree.Id, WorkStatus.InProgress);
-
-        var sessionNote = !string.IsNullOrWhiteSpace(worktree.RunSessionId)
-            ? $"세션 {worktree.RunSessionId}"
-            : "최근 세션 이어하기";
-        StatusMessage = $"터미널에서 이어하기: {worktree.Name} ({tab.AgentLaunchCommand ?? "PowerShell"} · {sessionNote})";
+        _ = OpenWorkspaceTerminalAsync(worktree.Path, worktree.Name, worktree.ProjectId, worktree.Id, openNew: () =>
+        {
+            var tab = OpenWorktreeResumeTab(worktree);
+            var sessionNote = !string.IsNullOrWhiteSpace(worktree.RunSessionId)
+                ? $"세션 {worktree.RunSessionId}"
+                : "최근 세션 이어하기";
+            StatusMessage = $"터미널에서 이어하기: {worktree.Name} ({tab.AgentLaunchCommand ?? "PowerShell"} · {sessionNote})";
+        });
     }
 
     private void OnWorkScopeRequested(object? sender, string workId)

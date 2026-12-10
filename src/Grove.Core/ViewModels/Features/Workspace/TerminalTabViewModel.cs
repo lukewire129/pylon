@@ -39,6 +39,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public string? WorktreeId { get; }
     public string? AgentLaunchCommand { get; }
     public string Label { get; }
+
+    /// <summary>The folder the session was opened in (WorkingDirectory follows later `cd`s).</summary>
+    public string InitialWorkingDirectory { get; }
     public string? LastAgentSessionId { get; private set; }
     public bool ResumeOnReopen { get; private set; }
 
@@ -178,6 +181,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         _botSessionStore = botSessionStore;
         _persistGlobalSession = persistGlobalSession;
         _workingDirectory = workingDirectory;
+        InitialWorkingDirectory = workingDirectory;
         IsSplitChild = isSplitChild;
         ParentPane = parentPane;
         RootTab = rootTab ?? this;
@@ -783,7 +787,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         PersistBotSession(force: true);
         _session.OutputReceived -= OnSessionOutput;
         _session.Exited -= OnSessionExited;
-        _session.Dispose();
+        EndSessionOnClose();
     }
 
     [RelayCommand]
@@ -932,8 +936,35 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
         else
         {
-            _session.Dispose();
+            EndSessionOnClose();
         }
+    }
+
+    /// <summary>
+    /// The user closed this terminal: end its session, unless another window (the TUI, another tab)
+    /// still shows the same daemon session. Then only this view lets go and the other keeps working.
+    /// </summary>
+    private void EndSessionOnClose()
+    {
+        if (_session is not DaemonPowerShellSession daemonSession)
+        {
+            _session.Dispose();
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            var sessions = await GroveTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
+            var info = sessions.FirstOrDefault(s => string.Equals(s.SessionKey, daemonSession.SessionKey, StringComparison.Ordinal));
+            if (info is { ClientCount: > 1 })
+            {
+                daemonSession.Detach();
+            }
+            else
+            {
+                daemonSession.Dispose(); // tells the daemon to kill the session
+            }
+        });
     }
 
     private void StartSession()
