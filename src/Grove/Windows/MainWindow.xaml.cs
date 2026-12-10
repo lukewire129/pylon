@@ -210,6 +210,31 @@ public partial class MainWindow : FluentWindow
         var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
         var mods = Keyboard.Modifiers;
 
+        // Ctrl+B w / a: arrows step through workspaces / agents; Enter, Esc or any other key ends it.
+        if (_viewModel.IsKeyboardNavActive)
+        {
+            if (key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt)
+            {
+                return;
+            }
+
+            e.Handled = true;
+            switch (key)
+            {
+                case Key.Up or Key.Left:
+                    _viewModel.StepKeyboardNav(-1);
+                    break;
+                case Key.Down or Key.Right:
+                    _viewModel.StepKeyboardNav(1);
+                    break;
+                default:
+                    _viewModel.EndKeyboardNav();
+                    break;
+            }
+
+            return;
+        }
+
         if (_viewModel.IsShortcutHelpOpen)
         {
             if (key is Key.Escape or Key.OemQuestion or Key.Divide or Key.Enter or Key.Space)
@@ -270,6 +295,12 @@ public partial class MainWindow : FluentWindow
                     return;
                 case Key.X:
                     _viewModel.ExecutePrefixCommand("closePane");
+                    return;
+                case Key.W:
+                    _viewModel.ExecutePrefixCommand("navWorkspaces");
+                    return;
+                case Key.A:
+                    _viewModel.ExecutePrefixCommand("navAgents");
                     return;
                 case Key.OemQuestion or Key.Divide:
                     _viewModel.ExecutePrefixCommand("toggleHelp");
@@ -438,6 +469,19 @@ public partial class MainWindow : FluentWindow
 
     private void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainShellViewModel.IsKeyboardNavActive))
+        {
+            // Terminals shown while stepping must not take the keyboard, or the next arrow goes to them.
+            Views.Workspace.TerminalTabView.HoldAutoFocus = _viewModel.IsKeyboardNavActive;
+            if (_viewModel.IsKeyboardNavActive)
+            {
+                Keyboard.ClearFocus();
+                Focus();
+            }
+
+            return;
+        }
+
         if (e.PropertyName is nameof(MainShellViewModel.IsLeftSidebarVisible)
             or nameof(MainShellViewModel.IsRightInspectorVisible))
         {

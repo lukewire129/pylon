@@ -423,6 +423,17 @@
             return;
           }
 
+          // Arrow-key walk through workspaces / agents; the window takes the keyboard until Enter / Esc.
+          if (code === 'KeyW') {
+            postToHost({ type: 'shellAction', action: 'navWorkspaces' });
+            return;
+          }
+
+          if (code === 'KeyA') {
+            postToHost({ type: 'shellAction', action: 'navAgents' });
+            return;
+          }
+
           if (code === 'Slash') {
             postToHost({ type: 'shellAction', action: 'toggleHelp' });
             return;

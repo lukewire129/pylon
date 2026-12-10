@@ -620,6 +620,88 @@ public sealed partial class MainShellViewModel : ObservableObject
         _dispatcher.Invoke(() => IsPrefixModeActive = active);
     }
 
+    /// <summary>Ctrl+B w / a: the arrow keys now walk workspaces / agents (the window takes the keyboard meanwhile).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsKeyboardNavActive))]
+    [NotifyPropertyChangedFor(nameof(KeyboardNavHint))]
+    private KeyboardNavMode _keyboardNav;
+
+    // The walk goes through the list as it was when the mode started: opening a worktree of another work
+    // switches the scope (the sidebar shrinks), and opening a finished agent re-sorts the agent groups.
+    private IReadOnlyList<(ProjectModel Project, WorktreeModel? Worktree)> _workspaceNavOrder = [];
+    private List<string> _agentNavKeys = [];
+    private int _navIndex = -1;
+
+    public bool IsKeyboardNavActive => KeyboardNav != KeyboardNavMode.None;
+
+    public string KeyboardNavHint => KeyboardNav == KeyboardNavMode.Agents
+        ? "에이전트 이동  ↑ ↓  ·  Enter / Esc 끝"
+        : "작업공간 이동  ↑ ↓  ·  Enter / Esc 끝";
+
+    public void StartKeyboardNav(KeyboardNavMode mode)
+    {
+        KeyboardNav = mode;
+        bool IsSelected(string projectId, string? worktreeId) => !string.IsNullOrWhiteSpace(Sidebar.SelectedWorktreeId)
+            ? string.Equals(worktreeId, Sidebar.SelectedWorktreeId, StringComparison.OrdinalIgnoreCase)
+            : worktreeId is null && string.Equals(projectId, Sidebar.SelectedProjectId, StringComparison.OrdinalIgnoreCase);
+
+        if (mode == KeyboardNavMode.Workspaces)
+        {
+            _workspaceNavOrder = KeyboardNavOrder.Workspaces(Sidebar.GroupedProjects);
+            _navIndex = _workspaceNavOrder.ToList().FindIndex(w => IsSelected(w.Project.Id, w.Worktree?.Id));
+        }
+        else if (mode == KeyboardNavMode.Agents)
+        {
+            var agents = Sidebar.AgentActivityGroups.SelectMany(g => g.Items).ToList();
+            _agentNavKeys = agents.Select(a => a.Key).ToList();
+            _navIndex = agents.FindIndex(a => IsSelected(a.ProjectId, a.WorktreeId));
+        }
+    }
+
+    public void StepKeyboardNav(int delta)
+    {
+        if (KeyboardNav == KeyboardNavMode.Workspaces)
+        {
+            _navIndex = KeyboardNavOrder.Step(_workspaceNavOrder.Count, _navIndex, delta);
+            if (_navIndex < 0)
+            {
+                return;
+            }
+
+            if (_workspaceNavOrder[_navIndex].Worktree is { } worktree)
+            {
+                Sidebar.SelectWorktreeCommand.Execute(worktree);
+            }
+            else
+            {
+                Sidebar.SelectProjectCommand.Execute(_workspaceNavOrder[_navIndex].Project);
+            }
+        }
+        else if (KeyboardNav == KeyboardNavMode.Agents)
+        {
+            _navIndex = KeyboardNavOrder.Step(_agentNavKeys.Count, _navIndex, delta);
+            var key = _navIndex < 0 ? null : _agentNavKeys[_navIndex];
+            var agent = Sidebar.AgentActivityGroups.SelectMany(g => g.Items)
+                .FirstOrDefault(a => string.Equals(a.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (agent is not null)
+            {
+                Sidebar.SelectAgentActivityCommand.Execute(agent);
+            }
+        }
+    }
+
+    public void EndKeyboardNav()
+    {
+        if (!IsKeyboardNavActive)
+        {
+            return;
+        }
+
+        KeyboardNav = KeyboardNavMode.None;
+        var terminal = Workspace.ActiveTab as TerminalTabViewModel;
+        (terminal?.FocusedPane ?? terminal)?.RequestTerminalFocus();
+    }
+
     public void ExecutePrefixCommand(string action)
     {
         SetPrefixModeActive(false);
@@ -688,6 +770,21 @@ public sealed partial class MainShellViewModel : ObservableObject
                 break;
             case "toggleRightInspector":
                 ToggleRightInspector();
+                break;
+            case "navWorkspaces":
+                StartKeyboardNav(KeyboardNavMode.Workspaces);
+                break;
+            case "navAgents":
+                StartKeyboardNav(KeyboardNavMode.Agents);
+                break;
+            case "navPrev":
+                StepKeyboardNav(-1);
+                break;
+            case "navNext":
+                StepKeyboardNav(1);
+                break;
+            case "navEnd":
+                EndKeyboardNav();
                 break;
         }
     }

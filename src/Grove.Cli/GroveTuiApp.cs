@@ -5,6 +5,7 @@ using Grove.Core.Core.Domain;
 using Grove.Core.Core.Services;
 using Grove.Core.Core.Workers;
 using Grove.Core.ViewModels.Features.Sidebar;
+using Grove.Core.ViewModels.Shell;
 
 namespace Grove.Cli;
 
@@ -184,6 +185,12 @@ internal static class GroveTuiApp
         var focus = FocusRegion.Sidebar;
         var prefixActive = false;
         ImeModeSwitcher.Saved? prefixImeRestore = null; // IME mode to restore when the Ctrl+B prefix ends
+
+        // Ctrl+B w / a: the arrow keys walk the sidebar's workspaces ("ws") or agents ("agent") until Enter / Esc.
+        // The order is taken when the walk starts: opening a finished agent marks it reviewed and re-sorts the list.
+        string? navSection = null;
+        List<string> navKeys = [];
+        var navIndex = -1;
 
         // Bottom-line question/notice (e.g. "clean up this worktree?"). OnYes null = notice, any key dismisses.
         (string Title, string Message, Func<Task>? OnYes)? pendingPrompt = null;
@@ -1541,7 +1548,14 @@ internal static class GroveTuiApp
             {
                 // Only across the workspace area, never over the sidebar.
                 sb.Append($"\x1b[{height};{wsX + 1}H\x1b[44;97m");
-                sb.Append(PadOrTruncatePlain(" [Ctrl+B]  v 세로분할 · - 가로분할 · x 닫기 · ↑↓←→ 포커스 · L 사이드바 · Q 종료 · Esc 취소", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
+                sb.Append(PadOrTruncatePlain(" [Ctrl+B]  v 세로분할 · - 가로분할 · x 닫기 · ↑↓←→ 포커스 · w 작업공간 · a 에이전트 · L 사이드바 · Q 종료 · Esc 취소", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
+                sb.Append("\x1b[0m");
+            }
+            else if (navSection is not null)
+            {
+                sb.Append($"\x1b[{height};{wsX + 1}H\x1b[44;97m");
+                var walkLabel = navSection == "ws" ? " [작업공간 이동]" : " [에이전트 이동]";
+                sb.Append(PadOrTruncatePlain(walkLabel + "  ↑↓ 다음 · Enter / Esc 끝", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
                 sb.Append("\x1b[0m");
             }
 
@@ -1856,6 +1870,32 @@ internal static class GroveTuiApp
                     var ch = ke.UnicodeChar;
                     var isCtrlB = (isCtrl && (vk == Win32Console.VK_B || scan == Win32Console.SCAN_B)) || ch == '\x02';
 
+                    if (navSection is not null)
+                    {
+                        var delta = vk is Win32Console.VK_UP or Win32Console.VK_LEFT || scan is Win32Console.SCAN_UP or Win32Console.SCAN_LEFT ? -1
+                            : vk is Win32Console.VK_DOWN or Win32Console.VK_RIGHT || scan is Win32Console.SCAN_DOWN or Win32Console.SCAN_RIGHT ? 1
+                            : 0;
+                        if (delta == 0)
+                        {
+                            navSection = null; // Enter, Esc or any other key ends the walk
+                            if (focusedPane is not null) focus = FocusRegion.Terminal;
+                            dirty = true;
+                            continue;
+                        }
+
+                        navIndex = KeyboardNavOrder.Step(navKeys.Count, navIndex, delta);
+                        var target = navIndex < 0 ? -1 : entries.FindIndex(en =>
+                            en.Section == navSection && !en.IsHeader && string.Equals(en.BoardKey, navKeys[navIndex], StringComparison.OrdinalIgnoreCase));
+                        if (target >= 0)
+                        {
+                            selectedIndex = target;
+                            AttachEntry(entries[target]);
+                        }
+
+                        dirty = true;
+                        continue;
+                    }
+
                     // Prefix mode (Ctrl+B) — 100% IME-independent via hardware scan code + VK + Hangul/ASCII fallback
                     if (prefixActive)
                     {
@@ -1891,6 +1931,21 @@ internal static class GroveTuiApp
                         if (vk == Win32Console.VK_X || scan == Win32Console.SCAN_X || ch is 'x' or 'X' or 'ㅌ')
                         {
                             CloseFocusedPane();
+                            continue;
+                        }
+
+                        var walkWorkspaces = vk == Win32Console.VK_W || scan == Win32Console.SCAN_W || ch is 'w' or 'W' or 'ㅈ' or 'ㅉ';
+                        var walkAgents = vk == Win32Console.VK_A || scan == Win32Console.SCAN_A || ch is 'a' or 'A' or 'ㅁ';
+                        if (walkWorkspaces || walkAgents)
+                        {
+                            navSection = walkWorkspaces ? "ws" : "agent";
+                            navKeys = entries
+                                .Where(en => en.Section == navSection && !en.IsHeader && en.BoardKey is not null)
+                                .Select(en => en.BoardKey!)
+                                .ToList();
+                            var current = selectedIndex >= 0 && selectedIndex < entries.Count ? entries[selectedIndex].BoardKey : focusedPane?.BoardKey;
+                            navIndex = navKeys.FindIndex(k => string.Equals(k, current, StringComparison.OrdinalIgnoreCase));
+                            dirty = true;
                             continue;
                         }
 
@@ -2158,6 +2213,8 @@ internal static class GroveTuiApp
         public const ushort VK_Q = 0x51;
         public const ushort VK_R = 0x52;
         public const ushort VK_V = 0x56;
+        public const ushort VK_W = 0x57;
+        public const ushort VK_A = 0x41;
         public const ushort VK_X = 0x58;
         public const ushort VK_SUBTRACT = 0x6D;
         public const ushort VK_OEM_MINUS = 0xBD;
@@ -2166,6 +2223,8 @@ internal static class GroveTuiApp
         public const ushort SCAN_ESC = 0x01;
         public const ushort SCAN_MINUS = 0x0C;
         public const ushort SCAN_Q = 0x10;
+        public const ushort SCAN_W = 0x11;
+        public const ushort SCAN_A = 0x1E;
         public const ushort SCAN_L = 0x26;
         public const ushort SCAN_X = 0x2D;
         public const ushort SCAN_V = 0x2F;

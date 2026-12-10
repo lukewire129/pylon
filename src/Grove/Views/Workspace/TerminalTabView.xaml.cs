@@ -13,6 +13,9 @@ namespace Grove.Views.Workspace;
 public partial class TerminalTabView : UserControl
 {
     private const string VirtualHostName = "xterm.grove.local";
+
+    /// <summary>Set while the window walks workspaces / agents with the arrow keys (Ctrl+B w / a).</summary>
+    public static bool HoldAutoFocus { get; set; }
     private const int OutputFlushIntervalMs = 20;
 
     private readonly object _outputBatchSync = new();
@@ -184,8 +187,11 @@ public partial class TerminalTabView : UserControl
                     if (!_isDisposed && IsVisible && _isTerminalReady)
                     {
                         PostFitMessage(force: true);
-                        PostControlMessage("focus");
-                        TerminalWebView.Focus();
+                        if (!HoldAutoFocus)
+                        {
+                            PostControlMessage("focus");
+                            TerminalWebView.Focus();
+                        }
                     }
                 });
             }
@@ -641,7 +647,7 @@ public partial class TerminalTabView : UserControl
                 FlushInitialOutput();
                 _ = NudgeInitialAgentResizeAsync();
 
-                if (IsVisible)
+                if (IsVisible && !HoldAutoFocus)
                 {
                     PostControlMessage("focus");
                     TerminalWebView.Focus();
