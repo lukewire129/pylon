@@ -19,6 +19,10 @@
         <wsViews:GroupChatTabView />
     </DataTemplate>
 
+    <DataTemplate DataType="{x:Type wsVm:AgentChatTabViewModel}">
+        <wsViews:AgentChatTabView />
+    </DataTemplate>
+
     <DataTemplate DataType="{x:Type wsVm:WorkGraphTabViewModel}">
         <wsViews:WorkGraphTabView />
     </DataTemplate>

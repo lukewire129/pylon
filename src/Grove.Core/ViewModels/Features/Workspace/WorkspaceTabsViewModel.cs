@@ -449,6 +449,27 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return tab;
     }
 
+    /// <summary>폴더 하나당 Claude 대화 탭 하나. 이미 열려 있으면 그 탭으로 이동한다.</summary>
+    public AgentChatTabViewModel OpenOrFocusAgentChat(string workingDirectory, string title, string? projectId)
+    {
+        var normalized = WorkspacePath.Normalize(workingDirectory);
+        var key = AgentChatTabViewModel.KeyFor(normalized);
+        if (FindTab<AgentChatTabViewModel>(key) is { } existing)
+        {
+            FocusExistingOrRestoreVisible(existing);
+            return existing;
+        }
+
+        var tab = new AgentChatTabViewModel(key, title, normalized)
+        {
+            ProjectId = projectId ?? ActiveProjectId
+        };
+        Tabs.Add(tab);
+        ActiveTab = tab;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return tab;
+    }
+
     public void RefreshOpenGroupChats()
     {
         foreach (var chatTab in Tabs.ToList().OfType<GroupChatTabViewModel>())

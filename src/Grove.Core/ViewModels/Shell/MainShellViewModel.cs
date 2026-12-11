@@ -227,6 +227,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Sidebar.BotClicked += OnBotClicked;
         Sidebar.ProjectClicked += OnProjectClicked;
         Sidebar.WorktreeClicked += OnWorktreeClicked;
+        Sidebar.AgentChatRequested += OnAgentChatRequested;
         Workspace.WorktreeIdForPath = FindWorktreeIdForPath;
         Sidebar.WorktreeCreated += OnWorktreeCreated;
         Sidebar.WorktreeCleanupRequested += (_, wt) => _ = CleanupWorktreeFromMenuAsync(wt);
@@ -1778,6 +1779,20 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
     // Only the latest workspace click counts: a worktree click that first waits for a scope switch
     // must not override a click made meanwhile.
     private int _workspaceSelectRequest;
+
+    /// <summary>프로젝트 우클릭 → Claude 대화 탭. 프로젝트 영역으로 전환한 뒤 그 영역에 탭을 연다 (터미널은 열지 않는다).</summary>
+    private void OnAgentChatRequested(object? sender, ProjectModel project)
+    {
+        ++_workspaceSelectRequest;
+        Sidebar.SelectedBotId = null;
+        Sidebar.SelectedProjectId = project.Id;
+        Sidebar.SelectedWorktreeId = null;
+        Workspace.SwitchProjectScope(project.Id);
+        LastViewStore.Write(project.Id, null, "app");
+        _ = Inspector.LoadProjectAsync(project);
+        Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id);
+        StatusMessage = $"Claude 대화 열기: {project.Name}";
+    }
 
     private void OnProjectClicked(object? sender, ProjectModel project)
     {

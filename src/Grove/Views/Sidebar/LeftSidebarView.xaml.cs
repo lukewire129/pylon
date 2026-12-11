@@ -244,6 +244,11 @@ public partial class LeftSidebarView : UserControl
         var project = projectGroup.Project;
         menu.Items.Clear();
 
+        var openChatItem = new MenuItem { Header = "Claude 대화 열기" };
+        openChatItem.Click += (_, _) => sidebar.RequestAgentChat(project);
+        menu.Items.Add(openChatItem);
+        menu.Items.Add(new Separator());
+
         if (projectGroup.IsGitRepository)
         {
             var addWorktreeItem = new MenuItem { Header = "워크트리 또는 브랜치 생성..." };

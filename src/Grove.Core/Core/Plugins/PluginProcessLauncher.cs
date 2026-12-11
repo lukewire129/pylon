@@ -77,6 +77,24 @@ public sealed class JobObjectPluginProcessLauncher : IPluginProcessLauncher
         return new JobPluginProcess(process);
     }
 
+    /// <summary>다른 자식 프로세스(대화 세션 등)도 같은 kill-on-close Job에 넣어, Grove가 죽어도 고아로 남지 않게 한다.</summary>
+    public static bool TryAssignToKillOnCloseJob(Process process)
+    {
+        if (!OperatingSystem.IsWindows() || Job.Value == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            return AssignProcessToJobObject(Job.Value, process.Handle);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private sealed class JobPluginProcess(Process process) : IPluginProcess
     {
         private int _disposed;
