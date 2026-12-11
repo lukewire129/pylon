@@ -333,28 +333,6 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     public event EventHandler<WorktreeModel>? WorktreeClicked;
     public event EventHandler<WorktreeModel>? WorktreeCreated;
 
-    /// <summary>프로젝트 우클릭 메뉴의 "Claude 대화 열기".</summary>
-    public event EventHandler<ProjectModel>? AgentChatRequested;
-
-    public void RequestAgentChat(ProjectModel? project)
-    {
-        if (project is not null)
-        {
-            AgentChatRequested?.Invoke(this, project);
-        }
-    }
-
-    /// <summary>워크트리 우클릭 메뉴의 "Claude 대화 열기". 그 워크트리 폴더에서 대화한다.</summary>
-    public event EventHandler<WorktreeModel>? WorktreeAgentChatRequested;
-
-    public void RequestWorktreeAgentChat(WorktreeModel? worktree)
-    {
-        if (worktree is not null)
-        {
-            WorktreeAgentChatRequested?.Invoke(this, worktree);
-        }
-    }
-
     /// <summary>"워크트리 정리..." from the worktree's context menu.</summary>
     public event EventHandler<WorktreeModel>? WorktreeCleanupRequested;
 

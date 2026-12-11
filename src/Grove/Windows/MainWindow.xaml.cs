@@ -341,11 +341,6 @@ public partial class MainWindow : FluentWindow
         var current = Keyboard.FocusedElement as DependencyObject;
         while (current is not null)
         {
-            if (current is Grove.Views.Workspace.DocumentWorkspaceTabView { DataContext: DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel } })
-            {
-                return false;
-            }
-
             if (current is Grove.Views.Workspace.DocumentWorkspaceTabView
                 or Grove.Views.Workspace.CodeViewerTabView
                 or Grove.Views.Workspace.MarkdownViewerTabView
@@ -359,7 +354,7 @@ public partial class MainWindow : FluentWindow
                 : LogicalTreeHelper.GetParent(current);
         }
 
-        return _viewModel.Workspace.ActiveTab is DocumentWorkspaceTabViewModel { Document: not AgentChatTabViewModel }
+        return _viewModel.Workspace.ActiveTab is DocumentWorkspaceTabViewModel
             or CodeViewerTabViewModel
             or MarkdownViewerTabViewModel
             or GitDiffTabViewModel;
@@ -1145,40 +1140,6 @@ public partial class MainWindow : FluentWindow
         window.Activate();
         return true;
     }
-
-    /// <summary>Ctrl+B pressed inside a web view (chat): the page keeps the keyboard focus, so it asks for prefix mode here.</summary>
-    public void BeginPrefixMode()
-    {
-        _viewModel.SetPrefixModeActive(true);
-    }
-
-    /// <summary>A key the page forwarded while prefix mode is on (<c>code</c> is the DOM key position, e.g. "KeyV").</summary>
-    /// <returns>True while more shortcut keys are still expected, so the page keeps forwarding.</returns>
-    public bool HandleForwardedShortcutKey(string code, bool shift, bool ctrl)
-    {
-        var mods = (shift ? ModifierKeys.Shift : ModifierKeys.None) | (ctrl ? ModifierKeys.Control : ModifierKeys.None);
-        HandleShortcutKey(KeyFromDomCode(code), mods, () => { });
-        return _viewModel.IsPrefixModeActive || _viewModel.IsKeyboardNavActive || _viewModel.IsShortcutHelpOpen;
-    }
-
-    private static Key KeyFromDomCode(string code) => code switch
-    {
-        "Escape" => Key.Escape,
-        "Enter" or "NumpadEnter" => Key.Enter,
-        "Space" => Key.Space,
-        "Minus" => Key.OemMinus,
-        "NumpadSubtract" => Key.Subtract,
-        "NumpadDivide" => Key.Divide,
-        "Slash" => Key.OemQuestion,
-        "BracketLeft" => Key.OemOpenBrackets,
-        "BracketRight" => Key.OemCloseBrackets,
-        "ArrowLeft" => Key.Left,
-        "ArrowRight" => Key.Right,
-        "ArrowUp" => Key.Up,
-        "ArrowDown" => Key.Down,
-        _ when code.Length == 4 && code.StartsWith("Key", StringComparison.Ordinal) && Enum.TryParse<Key>(code[3..], out var letter) => letter,
-        _ => Key.None
-    };
 
     public void PopoutTile(WorkspaceTabViewModel tab)
     {

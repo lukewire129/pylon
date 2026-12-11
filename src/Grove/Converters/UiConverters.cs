@@ -61,7 +61,6 @@ public sealed class TabKindToSymbolConverter : IValueConverter
         {
             WorkspaceTabKind.WorkGraph => SymbolRegular.Share24,
             WorkspaceTabKind.AgentTerminal => SymbolRegular.Bot24,
-            WorkspaceTabKind.AgentChat => SymbolRegular.Chat24,
             WorkspaceTabKind.PowerShellTerminal => SymbolRegular.WindowConsole20,
             WorkspaceTabKind.CodeViewer => SymbolRegular.Code24,
             WorkspaceTabKind.MarkdownViewer => SymbolRegular.DocumentText24,

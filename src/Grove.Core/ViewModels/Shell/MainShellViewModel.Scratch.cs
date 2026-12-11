@@ -51,8 +51,7 @@ public sealed partial class MainShellViewModel
             Workspace.SwitchProjectScope(project.Id);
             LastViewStore.Write(project.Id, null, "app");
             _ = Inspector.LoadProjectAsync(project);
-            // A scratch pad is a conversation, so it opens as a chat card; the terminal stays available via the context menu.
-            Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name);
+            OpenCurrentWorkspaceTerminal();
             StatusMessage = $"새 낙서: {project.Name}";
         }
         catch (Exception ex)

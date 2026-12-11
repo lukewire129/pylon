@@ -228,21 +228,13 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Sidebar.BotClicked += OnBotClicked;
         Sidebar.ProjectClicked += OnProjectClicked;
         Sidebar.WorktreeClicked += OnWorktreeClicked;
-        Sidebar.AgentChatRequested += OnAgentChatRequested;
         Workspace.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(WorkspaceTabsViewModel.ActiveTab))
-            {
-                UpdateFocusedChat();
-            }
-
             if (e.PropertyName is nameof(WorkspaceTabsViewModel.ActiveTab) or nameof(WorkspaceTabsViewModel.HasActiveTiles))
             {
                 OnPropertyChanged(nameof(EmptyWorkspaceActionLabel));
             }
         };
-        Workspace.TabsChanged += (_, _) => UpdateFocusedChat();
-        Sidebar.WorktreeAgentChatRequested += (_, wt) => _ = HandleWorktreeClickedAsync(wt, openTerminal: false);
         Workspace.WorktreeIdForPath = FindWorktreeIdForPath;
         Sidebar.WorktreeCreated += OnWorktreeCreated;
         Sidebar.WorktreeCleanupRequested += (_, wt) => _ = CleanupWorktreeFromMenuAsync(wt);
@@ -510,13 +502,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
                 ? _workspaceState.GetProject(Workspace.ActiveProjectId)
                 : _workspaceState.GetAllProjects().FirstOrDefault());
 
-    private bool IsScratchWorkspaceSelected() =>
-        string.IsNullOrWhiteSpace(Sidebar.SelectedWorktreeId) &&
-        ResolveCurrentProject() is { } project &&
-        ScratchFolder.IsScratch(project.RootPath);
-
-    /// <summary>Label of the empty workspace card's button: a scratch pad opens as a chat, anything else as a terminal.</summary>
-    public string EmptyWorkspaceActionLabel => IsScratchWorkspaceSelected() ? "Chat 시작하기" : "터미널 열기";
+    public string EmptyWorkspaceActionLabel => "터미널 열기";
 
     [RelayCommand]
     public void OpenCurrentWorkspaceTerminal()
@@ -534,14 +520,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         }
 
         var project = ResolveCurrentProject();
-        if (project is not null && IsScratchWorkspaceSelected())
-        {
-            // The button sits in the empty workspace, so a chat living in its own window comes back here.
-            Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name, returnToWorkspace: true);
-            StatusMessage = $"Claude 대화 열기: {project.Name}";
-            return;
-        }
-
         if (project is not null)
         {
             _ = OpenWorkspaceTerminalAsync(project.RootPath, project.Name, project.Id, worktreeId: null, openNew: () =>
@@ -1694,18 +1672,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
                     }
 
                     break;
-
-                case PersistedTabKind.AgentChat when !string.IsNullOrWhiteSpace(entry.WorkingDirectory):
-                    if (Directory.Exists(entry.WorkingDirectory))
-                    {
-                        Workspace.OpenOrFocusAgentChat(
-                            entry.WorkingDirectory,
-                            entry.Title,
-                            ResolveProjectIdForPath(entry.WorkingDirectory),
-                            entry.Label);
-                    }
-
-                    break;
             }
 
             if (restoredTerminal is not null && entry.HasTerminalSplit)
@@ -1828,32 +1794,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
     // must not override a click made meanwhile.
     private int _workspaceSelectRequest;
 
-    /// <summary>포커스된 탭이 대화 카드이면 오른쪽 인스펙터에 알려 "사용량" 탭을 보이게 한다.</summary>
-    private void UpdateFocusedChat()
-    {
-        AgentChatTabViewModel? chat = null;
-        if (Workspace.ActiveTab is DocumentWorkspaceTabViewModel card)
-        {
-            chat = (card.FocusedPane ?? card).Document as AgentChatTabViewModel;
-        }
-
-        Inspector.SetFocusedChat(chat);
-    }
-
-    /// <summary>프로젝트 우클릭 → Claude 대화 탭. 프로젝트 영역으로 전환한 뒤 그 영역에 탭을 연다 (터미널은 열지 않는다).</summary>
-    private void OnAgentChatRequested(object? sender, ProjectModel project)
-    {
-        ++_workspaceSelectRequest;
-        Sidebar.SelectedBotId = null;
-        Sidebar.SelectedProjectId = project.Id;
-        Sidebar.SelectedWorktreeId = null;
-        Workspace.SwitchProjectScope(project.Id);
-        LastViewStore.Write(project.Id, null, "app");
-        _ = Inspector.LoadProjectAsync(project);
-        Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name);
-        StatusMessage = $"Claude 대화 열기: {project.Name}";
-    }
-
     private void OnProjectClicked(object? sender, ProjectModel project)
     {
         ++_workspaceSelectRequest;
@@ -1881,14 +1821,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         _ = OpenWorkspaceTerminalAsync(project.RootPath, project.Name, project.Id, worktreeId: null, openNew: () =>
         {
             // Reached only when no terminal is open or still running in the daemon there, so a terminal the user
-            // detached keeps coming back as a terminal. Otherwise a scratch pad opens as a chat card by default.
-            if (isScratch)
-            {
-                Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name);
-                StatusMessage = $"Claude 대화 열기: {project.Name}";
-                return;
-            }
-
+            // detached keeps coming back as a terminal.
             var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
             OpenPowerShellForPath(project.RootPath, project.Name, resumeCmd, resumeId, project.Id);
             StatusMessage = !string.IsNullOrWhiteSpace(resumeCmd)
@@ -1955,7 +1888,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         _ = HandleWorktreeClickedAsync(worktree);
     }
 
-    private async Task HandleWorktreeClickedAsync(WorktreeModel worktree, bool openTerminal = true)
+    private async Task HandleWorktreeClickedAsync(WorktreeModel worktree)
     {
         var request = ++_workspaceSelectRequest;
         Sidebar.SelectedBotId = null;
@@ -1987,15 +1920,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Workspace.SwitchProjectScope(worktree.ProjectId, worktree.Id);
         LastViewStore.Write(worktree.ProjectId, worktree.Id, "app");
         _ = Inspector.LoadWorktreeAsync(worktree);
-        if (openTerminal)
-        {
-            ResumeWorktreeInTerminal(worktree.Id);
-            return;
-        }
-
-        var projectName = _workspaceState.GetProject(worktree.ProjectId)?.Name;
-        Workspace.OpenOrFocusAgentChat(worktree.Path, $"{worktree.Name} · Claude", worktree.ProjectId, projectName);
-        StatusMessage = $"Claude 대화 열기: {worktree.Name}";
+        ResumeWorktreeInTerminal(worktree.Id);
     }
 
     private void OnPowerShellOpenRequested(object? sender, (string Path, string Label) args)

@@ -163,16 +163,4 @@ public class ClaudeStreamTranslatorTests
         Assert.Equal("assistantText", e["type"]!.GetValue<string>());
         Assert.True(e["isError"]!.GetValue<bool>());
     }
-
-    [Fact]
-    public void Resume_adds_the_session_id_and_questions_are_disabled()
-    {
-        var fresh = ClaudeChatSession.BuildArguments(null);
-        var resumed = ClaudeChatSession.BuildArguments("abc");
-
-        Assert.DoesNotContain("--resume", fresh);
-        Assert.Equal("abc", resumed[resumed.ToList().IndexOf("--resume") + 1]);
-        Assert.Contains("stream-json", fresh);
-        Assert.Contains("AskUserQuestion", fresh);
-    }
 }
