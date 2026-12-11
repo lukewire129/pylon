@@ -671,7 +671,8 @@ static async Task<int> HandleCardCommandAsync(string[] subArgs)
         Direction: dir,
         OriginKey: Environment.GetEnvironmentVariable("GROVE_TERMINAL_KEY"),
         HandoffFile: handoff);
-    var response = await AgentReviewNotifier.SendRequestToFrontendsAsync(request);
+    var trace = new List<string>();
+    var response = await AgentReviewNotifier.SendRequestToFrontendsAsync(request, trace: trace);
     if (response is null)
     {
         const string notRunning = "No Grove screen is running (open the Grove app or the TUI first).";
@@ -693,7 +694,7 @@ static async Task<int> HandleCardCommandAsync(string[] subArgs)
     if (json)
     {
         var payload = System.Text.Json.JsonSerializer.Serialize(
-            new { ok = response.Matched, message = response.Message, key = response.SessionKey, worktreeId = response.WorktreeId });
+            new { ok = response.Matched, message = response.Message, key = response.SessionKey, worktreeId = response.WorktreeId, asked = trace });
         (response.Matched ? Console.Out : Console.Error).WriteLine(payload);
         return response.Matched ? 0 : 1;
     }
@@ -701,6 +702,11 @@ static async Task<int> HandleCardCommandAsync(string[] subArgs)
     if (!response.Matched)
     {
         Console.Error.WriteLine(response.Message);
+        foreach (var line in trace)
+        {
+            Console.Error.WriteLine($"  asked {line}");
+        }
+
         return 1;
     }
 

@@ -2371,6 +2371,28 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
     }
 
     /// <summary>
+    /// Runs <paramref name="work"/> on the UI thread and returns what it returned. The dispatcher's own Invoke does not
+    /// wait when called from another thread (the desktop app queues it), so the result is passed back explicitly.
+    /// Must not be called from the UI thread while it is blocked on this caller.
+    /// </summary>
+    private T OnUiThread<T>(Func<T> work)
+    {
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dispatcher.Invoke(() =>
+        {
+            try
+            {
+                done.SetResult(work());
+            }
+            catch (Exception ex)
+            {
+                done.SetException(ex);
+            }
+        });
+        return done.Task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>
     /// `grove card open` from an agent: another agent card beside the caller's own card (an existing card in that
     /// direction is reused), or, with a branch, a new worktree whose agent starts in its own workspace.
     /// Called on the pipe thread; UI work goes through the dispatcher.
@@ -2388,45 +2410,39 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
                 return Fail($"넘길 요약 파일이 없습니다: {handoff}");
             }
 
-            var result = Fail("처리하지 못했습니다.");
-            string? projectId = null;
-            var agent = AgentType.Claude;
             var wantsNewWorktree = !string.IsNullOrWhiteSpace(request.BranchName);
-            var originMissing = false;
             var shellOnly = CardOpenRules.IsShell(request.AgentType);
             if (shellOnly && (wantsNewWorktree || !string.IsNullOrWhiteSpace(handoff)))
             {
                 return Fail("--shell은 --dir과만 쓸 수 있고 --handoff와는 함께 쓸 수 없습니다.");
             }
 
-            _dispatcher.Invoke(() =>
+            // Everything that touches cards happens on the UI thread; a new worktree (git) is made off it.
+            var (response, projectId, agent) = OnUiThread<(AgentHookEventResponse? Response, string? ProjectId, AgentType Agent)>(() =>
             {
                 var origin = Workspace.FindTerminalByKey(request.OriginKey);
                 if (origin is null)
                 {
                     // Not a card of this window: another screen (the TUI) may show it.
-                    result = Fail(AgentReviewRules.OriginNotHereMessage);
-                    originMissing = true;
-                    return;
+                    return (Fail(AgentReviewRules.OriginNotHereMessage), null, AgentType.Claude);
                 }
 
-                agent = ResolveCardAgent(request.AgentType, origin);
-                if (wantsNewWorktree)
+                var resolved = ResolveCardAgent(request.AgentType, origin);
+                if (!wantsNewWorktree)
                 {
-                    projectId = origin?.ProjectId;
-                    if (string.IsNullOrWhiteSpace(projectId) && !string.IsNullOrWhiteSpace(origin?.WorktreeId))
-                    {
-                        projectId = _workspaceState.GetWorktree(origin.WorktreeId)?.ProjectId;
-                    }
+                    return (OpenCardBesideOrigin(request, origin, shellOnly ? null : resolved, handoff), null, resolved);
                 }
-                else
+
+                var project = origin.ProjectId;
+                if (string.IsNullOrWhiteSpace(project) && !string.IsNullOrWhiteSpace(origin.WorktreeId))
                 {
-                    result = OpenCardBesideOrigin(request, origin, shellOnly ? null : agent, handoff);
+                    project = _workspaceState.GetWorktree(origin.WorktreeId)?.ProjectId;
                 }
+
+                return (null, project, resolved);
             });
 
-            // Creating the worktree runs git: keep it off the UI thread, then start the agent on it.
-            return wantsNewWorktree && !originMissing ? OpenCardInNewWorktree(request, projectId, agent, handoff) : result;
+            return response ?? OpenCardInNewWorktree(request, projectId, agent, handoff);
         }
         catch (Exception ex)
         {
@@ -2525,7 +2541,11 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         }
 
         var worktreeId = created.WorktreeId;
-        _dispatcher.Invoke(() => StartAgentCore(worktreeId, agent, launch, background: true));
+        OnUiThread(() =>
+        {
+            StartAgentCore(worktreeId, agent, launch, background: true);
+            return true;
+        });
         return new AgentHookEventResponse(true, worktreeId, WorktreeRunStatus.Idle,
             Message: $"{created.Message}. {AgentTypeMetadata.ToBadgeText(agent)}를 시작했습니다.",
             ProjectId: projectId,

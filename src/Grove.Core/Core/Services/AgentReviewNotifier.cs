@@ -90,48 +90,67 @@ public static class AgentReviewNotifier
     /// <summary>
     /// Asks every running screen that can host cards (the desktop app, then each TUI) to open the card and returns
     /// the first answer that took it. A screen that does not show the asking card says so
-    /// (<see cref="AgentReviewRules.OriginNotHereMessage"/>) and the next one is tried. Null when none is running;
-    /// otherwise the last refusal.
+    /// (<see cref="AgentReviewRules.OriginNotHereMessage"/>); any other refusal does not stop the search either, because
+    /// an older or broken screen can refuse for nothing while another one owns the card. If none took it, the answer is
+    /// the first real refusal, else the "not here" one; null when no screen is running.
+    /// <paramref name="trace"/> gets one line per screen asked, for telling the person who said what.
     /// </summary>
     public static async Task<AgentHookEventResponse?> SendRequestToFrontendsAsync(
         AgentHookEventRequest request,
         string? frontendsDirectory = null,
         bool includeApp = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        List<string>? trace = null)
     {
-        AgentHookEventResponse? lastRefusal = null;
-        var reachedAny = false;
+        AgentHookEventResponse? realRefusal = null;
+        AgentHookEventResponse? notHere = null;
 
-        var app = includeApp ? await SendRequestToAppAsync(request, cancellationToken).ConfigureAwait(false) : null;
-        if (app is not null)
+        void Note(string who, AgentHookEventResponse? response)
         {
-            reachedAny = true;
-            if (app.Matched || !IsNotHere(app))
+            trace?.Add(response is null ? $"{who}: no answer" : $"{who}: {(response.Matched ? "opened" : response.Message)}");
+            if (response is null || response.Matched)
             {
-                return app;
+                return;
             }
 
-            lastRefusal = app;
+            if (IsNotHere(response))
+            {
+                notHere ??= response;
+            }
+            else
+            {
+                realRefusal ??= response;
+            }
         }
 
-        foreach (var (pipeName, token) in GroveFrontendRegistry.Live(frontendsDirectory))
+        if (includeApp)
+        {
+            var app = await SendRequestToAppAsync(request, cancellationToken).ConfigureAwait(false);
+            if (app is not null)
+            {
+                if (app.Matched)
+                {
+                    trace?.Add("desktop app: opened");
+                    return app;
+                }
+
+                Note("desktop app", app);
+            }
+        }
+
+        foreach (var (pipeName, token, pid) in GroveFrontendRegistry.Live(frontendsDirectory))
         {
             var response = await SendToPipeAsync(pipeName, token, request, cancellationToken).ConfigureAwait(false);
-            if (response is null)
+            if (response is { Matched: true })
             {
-                continue;
-            }
-
-            reachedAny = true;
-            if (response.Matched || !IsNotHere(response))
-            {
+                trace?.Add($"tui (pid {pid}): opened");
                 return response;
             }
 
-            lastRefusal = response;
+            Note($"tui (pid {pid})", response);
         }
 
-        return reachedAny ? lastRefusal : null;
+        return realRefusal ?? notHere;
     }
 
     private static bool IsNotHere(AgentHookEventResponse response) =>

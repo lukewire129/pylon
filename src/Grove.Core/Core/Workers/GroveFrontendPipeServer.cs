@@ -42,10 +42,10 @@ public static class GroveFrontendRegistry
     }
 
     /// <summary>The pipes of screens that are still running.</summary>
-    public static IReadOnlyList<(string PipeName, string Token)> Live(string? directory = null)
+    public static IReadOnlyList<(string PipeName, string Token, int Pid)> Live(string? directory = null)
     {
         var dir = directory ?? DefaultDirectory;
-        var live = new List<(string, string)>();
+        var live = new List<(string, string, int)>();
         if (!Directory.Exists(dir))
         {
             return live;
@@ -71,7 +71,7 @@ public static class GroveFrontendRegistry
                     continue;
                 }
 
-                live.Add((pipe, token));
+                live.Add((pipe, token, pid));
             }
             catch
             {
