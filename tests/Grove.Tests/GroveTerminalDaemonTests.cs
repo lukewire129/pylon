@@ -943,7 +943,12 @@ public sealed class GroveTerminalDaemonTests
         var pasted = await GroveTerminalDaemonClient.SendToSessionAsync(key, "line1\nline2", submit: true, pipeName: pipeName, paste: true);
         Assert.True(pasted.Ok, pasted.Error);
         var rawAfterPaste = await GroveTerminalDaemonClient.ReadSessionAsync(key, raw: true, pipeName: pipeName);
-        Assert.Contains("ECHO:\u001b[200~line1\nline2\u001b[201~\r", rawAfterPaste.Text);
+        // Newlines inside the paste reach the terminal as CR (LF made PSReadLine run the lines in reverse).
+        Assert.Contains("ECHO:\u001b[200~line1\rline2\u001b[201~\r", rawAfterPaste.Text);
+        var crlfPasted = await GroveTerminalDaemonClient.SendToSessionAsync(key, "a\r\nb", submit: false, pipeName: pipeName, paste: true);
+        Assert.True(crlfPasted.Ok, crlfPasted.Error);
+        var rawAfterCrlf = await GroveTerminalDaemonClient.ReadSessionAsync(key, raw: true, pipeName: pipeName);
+        Assert.Contains("ECHO:\u001b[200~a\rb\u001b[201~", rawAfterCrlf.Text);
 
         var missing = await GroveTerminalDaemonClient.SendToSessionAsync("ps:nope", "x", pipeName: pipeName);
         Assert.False(missing.Ok);

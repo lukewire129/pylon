@@ -672,6 +672,14 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
             var probe = await GroveTerminalDaemonClient.ReadSessionAsync(target.SessionKey, maxLines: 1);
             if (!probe.Ok)
             {
+                // The daemon drops a session the moment its shell exits, so "not found" after we resolved it
+                // means it ended while we were waiting.
+                if (probe.Error == "Session not found.")
+                {
+                    Console.WriteLine("exited");
+                    return 3;
+                }
+
                 Console.Error.WriteLine(probe.Error);
                 return 1;
             }

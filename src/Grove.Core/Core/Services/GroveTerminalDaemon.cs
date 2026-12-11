@@ -392,7 +392,11 @@ public sealed class GroveTerminalDaemonServer : IDisposable
                     }
 
                     // Text and Enter go out as ONE write so a keystroke from an attached client cannot land between them.
-                    var payload = initial.Paste == true ? "\u001b[200~" + initial.Data + "\u001b[201~" : initial.Data;
+                    // Terminals send a pasted newline as CR. With LF, PSReadLine (pwsh 7) reverses the order of the
+                    // pasted lines, so normalise to CR the way a real paste would arrive.
+                    var payload = initial.Paste == true
+                        ? "\u001b[200~" + initial.Data.Replace("\r\n", "\n").Replace('\n', '\r') + "\u001b[201~"
+                        : initial.Data;
                     await sendTarget.SendInputAsync(initial.Submit == true ? payload + "\r" : payload).ConfigureAwait(false);
                     await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("ok"), serverToken).ConfigureAwait(false);
                     return;
