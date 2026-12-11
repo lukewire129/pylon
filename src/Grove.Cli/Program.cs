@@ -732,7 +732,7 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
     }
 
     var sent = await GroveTerminalDaemonClient.SendToSessionAsync(
-        target.SessionKey, text, submit: !noEnter, paste: text.Contains('\n'));
+        target.SessionKey, text, submit: !noEnter, paste: text.Contains('\n') ? true : null);
     if (!sent.Ok)
     {
         Console.Error.WriteLine(sent.Error);

@@ -110,7 +110,7 @@ public static class GroveTerminalDaemonClient
         string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
         int timeoutMs = 2000,
         CancellationToken cancellationToken = default,
-        bool paste = false)
+        bool? paste = null)
     {
         var resp = await SendOneShotAsync(
             pipeName,

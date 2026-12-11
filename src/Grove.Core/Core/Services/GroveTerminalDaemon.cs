@@ -68,7 +68,8 @@ public sealed record DaemonClientMessage(
     bool? Raw = null,
     int? MaxLines = null,
     // "send": append Enter after Data, as one write. Paste wraps Data in bracketed-paste markers so a
-    // multi-line message arrives as one paste instead of one submitted line per newline.
+    // multi-line message arrives as one paste instead of one submitted line per newline. Left unset it is
+    // chosen by the daemon: pasted when an agent runs in the session, typed otherwise (see the "send" case).
     bool? Submit = null,
     bool? Paste = null);
 
@@ -394,7 +395,11 @@ public sealed class GroveTerminalDaemonServer : IDisposable
                     // Text and Enter go out as ONE write so a keystroke from an attached client cannot land between them.
                     // Terminals send a pasted newline as CR. With LF, PSReadLine (pwsh 7) reverses the order of the
                     // pasted lines, so normalise to CR the way a real paste would arrive.
-                    var payload = initial.Paste == true
+                    // An agent TUI (Claude Code) reads text and a CR that arrive in one chunk as a paste and swallows
+                    // the CR, so the message sits unsent in its input box. Inside paste markers the CR after the end
+                    // marker is a real Enter. A plain shell has no such handling and just gets the typed text.
+                    var asPaste = initial.Paste ?? sendTarget.ActiveAgent is not null;
+                    var payload = asPaste
                         ? "\u001b[200~" + initial.Data.Replace("\r\n", "\n").Replace('\n', '\r') + "\u001b[201~"
                         : initial.Data;
                     await sendTarget.SendInputAsync(initial.Submit == true ? payload + "\r" : payload).ConfigureAwait(false);
