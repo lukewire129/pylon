@@ -12,6 +12,8 @@
 ;   - Stops running grove daemon
 ;   - Removes Desktop & Start Menu shortcuts
 ;   - Removes {app}\cli from User PATH
+;   - Asks whether to also delete ~/.grove (state, chats, contexts, worktrees under works\);
+;     if yes, first removes the agent hooks and skills that point into it. Default is to keep it.
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0-dev"
@@ -364,10 +366,40 @@ begin
   end;
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DeleteGroveData: Boolean;
+
+{ Silent uninstalls answer "No": user data is never deleted without someone saying so. }
+function InitializeUninstall: Boolean;
 begin
+  Result := True;
+  if not DirExists(GroveHome) then
+    Exit;
+  DeleteGroveData := SuppressibleMsgBox(
+    'Grove 사용자 데이터(' + GroveHome + ')도 함께 삭제할까요?' + #13#10#13#10 +
+    '저장 파일, 대화 기록, 컨텍스트, 플러그인과 works 폴더의 작업트리가 모두 사라집니다.' + #13#10 +
+    '커밋하지 않은 변경이 있는 작업트리는 복구할 수 없습니다.' + #13#10 +
+    '에이전트(Claude·Codex 등)에 등록된 Grove 훅과 스킬도 함께 제거합니다.' + #13#10#13#10 +
+    '예: 데이터까지 모두 삭제' + #13#10 +
+    '아니요: 프로그램만 삭제하고 데이터는 남김',
+    mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+begin
+  if (CurUninstallStep = usUninstall) and DeleteGroveData then
+  begin
+    { The hooks live in the agents' own settings and point into ~/.grove; take them out while grove.exe still exists. }
+    StopGroveDaemon;
+    Exec(ExpandConstant('{app}\cli\grove.exe'), 'uninstall all', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+
   if CurUninstallStep = usPostUninstall then
   begin
     EnvRemovePath(ExpandConstant('{app}\cli'));
+    if DeleteGroveData and not DelTree(GroveHome, True, True, True) then
+      Log('Could not fully delete ' + GroveHome);
   end;
 end;

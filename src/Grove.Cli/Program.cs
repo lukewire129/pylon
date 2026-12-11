@@ -445,11 +445,20 @@ static string? ResolveDesktopUiExecutable()
     return null;
 }
 
-// grove doctor [--report <file>]: exit code 0 = fine, 1 = warnings, 2 = problems.
+// grove doctor [--report <file>] [--clean [--yes]]: exit code 0 = fine, 1 = warnings, 2 = problems.
 // The installer runs it after setup and opens the report when the code is not 0.
 static async Task<int> RunDoctorAsync(string[] subArgs)
 {
-    var findings = GroveDoctor.Check(await GroveDoctor.GatherAsync());
+    var findings = GroveDoctor.Check(await GroveDoctor.GatherAsync()).ToList();
+    var clean = subArgs.Any(a => string.Equals(a, "--clean", StringComparison.OrdinalIgnoreCase));
+    var cleanable = FindCleanable();
+    if (cleanable.Count > 0 && !clean)
+    {
+        findings.Add(new(DoctorLevel.Ok, "정리할 파일",
+            $"{cleanable.Count}개, {FormatSize(cleanable.Sum(c => c.Bytes))} (옛 백업·오래된 기록·주인 없는 스냅샷)",
+            "grove doctor --clean"));
+    }
+
     var marks = new Dictionary<DoctorLevel, string>
     {
         [DoctorLevel.Ok] = "[정상]",
@@ -479,7 +488,70 @@ static async Task<int> RunDoctorAsync(string[] subArgs)
         File.WriteAllText(subArgs[reportIndex + 1], text.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
     }
 
+    if (clean)
+    {
+        RunClean(cleanable, subArgs.Any(a => string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase)));
+    }
+
     return GroveDoctor.ExitCode(findings);
+}
+
+static IReadOnlyList<CleanupItem> FindCleanable()
+{
+    IReadOnlySet<string>? owners = null;
+    try
+    {
+        if (new JsonAppStateStore().Load() is { } state)
+        {
+            owners = GroveCleaner.OwnerIds(state);
+        }
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+    {
+        // State unreadable: contexts can't be matched to an owner, so they are left alone.
+    }
+
+    return GroveCleaner.Find(GrovePaths.UserRootDirectory, owners, DateTime.UtcNow);
+}
+
+static string FormatSize(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1024.0 / 1024.0:0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+
+// Lists what would go and asks first; --yes skips the question (no console to answer = no).
+static void RunClean(IReadOnlyList<CleanupItem> items, bool assumeYes)
+{
+    if (items.Count == 0)
+    {
+        Console.WriteLine("정리할 파일이 없습니다.");
+        return;
+    }
+
+    foreach (var group in items.GroupBy(i => i.Reason))
+    {
+        Console.WriteLine($"- {group.Key}: {group.Count()}개, {FormatSize(group.Sum(i => i.Bytes))}");
+    }
+
+    if (!assumeYes)
+    {
+        if (Console.IsInputRedirected)
+        {
+            Console.WriteLine("입력을 받을 수 없어 지우지 않았습니다. --yes 를 붙이면 묻지 않고 지웁니다.");
+            return;
+        }
+
+        Console.Write($"위 {items.Count}개 파일을 지울까요? (y/N) ");
+        if (!string.Equals(Console.ReadLine()?.Trim(), "y", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("지우지 않았습니다.");
+            return;
+        }
+    }
+
+    var failed = GroveCleaner.Delete(items);
+    Console.WriteLine($"{items.Count - failed.Count}개를 지웠습니다.");
+    foreach (var path in failed)
+    {
+        Console.WriteLine($"지우지 못함 (사용 중이거나 권한 없음): {path}");
+    }
 }
 
 static int PrintSkillResults(IReadOnlyList<GroveSkillResult> results)
@@ -759,6 +831,7 @@ static void PrintUsage()
     Console.WriteLine("  grove agent send <target> <text|-> [--no-enter] [--force]  Type into another agent's terminal");
     Console.WriteLine("  grove agent wait <target> [--quiet SEC] [--timeout SEC]    Wait until that terminal stops producing output");
     Console.WriteLine("  grove doctor [--report <file>]             Check state file, running Grove builds, hooks, PATH");
+    Console.WriteLine("  grove doctor --clean [--yes]               Also delete old backups, stale logs and orphaned context snapshots");
     Console.WriteLine("  grove --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");
     Console.WriteLine("  grove --daemon attach [index|query]        Mirror a running Grove terminal session");
     Console.WriteLine("  grove --help                               Show this help message");
