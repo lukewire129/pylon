@@ -2083,6 +2083,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
                     continue;
                 }
 
+                await WorkspaceCleanupService.EndDaemonSessionsInAsync(wt.Path);
                 var gitResult = await _gitService.RemoveWorktreeAsync(project.RootPath, wt.Path, force: false);
                 if (!gitResult.Succeeded && Directory.Exists(wt.Path))
                 {
@@ -2185,6 +2186,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
             var normalizedWt = Path.GetFullPath(wt.Path.Trim()).TrimEnd('\\', '/');
             if (!string.Equals(normalizedRepo, normalizedWt, StringComparison.OrdinalIgnoreCase))
             {
+                await WorkspaceCleanupService.EndDaemonSessionsInAsync(wt.Path);
                 var removeResult = await _gitService.RemoveWorktreeAsync(project.RootPath, wt.Path, force: false);
                 if (!removeResult.Succeeded && Directory.Exists(wt.Path))
                 {
