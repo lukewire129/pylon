@@ -350,6 +350,7 @@ public static class DefaultProjectGroupIds
     public const string Company = "grp-company";
     public const string Personal = "grp-personal";
     public const string Uncategorized = "grp-uncategorized";
+    public const string Scratch = "grp-scratch";
 }
 
 public sealed record BotModel(

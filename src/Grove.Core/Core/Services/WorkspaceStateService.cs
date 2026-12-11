@@ -41,6 +41,8 @@ public interface IWorkspaceStateService
 
     ProjectGroupModel AddProjectGroup(string name);
     ProjectGroupModel? RenameProjectGroup(string groupId, string newName);
+    ProjectGroupModel EnsureProjectGroup(string groupId, string name);
+    ProjectModel? RenameProject(string projectId, string newName);
     bool DeleteProjectGroup(string groupId);
     ProjectModel? MoveProjectToGroup(string projectId, string targetGroupId);
     bool DeleteProject(string projectId);
@@ -359,6 +361,63 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
         StateChanged?.Invoke(this, EventArgs.Empty);
         return group;
+    }
+
+    public ProjectGroupModel EnsureProjectGroup(string groupId, string name)
+    {
+        ProjectGroupModel group;
+        var created = false;
+        lock (_sync)
+        {
+            var existing = _projectGroups.FirstOrDefault(g => string.Equals(g.Id, groupId, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                return existing;
+            }
+
+            group = new ProjectGroupModel(groupId, name);
+            _projectGroups.Add(group);
+            created = true;
+        }
+
+        if (created)
+        {
+            PersistIfStoreConfigured();
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        return group;
+    }
+
+    public ProjectModel? RenameProject(string projectId, string newName)
+    {
+        var trimmed = newName?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(trimmed))
+        {
+            return null;
+        }
+
+        ProjectModel updated;
+        lock (_sync)
+        {
+            var idx = _projects.FindIndex(p => string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            if (string.Equals(_projects[idx].Name, trimmed, StringComparison.Ordinal))
+            {
+                return _projects[idx];
+            }
+
+            updated = _projects[idx] with { Name = trimmed };
+            _projects[idx] = updated;
+        }
+
+        PersistIfStoreConfigured();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return updated;
     }
 
     public ProjectGroupModel? RenameProjectGroup(string groupId, string newName)
