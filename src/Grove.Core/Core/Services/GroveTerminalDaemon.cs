@@ -87,7 +87,9 @@ public sealed record DaemonServerMessage(
     List<DaemonSessionInfo>? Sessions = null,
     List<string>? Hooks = null,
     string? Error = null,
-    string? ActiveAgent = null);
+    string? ActiveAgent = null,
+    // "read": milliseconds since the session last produced output or received input (drives `grove agent wait`).
+    long? IdleMs = null);
 
 /// <summary>
 /// Out-of-process ConPTY terminal daemon over Windows Named Pipes (NDJSON).
@@ -361,7 +363,8 @@ public sealed class GroveTerminalDaemonServer : IDisposable
                             SessionKey: readTarget.SessionKey,
                             IsRunning: readTarget.IsRunning,
                             Data: text,
-                            ActiveAgent: readTarget.ActiveAgent?.ToString()),
+                            ActiveAgent: readTarget.ActiveAgent?.ToString(),
+                            IdleMs: readTarget.IdleMs),
                         serverToken).ConfigureAwait(false);
                     return;
                 }
@@ -1022,6 +1025,7 @@ public sealed class GroveTerminalDaemonServer : IDisposable
         public int ClientCount => _subscribers.Count;
         public bool IsRunning => !_disposed && _session.IsRunning;
         public bool IsDisposed => _disposed;
+        public long IdleMs => Math.Max(0, (long)(DateTimeOffset.UtcNow - LastActivityUtc).TotalMilliseconds);
         public string ShellDisplayName => _session.ShellDisplayName;
 
         public ManagedDaemonSession(

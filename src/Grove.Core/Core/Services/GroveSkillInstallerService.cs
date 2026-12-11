@@ -63,6 +63,7 @@ public static class GroveSkillContent
         grove agent list [--json]                       # sessions: key, agent, running, working directory (* = you)
         grove agent read <target> [--lines N] [--raw]   # recent output as plain text (default 200 lines)
         grove agent send <target> <text...> [--no-enter] [--force]
+        grove agent wait <target> [--quiet SEC] [--timeout SEC]   # returns when the terminal has been silent for SEC (default 5, max wait 300)
         ```
 
         `<target>` can be a session key, a working directory, a folder name (usually the worktree name), or a
@@ -83,8 +84,9 @@ public static class GroveSkillContent
            tell the user.
         4. Make the message self-contained. The other agent does not see your conversation: name the files,
            the goal, and what you want back.
-        5. There is no wait command. After sending, `grove agent read` again after a short pause, and repeat
-           until the reply is there or the user should be told.
+        5. After sending, run `grove agent wait <target>`, then `grove agent read <target>` for the reply.
+           `wait` only means the terminal went quiet: the agent may be finished, or stuck on a question or an
+           approval prompt, so always read before deciding. Exit codes: 0 quiet, 3 terminal exited, 4 timeout.
         6. `read` shows the terminal screen text, not a transcript. Long or older output may have scrolled
            away; ask the other agent to write what you need to a file and read that file instead.
         """;

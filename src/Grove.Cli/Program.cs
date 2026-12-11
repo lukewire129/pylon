@@ -562,9 +562,9 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
     var rest = subArgs.Skip(1).ToList();
     var selfKey = Environment.GetEnvironmentVariable("GROVE_TERMINAL_KEY");
 
-    if (sub is not ("list" or "read" or "send"))
+    if (sub is not ("list" or "read" or "send" or "wait"))
     {
-        Console.Error.WriteLine("Usage: grove agent list [--json] | read <target> [--lines N] [--raw] | send <target> <text...|-> [--no-enter] [--force]");
+        Console.Error.WriteLine("Usage: grove agent list [--json] | read <target> [--lines N] [--raw] | send <target> <text...|-> [--no-enter] [--force] | wait <target> [--quiet SEC] [--timeout SEC]");
         return 1;
     }
 
@@ -603,6 +603,8 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
     var noEnter = TakeFlag(rest, "--no-enter");
     var force = TakeFlag(rest, "--force");
     var linesText = TakeOption(rest, "--lines");
+    var quietText = TakeOption(rest, "--quiet");
+    var timeoutText = TakeOption(rest, "--timeout");
     var lines = GroveTerminalDaemonProtocol.DefaultReadMaxLines;
     if (linesText is not null && (!int.TryParse(linesText, out lines) || lines < 1))
     {
@@ -647,6 +649,53 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
 
         Console.WriteLine(read.Text);
         return 0;
+    }
+
+    if (sub == "wait")
+    {
+        if (!int.TryParse(quietText ?? "5", out var quietSec) || quietSec < 1 ||
+            !int.TryParse(timeoutText ?? "300", out var timeoutSec) || timeoutSec < 1)
+        {
+            Console.Error.WriteLine("--quiet and --timeout must be whole seconds of 1 or more.");
+            return 1;
+        }
+
+        if (string.Equals(target.SessionKey, selfKey, StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine("That is this terminal; waiting on yourself would never end.");
+            return 1;
+        }
+
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSec);
+        while (true)
+        {
+            var probe = await GroveTerminalDaemonClient.ReadSessionAsync(target.SessionKey, maxLines: 1);
+            if (!probe.Ok)
+            {
+                Console.Error.WriteLine(probe.Error);
+                return 1;
+            }
+
+            if (!probe.IsRunning)
+            {
+                Console.WriteLine("exited");
+                return 3;
+            }
+
+            if (probe.IdleMs >= quietSec * 1000L)
+            {
+                Console.WriteLine($"quiet for {probe.IdleMs / 1000}s");
+                return 0;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                Console.Error.WriteLine($"timeout after {timeoutSec}s (terminal still producing output)");
+                return 4;
+            }
+
+            await Task.Delay(500);
+        }
     }
 
     // send
@@ -700,6 +749,7 @@ static void PrintUsage()
     Console.WriteLine("  grove agent list [--json]                  List running Grove terminals");
     Console.WriteLine("  grove agent read <target> [--lines N]      Read another terminal's recent output");
     Console.WriteLine("  grove agent send <target> <text|-> [--no-enter] [--force]  Type into another agent's terminal");
+    Console.WriteLine("  grove agent wait <target> [--quiet SEC] [--timeout SEC]    Wait until that terminal stops producing output");
     Console.WriteLine("  grove doctor [--report <file>]             Check state file, running Grove builds, hooks, PATH");
     Console.WriteLine("  grove --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");
     Console.WriteLine("  grove --daemon attach [index|query]        Mirror a running Grove terminal session");

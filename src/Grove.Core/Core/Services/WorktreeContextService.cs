@@ -255,11 +255,18 @@ public sealed class WorktreeContextService : IWorktreeContextService
 
         if (snapshot is not null)
         {
+            // Pointers only. A mechanically truncated excerpt (a few prompts cut at 220 chars, the last reply
+            // cut at 700) costs tokens on every start yet rarely says enough; the agent can read the real
+            // files itself when it needs the history.
             sb.AppendLine($"[Grove Context Handoff -> {incomingLabel}]");
-            sb.AppendLine($"Previous agent ({snapshot.LastAgentType ?? "unknown"}) worked on this worktree.");
-            sb.AppendLine($"Full context file: {snapshot.ContextFilePath}");
-            sb.AppendLine();
-            sb.AppendLine(TruncateBlock(snapshot.MarkdownContent, 1200));
+            sb.AppendLine($"Previous agent ({snapshot.LastAgentType ?? "unknown"}) worked on this worktree (last update {snapshot.UpdatedAt.ToLocalTime():yyyy-MM-dd HH:mm}).");
+            sb.AppendLine($"Recent requests and last summary: {snapshot.ContextFilePath}");
+            if (!string.IsNullOrWhiteSpace(snapshot.LastTranscriptPath) && File.Exists(snapshot.LastTranscriptPath))
+            {
+                sb.AppendLine($"Full conversation log: {snapshot.LastTranscriptPath}");
+            }
+
+            sb.AppendLine("Read them only if you need that history.");
         }
 
         if (hasSiblings && siblingWorktrees is not null)
@@ -285,7 +292,7 @@ public sealed class WorktreeContextService : IWorktreeContextService
 
         return result.Length <= MaxInjectedChars
             ? result
-            : result[..MaxInjectedChars].TrimEnd() + "\n...(truncated; see full context file)";
+            : result[..MaxInjectedChars].TrimEnd() + "\n...(truncated)";
     }
 
     public AgentContextUsage? RecordUsageFromTranscript(

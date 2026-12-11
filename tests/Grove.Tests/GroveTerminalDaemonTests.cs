@@ -890,6 +890,12 @@ public sealed class GroveTerminalDaemonTests
         var raw = await GroveTerminalDaemonClient.ReadSessionAsync(key, raw: true, pipeName: pipeName);
         Assert.Contains("\u001b[31mred line", raw.Text);
 
+        // Activity clock behind `grove agent wait`: just produced output, so not idle long; grows while quiet.
+        Assert.InRange(raw.IdleMs, 0, 5_000);
+        await Task.Delay(300);
+        var later = await GroveTerminalDaemonClient.ReadSessionAsync(key, maxLines: 1, pipeName: pipeName);
+        Assert.True(later.IdleMs >= 250, $"idle was {later.IdleMs}ms");
+
         var lastOne = await GroveTerminalDaemonClient.ReadSessionAsync(key, maxLines: 1, pipeName: pipeName);
         Assert.Equal("second line", lastOne.Text);
 

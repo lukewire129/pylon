@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Grove.Core.Core.Services;
 
-public sealed record DaemonReadResult(bool Ok, string? Text, bool IsRunning, string? ActiveAgent, string? Error);
+public sealed record DaemonReadResult(bool Ok, string? Text, bool IsRunning, string? ActiveAgent, string? Error, long IdleMs = 0);
 
 public sealed record DaemonSendResult(bool Ok, string? Error);
 
@@ -99,7 +99,7 @@ public static class GroveTerminalDaemonClient
             return new DaemonReadResult(false, null, false, null, DescribeFailure(resp));
         }
 
-        return new DaemonReadResult(true, resp.Data ?? string.Empty, resp.IsRunning ?? false, resp.ActiveAgent, null);
+        return new DaemonReadResult(true, resp.Data ?? string.Empty, resp.IsRunning ?? false, resp.ActiveAgent, null, resp.IdleMs ?? 0);
     }
 
     /// <summary>Types text into a session without attaching; <paramref name="submit"/> appends Enter in the same write.</summary>
