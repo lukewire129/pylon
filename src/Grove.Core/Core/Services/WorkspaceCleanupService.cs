@@ -123,6 +123,9 @@ public sealed class WorkspaceCleanupService
 
         if (worktree.IsRealPath && Directory.Exists(worktree.Path))
         {
+            // Daemon shells (detached, or kept by another window) keep the folder as their cwd: end them first.
+            await EndDaemonSessionsInAsync(worktree.Path).ConfigureAwait(false);
+
             // ConPTY children may still hold the directory for a moment after the last card closed.
             GitOperationResult result = new(false, string.Empty);
             for (var attempt = 0; attempt < 3; attempt++)
@@ -155,6 +158,51 @@ public sealed class WorkspaceCleanupService
             ? $"워크트리 '{worktree.Name}'의 폴더와 브랜치 '{worktree.BranchName}'를 삭제했습니다."
             : $"워크트리 '{worktree.Name}'를 정리했습니다. 브랜치 '{worktree.BranchName}'는 병합되지 않아 남겨 두었습니다.";
         return new WorkspaceCleanupResult(true, message, branchDeleted);
+    }
+
+    /// <summary>
+    /// Ends every terminal-daemon session whose working directory is <paramref name="directory"/> or inside it,
+    /// so no shell holds the folder when it is deleted. Returns how many were ended. Best effort: no daemon, no-op.
+    /// </summary>
+    public static async Task<int> EndDaemonSessionsInAsync(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return 0;
+        }
+
+        try
+        {
+            var root = Path.GetFullPath(directory.Trim()).TrimEnd('\\', '/');
+            var sessions = await GroveTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600).ConfigureAwait(false);
+            var ended = 0;
+            foreach (var s in sessions)
+            {
+                if (string.IsNullOrWhiteSpace(s.WorkingDirectory))
+                {
+                    continue;
+                }
+
+                var cwd = Path.GetFullPath(s.WorkingDirectory.Trim()).TrimEnd('\\', '/');
+                var inside = string.Equals(cwd, root, StringComparison.OrdinalIgnoreCase) ||
+                             cwd.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                if (inside && await GroveTerminalDaemonClient.KillSessionAsync(s.SessionKey).ConfigureAwait(false))
+                {
+                    ended++;
+                }
+            }
+
+            if (ended > 0)
+            {
+                await Task.Delay(300).ConfigureAwait(false); // let the killed shells let go of the folder
+            }
+
+            return ended;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     /// <summary>
