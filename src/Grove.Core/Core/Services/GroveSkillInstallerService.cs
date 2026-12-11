@@ -119,7 +119,7 @@ public static class GroveSkillContent
 
         - Only close or stop what you opened.
         - Use `send --force` on a terminal without an agent only if the user asked for it; prefer `run` for shells.
-        - Everything here needs the Grove desktop app (for `card`) or its daemon (for `agent`) to be running.
+        - `grove card` needs the Grove desktop app or the Grove TUI to be running and to show your own card; `grove agent` needs the daemon.
         """;
 
     /// <summary>The file as written to disk: dedented raw literal, normalised newlines, trailing newline.</summary>

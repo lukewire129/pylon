@@ -6,6 +6,7 @@ using Grove.Core.Core.Scratch;
 using Grove.Core.Core.Services;
 using Grove.Core.Core.Workers;
 using Grove.Core.ViewModels.Features.Sidebar;
+using Grove.Core.ViewModels.Features.Workspace;
 using Grove.Core.ViewModels.Shell;
 
 namespace Grove.Cli;
@@ -605,6 +606,27 @@ internal static class GroveTuiApp
             dirty = true;
         }
 
+        // The running app owns state.json, so it makes the worktree when it's up; otherwise this process does.
+        async Task<AgentHookEventResponse> RequestWorktreeAsync(string projectId, string branch)
+        {
+            try
+            {
+                var response = await AgentReviewNotifier.SendToAppAsync(AgentReviewRules.CreateWorktreeEvent, null, projectId, branch);
+                if (response is null)
+                {
+                    var localState = new WorkspaceStateService(new GitService(), seedData: null, new BotHarnessService(), new JsonAppStateStore());
+                    response = AgentHookProcessor.CreateWorktree(localState,
+                        new AgentHookEventRequest(AgentReviewRules.CreateWorktreeEvent, ProjectId: projectId, BranchName: branch));
+                }
+
+                return response;
+            }
+            catch (Exception ex)
+            {
+                return new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: $"워크트리를 만들지 못했습니다: {ex.Message}");
+            }
+        }
+
         // New branch + worktree. The running app owns state.json, so it does the work when it's up;
         // otherwise this process creates and registers it directly. Then it opens like a click would.
         async Task CreateWorktreeAsync(string projectId, string branch)
@@ -614,21 +636,7 @@ internal static class GroveTuiApp
             pendingPrompt = ("워크트리 추가", $"'{branch}' 만드는 중…", null);
             dirty = true;
 
-            AgentHookEventResponse? response;
-            try
-            {
-                response = await AgentReviewNotifier.SendToAppAsync(AgentReviewRules.CreateWorktreeEvent, null, projectId, branch);
-                if (response is null)
-                {
-                    var localState = new WorkspaceStateService(new GitService(), seedData: null, new BotHarnessService(), new JsonAppStateStore());
-                    response = AgentHookProcessor.CreateWorktree(localState,
-                        new AgentHookEventRequest(AgentReviewRules.CreateWorktreeEvent, ProjectId: projectId, BranchName: branch));
-                }
-            }
-            catch (Exception ex)
-            {
-                response = new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: $"워크트리를 만들지 못했습니다: {ex.Message}");
-            }
+            var response = await RequestWorktreeAsync(projectId, branch);
 
             pendingPrompt = ("워크트리 추가", response.Message ?? string.Empty, null);
             dirty = true;
@@ -787,6 +795,202 @@ internal static class GroveTuiApp
 
             SyncAllPaneSizes();
             dirty = true;
+        }
+
+        // Another card next to `origin`, on the side `zone` names. The person's focus stays where it was.
+        TerminalPane? OpenPaneBeside(TerminalPane origin, TileDropZone zone, string title, string? startupCommand)
+        {
+            var axis = zone is TileDropZone.Left or TileDropZone.Right ? SplitAxis.Vertical : SplitAxis.Horizontal;
+            var newFirst = zone is TileDropZone.Left or TileDropZone.Top;
+
+            GetWorkspaceBounds(out var wsX, out var wsY, out var wsW, out var wsH, out _, out _);
+            PaneRect curRect;
+            lock (renderLock)
+            {
+                curRect = ComputeLayout(rootTile, wsX, wsY, wsW, wsH).FirstOrDefault(r => ReferenceEquals(r.Pane, origin));
+            }
+
+            var newCols = axis == SplitAxis.Vertical ? Math.Max(8, curRect.Width / 2 - 2) : Math.Max(8, curRect.Width - 2);
+            var newRows = axis == SplitAxis.Horizontal ? Math.Max(3, curRect.Height / 2 - 2) : Math.Max(3, curRect.Height - 2);
+            var pane = CreatePane(title, origin.WorkingDirectory, $"card:{Guid.NewGuid():N}", newCols, newRows, startupCommand, origin.BoardKey);
+
+            lock (renderLock)
+            {
+                var node = FindLeafNode(rootTile, origin);
+                if (node is null)
+                {
+                    // The origin closed while the card was starting.
+                    pane.Session.Dispose();
+                    return null;
+                }
+
+                var originLeaf = TuiTileNode.Leaf(node.Pane!);
+                var newLeaf = TuiTileNode.Leaf(pane);
+                node.Pane = null;
+                node.Axis = axis;
+                node.First = newFirst ? newLeaf : originLeaf;
+                node.Second = newFirst ? originLeaf : newLeaf;
+            }
+
+            SyncAllPaneSizes();
+            dirty = true;
+            return pane;
+        }
+
+        // Starts an agent in a workspace's folder without showing it: the daemon keeps the session, the sidebar lists
+        // it, and opening that workspace attaches to it. Returns false when the daemon did not take it.
+        async Task<bool> StartDetachedSessionAsync(string sessionKey, string directory, string launchCommand, string? worktreeId)
+        {
+            var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["GROVE_SESSION"] = "1" };
+            if (worktreeId is not null)
+            {
+                env["GROVE_WORKTREE_ID"] = worktreeId;
+            }
+
+            var session = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+                directory, env, StartupCommand: launchCommand, InitialCols: 120, InitialRows: 32, SessionKey: sessionKey));
+            await Task.Run(session.Start);
+            session.Detach();
+
+            for (var attempt = 0; attempt < 10; attempt++)
+            {
+                var live = await GroveTerminalDaemonClient.ListSessionsAsync(timeoutMs: 500);
+                if (live.Any(x => x.IsRunning && string.Equals(x.SessionKey, sessionKey, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+
+                await Task.Delay(200);
+            }
+
+            return false;
+        }
+
+        // `grove card open` from an agent in one of the cards shown here: another card beside it (an existing one
+        // that way is reused), or a new worktree whose agent starts in the background.
+        async Task<AgentHookEventResponse> OpenCardForAgentAsync(AgentHookEventRequest req)
+        {
+            static AgentHookEventResponse Fail(string message) =>
+                new(false, null, WorktreeRunStatus.Idle, Message: message);
+
+            var handoff = req.HandoffFile?.Trim();
+            if (!string.IsNullOrWhiteSpace(handoff) && !File.Exists(handoff))
+            {
+                return Fail($"넘길 요약 파일이 없습니다: {handoff}");
+            }
+
+            var shell = CardOpenRules.IsShell(req.AgentType);
+            var wantsBranch = !string.IsNullOrWhiteSpace(req.BranchName);
+            if (shell && (wantsBranch || !string.IsNullOrWhiteSpace(handoff)))
+            {
+                return Fail("--shell은 --dir과만 쓸 수 있고 --handoff와는 함께 쓸 수 없습니다.");
+            }
+
+            GetWorkspaceBounds(out var wsX, out var wsY, out var wsW, out var wsH, out _, out _);
+            List<PaneRect> rects;
+            lock (renderLock)
+            {
+                rects = ComputeLayout(rootTile, wsX, wsY, wsW, wsH);
+            }
+
+            var origin = rects.Select(r => r.Pane).FirstOrDefault(p =>
+                string.Equals(p.SessionKey, req.OriginKey, StringComparison.OrdinalIgnoreCase));
+            if (origin is null)
+            {
+                return Fail(AgentReviewRules.OriginNotHereMessage);
+            }
+
+            var originWorktreeId = AgentActivityBoard.ParseKey(origin.BoardKey).WorktreeId;
+            var agent = AgentTypeMetadata.TryParseAgentType(req.AgentType, out var parsed)
+                ? parsed
+                : origin.ActiveAgent
+                  ?? knownWorktrees.FirstOrDefault(w => string.Equals(w.Id, originWorktreeId, StringComparison.OrdinalIgnoreCase))?.RunAgentType
+                  ?? AgentType.Claude;
+            var badge = AgentTypeMetadata.ToBadgeText(agent);
+
+            if (wantsBranch)
+            {
+                var projectId = AgentActivityBoard.ParseKey(origin.BoardKey).ProjectId;
+                if (originWorktreeId is not null)
+                {
+                    projectId = knownWorktrees.FirstOrDefault(w => string.Equals(w.Id, originWorktreeId, StringComparison.OrdinalIgnoreCase))?.ProjectId;
+                }
+
+                if (string.IsNullOrWhiteSpace(projectId))
+                {
+                    return Fail("새 작업을 만들 프로젝트를 알 수 없습니다. 프로젝트나 워크트리 터미널 안에서 실행해 주세요.");
+                }
+
+                var branchLaunch = CardOpenRules.BuildLaunchCommand(agent, handoff);
+                if (branchLaunch is null)
+                {
+                    return Fail(CardOpenRules.UnsupportedAgentMessage(agent));
+                }
+
+                var created = await RequestWorktreeAsync(projectId, req.BranchName!);
+                if (!created.Matched || string.IsNullOrWhiteSpace(created.WorktreeId))
+                {
+                    return created;
+                }
+
+                // The new worktree reaches state.json a moment later; its folder is what the session needs.
+                string? path = null;
+                for (var attempt = 0; attempt < 20 && path is null; attempt++)
+                {
+                    path = stateStore.Load()?.Worktrees.FirstOrDefault(w => string.Equals(w.Id, created.WorktreeId, StringComparison.OrdinalIgnoreCase))?.Path;
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        path = null;
+                        await Task.Delay(250);
+                    }
+                }
+
+                if (path is null)
+                {
+                    return Fail($"{created.Message} 다만 폴더를 찾지 못해 에이전트는 시작하지 못했습니다.");
+                }
+
+                var sessionKey = TerminalSessionKey.ForFolder(NormalizePath(path));
+                if (!await StartDetachedSessionAsync(sessionKey, path, branchLaunch, created.WorktreeId))
+                {
+                    return Fail($"{created.Message} 다만 에이전트 세션을 시작하지 못했습니다.");
+                }
+
+                _ = Task.Run(ReloadEntriesAsync);
+                return new AgentHookEventResponse(true, created.WorktreeId, WorktreeRunStatus.Idle,
+                    Message: $"{created.Message}. {badge}를 시작했습니다 (사이드바에서 열 수 있습니다).",
+                    ProjectId: projectId, SessionKey: sessionKey);
+            }
+
+            var zone = CardOpenRules.ParseDirection(req.Direction);
+            if (zone == TileDropZone.Center)
+            {
+                return Fail("방향은 left / right / up / down 중 하나여야 합니다.");
+            }
+
+            var neighbor = CardOpenRules.FindNeighbor(
+                rects.Select(r => (r.Pane, r.X, r.Y, r.Width, r.Height)).ToList(), origin, zone);
+            if (neighbor is not null)
+            {
+                return new AgentHookEventResponse(true, null, WorktreeRunStatus.Idle,
+                    Message: $"그 방향에 있는 카드를 재사용합니다: {neighbor.Title}", SessionKey: neighbor.SessionKey);
+            }
+
+            string? launch = null;
+            if (!shell)
+            {
+                launch = CardOpenRules.BuildLaunchCommand(agent, handoff);
+                if (launch is null)
+                {
+                    return Fail(CardOpenRules.UnsupportedAgentMessage(agent));
+                }
+            }
+
+            var pane = OpenPaneBeside(origin, zone, $"{origin.Title} · {(shell ? "shell" : badge)}", launch);
+            return pane is null
+                ? Fail("카드를 여는 사이에 요청한 카드가 닫혔습니다.")
+                : new AgentHookEventResponse(true, null, WorktreeRunStatus.Idle,
+                    Message: $"새 카드를 열었습니다 ({(shell ? "shell" : badge)}, {req.Direction}).", SessionKey: pane.SessionKey);
         }
 
         void CloseFocusedPane()
@@ -1627,6 +1831,10 @@ internal static class GroveTuiApp
             stateWatcher = null;
         }
 
+        // `grove card open` reaches this screen through its own pipe (listed in ~/.grove/frontends).
+        var cardServer = new GroveFrontendPipeServer(OpenCardForAgentAsync, "tui");
+        cardServer.Start();
+
         try
         {
             Console.Write("\x1b[?1049h\x1b[2J\x1b[H");
@@ -2095,6 +2303,7 @@ internal static class GroveTuiApp
         finally
         {
             ImeModeSwitcher.Restore(prefixImeRestore);
+            cardServer.Dispose();
             stateWatcher?.Dispose();
             DetachAllPanes(rootTile);
 

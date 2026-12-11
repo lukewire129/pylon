@@ -2392,7 +2392,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
             string? projectId = null;
             var agent = AgentType.Claude;
             var wantsNewWorktree = !string.IsNullOrWhiteSpace(request.BranchName);
-            var shellOnly = string.Equals(request.AgentType?.Trim(), "shell", StringComparison.OrdinalIgnoreCase);
+            var originMissing = false;
+            var shellOnly = CardOpenRules.IsShell(request.AgentType);
             if (shellOnly && (wantsNewWorktree || !string.IsNullOrWhiteSpace(handoff)))
             {
                 return Fail("--shell은 --dir과만 쓸 수 있고 --handoff와는 함께 쓸 수 없습니다.");
@@ -2401,6 +2402,14 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
             _dispatcher.Invoke(() =>
             {
                 var origin = Workspace.FindTerminalByKey(request.OriginKey);
+                if (origin is null)
+                {
+                    // Not a card of this window: another screen (the TUI) may show it.
+                    result = Fail(AgentReviewRules.OriginNotHereMessage);
+                    originMissing = true;
+                    return;
+                }
+
                 agent = ResolveCardAgent(request.AgentType, origin);
                 if (wantsNewWorktree)
                 {
@@ -2417,7 +2426,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
             });
 
             // Creating the worktree runs git: keep it off the UI thread, then start the agent on it.
-            return wantsNewWorktree ? OpenCardInNewWorktree(request, projectId, agent, handoff) : result;
+            return wantsNewWorktree && !originMissing ? OpenCardInNewWorktree(request, projectId, agent, handoff) : result;
         }
         catch (Exception ex)
         {
@@ -2441,22 +2450,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         return worktree?.RunAgentType ?? AgentType.Claude;
     }
 
-    /// <summary>The command that starts the agent, with a first prompt pointing at the hand-over file when given.</summary>
-    private static string? BuildCardLaunchCommand(AgentType agent, string? handoffFile)
-    {
-        if (!string.IsNullOrWhiteSpace(handoffFile))
-        {
-            return Grove.Core.Core.Plugins.AgentStart.AgentStartContext.BuildLaunchCommand(agent, handoffFile);
-        }
-
-        return agent switch
-        {
-            AgentType.Claude => "claude",
-            AgentType.Codex => "codex",
-            _ => null
-        };
-    }
-
     /// <param name="agent">The agent to start in the new card; null for a plain shell card.</param>
     private AgentHookEventResponse OpenCardBesideOrigin(
         AgentHookEventRequest request, TerminalTabViewModel? origin, AgentType? agent, string? handoff)
@@ -2466,17 +2459,10 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
 
         if (origin is null)
         {
-            return Fail("열린 Grove 카드 안의 터미널에서 실행해야 합니다 (GROVE_TERMINAL_KEY를 찾지 못했습니다).");
+            return Fail(AgentReviewRules.OriginNotHereMessage);
         }
 
-        var zone = (request.Direction ?? string.Empty).Trim().ToLowerInvariant() switch
-        {
-            "left" => TileDropZone.Left,
-            "right" => TileDropZone.Right,
-            "up" or "top" => TileDropZone.Top,
-            "down" or "bottom" => TileDropZone.Bottom,
-            _ => TileDropZone.Center
-        };
+        var zone = CardOpenRules.ParseDirection(request.Direction);
         if (zone == TileDropZone.Center)
         {
             return Fail("방향은 left / right / up / down 중 하나여야 합니다.");
@@ -2498,10 +2484,10 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         string? badge = null;
         if (agent is { } wanted)
         {
-            launch = BuildCardLaunchCommand(wanted, handoff);
+            launch = CardOpenRules.BuildLaunchCommand(wanted, handoff);
             if (launch is null)
             {
-                return Fail($"{AgentTypeMetadata.ToBadgeText(wanted)} 에이전트는 카드에서 시작할 수 없습니다 (claude, codex만 지원).");
+                return Fail(CardOpenRules.UnsupportedAgentMessage(wanted));
             }
 
             badge = AgentTypeMetadata.ToBadgeText(wanted);
@@ -2524,10 +2510,10 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
             return Fail("새 작업을 만들 프로젝트를 알 수 없습니다. 프로젝트나 워크트리 터미널 안에서 실행해 주세요.");
         }
 
-        var launch = BuildCardLaunchCommand(agent, handoff);
+        var launch = CardOpenRules.BuildLaunchCommand(agent, handoff);
         if (launch is null)
         {
-            return Fail($"{AgentTypeMetadata.ToBadgeText(agent)} 에이전트는 카드에서 시작할 수 없습니다 (claude, codex만 지원).");
+            return Fail(CardOpenRules.UnsupportedAgentMessage(agent));
         }
 
         var created = AgentHookProcessor.CreateWorktree(

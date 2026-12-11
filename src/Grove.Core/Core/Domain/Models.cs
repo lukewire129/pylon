@@ -131,6 +131,12 @@ public static class AgentReviewRules
     /// <summary>An agent asks the running app for another card (`grove card open`): beside its own card, or in a new worktree.</summary>
     public const string OpenCardEvent = "open_card";
 
+    /// <summary>
+    /// A screen's answer to <see cref="OpenCardEvent"/> when the asking card is not one it shows. The CLI then asks
+    /// the next screen (desktop app, TUI) instead of reporting an error.
+    /// </summary>
+    public const string OriginNotHereMessage = "요청한 카드가 이 화면에 열려 있지 않습니다.";
+
     public static bool IsDone(WorktreeRunStatus status) =>
         status is WorktreeRunStatus.Completed or WorktreeRunStatus.Failed;
 

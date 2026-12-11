@@ -671,13 +671,23 @@ static async Task<int> HandleCardCommandAsync(string[] subArgs)
         Direction: dir,
         OriginKey: Environment.GetEnvironmentVariable("GROVE_TERMINAL_KEY"),
         HandoffFile: handoff);
-    var response = await AgentReviewNotifier.SendRequestToAppAsync(request);
+    var response = await AgentReviewNotifier.SendRequestToFrontendsAsync(request);
     if (response is null)
     {
+        const string notRunning = "No Grove screen is running (open the Grove app or the TUI first).";
         Console.Error.WriteLine(json
-            ? System.Text.Json.JsonSerializer.Serialize(new { ok = false, message = "Grove app is not running (open Grove first)." })
-            : "Grove app is not running (open Grove first).");
+            ? System.Text.Json.JsonSerializer.Serialize(new { ok = false, message = notRunning })
+            : notRunning);
         return 1;
+    }
+
+    if (!response.Matched && string.Equals(response.Message, AgentReviewRules.OriginNotHereMessage, StringComparison.Ordinal))
+    {
+        // Every running screen answered "not mine": this terminal is not one of their cards.
+        response = response with
+        {
+            Message = "열린 Grove 카드 안의 터미널에서 실행해야 합니다 (GROVE_TERMINAL_KEY가 어느 화면의 카드와도 맞지 않습니다)."
+        };
     }
 
     if (json)

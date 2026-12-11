@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using Grove.Core.Core.Domain;
+using Grove.Core.Core.Workers;
 
 namespace Grove.Core.Core.Services;
 
@@ -52,7 +53,13 @@ public static class AgentReviewNotifier
         CancellationToken cancellationToken = default) =>
         SendRequestToAppAsync(new AgentHookEventRequest(eventName, WorktreeId: worktreeId, ProjectId: projectId, BranchName: branchName), cancellationToken);
 
-    /// <summary>Sends a full request to the running app; null when the app isn't reachable.</summary>
+    // The pipe servers answer with enums as camelCase strings; reading them with plain Web options throws.
+    private static readonly JsonSerializerOptions ResponseOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+    };
+
+    /// <summary>Sends a full request to the running desktop app; null when the app isn't reachable.</summary>
     public static async Task<AgentHookEventResponse?> SendRequestToAppAsync(
         AgentHookEventRequest request,
         CancellationToken cancellationToken = default)
@@ -72,6 +79,73 @@ public static class AgentReviewNotifier
                 return null;
             }
 
+            return await SendToPipeAsync(pipeName, token, request, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Asks every running screen that can host cards (the desktop app, then each TUI) to open the card and returns
+    /// the first answer that took it. A screen that does not show the asking card says so
+    /// (<see cref="AgentReviewRules.OriginNotHereMessage"/>) and the next one is tried. Null when none is running;
+    /// otherwise the last refusal.
+    /// </summary>
+    public static async Task<AgentHookEventResponse?> SendRequestToFrontendsAsync(
+        AgentHookEventRequest request,
+        string? frontendsDirectory = null,
+        bool includeApp = true,
+        CancellationToken cancellationToken = default)
+    {
+        AgentHookEventResponse? lastRefusal = null;
+        var reachedAny = false;
+
+        var app = includeApp ? await SendRequestToAppAsync(request, cancellationToken).ConfigureAwait(false) : null;
+        if (app is not null)
+        {
+            reachedAny = true;
+            if (app.Matched || !IsNotHere(app))
+            {
+                return app;
+            }
+
+            lastRefusal = app;
+        }
+
+        foreach (var (pipeName, token) in GroveFrontendRegistry.Live(frontendsDirectory))
+        {
+            var response = await SendToPipeAsync(pipeName, token, request, cancellationToken).ConfigureAwait(false);
+            if (response is null)
+            {
+                continue;
+            }
+
+            reachedAny = true;
+            if (response.Matched || !IsNotHere(response))
+            {
+                return response;
+            }
+
+            lastRefusal = response;
+        }
+
+        return reachedAny ? lastRefusal : null;
+    }
+
+    private static bool IsNotHere(AgentHookEventResponse response) =>
+        string.Equals(response.Message, AgentReviewRules.OriginNotHereMessage, StringComparison.Ordinal);
+
+    /// <summary>One request/response over a hook-style named pipe; null when it cannot be reached or answered.</summary>
+    public static async Task<AgentHookEventResponse?> SendToPipeAsync(
+        string pipeName,
+        string token,
+        AgentHookEventRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
             await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             await pipe.ConnectAsync(600, cancellationToken).ConfigureAwait(false);
 
@@ -95,7 +169,7 @@ public static class AgentReviewNotifier
             var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
             return line is null
                 ? null
-                : JsonSerializer.Deserialize<AgentHookEventResponse>(line, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                : JsonSerializer.Deserialize<AgentHookEventResponse>(line, ResponseOptions);
         }
         catch
         {
