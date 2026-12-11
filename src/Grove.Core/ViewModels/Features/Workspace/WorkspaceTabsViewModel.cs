@@ -75,6 +75,13 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return;
         }
 
+        if (tab is DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel chat })
+        {
+            // 대화는 열린 폴더의 영역에 속한다 (워크트리 폴더면 그 워크트리, 아니면 프로젝트 루트).
+            tab.AssignArea(WorktreeIdForPath?.Invoke(chat.WorkingDirectory));
+            return;
+        }
+
         // Files, diffs, ... belong to the area being looked at when they were opened.
         var sameProject = string.IsNullOrWhiteSpace(tab.ProjectId) ||
                           string.Equals(tab.ProjectId, ActiveProjectId, StringComparison.OrdinalIgnoreCase);
@@ -449,25 +456,36 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return tab;
     }
 
-    /// <summary>폴더 하나당 Claude 대화 탭 하나. 이미 열려 있으면 그 탭으로 이동한다.</summary>
-    public AgentChatTabViewModel OpenOrFocusAgentChat(string workingDirectory, string title, string? projectId)
+    /// <summary>
+    /// 폴더 하나당 Claude 대화 카드 하나. 파일·diff·기록과 같은 카드(헤더·분할·드래그 이동)로 열고,
+    /// 이미 열려 있으면 그 카드로 이동한다.
+    /// </summary>
+    public DocumentWorkspaceTabViewModel OpenOrFocusAgentChat(
+        string workingDirectory,
+        string title,
+        string? projectId,
+        string? projectName = null)
     {
         var normalized = WorkspacePath.Normalize(workingDirectory);
-        var key = AgentChatTabViewModel.KeyFor(normalized);
-        if (FindTab<AgentChatTabViewModel>(key) is { } existing)
+        var cardKey = AgentChatTabViewModel.CardKeyFor(normalized);
+        if (FindTab<DocumentWorkspaceTabViewModel>(cardKey) is { } existing)
         {
             FocusExistingOrRestoreVisible(existing);
+            TabsChanged?.Invoke(this, EventArgs.Empty);
             return existing;
         }
 
-        var tab = new AgentChatTabViewModel(key, title, normalized)
+        var effectiveProjectId = string.IsNullOrWhiteSpace(projectId) ? ActiveProjectId : projectId.Trim();
+        var chat = new AgentChatTabViewModel(AgentChatTabViewModel.KeyFor(normalized), title, normalized)
         {
-            ProjectId = projectId ?? ActiveProjectId
+            ProjectId = effectiveProjectId
         };
-        Tabs.Add(tab);
-        ActiveTab = tab;
+        var container = new DocumentWorkspaceTabViewModel(cardKey, projectName ?? title, effectiveProjectId, chat);
+        WireDocumentWorkspace(container);
+        Tabs.Add(container);
+        ActiveTab = container;
         TabsChanged?.Invoke(this, EventArgs.Empty);
-        return tab;
+        return container;
     }
 
     public void RefreshOpenGroupChats()
@@ -1629,6 +1647,16 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                         TerminalSplitOrientation: termSplitOrientation,
                         TerminalSplitWorkingDirectory: termSplitWorkDir));
                 }
+            }
+            else if (tab is DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel chatDoc } chatCard)
+            {
+                entries.Add(new PersistedTabEntry(
+                    chatCard.TabKey,
+                    PersistedTabKind.AgentChat,
+                    chatDoc.Title,
+                    WorkingDirectory: chatDoc.WorkingDirectory,
+                    Label: chatCard.ProjectName,
+                    IsInSplitPane: isInSplitPane));
             }
             else if (tab is WorkGraphTabViewModel graphTab)
             {

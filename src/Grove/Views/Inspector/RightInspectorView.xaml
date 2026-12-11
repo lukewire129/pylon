@@ -12,7 +12,7 @@
 
         <!-- All-Scope Compact Switcher: [작업 현황 | 파일·Git] -->
         <Border Grid.Row="0"
-                Visibility="{Binding IsAllScope, Converter={StaticResource BoolToVisibility}}"
+                Visibility="{Binding ShowTabSwitcher, Converter={StaticResource BoolToVisibility}}"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="12,8">
@@ -21,13 +21,9 @@
                     BorderThickness="1"
                     CornerRadius="6"
                     Padding="2">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Button Grid.Column="0"
-                            Content="작업 현황"
+                <UniformGrid Rows="1">
+                    <Button Content="작업 현황"
+                            Visibility="{Binding ShowWorkStatusSegment, Converter={StaticResource BoolToVisibility}}"
                             Command="{Binding SelectWorkStatusTabCommand}">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
@@ -41,8 +37,7 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <Button Grid.Column="1"
-                            Content="{Binding AllScopeDetailTabLabel}"
+                    <Button Content="{Binding AllScopeDetailTabLabel}"
                             Command="{Binding SelectFilesAndGitTabCommand}">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
@@ -56,9 +51,156 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                </Grid>
+                    <Button Content="사용량"
+                            Visibility="{Binding IsChatFocused, Converter={StaticResource BoolToVisibility}}"
+                            Command="{Binding SelectUsageTabCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsUsageTabSelected}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </UniformGrid>
             </Border>
         </Border>
+
+        <!-- CHAT USAGE: 포커스된 Claude 대화에서 쓴 비용 (대화 카드가 포커스일 때만) -->
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      Visibility="{Binding ShowChatUsage, Converter={StaticResource BoolToVisibility}}"
+                      AutomationProperties.AutomationId="ChatUsagePanel">
+            <StackPanel Margin="14,12,14,16" DataContext="{Binding ChatUsage}">
+                <TextBlock Text="이 대화에서 쓴 비용"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource TextMutedBrush}" />
+                <TextBlock Text="{Binding TotalCost}"
+                           FontSize="30"
+                           FontWeight="SemiBold"
+                           Margin="0,2,0,0"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                <TextBlock Text="API 정가 기준 추정치입니다. 구독 요금제의 실제 청구액과는 다를 수 있어요."
+                           FontSize="11"
+                           TextWrapping="Wrap"
+                           Margin="0,2,0,0"
+                           Foreground="{DynamicResource TextMutedBrush}" />
+
+                <!-- 요약 -->
+                <Border Margin="0,14,0,0"
+                        Padding="12,10"
+                        CornerRadius="8"
+                        Background="{DynamicResource AppCanvasBrush}"
+                        BorderBrush="{DynamicResource AppBorderBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="응답 횟수" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding TurnsText}" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Grid.Row="1" Text="턴당 평균 비용" Margin="0,4,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding AverageCostText}" Margin="0,4,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Grid.Row="2" Text="총 응답 시간" Margin="0,4,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DurationText}" Margin="0,4,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Grid.Row="3" Text="입력 토큰" Margin="0,4,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding InputText}" Margin="0,4,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Grid.Row="4" Text="출력 토큰" Margin="0,4,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding OutputText}" Margin="0,4,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Grid.Row="5" Text="캐시 읽기" Margin="0,4,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding CacheReadText}" Margin="0,4,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Grid.Row="6" Text="캐시 쓰기" Margin="0,4,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding CacheCreateText}" Margin="0,4,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    </Grid>
+                </Border>
+
+                <TextBlock Text="아직 집계된 응답이 없습니다. 메시지를 보내면 여기에 비용이 쌓입니다."
+                           Margin="0,14,0,0"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextMutedBrush}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasData}" Value="False">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
+                <!-- 모델별 -->
+                <TextBlock Text="모델별"
+                           Margin="0,16,0,6"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           Visibility="{Binding HasData, Converter={StaticResource BoolToVisibility}}" />
+                <ItemsControl ItemsSource="{Binding Models}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Model}" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Tokens}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="{Binding Cost}" Margin="10,0,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- 최근 응답 -->
+                <TextBlock Text="최근 응답"
+                           Margin="0,12,0,6"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           Visibility="{Binding HasData, Converter={StaticResource BoolToVisibility}}" />
+                <ItemsControl ItemsSource="{Binding Turns}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Padding="0,6"
+                                    BorderBrush="{DynamicResource AppBorderBrush}"
+                                    BorderThickness="0,0,0,1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Foreground="{DynamicResource TextSecondaryBrush}">
+                                            <Run Text="{Binding Time, Mode=OneWay}" />
+                                            <Run Text=" · " />
+                                            <Run Text="{Binding Duration, Mode=OneWay}" />
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding Tokens}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding Cost}" Margin="10,0,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
 
         <!-- ALL SCOPE: Work Overview List -->
         <Grid Grid.Row="1"

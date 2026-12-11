@@ -4,7 +4,8 @@ public enum PersistedTabKind
 {
     AgentTerminal,
     PowerShellTerminal,
-    WorkGraph
+    WorkGraph,
+    AgentChat
 }
 
 public sealed record BotSessionState(

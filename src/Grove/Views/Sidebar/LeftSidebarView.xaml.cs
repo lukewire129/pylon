@@ -226,6 +226,11 @@ public partial class LeftSidebarView : UserControl
         }
 
         menu.Items.Clear();
+        var openChatItem = new MenuItem { Header = "Claude 대화 열기" };
+        openChatItem.Click += (_, _) => sidebar.RequestWorktreeAgentChat(worktree);
+        menu.Items.Add(openChatItem);
+        menu.Items.Add(new Separator());
+
         var cleanupItem = new MenuItem { Header = "워크트리 정리..." };
         cleanupItem.Click += (_, _) => sidebar.RequestWorktreeCleanup(worktree);
         menu.Items.Add(cleanupItem);

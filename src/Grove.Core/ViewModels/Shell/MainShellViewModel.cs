@@ -228,6 +228,15 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Sidebar.ProjectClicked += OnProjectClicked;
         Sidebar.WorktreeClicked += OnWorktreeClicked;
         Sidebar.AgentChatRequested += OnAgentChatRequested;
+        Workspace.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(WorkspaceTabsViewModel.ActiveTab))
+            {
+                UpdateFocusedChat();
+            }
+        };
+        Workspace.TabsChanged += (_, _) => UpdateFocusedChat();
+        Sidebar.WorktreeAgentChatRequested += (_, wt) => _ = HandleWorktreeClickedAsync(wt, openTerminal: false);
         Workspace.WorktreeIdForPath = FindWorktreeIdForPath;
         Sidebar.WorktreeCreated += OnWorktreeCreated;
         Sidebar.WorktreeCleanupRequested += (_, wt) => _ = CleanupWorktreeFromMenuAsync(wt);
@@ -1658,6 +1667,17 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
 
                     break;
 
+                case PersistedTabKind.AgentChat when !string.IsNullOrWhiteSpace(entry.WorkingDirectory):
+                    if (Directory.Exists(entry.WorkingDirectory))
+                    {
+                        Workspace.OpenOrFocusAgentChat(
+                            entry.WorkingDirectory,
+                            entry.Title,
+                            ResolveProjectIdForPath(entry.WorkingDirectory),
+                            entry.Label);
+                    }
+
+                    break;
             }
 
             if (restoredTerminal is not null && entry.HasTerminalSplit)
@@ -1780,6 +1800,18 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
     // must not override a click made meanwhile.
     private int _workspaceSelectRequest;
 
+    /// <summary>포커스된 탭이 대화 카드이면 오른쪽 인스펙터에 알려 "사용량" 탭을 보이게 한다.</summary>
+    private void UpdateFocusedChat()
+    {
+        AgentChatTabViewModel? chat = null;
+        if (Workspace.ActiveTab is DocumentWorkspaceTabViewModel card)
+        {
+            chat = (card.FocusedPane ?? card).Document as AgentChatTabViewModel;
+        }
+
+        Inspector.SetFocusedChat(chat);
+    }
+
     /// <summary>프로젝트 우클릭 → Claude 대화 탭. 프로젝트 영역으로 전환한 뒤 그 영역에 탭을 연다 (터미널은 열지 않는다).</summary>
     private void OnAgentChatRequested(object? sender, ProjectModel project)
     {
@@ -1790,7 +1822,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Workspace.SwitchProjectScope(project.Id);
         LastViewStore.Write(project.Id, null, "app");
         _ = Inspector.LoadProjectAsync(project);
-        Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id);
+        Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name);
         StatusMessage = $"Claude 대화 열기: {project.Name}";
     }
 
@@ -1873,7 +1905,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         _ = HandleWorktreeClickedAsync(worktree);
     }
 
-    private async Task HandleWorktreeClickedAsync(WorktreeModel worktree)
+    private async Task HandleWorktreeClickedAsync(WorktreeModel worktree, bool openTerminal = true)
     {
         var request = ++_workspaceSelectRequest;
         Sidebar.SelectedBotId = null;
@@ -1905,7 +1937,15 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Workspace.SwitchProjectScope(worktree.ProjectId, worktree.Id);
         LastViewStore.Write(worktree.ProjectId, worktree.Id, "app");
         _ = Inspector.LoadWorktreeAsync(worktree);
-        ResumeWorktreeInTerminal(worktree.Id);
+        if (openTerminal)
+        {
+            ResumeWorktreeInTerminal(worktree.Id);
+            return;
+        }
+
+        var projectName = _workspaceState.GetProject(worktree.ProjectId)?.Name;
+        Workspace.OpenOrFocusAgentChat(worktree.Path, $"{worktree.Name} · Claude", worktree.ProjectId, projectName);
+        StatusMessage = $"Claude 대화 열기: {worktree.Name}";
     }
 
     private void OnPowerShellOpenRequested(object? sender, (string Path, string Label) args)

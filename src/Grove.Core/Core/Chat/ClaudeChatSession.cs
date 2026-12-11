@@ -20,8 +20,11 @@ public sealed class ClaudeChatSession : IDisposable
     private readonly object _writeGate = new();
     private readonly Dictionary<string, PendingPermission> _pending = new();
     private readonly Queue<string> _stderrTail = new();
+    private readonly Dictionary<string, TaskCompletionSource<JsonNode?>> _waiters = new();
+    private JsonNode? _initializeResponse;
     private ClaudeStreamTranslator _translator = new();
     private Process? _process;
+    private Process? _stopping;
     private bool _disposed;
 
     public ClaudeChatSession(string workingDirectory)
@@ -31,6 +34,246 @@ public sealed class ClaudeChatSession : IDisposable
 
     public string WorkingDirectory { get; }
     public string? SessionId { get; private set; }
+
+    /// <summary>null 이면 사용자의 Claude 설정을 따른다. 그 외: default | acceptEdits | plan.</summary>
+    public string? PermissionMode { get; private set; }
+
+    public static bool IsValidPermissionMode(string? mode) =>
+        mode is null or "default" or "acceptEdits" or "plan";
+
+    /// <summary>null 이면 Claude 기본 모델. 선택한 모델은 다음에 프로세스를 띄울 때 --model 로 넘긴다.</summary>
+    public string? Model { get; private set; }
+
+    /// <summary>앱을 다시 켠 뒤 이전 대화를 이어가려고 저장된 값을 되돌릴 때 쓴다 (프로세스는 아직 없다).</summary>
+    public void Restore(string? sessionId, string? permissionMode, string? model = null)
+    {
+        SessionId = string.IsNullOrWhiteSpace(sessionId) ? null : sessionId;
+        PermissionMode = IsValidPermissionMode(permissionMode) ? permissionMode : null;
+        Model = string.IsNullOrWhiteSpace(model) ? null : model;
+    }
+
+    /// <summary>
+    /// 슬래시 메뉴와 모델 선택에 쓸 목록(명령/스킬/모델)을 가져온다. 프로세스가 아직 없으면 띄운다.
+    /// 프로세스당 한 번만 물어보고 결과를 보관한다.
+    /// </summary>
+    public async Task<JsonObject> LoadCatalogAsync()
+    {
+        var response = _initializeResponse ??= await RequestAsync("initialize", null, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        return ClaudeSlashCatalog.ToUiEvent(response);
+    }
+
+    public async Task<JsonObject> LoadMcpStatusAsync() =>
+        ClaudeSlashCatalog.McpToUiEvent(await RequestAsync("mcp_status", null, TimeSpan.FromSeconds(30)).ConfigureAwait(false));
+
+    /// <summary>MCP 서버에 다시 연결한다. 서버를 못 찾거나 연결에 실패하면 예외로 알린다.</summary>
+    public Task ReconnectMcpAsync(string serverName) =>
+        RequestAsync("mcp_reconnect", new JsonObject { ["serverName"] = serverName }, TimeSpan.FromSeconds(60));
+
+    /// <summary>MCP 서버를 켜거나 끈다 (끄면 이 대화에서 그 서버의 도구를 쓰지 않는다).</summary>
+    public Task SetMcpEnabledAsync(string serverName, bool enabled) =>
+        RequestAsync("mcp_toggle", new JsonObject { ["serverName"] = serverName, ["enabled"] = enabled }, TimeSpan.FromSeconds(60));
+
+    /// <summary>모델을 바꾼다. 실행 중이면 바로 바꾸고 실제 모델 이름을 돌려주며, 아니면 다음 실행부터 적용한다.</summary>
+    public async Task<string?> SetModelAsync(string? model)
+    {
+        var value = string.IsNullOrWhiteSpace(model) || model == "default" ? null : model;
+        Model = value;
+        bool running;
+        lock (_processGate)
+        {
+            running = _process is { HasExited: false };
+        }
+
+        if (!running)
+        {
+            return value;
+        }
+
+        var response = await RequestAsync("set_model", new JsonObject { ["model"] = value ?? "default" }, TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+        return response?["model"]?.GetValue<string>() ?? value;
+    }
+
+    /// <summary>control 요청을 보내고 같은 request_id 의 응답을 기다린다. 오류 응답·종료·시간 초과는 예외로 알린다.</summary>
+    private async Task<JsonNode?> RequestAsync(string subtype, JsonObject? extra, TimeSpan timeout)
+    {
+        if (!EnsureStarted())
+        {
+            throw new InvalidOperationException("claude를 시작할 수 없습니다.");
+        }
+
+        var id = Guid.NewGuid().ToString();
+        var waiter = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_waiters)
+        {
+            _waiters[id] = waiter;
+        }
+
+        var request = extra?.DeepClone() as JsonObject ?? new JsonObject();
+        request["subtype"] = subtype;
+        Write(new JsonObject { ["type"] = "control_request", ["request_id"] = id, ["request"] = request });
+
+        try
+        {
+            if (await Task.WhenAny(waiter.Task, Task.Delay(timeout)).ConfigureAwait(false) != waiter.Task)
+            {
+                throw new TimeoutException($"claude가 '{subtype}' 요청에 응답하지 않습니다.");
+            }
+
+            return await waiter.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_waiters)
+            {
+                _waiters.Remove(id);
+            }
+        }
+    }
+
+    private void CompleteWaiter(string line)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("response", out var response) ||
+                !response.TryGetProperty("request_id", out var idEl) || idEl.GetString() is not { } id)
+            {
+                return;
+            }
+
+            TaskCompletionSource<JsonNode?>? waiter;
+            lock (_waiters)
+            {
+                _waiters.TryGetValue(id, out waiter);
+            }
+
+            if (waiter is null)
+            {
+                return;   // 우리가 응답을 기다리지 않는 요청(interrupt 등)의 응답
+            }
+
+            if (response.TryGetProperty("subtype", out var st) && st.GetString() == "error")
+            {
+                var error = response.TryGetProperty("error", out var er) ? er.GetString() : null;
+                waiter.TrySetException(new InvalidOperationException(error ?? "claude가 요청을 거부했습니다."));
+                return;
+            }
+
+            waiter.TrySetResult(response.TryGetProperty("response", out var body) ? JsonNode.Parse(body.GetRawText()) : null);
+        }
+        catch (JsonException)
+        {
+            // ignore
+        }
+    }
+
+    private void FailWaiters()
+    {
+        TaskCompletionSource<JsonNode?>[] pending;
+        lock (_waiters)
+        {
+            pending = _waiters.Values.ToArray();
+            _waiters.Clear();
+        }
+
+        foreach (var waiter in pending)
+        {
+            waiter.TrySetException(new InvalidOperationException("claude 프로세스가 종료되었습니다."));
+        }
+    }
+
+    /// <summary>실행 중이면 control 요청으로 바로 바꾸고, "설정 따름"으로 돌아갈 때는 프로세스를 다시 띄워야 하므로 멈춘다.</summary>
+    public void SetPermissionMode(string? mode)
+    {
+        if (!IsValidPermissionMode(mode) || mode == PermissionMode)
+        {
+            return;
+        }
+
+        PermissionMode = mode;
+        bool running;
+        lock (_processGate)
+        {
+            running = _process is { HasExited: false };
+        }
+
+        if (!running)
+        {
+            return;
+        }
+
+        if (mode is null)
+        {
+            StopProcess(); // 다음 메시지에서 --resume 으로 다시 뜨며 사용자 설정을 따른다.
+            return;
+        }
+
+        Write(new JsonObject
+        {
+            ["type"] = "control_request",
+            ["request_id"] = Guid.NewGuid().ToString(),
+            ["request"] = new JsonObject { ["subtype"] = "set_permission_mode", ["mode"] = mode }
+        });
+    }
+
+    /// <summary>지금 대화를 끝내고 빈 대화로 시작한다.</summary>
+    public void StartNewConversation()
+    {
+        StopProcess();
+        SessionId = null;
+    }
+
+    /// <summary>이전 세션으로 갈아탄다. 다음 메시지에서 그 세션을 --resume 한다.</summary>
+    public void ResumeFrom(string sessionId)
+    {
+        StopProcess();
+        SessionId = sessionId;
+    }
+
+    /// <summary>프로세스를 의도적으로 멈춘다. 종료 알림(exited)은 내지 않고, 대기 중이던 권한 요청은 취소로 알린다.</summary>
+    public void StopProcess()
+    {
+        Process? process;
+        lock (_processGate)
+        {
+            process = _process;
+            _process = null;
+            _stopping = process;
+        }
+
+        string[] orphaned;
+        lock (_pending)
+        {
+            orphaned = _pending.Keys.ToArray();
+            _pending.Clear();
+        }
+
+        foreach (var requestId in orphaned)
+        {
+            Raise(new JsonObject { ["type"] = "permissionCancel", ["requestId"] = requestId });
+        }
+
+        if (process is null)
+        {
+            return;
+        }
+
+        // 화면에는 보이지 않는다. 다음 프로세스의 사용량 누적값은 0부터 다시 시작하므로 집계가 기준을 초기화한다.
+        Raise(new JsonObject { ["type"] = "processEnd" });
+
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // 이미 끝남.
+        }
+    }
 
     /// <summary>화면에 보낼 이벤트. 백그라운드 스레드에서 호출된다.</summary>
     public event Action<JsonObject>? UiEvent;
@@ -124,7 +367,7 @@ public sealed class ClaudeChatSession : IDisposable
                 StandardOutputEncoding = new UTF8Encoding(false),
                 StandardErrorEncoding = new UTF8Encoding(false)
             };
-            foreach (var arg in BuildArguments(SessionId))
+            foreach (var arg in BuildArguments(SessionId, PermissionMode, Model))
             {
                 startInfo.ArgumentList.Add(arg);
             }
@@ -153,13 +396,14 @@ public sealed class ClaudeChatSession : IDisposable
             }
 
             _process = process;
+            _initializeResponse = null;
             _ = Task.Run(() => ReadStdoutAsync(process));
             _ = Task.Run(() => ReadStderrAsync(process));
             return true;
         }
     }
 
-    public static IReadOnlyList<string> BuildArguments(string? resumeSessionId)
+    public static IReadOnlyList<string> BuildArguments(string? resumeSessionId, string? permissionMode = null, string? model = null)
     {
         var args = new List<string>
         {
@@ -172,6 +416,18 @@ public sealed class ClaudeChatSession : IDisposable
             // 질문 도구는 아직 화면이 없으므로 막아 둔다.
             "--disallowedTools", "AskUserQuestion"
         };
+        if (IsValidPermissionMode(permissionMode) && permissionMode is not null)
+        {
+            args.Add("--permission-mode");
+            args.Add(permissionMode);
+        }
+
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            args.Add("--model");
+            args.Add(model);
+        }
+
         if (!string.IsNullOrWhiteSpace(resumeSessionId))
         {
             args.Add("--resume");
@@ -207,6 +463,7 @@ public sealed class ClaudeChatSession : IDisposable
 
         var exitCode = -1;
         try { exitCode = process.ExitCode; } catch { /* disposed */ }
+        FailWaiters();
 
         lock (_processGate)
         {
@@ -216,7 +473,7 @@ public sealed class ClaudeChatSession : IDisposable
             }
         }
 
-        if (_disposed)
+        if (_disposed || ReferenceEquals(_stopping, process))
         {
             return;
         }
@@ -263,6 +520,10 @@ public sealed class ClaudeChatSession : IDisposable
         if (line.Contains("\"control_request\"", StringComparison.Ordinal))
         {
             RememberOrRejectControlRequest(line);
+        }
+        else if (line.Contains("\"control_response\"", StringComparison.Ordinal))
+        {
+            CompleteWaiter(line);
         }
 
         foreach (var evt in _translator.Translate(line))

@@ -277,6 +277,31 @@ public sealed class ClaudeStreamTranslator
             evt["numTurns"] = turns;
         }
 
+        // 모델별 사용량은 세션(프로세스) 누적값이다. 턴별 값은 집계하는 쪽에서 이전 값과의 차이로 구한다.
+        if (root.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object)
+        {
+            var models = new JsonArray();
+            foreach (var m in mu.EnumerateObject())
+            {
+                if (m.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                models.Add(new JsonObject
+                {
+                    ["model"] = m.Name,
+                    ["costUsd"] = Num(m.Value, "costUSD"),
+                    ["inputTokens"] = (long)Num(m.Value, "inputTokens"),
+                    ["outputTokens"] = (long)Num(m.Value, "outputTokens"),
+                    ["cacheReadTokens"] = (long)Num(m.Value, "cacheReadInputTokens"),
+                    ["cacheCreationTokens"] = (long)Num(m.Value, "cacheCreationInputTokens")
+                });
+            }
+
+            evt["models"] = models;
+        }
+
         output.Add(evt);
     }
 
@@ -337,6 +362,14 @@ public sealed class ClaudeStreamTranslator
 
         return obj;
     }
+
+    private static double Num(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object &&
+        element.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.Number &&
+        value.TryGetDouble(out var d)
+            ? d
+            : 0;
 
     private static JsonNode? Node(JsonElement element) => JsonNode.Parse(element.GetRawText());
 

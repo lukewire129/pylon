@@ -18,6 +18,7 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
     [NotifyPropertyChangedFor(nameof(DocumentTitle))]
     [NotifyPropertyChangedFor(nameof(DocumentSubtitle))]
     [NotifyPropertyChangedFor(nameof(IsDocumentDirty))]
+    [NotifyPropertyChangedFor(nameof(IsChatDocument))]
     private WorkspaceTabViewModel _document;
 
     [ObservableProperty]
@@ -40,6 +41,7 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
     public bool HasSplitPane => SplitPaneDocument is not null;
     public bool ShowFocusedBorder => IsPaneFocused && RootTab.HasSplitPane;
 
+    public bool IsChatDocument => Document is AgentChatTabViewModel;
     public string DocumentTitle => Document.Title;
     public string DocumentSubtitle => Document.Subtitle;
     public bool IsDocumentDirty => Document switch

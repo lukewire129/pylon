@@ -139,6 +139,62 @@ public partial class AgentChatTabView : UserControl
                 case "interrupt":
                     _boundVm?.Interrupt();
                     break;
+
+                case "setMode":
+                    // mode 가 null 이면 "사용자 설정 따름".
+                    var mode = root.TryGetProperty("mode", out var md) && md.ValueKind == JsonValueKind.String ? md.GetString() : null;
+                    _boundVm?.SetPermissionMode(mode);
+                    break;
+
+                case "slashCatalog":
+                    _boundVm?.RequestSlashCatalog();
+                    break;
+
+                case "mcpStatus":
+                    _boundVm?.RequestMcpStatus();
+                    break;
+
+                case "mcpAction":
+                    var mcpAction = root.TryGetProperty("action", out var ma) ? ma.GetString() : null;
+                    var mcpServer = root.TryGetProperty("name", out var mn) ? mn.GetString() : null;
+                    var mcpEnabled = root.TryGetProperty("enabled", out var me) && me.ValueKind == JsonValueKind.True;
+                    if (mcpAction is "reconnect" or "toggle" && !string.IsNullOrEmpty(mcpServer))
+                    {
+                        _boundVm?.McpAction(mcpAction, mcpServer, mcpEnabled);
+                    }
+
+                    break;
+
+                case "setModel":
+                    var modelValue = root.TryGetProperty("value", out var mv) && mv.ValueKind == JsonValueKind.String ? mv.GetString() : null;
+                    _boundVm?.SetModel(modelValue);
+                    break;
+
+                case "newChat":
+                    _boundVm?.NewConversation();
+                    break;
+
+                case "listSessions":
+                    PostSessionList();
+                    break;
+
+                case "loadSession":
+                    var sessionId = root.TryGetProperty("id", out var sid) ? sid.GetString() : null;
+                    if (!string.IsNullOrEmpty(sessionId) && _boundVm is not null && !_boundVm.LoadPreviousSession(sessionId))
+                    {
+                        Post(new { type = "error", message = "이전 대화 파일을 찾을 수 없습니다." });
+                    }
+
+                    break;
+
+                case "openLink":
+                    var target = root.TryGetProperty("target", out var tg) ? tg.GetString() : null;
+                    if (!IsExecutableTarget(target))
+                    {
+                        Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
+                    }
+
+                    break;
             }
         }
         catch (JsonException)
@@ -157,7 +213,9 @@ public partial class AgentChatTabView : UserControl
             type = "init",
             title = _boundVm?.Title ?? string.Empty,
             workingDirectory = _boundVm?.WorkingDirectory ?? string.Empty,
-            theme = CurrentThemeName()
+            theme = CurrentThemeName(),
+            mode = _boundVm?.PermissionMode,
+            model = _boundVm?.Model ?? "default"
         });
 
         if (_boundVm is null)
@@ -171,6 +229,22 @@ public partial class AgentChatTabView : UserControl
         {
             PostRaw(json);
         }
+
+        // 되감기 도중 켜졌던 진행 표시를 실제 상태로 맞춘다 (앱을 다시 켰다면 진행 중인 응답은 없다).
+        Post(new { type = "busy", value = _boundVm.IsTurnRunning, label = "응답 대기 중…" });
+    }
+
+    private void PostSessionList()
+    {
+        var items = (_boundVm?.ListPreviousSessions() ?? [])
+            .Select(s => new
+            {
+                id = s.Id,
+                when = s.LastWriteUtc.ToLocalTime().ToString("MM-dd HH:mm"),
+                preview = s.Preview
+            })
+            .ToList();
+        Post(new { type = "sessions", items });
     }
 
     private void DetachSink()
@@ -195,6 +269,24 @@ public partial class AgentChatTabView : UserControl
         }
 
         ChatWebView.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(payload));
+    }
+
+    // 모델이 쓴 링크를 눌렀을 때 프로그램이 실행되지 않도록, 실행 파일 확장자는 열지 않는다.
+    private static readonly HashSet<string> ExecutableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".msi", ".msp", ".scr", ".vbs", ".vbe", ".js", ".jse",
+        ".wsf", ".wsh", ".hta", ".lnk", ".reg", ".jar", ".cpl", ".dll"
+    };
+
+    internal static bool IsExecutableTarget(string? target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return false;
+        }
+
+        var path = System.Text.RegularExpressions.Regex.Replace(target.Trim(), @":\d+(?::\d+)?$", string.Empty);
+        return ExecutableExtensions.Contains(Path.GetExtension(path));
     }
 
     private void ShowFallback(string message)

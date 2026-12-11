@@ -327,6 +327,17 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
     }
 
+    /// <summary>워크트리 우클릭 메뉴의 "Claude 대화 열기". 그 워크트리 폴더에서 대화한다.</summary>
+    public event EventHandler<WorktreeModel>? WorktreeAgentChatRequested;
+
+    public void RequestWorktreeAgentChat(WorktreeModel? worktree)
+    {
+        if (worktree is not null)
+        {
+            WorktreeAgentChatRequested?.Invoke(this, worktree);
+        }
+    }
+
     /// <summary>"워크트리 정리..." from the worktree's context menu.</summary>
     public event EventHandler<WorktreeModel>? WorktreeCleanupRequested;
 

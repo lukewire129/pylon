@@ -179,7 +179,34 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowAllScopeWorkStatus))]
     [NotifyPropertyChangedFor(nameof(ShowFilesAndGit))]
     [NotifyPropertyChangedFor(nameof(ShowBotInspector))]
+    [NotifyPropertyChangedFor(nameof(ShowTabSwitcher))]
+    [NotifyPropertyChangedFor(nameof(ShowWorkStatusSegment))]
+    [NotifyPropertyChangedFor(nameof(IsFilesTabSelected))]
     private bool _isAllScope = true;
+
+    /// <summary>대화(Claude) 카드가 포커스되어 있다. 이때만 "사용량" 탭이 보인다.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowTabSwitcher))]
+    [NotifyPropertyChangedFor(nameof(ShowChatUsage))]
+    [NotifyPropertyChangedFor(nameof(IsUsageTabSelected))]
+    [NotifyPropertyChangedFor(nameof(ShowAllScopeWorkStatus))]
+    [NotifyPropertyChangedFor(nameof(ShowFilesAndGit))]
+    [NotifyPropertyChangedFor(nameof(ShowBotInspector))]
+    [NotifyPropertyChangedFor(nameof(IsWorkStatusTabSelected))]
+    [NotifyPropertyChangedFor(nameof(IsFilesTabSelected))]
+    private bool _isChatFocused;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowChatUsage))]
+    [NotifyPropertyChangedFor(nameof(IsUsageTabSelected))]
+    [NotifyPropertyChangedFor(nameof(ShowAllScopeWorkStatus))]
+    [NotifyPropertyChangedFor(nameof(ShowFilesAndGit))]
+    [NotifyPropertyChangedFor(nameof(ShowBotInspector))]
+    [NotifyPropertyChangedFor(nameof(IsWorkStatusTabSelected))]
+    [NotifyPropertyChangedFor(nameof(IsFilesTabSelected))]
+    private bool _usageTabPicked;
+
+    public ChatUsagePanelViewModel ChatUsage { get; } = new();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowAllScopeWorkStatus))]
@@ -503,12 +530,16 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     public bool IsBotTarget => TargetKind == InspectorTargetKind.Bot;
     public bool IsProjectTarget => TargetKind == InspectorTargetKind.Project;
-    public bool ShowAllScopeWorkStatus => IsAllScope && AllScopeTab == AllScopeInspectorTab.WorkStatus;
-    public bool ShowBotInspector => IsBotTarget && (!IsAllScope || AllScopeTab == AllScopeInspectorTab.FilesAndGit);
-    public bool ShowFilesAndGit => !IsBotTarget && (!IsAllScope || AllScopeTab == AllScopeInspectorTab.FilesAndGit);
+    public bool ShowChatUsage => IsChatFocused && UsageTabPicked;
+    public bool ShowTabSwitcher => IsAllScope || IsChatFocused;
+    public bool ShowWorkStatusSegment => IsAllScope;
+    public bool IsUsageTabSelected => ShowChatUsage;
+    public bool ShowAllScopeWorkStatus => IsAllScope && AllScopeTab == AllScopeInspectorTab.WorkStatus && !ShowChatUsage;
+    public bool ShowBotInspector => IsBotTarget && (!IsAllScope || AllScopeTab == AllScopeInspectorTab.FilesAndGit) && !ShowChatUsage;
+    public bool ShowFilesAndGit => !IsBotTarget && (!IsAllScope || AllScopeTab == AllScopeInspectorTab.FilesAndGit) && !ShowChatUsage;
     public string AllScopeDetailTabLabel => IsBotTarget ? "봇 설정" : "파일 · Git";
-    public bool IsWorkStatusTabSelected => AllScopeTab == AllScopeInspectorTab.WorkStatus;
-    public bool IsFilesTabSelected => AllScopeTab == AllScopeInspectorTab.FilesAndGit;
+    public bool IsWorkStatusTabSelected => AllScopeTab == AllScopeInspectorTab.WorkStatus && !ShowChatUsage;
+    public bool IsFilesTabSelected => (!IsAllScope || AllScopeTab == AllScopeInspectorTab.FilesAndGit) && !ShowChatUsage;
     public bool ShowWorktreePurposeCard => IsWorktreeTarget;
     public bool ShowWorktreeRunCard => IsWorktreeTarget;
     public bool HasWorktreePurpose => !string.IsNullOrWhiteSpace(ActiveWorktreePurpose);
@@ -1822,15 +1853,34 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         TargetKind = InspectorTargetKind.None;
     }
 
+    /// <summary>워크스페이스에서 포커스된 대화 카드를 알려 준다 (없으면 null). 사용량 탭의 표시 여부와 내용이 따라 바뀐다.</summary>
+    public void SetFocusedChat(AgentChatTabViewModel? chat)
+    {
+        ChatUsage.Attach(chat);
+        IsChatFocused = chat is not null;
+        if (chat is null)
+        {
+            UsageTabPicked = false;   // 대화로 돌아오면 다시 기본 탭부터 보여 준다
+        }
+    }
+
+    [RelayCommand]
+    private void SelectUsageTab()
+    {
+        UsageTabPicked = true;
+    }
+
     [RelayCommand]
     private void SelectWorkStatusTab()
     {
+        UsageTabPicked = false;
         AllScopeTab = AllScopeInspectorTab.WorkStatus;
     }
 
     [RelayCommand]
     private void SelectFilesAndGitTab()
     {
+        UsageTabPicked = false;
         AllScopeTab = AllScopeInspectorTab.FilesAndGit;
         if (IsBotTarget)
         {

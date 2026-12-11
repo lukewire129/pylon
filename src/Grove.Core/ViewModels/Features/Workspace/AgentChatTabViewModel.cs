@@ -5,27 +5,76 @@ using Grove.Core.Core.Domain;
 namespace Grove.Core.ViewModels.Features.Workspace;
 
 /// <summary>
-/// Claude 대화 탭. 화면은 WebView(Assets/chat/index.html)가 그리고, 이 뷰모델은 대화(세션 프로세스)와
-/// 화면 이벤트 로그를 소유한다. 웹뷰가 다시 만들어져도 로그를 되감아 보내 대화를 복원한다.
+/// Claude 대화. 화면은 WebView(Assets/chat/index.html)가 그리고, 이 뷰모델은 대화(세션 프로세스)와
+/// 화면 이벤트 로그를 소유한다. 웹뷰가 다시 만들어져도 로그를 되감아 보내 대화를 복원하고,
+/// 폴더별로 디스크에 저장해 앱을 다시 켜도 같은 대화를 이어간다.
+/// 화면에서는 DocumentWorkspace 카드 안에 담겨 열린다.
 /// </summary>
 public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
 {
+    private const int MaxLogEvents = 4000;
+    private const int TrimToLogEvents = 3000;
+    private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(500);
+
     private readonly object _gate = new();
-    private readonly List<JsonObject> _log = new();
+    private readonly ClaudeChatStore _store;
     private readonly List<Action<string>> _sinks = new();
+    private List<JsonObject> _log;
+    private readonly ClaudeUsageTracker _usage = new();
     private ClaudeChatSession? _session;
+    private string? _sessionId;
+    private string? _permissionMode;
+    private string? _model;
+    private bool _turnRunning;
+    private int _saveScheduled;
 
     public string WorkingDirectory { get; }
 
     public override AgentType? TabAgentType => AgentType.Claude;
 
-    public AgentChatTabViewModel(string tabKey, string title, string workingDirectory)
+    public AgentChatTabViewModel(string tabKey, string title, string workingDirectory, ClaudeChatStore? store = null)
         : base(tabKey, WorkspaceTabKind.AgentChat, title, workingDirectory)
     {
         WorkingDirectory = workingDirectory;
+        _store = store ?? ClaudeChatStore.Default;
+
+        var saved = _store.Load(workingDirectory);
+        _log = saved.Events;
+        _sessionId = saved.SessionId;
+        _permissionMode = ClaudeChatSession.IsValidPermissionMode(saved.PermissionMode) ? saved.PermissionMode : null;
+        _model = string.IsNullOrWhiteSpace(saved.Model) ? null : saved.Model;
+        RebuildUsage();
+    }
+
+    /// <summary>이 대화에서 쓴 비용 집계가 바뀌었다. 백그라운드 스레드에서 올 수 있다.</summary>
+    public event EventHandler? UsageChanged;
+
+    public ClaudeUsageSnapshot Usage
+    {
+        get { lock (_gate) { return _usage.Snapshot(); } }
     }
 
     public static string KeyFor(string normalizedWorkingDirectory) => $"agentchat:{normalizedWorkingDirectory}";
+
+    public static string CardKeyFor(string normalizedWorkingDirectory) => $"chat-card:{normalizedWorkingDirectory}";
+
+    /// <summary>null = 사용자의 Claude 설정을 따른다.</summary>
+    public string? PermissionMode
+    {
+        get { lock (_gate) { return _permissionMode; } }
+    }
+
+    /// <summary>선택한 모델 (null = Claude 기본 모델).</summary>
+    public string? Model
+    {
+        get { lock (_gate) { return _model; } }
+    }
+
+    /// <summary>응답을 기다리는 중인지. 웹뷰가 다시 붙을 때 진행 표시를 맞추는 데 쓴다.</summary>
+    public bool IsTurnRunning
+    {
+        get { lock (_gate) { return _turnRunning; } }
+    }
 
     public void SendUserMessage(string text)
     {
@@ -35,7 +84,13 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             return;
         }
 
+        lock (_gate)
+        {
+            _turnRunning = true;
+        }
+
         Publish(new JsonObject { ["type"] = "userMessage", ["text"] = trimmed });
+        Publish(new JsonObject { ["type"] = "busy", ["value"] = true, ["label"] = "응답 대기 중…" });
         GetOrCreateSession().SendUserMessage(trimmed);
     }
 
@@ -43,6 +98,136 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         _session?.RespondPermission(requestId, allow, remember);
 
     public void Interrupt() => _session?.Interrupt();
+
+    public void SetPermissionMode(string? mode)
+    {
+        if (!ClaudeChatSession.IsValidPermissionMode(mode))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            _permissionMode = mode;
+        }
+
+        _session?.SetPermissionMode(mode);
+        SaveNow();
+    }
+
+    /// <summary>슬래시 메뉴에 쓸 명령/스킬/모델 목록을 가져와 화면에만 보낸다 (기록에는 남기지 않는다).</summary>
+    public void RequestSlashCatalog() => RunTransient(session => session.LoadCatalogAsync());
+
+    public void RequestMcpStatus() => RunTransient(session => session.LoadMcpStatusAsync());
+
+    /// <summary>MCP 서버를 재연결(reconnect)하거나 켜고 끈다(toggle). 끝나면 최신 서버 상태를 화면에 보낸다.</summary>
+    public void McpAction(string action, string server, bool enabled)
+    {
+        if (string.IsNullOrWhiteSpace(server))
+        {
+            return;
+        }
+
+        RunTransient(async session =>
+        {
+            if (action == "toggle")
+            {
+                await session.SetMcpEnabledAsync(server, enabled).ConfigureAwait(false);
+            }
+            else
+            {
+                await session.ReconnectMcpAsync(server).ConfigureAwait(false);
+            }
+
+            return await session.LoadMcpStatusAsync().ConfigureAwait(false);
+        });
+    }
+
+    /// <summary>모델을 바꾼다. 실행 중이면 바로 적용하고, 아니면 다음 실행부터 적용한다. null/"default" 는 기본 모델.</summary>
+    public void SetModel(string? model)
+    {
+        var value = string.IsNullOrWhiteSpace(model) || model == "default" ? null : model;
+        lock (_gate)
+        {
+            _model = value;
+        }
+
+        SaveNow();
+        RunTransient(async session =>
+        {
+            var resolved = await session.SetModelAsync(value).ConfigureAwait(false);
+            return new JsonObject { ["type"] = "model", ["value"] = value ?? "default", ["resolved"] = resolved };
+        });
+    }
+
+    /// <summary>
+    /// 백그라운드에서 결과를 만들어 화면에만 보낸다. 실패하면 안내 문구를 보낸다.
+    /// 기록에는 남기지 않으므로 진행 중인 턴의 상태(busy 등)에 영향을 주지 않는다.
+    /// </summary>
+    private void RunTransient(Func<ClaudeChatSession, Task<JsonObject>> work)
+    {
+        var session = GetOrCreateSession();
+        _ = Task.Run(async () =>
+        {
+            JsonObject result;
+            try
+            {
+                result = await work(session).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or IOException)
+            {
+                result = new JsonObject { ["type"] = "notice", ["message"] = ex.Message };
+            }
+
+            Action<string>[] sinks;
+            lock (_gate)
+            {
+                sinks = _sinks.ToArray();
+            }
+
+            var json = result.ToJsonString();
+            foreach (var sink in sinks)
+            {
+                sink(json);
+            }
+        });
+    }
+
+    /// <summary>지금 대화를 비우고 새로 시작한다.</summary>
+    public void NewConversation()
+    {
+        _session?.StartNewConversation();
+        lock (_gate)
+        {
+            _sessionId = null;
+            _turnRunning = false;
+        }
+
+        ReplaceLog(new List<JsonObject>());
+    }
+
+    public IReadOnlyList<ClaudeSessionInfo> ListPreviousSessions() => ClaudeSessionCatalog.List(WorkingDirectory);
+
+    /// <summary>이 폴더의 이전 Claude 대화를 불러온다. 다음 메시지부터 그 세션을 이어서 진행한다.</summary>
+    public bool LoadPreviousSession(string sessionId)
+    {
+        var path = ClaudeSessionCatalog.FindTranscript(WorkingDirectory, sessionId);
+        if (path is null)
+        {
+            return false;
+        }
+
+        var events = ClaudeTranscriptReader.ReadEvents(path);
+        _session?.ResumeFrom(sessionId);
+        lock (_gate)
+        {
+            _sessionId = sessionId;
+            _turnRunning = false;
+        }
+
+        ReplaceLog(events);
+        return true;
+    }
 
     /// <summary>화면을 붙인다. 지금까지의 로그(JSON 문자열)를 돌려주고, 이후 이벤트는 <paramref name="sink"/>로 보낸다.</summary>
     public IReadOnlyList<string> AttachView(Action<string> sink)
@@ -66,6 +251,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     {
         _session?.Dispose();
         _session = null;
+        SaveNow();
     }
 
     private ClaudeChatSession GetOrCreateSession()
@@ -75,6 +261,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             if (_session is null)
             {
                 _session = new ClaudeChatSession(WorkingDirectory);
+                _session.Restore(_sessionId, _permissionMode, _model);
                 _session.UiEvent += Publish;
             }
 
@@ -84,10 +271,32 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
 
     private void Publish(JsonObject evt)
     {
+        var type = evt["type"]?.GetValue<string>();
+        if (type == "turnEnd")
+        {
+            evt["at"] = DateTimeOffset.Now.ToString("o");   // 사용량 목록에 시각을 보이려고 기록에 남긴다
+        }
+
         var json = evt.ToJsonString();
         Action<string>[] sinks;
+        var usageChanged = false;
         lock (_gate)
         {
+            if (type is "turnEnd" or "exited" or "processEnd")
+            {
+                _usage.Add(evt);
+                usageChanged = type == "turnEnd";
+            }
+
+            if (type is "turnEnd" or "exited" or "error")
+            {
+                _turnRunning = false;
+            }
+            else if (type == "session" && evt["sessionId"]?.GetValue<string>() is { Length: > 0 } sid)
+            {
+                _sessionId = sid;
+            }
+
             AppendToLog(evt);
             sinks = _sinks.ToArray();
         }
@@ -96,9 +305,48 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         {
             sink(json);
         }
+
+        if (usageChanged)
+        {
+            UsageChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        if (type is "userMessage" or "turnEnd" or "exited" or "error" or "session")
+        {
+            SaveSoon();
+        }
     }
 
-    /// <summary>글자 조각은 같은 블록끼리 합쳐서 보관한다 (되감기 때 수천 개 이벤트를 다시 보내지 않도록).</summary>
+    /// <summary>로그를 통째로 바꾸고 붙어 있는 화면에 처음부터 다시 그리게 한다.</summary>
+    private void ReplaceLog(List<JsonObject> events)
+    {
+        Action<string>[] sinks;
+        List<string> jsons;
+        lock (_gate)
+        {
+            _log = events;
+            RebuildUsage();
+            sinks = _sinks.ToArray();
+            jsons = _log.Select(e => e.ToJsonString()).ToList();
+        }
+
+        UsageChanged?.Invoke(this, EventArgs.Empty);
+
+        foreach (var sink in sinks)
+        {
+            sink("""{"type":"reset"}""");
+            foreach (var json in jsons)
+            {
+                sink(json);
+            }
+
+            sink("""{"type":"busy","value":false}""");
+        }
+
+        SaveNow();
+    }
+
+    /// <summary>글자 조각은 같은 블록끼리 합쳐서 보관한다 (되감기 때 수천 개 이벤트를 다시 보내지 않도록). 호출자가 _gate 를 잡고 있어야 한다.</summary>
     private void AppendToLog(JsonObject evt)
     {
         var type = evt["type"]?.GetValue<string>();
@@ -112,5 +360,51 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         }
 
         _log.Add((JsonObject)evt.DeepClone());
+        if (_log.Count > MaxLogEvents)
+        {
+            _log.RemoveRange(0, _log.Count - TrimToLogEvents);
+        }
+    }
+
+    /// <summary>기록 전체에서 사용량을 다시 계산한다. 이미 끝난 프로세스의 누적값을 이어받지 않도록 마지막에 기준을 비운다.</summary>
+    private void RebuildUsage()
+    {
+        _usage.Reset();
+        foreach (var evt in _log)
+        {
+            _usage.Add(evt);
+        }
+
+        _usage.ResetBaseline();
+    }
+
+    private void SaveSoon()
+    {
+        if (Interlocked.Exchange(ref _saveScheduled, 1) == 1)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(SaveDelay).ConfigureAwait(false);
+            Interlocked.Exchange(ref _saveScheduled, 0);
+            SaveNow();
+        });
+    }
+
+    private void SaveNow()
+    {
+        ClaudeChatSnapshot snapshot;
+        lock (_gate)
+        {
+            snapshot = new ClaudeChatSnapshot(
+                _session?.SessionId ?? _sessionId,
+                _permissionMode,
+                _log.Select(e => (JsonObject)e.DeepClone()).ToList(),
+                _model);
+        }
+
+        _store.Save(WorkingDirectory, snapshot);
     }
 }
