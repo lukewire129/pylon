@@ -1856,13 +1856,16 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
 
         _ = OpenWorkspaceTerminalAsync(project.RootPath, project.Name, project.Id, worktreeId: null, openNew: () =>
         {
-            var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
-            // A scratch pad is a place to talk: reopening starts the agent even after the user ended it,
-            // unlike a code workspace where a plain shell is wanted for builds and git.
+            // Reached only when no terminal is open or still running in the daemon there, so a terminal the user
+            // detached keeps coming back as a terminal. Otherwise a scratch pad opens as a chat card by default.
             if (isScratch)
             {
-                resumeCmd ??= ScratchAgentCommand();
+                Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name);
+                StatusMessage = $"Claude 대화 열기: {project.Name}";
+                return;
             }
+
+            var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
             OpenPowerShellForPath(project.RootPath, project.Name, resumeCmd, resumeId, project.Id);
             StatusMessage = !string.IsNullOrWhiteSpace(resumeCmd)
                 ? $"작업공간 에이전트 복구: {project.Name}"

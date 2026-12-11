@@ -206,6 +206,18 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         ReplaceLog(new List<JsonObject>());
     }
 
+    /// <summary>
+    /// 이 폴더에서 가장 최근에 쓴 Claude 대화를 불러와 화면을 그린다. 터미널(TUI)에서 이어간 대화도 따라오도록
+    /// 저장해 둔 화면 기록 대신 Claude 가 남긴 세션 파일을 기준으로 삼는다. 대화가 아직 없으면 그대로 둔다.
+    /// </summary>
+    public void FollowLatestSession()
+    {
+        if (ClaudeSessionCatalog.List(WorkingDirectory, max: 1).FirstOrDefault() is { } latest)
+        {
+            LoadPreviousSession(latest.Id);
+        }
+    }
+
     public IReadOnlyList<ClaudeSessionInfo> ListPreviousSessions() => ClaudeSessionCatalog.List(WorkingDirectory);
 
     /// <summary>이 폴더의 이전 Claude 대화를 불러온다. 다음 메시지부터 그 세션을 이어서 진행한다.</summary>

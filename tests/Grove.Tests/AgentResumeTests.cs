@@ -1,4 +1,6 @@
+using Grove.Core.Core.Chat;
 using Grove.Core.Core.Domain;
+using Grove.Core.Core.Scratch;
 using Grove.Core.Core.Services;
 
 namespace Grove.Tests;
@@ -41,4 +43,53 @@ public class AgentResumeTests
         Assert.Equal(AgentResume.Launch.PlainTerminal, AgentResume.For(Worktree(), Contexts));
         Assert.Equal(AgentResume.Launch.PlainTerminal, AgentResume.For(Worktree() with { RunSessionId = "s1" }, Contexts));
     }
+
+    [Fact]
+    public void Scratch_folder_resumes_its_newest_conversation_even_after_the_agent_was_ended()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "grove-tests-scratch-resume-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var folder = ScratchFolder.Create(Path.Combine(root, "scratch"));
+            var profile = Path.Combine(root, "profile");
+            var dir = ClaudeSessionCatalog.ProjectDirectoryFor(folder, profile);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "old.jsonl"), UserLine("옛 대화"));
+            File.SetLastWriteTimeUtc(Path.Combine(dir, "old.jsonl"), DateTime.UtcNow.AddHours(-2));
+            File.WriteAllText(Path.Combine(dir, "new.jsonl"), UserLine("새 대화"));
+
+            var project = new ProjectModel("p1", "낙서", folder, "main", "", IsRealPath: true, RunEnded: true);
+
+            Assert.Equal(
+                new AgentResume.Launch(AgentTypeMetadata.GetResumeLaunchCommand(AgentType.Claude, "new"), "new"),
+                AgentResume.For(project, Contexts, profile));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* temp cleanup */ }
+        }
+    }
+
+    [Fact]
+    public void Scratch_folder_without_a_conversation_starts_the_agent_fresh()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "grove-tests-scratch-fresh-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var folder = ScratchFolder.Create(Path.Combine(root, "scratch"));
+            var project = new ProjectModel("p1", "낙서", folder, "main", "", IsRealPath: true);
+
+            var launch = AgentResume.For(project, Contexts, Path.Combine(root, "profile"));
+
+            Assert.Null(launch.SessionId);
+            Assert.False(string.IsNullOrWhiteSpace(launch.Command));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* temp cleanup */ }
+        }
+    }
+
+    private static string UserLine(string text) =>
+        $$$"""{"type":"user","message":{"role":"user","content":"{{{text}}}"}}""" + "\n";
 }

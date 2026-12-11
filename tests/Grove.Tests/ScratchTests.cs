@@ -176,101 +176,33 @@ public sealed class ScratchTests : IDisposable
     }
 
     [Fact]
-    public void AppendLastTurn_Claude_WritesBlockOnce_AndSkipsToolResults()
-    {
-        var folder = ScratchFolder.Create(ScratchRoot);
-        var transcript = WriteLines("claude.jsonl",
-            ClaudeUser("첫 질문"), ClaudeAssistant("첫 답"),
-            ClaudeUser("마지막 질문"), ClaudeToolUse, ClaudeToolResult, ClaudeAssistant("마지막 답"));
-        var at = new DateTimeOffset(2026, 12, 11, 14, 32, 0, TimeSpan.Zero);
-
-        Assert.True(ScratchConversation.AppendLastTurn(folder, AgentType.Claude, transcript, at));
-        Assert.False(ScratchConversation.AppendLastTurn(folder, AgentType.Claude, transcript, at.AddMinutes(1)));
-
-        var text = File.ReadAllText(ScratchFolder.MemoryPath(folder, "conversation.md")).Replace("\r\n", "\n");
-        Assert.Equal("## 12-11 14:32 · Claude\n\n**나**\n마지막 질문\n\n**Claude**\n마지막 답\n\n", text);
-    }
-
-    [Fact]
-    public void AppendLastTurn_NewTurn_AppendsSecondBlock()
-    {
-        var folder = ScratchFolder.Create(ScratchRoot);
-        var first = WriteLines("a.jsonl", ClaudeUser("q1"), ClaudeAssistant("a1"));
-        var second = WriteLines("b.jsonl", ClaudeUser("q1"), ClaudeAssistant("a1"), ClaudeUser("q2"), ClaudeAssistant("a2"));
-
-        Assert.True(ScratchConversation.AppendLastTurn(folder, AgentType.Claude, first));
-        Assert.True(ScratchConversation.AppendLastTurn(folder, AgentType.Claude, second));
-
-        var text = File.ReadAllText(ScratchFolder.MemoryPath(folder, "conversation.md"));
-        Assert.Equal(2, text.Split("## ").Length - 1);
-        Assert.Contains("q2", text);
-    }
-
-    [Fact]
-    public void AppendLastTurn_Codex_UsesEventMsgTurns()
-    {
-        var folder = ScratchFolder.Create(ScratchRoot);
-        var transcript = WriteLines("rollout.jsonl",
-            """{"type":"session_meta","payload":{"id":"x"}}""",
-            """{"type":"event_msg","payload":{"type":"user_message","message":"코덱스 질문"}}""",
-            """{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"raw"}]}}""",
-            """{"type":"event_msg","payload":{"type":"agent_message","message":"코덱스 답"}}""");
-
-        Assert.True(ScratchConversation.AppendLastTurn(folder, AgentType.Codex, transcript));
-        Assert.False(ScratchConversation.AppendLastTurn(folder, AgentType.Codex, transcript));
-
-        var text = File.ReadAllText(ScratchFolder.MemoryPath(folder, "conversation.md")).Replace("\r\n", "\n");
-        Assert.Contains("· Codex\n\n**나**\n코덱스 질문\n\n**Codex**\n코덱스 답\n", text);
-    }
-
-    [Fact]
-    public void AppendLastTurn_UnreadableTranscript_WritesNothing()
-    {
-        var folder = ScratchFolder.Create(ScratchRoot);
-        Assert.False(ScratchConversation.AppendLastTurn(folder, AgentType.Agy, Path.Combine(_root, "none.db")));
-        Assert.False(ScratchConversation.AppendLastTurn(folder, AgentType.Agy, WriteLines("x.jsonl", "not json", """{"type":"PLANNER_RESPONSE"}""")));
-        Assert.False(File.Exists(ScratchFolder.MemoryPath(folder, "conversation.md")));
-    }
-
-    [Fact]
-    public void SessionStartContext_HasSoulMemoryAndRecentTurns_ResumeIsNull()
+    public void SessionStartContext_HasSoulAndMemory_ResumeIsNull()
     {
         var folder = ScratchFolder.Create(ScratchRoot);
         File.WriteAllText(ScratchFolder.MemoryPath(folder, "SOUL.md"), "SOUL-TEXT");
         File.WriteAllText(ScratchFolder.MemoryPath(folder, "MEMORY.md"), "MEMORY-TEXT");
-        File.WriteAllText(ScratchFolder.MemoryPath(folder, "conversation.md"), "## 12-11 10:00 · Claude\n\n**나**\nOLD-Q\n\n**Claude**\nOLD-A\n\n## 12-11 11:00 · Claude\n\n**나**\nNEW-Q\n\n**Claude**\nNEW-A\n");
 
         var context = ScratchContext.BuildSessionStartContext(folder, isResume: false)!;
 
         Assert.Contains("SOUL-TEXT", context);
         Assert.Contains("MEMORY-TEXT", context);
-        Assert.Contains("NEW-Q", context);
         Assert.Null(ScratchContext.BuildSessionStartContext(folder, isResume: true));
     }
 
     [Fact]
-    public void SessionStartContext_StaysWithinLimit_AndPrefersNewestTurns()
+    public void SessionStartContext_StaysWithinLimit()
     {
         var folder = ScratchFolder.Create(ScratchRoot);
         File.WriteAllText(ScratchFolder.MemoryPath(folder, "SOUL.md"), new string('s', 5000));
         File.WriteAllText(ScratchFolder.MemoryPath(folder, "MEMORY.md"), new string('m', 5000));
-        var sb = new StringBuilder();
-        for (var i = 0; i < 100; i++)
-        {
-            sb.Append($"## 12-11 10:{i % 60:00} · Claude\n\n**나**\nQ{i:000}\n\n**Claude**\nA{i:000}\n\n");
-        }
-
-        File.WriteAllText(ScratchFolder.MemoryPath(folder, "conversation.md"), sb.ToString());
 
         var context = ScratchContext.BuildSessionStartContext(folder, isResume: false)!;
 
         Assert.True(context.Length <= ScratchContext.MaxChars);
-        Assert.Contains("Q099", context);
-        Assert.DoesNotContain("Q000", context);
     }
 
     [Fact]
-    public async Task HookProcessor_ScratchProject_AppendsOnStop_AndInjectsOnFreshStart()
+    public async Task HookProcessor_ScratchProject_InjectsOnFreshStart_AndWritesNoConversationFile()
     {
         var state = NewState();
         var folder = ScratchFolder.Create(ScratchRoot);
@@ -281,11 +213,10 @@ public sealed class ScratchTests : IDisposable
         var stop = processor.Handle(new AgentHookEventRequest(
             "stop", "claude", Cwd: folder, SessionId: "s1", TranscriptPath: transcript, ProjectId: project.Id));
         Assert.True(stop.Matched);
-        Assert.Contains("훅 질문", File.ReadAllText(ScratchFolder.MemoryPath(folder, "conversation.md")));
+        Assert.False(File.Exists(ScratchFolder.MemoryPath(folder, "conversation.md")));
 
         var fresh = processor.Handle(new AgentHookEventRequest(
             "session_start", "claude", Cwd: folder, SessionId: "s2", IsResume: false, ProjectId: project.Id));
-        Assert.Contains("훅 질문", fresh.AdditionalContext);
         Assert.Contains("SOUL", fresh.AdditionalContext);
 
         var resumed = processor.Handle(new AgentHookEventRequest(

@@ -51,7 +51,8 @@ public sealed partial class MainShellViewModel
             Workspace.SwitchProjectScope(project.Id);
             LastViewStore.Write(project.Id, null, "app");
             _ = Inspector.LoadProjectAsync(project);
-            OpenPowerShellForPath(project.RootPath, project.Name, ScratchAgentCommand(), null, project.Id);
+            // A scratch pad is a conversation, so it opens as a chat card; the terminal stays available via the context menu.
+            Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name);
             StatusMessage = $"새 낙서: {project.Name}";
         }
         catch (Exception ex)
@@ -59,9 +60,6 @@ public sealed partial class MainShellViewModel
             StatusMessage = $"낙서를 만들지 못했습니다: {ex.Message}";
         }
     }
-
-    private static string? ScratchAgentCommand()
-        => AgentTypeMetadata.GetDefaultLaunchCommand(AgentType.Claude, "scratch");
 
     private void ChangeScratchPin(ProjectModel project, string? name)
     {
