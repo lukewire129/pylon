@@ -7,9 +7,6 @@ namespace Grove.Tests;
 internal sealed class FakePowerShellSession : IPowerShellSession
 {
     public PowerShellSessionOptions Options { get; }
-    public List<string> SentCommands { get; } = [];
-    public List<string> SentInputs { get; } = [];
-    public List<(int Cols, int Rows)> ResizeCalls { get; } = [];
     public bool IsDisposed { get; private set; }
     public bool IsRunning { get; private set; }
     public string ShellDisplayName => "pwsh-fake";
@@ -30,21 +27,18 @@ internal sealed class FakePowerShellSession : IPowerShellSession
 
     public Task SendInputAsync(string data)
     {
-        SentInputs.Add(data);
         OutputReceived?.Invoke(this, data);
         return Task.CompletedTask;
     }
 
     public Task SendCommandAsync(string command)
     {
-        SentCommands.Add(command);
         OutputReceived?.Invoke(this, $"echo:{command}\r\n");
         return Task.CompletedTask;
     }
 
     public void Resize(int cols, int rows)
     {
-        ResizeCalls.Add((cols, rows));
     }
 
     public void Restart()
@@ -92,12 +86,7 @@ internal sealed class FakeLocalApiInfo : ILocalApiInfo
     public string BaseUrl { get; set; } = "http://127.0.0.1:54321";
     public string SessionToken { get; set; } = "test-session-token";
     public bool IsRunning { get; set; } = true;
-    public event EventHandler? Ready;
-
-    public void RaiseReady()
-    {
-        Ready?.Invoke(this, EventArgs.Empty);
-    }
+    public event EventHandler? Ready { add { } remove { } }
 }
 
 internal sealed class FakeShellLauncherService : IShellLauncherService
@@ -114,20 +103,17 @@ internal sealed class FakeShellLauncherService : IShellLauncherService
 
 internal sealed class FakeGitService : IGitService
 {
-    public string CurrentBranch { get; set; } = "main";
     public bool IsGitRepositoryResult { get; set; } = true;
     public List<DiscoveredWorktree> Worktrees { get; set; } = [];
     public List<GitBranchInfo> Branches { get; set; } = [new("main", IsCurrent: true, IsRemote: false)];
     public GitOperationResult NextAddWorktreeResult { get; set; } = new(true, "ok");
     public List<GitFileChange> ChangedFiles { get; set; } = [];
-    public int UnpushedCount { get; set; }
-    public GitOperationResult NextRemoveWorktreeResult { get; set; } = new(true, "ok");
     public GitOperationResult NextDeleteBranchResult { get; set; } = new(true, "ok");
     public List<(string RepoPath, string WorktreePath, bool Force)> RemoveWorktreeCalls { get; } = [];
     public List<(string RepoPath, string BranchName, bool Force)> DeleteBranchCalls { get; } = [];
 
     public Task<int> GetUnpushedCommitCountAsync(string workingDirectory, CancellationToken cancellationToken = default) =>
-        Task.FromResult(UnpushedCount);
+        Task.FromResult(0);
 
     /// <summary>Commits the worktree has that main doesn't; null = no main/master to compare with.</summary>
     public (string BaseBranch, int Count)? CommitsNotInMain { get; set; } = ("main", 0);
@@ -138,7 +124,7 @@ internal sealed class FakeGitService : IGitService
     public Task<GitOperationResult> RemoveWorktreeAsync(string repositoryPath, string worktreePath, bool force = false, CancellationToken cancellationToken = default)
     {
         RemoveWorktreeCalls.Add((repositoryPath, worktreePath, force));
-        return Task.FromResult(NextRemoveWorktreeResult);
+        return Task.FromResult(new GitOperationResult(true, "ok"));
     }
 
     public Task<GitOperationResult> DeleteLocalBranchAsync(string repositoryPath, string branchName, bool force = false, CancellationToken cancellationToken = default)
@@ -146,13 +132,12 @@ internal sealed class FakeGitService : IGitService
         DeleteBranchCalls.Add((repositoryPath, branchName, force));
         return Task.FromResult(NextDeleteBranchResult);
     }
-    public GitOperationResult NextCreateBranchResult { get; set; } = new(true, "ok");
     public List<(string RepoPath, string TargetPath, string BranchName, bool CreateNewBranch, string? BaseBranch)> AddWorktreeCalls { get; } = [];
     public List<(string RepoPath, string BranchName, string? BaseBranch, bool CheckoutAfterCreate)> CreateBranchCalls { get; } = [];
 
     public Task<string> GetCurrentBranchAsync(string directoryPath, CancellationToken cancellationToken = default)
     {
-        return Task.FromResult(CurrentBranch);
+        return Task.FromResult("main");
     }
 
     public Task<IReadOnlyList<DiscoveredWorktree>> ListWorktreesAsync(string directoryPath, CancellationToken cancellationToken = default)
@@ -214,13 +199,6 @@ internal sealed class FakeGitService : IGitService
         CancellationToken cancellationToken = default)
     {
         CreateBranchCalls.Add((repositoryPath, branchName, baseBranch, checkoutAfterCreate));
-        var result = NextCreateBranchResult.Succeeded
-            ? NextCreateBranchResult with
-            {
-                CreatedPath = NextCreateBranchResult.CreatedPath ?? repositoryPath,
-                BranchName = NextCreateBranchResult.BranchName ?? branchName
-            }
-            : NextCreateBranchResult;
-        return Task.FromResult(result);
+        return Task.FromResult(new GitOperationResult(true, "ok") { CreatedPath = repositoryPath, BranchName = branchName });
     }
 }

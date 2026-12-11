@@ -225,7 +225,7 @@ public sealed class AgentStartTests : IDisposable
     [Fact]
     public async Task Issue_BranchesFromTheLatestRemoteDefaultBranch()
     {
-        var (state, clone, origin) = CreateRepos();
+        var (state, _, _) = CreateRepos();
         // The remote moves on after the clone was made; the new branch must start from the fresh state.
         var seed = Path.Combine(_root, "seed");
         Git(seed, "checkout", "main");
