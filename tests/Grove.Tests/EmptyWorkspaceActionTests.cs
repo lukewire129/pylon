@@ -48,4 +48,20 @@ public sealed class EmptyWorkspaceActionTests : IDisposable
         Assert.Empty(sessions.CreatedSessions);
         shell.Shutdown();
     }
+
+    [Fact]
+    public void OpeningAChatThatIsInItsOwnWindow_BringsThatWindowForward_InsteadOfDoingNothing()
+    {
+        var dispatcher = new ImmediateUiDispatcher();
+        var api = new FakeLocalApiInfo();
+        var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), api, new FileSystemService());
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "chat")).FullName;
+        var chat = workspace.OpenOrFocusAgentChat(folder, "chat", projectId: null);
+
+        var activated = new List<WorkspaceTabViewModel>();
+        workspace.ActivatePoppedOutTile = tab => { activated.Add(tab); return true; };
+
+        Assert.Same(chat, workspace.OpenOrFocusAgentChat(folder, "chat", projectId: null));
+        Assert.Equal([chat], activated);
+    }
 }

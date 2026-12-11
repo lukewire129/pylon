@@ -46,6 +46,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     /// <summary>Maps a terminal's folder to the Grove worktree it belongs to (null = not a worktree).</summary>
     public Func<string?, string?>? WorktreeIdForPath { get; set; }
 
+    /// <summary>Set by the window: brings the separate window showing this tile to the front. False when the tile is not in one.</summary>
+    public Func<WorkspaceTabViewModel, bool>? ActivatePoppedOutTile { get; set; }
+
     private string? ActiveAreaKey => AreaKey(ActiveProjectId, ActiveWorktreeId);
 
     private static string? AreaKey(string? projectId, string? worktreeId) =>
@@ -894,6 +897,12 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
     private void FocusExistingOrRestoreVisible(WorkspaceTabViewModel tab)
     {
+        // A tile pulled out into its own window is still an open tab but is not in this window's tile tree.
+        if (ActivatePoppedOutTile?.Invoke(tab) == true)
+        {
+            return;
+        }
+
         if (SplitTabs.Contains(tab))
         {
             SplitTab = tab;

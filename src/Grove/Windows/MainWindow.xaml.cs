@@ -54,6 +54,7 @@ public partial class MainWindow : FluentWindow
         _viewModel.Sidebar.PropertyChanged += OnSidebarPropertyChanged;
         _viewModel.PropertyChanged += OnShellPropertyChanged;
         _viewModel.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
+        _viewModel.Workspace.ActivatePoppedOutTile = ActivatePopoutWindow;
         _viewModel.ConfirmForceRemoveWorktree = OnConfirmForceRemoveWorktree;
         _viewModel.ConfirmWorkspaceCleanup = (title, message) =>
             System.Windows.MessageBox.Show(this, message, title,
@@ -334,6 +335,11 @@ public partial class MainWindow : FluentWindow
         var current = Keyboard.FocusedElement as DependencyObject;
         while (current is not null)
         {
+            if (current is Grove.Views.Workspace.DocumentWorkspaceTabView { DataContext: DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel } })
+            {
+                return false;
+            }
+
             if (current is Grove.Views.Workspace.DocumentWorkspaceTabView
                 or Grove.Views.Workspace.CodeViewerTabView
                 or Grove.Views.Workspace.MarkdownViewerTabView
@@ -347,7 +353,7 @@ public partial class MainWindow : FluentWindow
                 : LogicalTreeHelper.GetParent(current);
         }
 
-        return _viewModel.Workspace.ActiveTab is DocumentWorkspaceTabViewModel
+        return _viewModel.Workspace.ActiveTab is DocumentWorkspaceTabViewModel { Document: not AgentChatTabViewModel }
             or CodeViewerTabViewModel
             or MarkdownViewerTabViewModel
             or GitDiffTabViewModel;
@@ -1110,6 +1116,29 @@ public partial class MainWindow : FluentWindow
                 _viewModel.OpenDroppedFileAtTile(session.MovingFile, session.TargetTile, session.TargetZone);
             }
         }
+    }
+
+    private bool ActivatePopoutWindow(WorkspaceTabViewModel tab)
+    {
+        if (!_popoutWindows.TryGetValue(tab, out var window))
+        {
+            return false;
+        }
+
+        if (window.WindowState == WindowState.Minimized)
+        {
+            window.WindowState = WindowState.Normal;
+        }
+
+        window.Activate();
+        return true;
+    }
+
+    /// <summary>Ctrl+B pressed inside a web view (chat): it never reaches this window's key handler, so the page asks for prefix mode.</summary>
+    public void BeginPrefixMode()
+    {
+        Focus();
+        _viewModel.SetPrefixModeActive(true);
     }
 
     public void PopoutTile(WorkspaceTabViewModel tab)

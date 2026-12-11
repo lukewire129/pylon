@@ -174,6 +174,10 @@ public partial class AgentChatTabView : UserControl
                     _boundVm?.NewConversation();
                     break;
 
+                case "prefixStart":
+                    (Window.GetWindow(this) as Grove.Windows.MainWindow)?.BeginPrefixMode();
+                    break;
+
                 case "listSessions":
                     PostSessionList();
                     break;

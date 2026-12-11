@@ -928,6 +928,13 @@
   $('closePanel').addEventListener('click', closePanel);
   $('overlay').addEventListener('click', function (e) { if (e.target === $('overlay')) closePanel(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePanel(); closePanel2(); closeModeMenu(); } });
+  // Ctrl+B (by key position, so it works in Korean IME too): the page owns keyboard focus, so hand the Grove shortcut prefix to the window.
+  document.addEventListener('keydown', function (e) {
+    if (e.code !== 'KeyB' || !e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    post({ type: 'prefixStart' });
+  }, true);
   // Shift+Tab: Ask → Accept → Plan → Ask … ("Default"에서는 Ask로)
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.isComposing) return;
