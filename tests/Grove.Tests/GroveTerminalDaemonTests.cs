@@ -862,6 +862,95 @@ public sealed class GroveTerminalDaemonTests
         throw new TimeoutException($"Daemon pipe '{pipeName}' did not become ready in time.");
     }
 
+    [Fact]
+    public async Task DaemonRead_ReturnsPlainTextWithoutJoiningAsClient()
+    {
+        var pipeName = UniquePipe("read");
+        var factory = new FakeDaemonInnerSessionFactory();
+        using var server = new GroveTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        var key = "ps:read-demo";
+        var client = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory, new Dictionary<string, string>(), SessionKey: key));
+        client.Start();
+
+        // Colors and a carriage-return/newline pair: the plain read must come back as the lines a person saw.
+        factory.CreatedSessions.Single().EmitOutput("\u001b[31mred line\u001b[0m\r\nsecond line\r\n");
+
+        var plain = await GroveTerminalDaemonClient.ReadSessionAsync(key, pipeName: pipeName);
+        Assert.True(plain.Ok, plain.Error);
+        Assert.True(plain.IsRunning);
+        Assert.Contains("red line\nsecond line", plain.Text);
+        Assert.DoesNotContain((char)27, plain.Text!.ToCharArray()); // not the string overload: culture compare ignores ESC
+
+        var raw = await GroveTerminalDaemonClient.ReadSessionAsync(key, raw: true, pipeName: pipeName);
+        Assert.Contains("\u001b[31mred line", raw.Text);
+
+        var lastOne = await GroveTerminalDaemonClient.ReadSessionAsync(key, maxLines: 1, pipeName: pipeName);
+        Assert.Equal("second line", lastOne.Text);
+
+        // Reading must not count as a client (it would also take part in the resize negotiation).
+        var sessions = await GroveTerminalDaemonClient.ListSessionsAsync(pipeName);
+        Assert.Equal(1, Assert.Single(sessions).ClientCount);
+
+        var missing = await GroveTerminalDaemonClient.ReadSessionAsync("ps:nope", pipeName: pipeName);
+        Assert.False(missing.Ok);
+        Assert.Equal("Session not found.", missing.Error);
+
+        client.Dispose();
+        Assert.True(await GroveTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
+    [Fact]
+    public async Task DaemonSend_TypesTextAndEnterAsOneWrite_AndRejectsUnknownSession()
+    {
+        var pipeName = UniquePipe("send");
+        var factory = new FakeDaemonInnerSessionFactory();
+        using var server = new GroveTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        var key = "ps:send-demo";
+        var client = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory, new Dictionary<string, string>(), SessionKey: key));
+        client.Start();
+
+        var submitted = await GroveTerminalDaemonClient.SendToSessionAsync(key, "run-tests", submit: true, pipeName: pipeName);
+        Assert.True(submitted.Ok, submitted.Error);
+        var typedOnly = await GroveTerminalDaemonClient.SendToSessionAsync(key, "draft", submit: false, pipeName: pipeName);
+        Assert.True(typedOnly.Ok, typedOnly.Error);
+
+        // The fake echoes each write as one chunk, so text and Enter arriving together proves a single write.
+        var raw = await GroveTerminalDaemonClient.ReadSessionAsync(key, raw: true, pipeName: pipeName);
+        Assert.Contains("ECHO:run-tests\r", raw.Text);
+        Assert.Contains("ECHO:draft", raw.Text);
+        Assert.DoesNotContain("ECHO:draft\r", raw.Text);
+
+        // A multi-line message goes out as one bracketed paste, then Enter, so it is not submitted line by line.
+        var pasted = await GroveTerminalDaemonClient.SendToSessionAsync(key, "line1\nline2", submit: true, pipeName: pipeName, paste: true);
+        Assert.True(pasted.Ok, pasted.Error);
+        var rawAfterPaste = await GroveTerminalDaemonClient.ReadSessionAsync(key, raw: true, pipeName: pipeName);
+        Assert.Contains("ECHO:\u001b[200~line1\nline2\u001b[201~\r", rawAfterPaste.Text);
+
+        var missing = await GroveTerminalDaemonClient.SendToSessionAsync("ps:nope", "x", pipeName: pipeName);
+        Assert.False(missing.Ok);
+        Assert.Equal("Session not found.", missing.Error);
+
+        var empty = await GroveTerminalDaemonClient.SendToSessionAsync(key, "", pipeName: pipeName);
+        Assert.False(empty.Ok);
+
+        client.Dispose();
+        Assert.True(await GroveTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
     private sealed class FakeDaemonInnerSessionFactory : IPowerShellSessionFactory
     {
         public ConcurrentBag<FakeDaemonInnerSession> CreatedSessions { get; } = [];

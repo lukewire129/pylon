@@ -102,6 +102,19 @@ public partial class App : Application
                 // Non-fatal if hook directory is read-only.
             }
 
+            try
+            {
+                // Keep skills the user already installed (grove skill install) in step with this build.
+                if (string.IsNullOrWhiteSpace(statePathOverride))
+                {
+                    new GroveSkillInstallerService().RefreshInstalled();
+                }
+            }
+            catch
+            {
+                // Non-fatal: a read-only agent folder just keeps the older skill text.
+            }
+
             var mainWindow = _host.Services.GetRequiredService<MainWindow>();
             MainWindow = mainWindow;
 

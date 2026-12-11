@@ -187,6 +187,49 @@ public sealed class VtScreenBuffer
         return sb.ToString().TrimEnd();
     }
 
+    /// <summary>
+    /// Scrollback plus the live screen as plain text (no colors), trailing blanks trimmed per row and
+    /// trailing empty rows dropped. When <paramref name="maxLines"/> is positive only the last lines are kept.
+    /// Used to let another agent read a terminal without wading through escape sequences.
+    /// </summary>
+    public string GetPlainText(int maxLines = 0)
+    {
+        var lines = new List<string>(_scrollback.Count + Rows);
+        foreach (var line in _scrollback)
+        {
+            lines.Add(CellsToText(line.Length, c => line[c]));
+        }
+
+        for (var r = 0; r < Rows; r++)
+        {
+            lines.Add(GetRowText(r));
+        }
+
+        var end = lines.Count;
+        while (end > 0 && lines[end - 1].Length == 0)
+        {
+            end--;
+        }
+
+        var start = maxLines > 0 ? Math.Max(0, end - maxLines) : 0;
+        return string.Join("\n", lines.Skip(start).Take(end - start));
+    }
+
+    private static string CellsToText(int length, Func<int, Cell> cellAt)
+    {
+        var sb = new StringBuilder(length);
+        for (var c = 0; c < length; c++)
+        {
+            var cell = cellAt(c);
+            if (!cell.IsWideContinuation)
+            {
+                sb.Append(cell.Text ?? " ");
+            }
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
     public bool IsInverseCell(int row, int col) =>
         row >= 0 && row < Rows && col >= 0 && col < Cols && _grid[row, col].Inverse;
 

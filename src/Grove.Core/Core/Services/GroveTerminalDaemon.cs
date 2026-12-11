@@ -4,13 +4,18 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Grove.Core.Core.Domain;
+using Grove.Core.Core.Terminal;
 
 namespace Grove.Core.Core.Services;
 
 public static class GroveTerminalDaemonProtocol
 {
     public const string DefaultPipeName = "grove-pty-daemon";
-    public const string ProtocolVersion = "1.0";
+    // 1.1: one-shot "read" / "send" commands so another process (an agent) can look at / type into a session
+    // without attaching (attaching would join the resize negotiation and the client count).
+    public const string ProtocolVersion = "1.1";
+    public const int DefaultReadMaxLines = 200;
+    public const int MaxReadMaxLines = 5000;
     public const int DefaultReplayBufferChars = 131_072;
 
     public static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -58,7 +63,14 @@ public sealed record DaemonClientMessage(
     string? StartupCommand = null,
     int? Cols = null,
     int? Rows = null,
-    string? Data = null);
+    string? Data = null,
+    // "read": raw=true returns the untouched replay buffer (escape sequences included); maxLines trims the plain text.
+    bool? Raw = null,
+    int? MaxLines = null,
+    // "send": append Enter after Data, as one write. Paste wraps Data in bracketed-paste markers so a
+    // multi-line message arrives as one paste instead of one submitted line per newline.
+    bool? Submit = null,
+    bool? Paste = null);
 
 public sealed record DaemonServerMessage(
     string Type,
@@ -74,7 +86,8 @@ public sealed record DaemonServerMessage(
     int? SessionCount = null,
     List<DaemonSessionInfo>? Sessions = null,
     List<string>? Hooks = null,
-    string? Error = null);
+    string? Error = null,
+    string? ActiveAgent = null);
 
 /// <summary>
 /// Out-of-process ConPTY terminal daemon over Windows Named Pipes (NDJSON).
@@ -328,6 +341,60 @@ public sealed class GroveTerminalDaemonServer : IDisposable
                     return;
                 }
 
+                case "read":
+                {
+                    if (string.IsNullOrWhiteSpace(initial.SessionKey) ||
+                        !_sessions.TryGetValue(initial.SessionKey.Trim(), out var readTarget) ||
+                        readTarget.IsDisposed)
+                    {
+                        await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("error", Error: "Session not found."), serverToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    var maxLines = Math.Clamp(initial.MaxLines ?? GroveTerminalDaemonProtocol.DefaultReadMaxLines, 1, GroveTerminalDaemonProtocol.MaxReadMaxLines);
+                    var text = readTarget.ReadText(initial.Raw == true, maxLines);
+                    await WriteMessageAsync(
+                        writer,
+                        writeLock,
+                        new DaemonServerMessage(
+                            "read",
+                            SessionKey: readTarget.SessionKey,
+                            IsRunning: readTarget.IsRunning,
+                            Data: text,
+                            ActiveAgent: readTarget.ActiveAgent?.ToString()),
+                        serverToken).ConfigureAwait(false);
+                    return;
+                }
+
+                case "send":
+                {
+                    if (string.IsNullOrWhiteSpace(initial.SessionKey) ||
+                        !_sessions.TryGetValue(initial.SessionKey.Trim(), out var sendTarget) ||
+                        sendTarget.IsDisposed)
+                    {
+                        await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("error", Error: "Session not found."), serverToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (!sendTarget.IsRunning)
+                    {
+                        await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("error", Error: "Session is not running."), serverToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (string.IsNullOrEmpty(initial.Data))
+                    {
+                        await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("error", Error: "Nothing to send."), serverToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    // Text and Enter go out as ONE write so a keystroke from an attached client cannot land between them.
+                    var payload = initial.Paste == true ? "\u001b[200~" + initial.Data + "\u001b[201~" : initial.Data;
+                    await sendTarget.SendInputAsync(initial.Submit == true ? payload + "\r" : payload).ConfigureAwait(false);
+                    await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("ok"), serverToken).ConfigureAwait(false);
+                    return;
+                }
+
                 case "attach_or_create":
                 {
                     var key = string.IsNullOrWhiteSpace(initial.SessionKey)
@@ -473,6 +540,8 @@ public sealed class GroveTerminalDaemonServer : IDisposable
         var env = request.EnvironmentVariables is not null
             ? new Dictionary<string, string>(request.EnvironmentVariables, StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Lets a process inside this terminal know which session it is (`grove agent` refuses to message itself).
+        env["GROVE_TERMINAL_KEY"] = sessionKey;
 
         var options = new PowerShellSessionOptions(
             workingDir,
@@ -489,7 +558,9 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             inner,
             _replayBufferMaxChars,
             onSessionExited: OnManagedSessionExited,
-            onAgentEnded: ReportAgentEnded);
+            onAgentEnded: ReportAgentEnded,
+            initialCols: options.InitialCols,
+            initialRows: options.InitialRows);
         created.NoteLaunchCommand(request.StartupCommand);
 
         if (!_sessions.TryAdd(sessionKey, created))
@@ -939,6 +1010,9 @@ public sealed class GroveTerminalDaemonServer : IDisposable
         private readonly object _bufferSync = new();
         private readonly StringBuilder _replayBuffer = new();
         private readonly ConcurrentDictionary<Guid, DaemonClientSubscriber> _subscribers = new();
+        // Size the PTY was last set to; the replay stream was laid out for it, so a read re-plays it at the same size.
+        private int _ptyCols;
+        private int _ptyRows;
         private bool _disposed;
 
         public string SessionKey { get; }
@@ -956,8 +1030,12 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             IPowerShellSession session,
             int replayBufferMaxChars,
             Action<string, int> onSessionExited,
-            Action<string, AgentType>? onAgentEnded = null)
+            Action<string, AgentType>? onAgentEnded = null,
+            int initialCols = 120,
+            int initialRows = 30)
         {
+            _ptyCols = initialCols > 0 ? initialCols : 120;
+            _ptyRows = initialRows > 0 ? initialRows : 30;
             SessionKey = sessionKey;
             WorkingDirectory = workingDirectory;
             _session = session;
@@ -1019,6 +1097,8 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             // so neither WPF UI nor TUI clips or loses lines when both mirror the same session.
             var minCols = sized.Min(s => s.Cols);
             var minRows = sized.Min(s => s.Rows);
+            _ptyCols = minCols;
+            _ptyRows = minRows;
             _session.Resize(minCols, minRows);
         }
 
@@ -1029,7 +1109,44 @@ public sealed class GroveTerminalDaemonServer : IDisposable
             return _session.SendInputAsync(data);
         }
 
-        public void Resize(int cols, int rows) => _session.Resize(cols, rows);
+        public void Resize(int cols, int rows)
+        {
+            if (cols > 0 && rows > 0)
+            {
+                lock (_bufferSync)
+                {
+                    _ptyCols = cols;
+                    _ptyRows = rows;
+                }
+            }
+
+            _session.Resize(cols, rows);
+        }
+
+        /// <summary>
+        /// Recent output without attaching. Plain mode re-plays the replay buffer through a screen buffer of the
+        /// PTY's size, so cursor-addressed TUIs come out as the lines the user saw instead of escape-code noise.
+        /// </summary>
+        public string ReadText(bool raw, int maxLines)
+        {
+            string snapshot;
+            int cols, rows;
+            lock (_bufferSync)
+            {
+                snapshot = _replayBuffer.ToString();
+                cols = _ptyCols;
+                rows = _ptyRows;
+            }
+
+            if (raw)
+            {
+                return snapshot;
+            }
+
+            var screen = new VtScreenBuffer(cols, rows);
+            screen.Feed(snapshot);
+            return screen.GetPlainText(maxLines);
+        }
 
         public void Restart()
         {

@@ -4,6 +4,10 @@ using System.Text.Json;
 
 namespace Grove.Core.Core.Services;
 
+public sealed record DaemonReadResult(bool Ok, string? Text, bool IsRunning, string? ActiveAgent, string? Error);
+
+public sealed record DaemonSendResult(bool Ok, string? Error);
+
 /// <summary>
 /// Control-plane helper for querying and controlling a running <see cref="GroveTerminalDaemonServer"/>.
 /// </summary>
@@ -68,6 +72,71 @@ public static class GroveTerminalDaemonClient
             cancellationToken).ConfigureAwait(false);
 
         return resp is not null && string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Reads a session's recent output without attaching to it (plain text unless <paramref name="raw"/>).</summary>
+    public static async Task<DaemonReadResult> ReadSessionAsync(
+        string sessionKey,
+        bool raw = false,
+        int maxLines = GroveTerminalDaemonProtocol.DefaultReadMaxLines,
+        string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 2000,
+        CancellationToken cancellationToken = default)
+    {
+        var resp = await SendOneShotAsync(
+            pipeName,
+            new DaemonClientMessage("read", SessionKey: sessionKey, Raw: raw, MaxLines: maxLines),
+            timeoutMs,
+            cancellationToken).ConfigureAwait(false);
+
+        if (resp is null)
+        {
+            return new DaemonReadResult(false, null, false, null, "Terminal daemon is not reachable.");
+        }
+
+        if (!string.Equals(resp.Type, "read", StringComparison.OrdinalIgnoreCase))
+        {
+            return new DaemonReadResult(false, null, false, null, DescribeFailure(resp));
+        }
+
+        return new DaemonReadResult(true, resp.Data ?? string.Empty, resp.IsRunning ?? false, resp.ActiveAgent, null);
+    }
+
+    /// <summary>Types text into a session without attaching; <paramref name="submit"/> appends Enter in the same write.</summary>
+    public static async Task<DaemonSendResult> SendToSessionAsync(
+        string sessionKey,
+        string text,
+        bool submit = true,
+        string pipeName = GroveTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 2000,
+        CancellationToken cancellationToken = default,
+        bool paste = false)
+    {
+        var resp = await SendOneShotAsync(
+            pipeName,
+            new DaemonClientMessage("send", SessionKey: sessionKey, Data: text, Submit: submit, Paste: paste),
+            timeoutMs,
+            cancellationToken).ConfigureAwait(false);
+
+        if (resp is null)
+        {
+            return new DaemonSendResult(false, "Terminal daemon is not reachable.");
+        }
+
+        return string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase)
+            ? new DaemonSendResult(true, null)
+            : new DaemonSendResult(false, DescribeFailure(resp));
+    }
+
+    private static string DescribeFailure(DaemonServerMessage resp)
+    {
+        // The daemon outlives the app, so a freshly updated app can meet a daemon that predates read/send.
+        if (resp.Error is { } error && error.StartsWith("Unknown command", StringComparison.OrdinalIgnoreCase))
+        {
+            return "The running terminal daemon is older than this app (no read/send support). Restart it to upgrade.";
+        }
+
+        return resp.Error ?? $"Unexpected daemon response '{resp.Type}'.";
     }
 
     public static async Task<bool> EnqueueBufferedHookAsync(
