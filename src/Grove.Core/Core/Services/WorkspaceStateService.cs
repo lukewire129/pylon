@@ -12,6 +12,9 @@ public interface IWorkspaceStateService
     /// <summary>Raised after <see cref="DeleteProject"/> removes a workspace, so its open terminals can be closed.</summary>
     event EventHandler<ProjectDeletedEventArgs>? ProjectDeleted;
 
+    /// <summary>Raised after <see cref="DeleteWorktree"/> forgets a worktree, so per-worktree leftovers can be cleaned.</summary>
+    event EventHandler<WorktreeModel>? WorktreeDeleted;
+
     AppUiState? InitialUiState { get; }
     bool HasLoadedPersistedState { get; }
 
@@ -156,6 +159,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
     public event EventHandler? StateChanged;
     public event EventHandler<ProjectDeletedEventArgs>? ProjectDeleted;
+    public event EventHandler<WorktreeModel>? WorktreeDeleted;
 
     public AppUiState? InitialUiState { get; }
     public bool HasLoadedPersistedState { get; }
@@ -1964,6 +1968,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             return false;
         }
 
+        WorktreeModel removedWorktree;
         lock (_sync)
         {
             var idx = _worktrees.FindIndex(w => string.Equals(w.Id, worktreeId, StringComparison.OrdinalIgnoreCase));
@@ -1972,12 +1977,13 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 return false;
             }
 
-            var removed = _worktrees[idx];
+            removedWorktree = _worktrees[idx];
             _worktrees.RemoveAt(idx);
-            _subtasks.RemoveAll(s => string.Equals(s.WorktreeId, removed.Id, StringComparison.OrdinalIgnoreCase));
+            _subtasks.RemoveAll(s => string.Equals(s.WorktreeId, removedWorktree.Id, StringComparison.OrdinalIgnoreCase));
         }
 
         PersistIfStoreConfigured();
+        WorktreeDeleted?.Invoke(this, removedWorktree);
         StateChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }

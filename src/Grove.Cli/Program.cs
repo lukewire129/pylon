@@ -5,6 +5,7 @@ using Grove.Cli;
 using Grove.Core.Core.Services;
 
 var installer = new GrovePluginInstallerService();
+var skillInstaller = new GroveSkillInstallerService();
 
 if (args.Length == 0)
 {
@@ -47,6 +48,11 @@ switch (command)
         }
 
         Console.WriteLine($"Hook script: {installer.HookScriptPath}");
+        if (string.Equals(target, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            exitCode = Math.Max(exitCode, PrintSkillResults(skillInstaller.Install()));
+        }
+
         return exitCode;
     }
 
@@ -63,6 +69,11 @@ switch (command)
             {
                 exitCode = 1;
             }
+        }
+
+        if (string.Equals(target, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            exitCode = Math.Max(exitCode, PrintSkillResults(skillInstaller.Uninstall()));
         }
 
         return exitCode;
@@ -85,8 +96,16 @@ switch (command)
             Console.WriteLine($"           {item.ConfigPath}");
         }
 
+        Console.WriteLine();
+        PrintSkillStatus(skillInstaller);
         return 0;
     }
+
+    case "skill":
+        return HandleSkillCommand(args.Skip(1).ToArray(), skillInstaller);
+
+    case "agent":
+        return await HandleAgentCommandAsync(args.Skip(1).ToArray());
 
     case "daemon":
         return await HandleDaemonCommandAsync(args.Skip(1).ToArray());
@@ -463,6 +482,267 @@ static async Task<int> RunDoctorAsync(string[] subArgs)
     return GroveDoctor.ExitCode(findings);
 }
 
+static int PrintSkillResults(IReadOnlyList<GroveSkillResult> results)
+{
+    var exitCode = 0;
+    foreach (var r in results)
+    {
+        var mark = r.Succeeded ? "[OK]" : "[ERR]";
+        Console.WriteLine($"{mark} skill:{r.Agent,-8} {r.Message}");
+        if (r.Outcome is GroveSkillOutcome.Installed or GroveSkillOutcome.Updated or GroveSkillOutcome.Removed)
+        {
+            Console.WriteLine($"             {r.SkillFilePath}");
+        }
+
+        if (!r.Succeeded)
+        {
+            exitCode = 1;
+        }
+    }
+
+    return exitCode;
+}
+
+static void PrintSkillStatus(GroveSkillInstallerService skills)
+{
+    Console.WriteLine($"Skill '{GroveSkillContent.SkillName}' (grove agent list/read/send):");
+    foreach (var item in skills.GetStatus())
+    {
+        var state = !item.AgentPresent ? "NO AGENT" : item.IsInstalled ? (item.IsCurrent ? "INSTALLED" : "OUTDATED") : "NOT INSTALLED";
+        Console.WriteLine($"  {item.Agent,-8} [{state,-13}] {item.SkillFilePath}");
+    }
+}
+
+static int HandleSkillCommand(string[] subArgs, GroveSkillInstallerService skills)
+{
+    var sub = subArgs.Length == 0 ? "status" : subArgs[0].Trim().ToLowerInvariant();
+    switch (sub)
+    {
+        case "install":
+            return PrintSkillResults(skills.Install());
+        case "uninstall":
+            return PrintSkillResults(skills.Uninstall());
+        case "status":
+            PrintSkillStatus(skills);
+            return 0;
+        default:
+            Console.Error.WriteLine("Usage: grove skill [install|uninstall|status]");
+            return 1;
+    }
+}
+
+static bool TakeFlag(List<string> list, string flag)
+{
+    var i = list.FindIndex(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+    if (i < 0)
+    {
+        return false;
+    }
+
+    list.RemoveAt(i);
+    return true;
+}
+
+static string? TakeOption(List<string> list, string option)
+{
+    var i = list.FindIndex(a => string.Equals(a, option, StringComparison.OrdinalIgnoreCase));
+    if (i < 0 || i + 1 >= list.Count)
+    {
+        return null;
+    }
+
+    var value = list[i + 1];
+    list.RemoveRange(i, 2);
+    return value;
+}
+
+static async Task<int> HandleAgentCommandAsync(string[] subArgs)
+{
+    var sub = subArgs.Length == 0 ? "list" : subArgs[0].Trim().ToLowerInvariant();
+    var rest = subArgs.Skip(1).ToList();
+    var selfKey = Environment.GetEnvironmentVariable("GROVE_TERMINAL_KEY");
+
+    if (sub is not ("list" or "read" or "send" or "wait"))
+    {
+        Console.Error.WriteLine("Usage: grove agent list [--json] | read <target> [--lines N] [--raw] | send <target> <text...|-> [--no-enter] [--force] | wait <target> [--quiet SEC] [--timeout SEC]");
+        return 1;
+    }
+
+    if (await GroveTerminalDaemonClient.PingAsync() is null)
+    {
+        Console.Error.WriteLine("Grove PTY daemon is not running (open Grove first).");
+        return 1;
+    }
+
+    var sessions = await GroveTerminalDaemonClient.ListSessionsAsync();
+
+    if (sub == "list")
+    {
+        if (TakeFlag(rest, "--json"))
+        {
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(sessions, GroveTerminalDaemonProtocol.JsonOptions));
+            return 0;
+        }
+
+        if (sessions.Count == 0)
+        {
+            Console.WriteLine("No active Grove terminal sessions.");
+            return 0;
+        }
+
+        foreach (var s in sessions)
+        {
+            var me = string.Equals(s.SessionKey, selfKey, StringComparison.OrdinalIgnoreCase) ? "*" : " ";
+            Console.WriteLine($"{me} {s.SessionKey}\tagent={s.ActiveAgent ?? "-"}\trunning={s.IsRunning}\t{s.WorkingDirectory}");
+        }
+
+        return 0;
+    }
+
+    var raw = TakeFlag(rest, "--raw");
+    var noEnter = TakeFlag(rest, "--no-enter");
+    var force = TakeFlag(rest, "--force");
+    var linesText = TakeOption(rest, "--lines");
+    var quietText = TakeOption(rest, "--quiet");
+    var timeoutText = TakeOption(rest, "--timeout");
+    var lines = GroveTerminalDaemonProtocol.DefaultReadMaxLines;
+    if (linesText is not null && (!int.TryParse(linesText, out lines) || lines < 1))
+    {
+        Console.Error.WriteLine($"Invalid --lines value '{linesText}'.");
+        return 1;
+    }
+
+    if (rest.Count == 0)
+    {
+        Console.Error.WriteLine($"Missing <target>. Run 'grove agent list'.");
+        return 1;
+    }
+
+    var resolution = DaemonSessionResolver.Resolve(sessions, rest[0]);
+    if (resolution.Session is null)
+    {
+        if (resolution.IsAmbiguous)
+        {
+            Console.Error.WriteLine($"'{rest[0]}' matches {resolution.Candidates.Count} terminals; use a full session key:");
+            foreach (var c in resolution.Candidates)
+            {
+                Console.Error.WriteLine($"  {c.SessionKey}\tagent={c.ActiveAgent ?? "-"}\t{c.WorkingDirectory}");
+            }
+
+            return 2;
+        }
+
+        Console.Error.WriteLine($"No Grove terminal matches '{rest[0]}'. Run 'grove agent list'.");
+        return 1;
+    }
+
+    var target = resolution.Session;
+
+    if (sub == "read")
+    {
+        var read = await GroveTerminalDaemonClient.ReadSessionAsync(target.SessionKey, raw, lines);
+        if (!read.Ok)
+        {
+            Console.Error.WriteLine(read.Error);
+            return 1;
+        }
+
+        Console.WriteLine(read.Text);
+        return 0;
+    }
+
+    if (sub == "wait")
+    {
+        if (!int.TryParse(quietText ?? "5", out var quietSec) || quietSec < 1 ||
+            !int.TryParse(timeoutText ?? "300", out var timeoutSec) || timeoutSec < 1)
+        {
+            Console.Error.WriteLine("--quiet and --timeout must be whole seconds of 1 or more.");
+            return 1;
+        }
+
+        if (string.Equals(target.SessionKey, selfKey, StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine("That is this terminal; waiting on yourself would never end.");
+            return 1;
+        }
+
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSec);
+        while (true)
+        {
+            var probe = await GroveTerminalDaemonClient.ReadSessionAsync(target.SessionKey, maxLines: 1);
+            if (!probe.Ok)
+            {
+                // The daemon drops a session the moment its shell exits, so "not found" after we resolved it
+                // means it ended while we were waiting.
+                if (probe.Error == "Session not found.")
+                {
+                    Console.WriteLine("exited");
+                    return 3;
+                }
+
+                Console.Error.WriteLine(probe.Error);
+                return 1;
+            }
+
+            if (!probe.IsRunning)
+            {
+                Console.WriteLine("exited");
+                return 3;
+            }
+
+            if (probe.IdleMs >= quietSec * 1000L)
+            {
+                Console.WriteLine($"quiet for {probe.IdleMs / 1000}s");
+                return 0;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                Console.Error.WriteLine($"timeout after {timeoutSec}s (terminal still producing output)");
+                return 4;
+            }
+
+            await Task.Delay(500);
+        }
+    }
+
+    // send
+    if (string.Equals(target.SessionKey, selfKey, StringComparison.OrdinalIgnoreCase))
+    {
+        Console.Error.WriteLine("That is this terminal; refusing to send to yourself.");
+        return 1;
+    }
+
+    if (target.ActiveAgent is null && !force)
+    {
+        Console.Error.WriteLine("No agent is detected in that terminal, so the text would run as a shell command. Use --force if that is intended.");
+        return 1;
+    }
+
+    var text = string.Join(' ', rest.Skip(1));
+    if (text == "-")
+    {
+        text = (await Console.In.ReadToEndAsync()).TrimEnd('\r', '\n');
+    }
+
+    if (string.IsNullOrWhiteSpace(text))
+    {
+        Console.Error.WriteLine("Nothing to send.");
+        return 1;
+    }
+
+    var sent = await GroveTerminalDaemonClient.SendToSessionAsync(
+        target.SessionKey, text, submit: !noEnter, paste: text.Contains('\n') ? true : null);
+    if (!sent.Ok)
+    {
+        Console.Error.WriteLine(sent.Error);
+        return 1;
+    }
+
+    Console.WriteLine($"Sent to {target.SessionKey}.");
+    return 0;
+}
+
 static void PrintUsage()
 {
     Console.WriteLine("Grove CLI — Terminal Workspace, Agent Hook & PTY Daemon Manager");
@@ -472,7 +752,12 @@ static void PrintUsage()
     Console.WriteLine("  grove --ui | --app                         Launch Grove desktop UI (detached, returns prompt immediately)");
     Console.WriteLine("  grove --install <claude|codex|agy|all>     Install Grove lifecycle hooks");
     Console.WriteLine("  grove --uninstall <claude|codex|agy|all>   Remove Grove lifecycle hooks");
-    Console.WriteLine("  grove --status                             Show Grove paths, daemon, and hook status");
+    Console.WriteLine("  grove --status                             Show Grove paths, daemon, hook and skill status");
+    Console.WriteLine("  grove skill [install|uninstall|status]     Install the grove-agents skill into every installed agent");
+    Console.WriteLine("  grove agent list [--json]                  List running Grove terminals");
+    Console.WriteLine("  grove agent read <target> [--lines N]      Read another terminal's recent output");
+    Console.WriteLine("  grove agent send <target> <text|-> [--no-enter] [--force]  Type into another agent's terminal");
+    Console.WriteLine("  grove agent wait <target> [--quiet SEC] [--timeout SEC]    Wait until that terminal stops producing output");
     Console.WriteLine("  grove doctor [--report <file>]             Check state file, running Grove builds, hooks, PATH");
     Console.WriteLine("  grove --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");
     Console.WriteLine("  grove --daemon attach [index|query]        Mirror a running Grove terminal session");

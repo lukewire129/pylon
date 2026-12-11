@@ -223,8 +223,14 @@ public sealed class GroveWorkAndPluginTests
                     IsResume: false));
                 var switchBody = await rSwitch.Content.ReadFromJsonAsync<AgentHookEventResponse>(ApiJsonOptions);
                 Assert.NotNull(switchBody!.AdditionalContext);
-                Assert.Contains("JWT 토큰 만료", switchBody.AdditionalContext);
-                Assert.Contains("RefreshTokenService", switchBody.AdditionalContext);
+                // The injection is pointers, not an excerpt: the file it names holds the previous work,
+                // and the agent's own conversation log is offered for the full history.
+                Assert.Contains(stopBody.ContextFilePath!, switchBody.AdditionalContext);
+                Assert.Contains(transcriptPath, switchBody.AdditionalContext);
+                Assert.DoesNotContain("RefreshTokenService", switchBody.AdditionalContext);
+                var handoffFile = File.ReadAllText(stopBody.ContextFilePath!);
+                Assert.Contains("JWT 토큰 만료", handoffFile);
+                Assert.Contains("RefreshTokenService", handoffFile);
                 // Codex has no conversation yet: Claude's stays the resume target until Codex is prompted.
                 Assert.Equal("claude-sess-001", state.GetWorktree(wt.Id)!.RunSessionId);
                 Assert.Equal(AgentType.Claude, state.GetWorktree(wt.Id)!.RunAgentType);
@@ -544,7 +550,9 @@ public sealed class GroveWorkAndPluginTests
                 Assert.NotNull(startResp);
                 Assert.True(startResp!.Matched);
                 Assert.NotNull(startResp.AdditionalContext);
-                Assert.Contains("Named Pipe IPC", startResp.AdditionalContext);
+                var handoffPath = contextService.GetContextFilePath(wt.Id);
+                Assert.Contains(handoffPath, startResp.AdditionalContext);
+                Assert.Contains("Named Pipe IPC", File.ReadAllText(handoffPath));
             }
             finally
             {
