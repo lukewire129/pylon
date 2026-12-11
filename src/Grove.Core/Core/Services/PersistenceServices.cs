@@ -176,11 +176,6 @@ public sealed class JsonAppStateStore : IAppStateStore
             }
         });
 
-        if (!TryGetPropertyCaseInsensitive(root, "workflowRules", out _, out var rulesNode) || rulesNode is null)
-        {
-            root["workflowRules"] = new JsonArray();
-        }
-
         MigrateArrayItems(root, "worktrees", item =>
         {
             MigratePropertyIfMissing(item, "workId", LegacyWorkIdKey);

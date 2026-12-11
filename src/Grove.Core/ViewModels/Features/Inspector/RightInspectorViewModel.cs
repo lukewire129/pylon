@@ -383,20 +383,10 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActiveBot))]
-    [NotifyPropertyChangedFor(nameof(IsActiveBotChief))]
     [NotifyPropertyChangedFor(nameof(HasActiveBotDescription))]
     [NotifyPropertyChangedFor(nameof(HasActiveBotActivity))]
     [NotifyPropertyChangedFor(nameof(ActiveBotRolePresetDisplayName))]
     private BotModel? _activeBot;
-
-    [ObservableProperty]
-    private int _chiefActiveWorkflowRuleCount;
-
-    [ObservableProperty]
-    private int _chiefTotalWorkflowRuleCount;
-
-    [ObservableProperty]
-    private bool _hasNoChiefWorkflowRules;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowHarnessTreeLoaded))]
@@ -532,7 +522,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public bool HasActiveWorktreeRunTimeText => !string.IsNullOrWhiteSpace(ActiveWorktreeRunTimeText);
 
     public bool HasActiveBot => ActiveBot is not null;
-    public bool IsActiveBotChief => ActiveBot?.IsChief == true;
     public bool HasActiveBotDescription => !string.IsNullOrWhiteSpace(ActiveBot?.Description);
     public bool HasActiveBotActivity => !string.IsNullOrWhiteSpace(ActiveBot?.CurrentActivity);
     public string ActiveBotRolePresetDisplayName => ActiveBot is null
@@ -568,7 +557,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public event EventHandler<(GitFileChange Change, DiffDocument Diff)>? DiffOpenRequested;
     public event EventHandler<(BotModel Bot, string FileName)>? BotHarnessDocumentRequested;
     public event EventHandler<(BotModel Bot, HarnessTreeNode Node, FileReadResult ReadResult)>? BotHarnessFileNodeOpened;
-    public event EventHandler? WorkflowProcessRequested;
     public event EventHandler<BotModel>? BotTerminalFocusRequested;
     public event EventHandler<WorkModel>? BotWorkSelected;
     public event EventHandler<WorktreeModel>? BotWorktreeSelected;
@@ -1535,12 +1523,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenWorkflowProcess()
-    {
-        WorkflowProcessRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    [RelayCommand]
     private void SelectWorkOpenProject(WorkOpenProjectSummary? summary)
     {
         if (summary is null)
@@ -1634,14 +1616,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         try
         {
             _botHarnessService.ScaffoldHarness(ActiveBot);
-            if (ActiveBot.IsChief)
-            {
-                _botHarnessService.SyncWorkflowDocument(
-                    ActiveBot,
-                    _workspaceState.GetWorkflowRules(),
-                    _workspaceState.GetAllBots());
-            }
-
             PopulateBotDetails(ActiveBot);
             await LoadHarnessTreeForActiveBotAsync(ActiveBot);
             StatusNotice?.Invoke(this, $"'{ActiveBot.Name}' 하네스 폴더를 초기화했습니다.");
@@ -2482,14 +2456,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             PopulateEditBotDraft(bot);
         }
 
-        RefreshChiefWorkflowSummary();
-    }
-
-    private void RefreshChiefWorkflowSummary()
-    {
-        ChiefActiveWorkflowRuleCount = 0;
-        ChiefTotalWorkflowRuleCount = 0;
-        HasNoChiefWorkflowRules = false;
     }
 
     private void SyncAvailableBotRolePresets(bool isChief)
@@ -2536,9 +2502,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         IsCreatingHarnessEntry = false;
         NewHarnessEntryName = string.Empty;
         NewHarnessEntryValidationError = null;
-        ChiefActiveWorkflowRuleCount = 0;
-        ChiefTotalWorkflowRuleCount = 0;
-        HasNoChiefWorkflowRules = false;
         HasActiveBotWorks = false;
         HasActiveBotWorktrees = false;
         IsEditingBotSettings = false;

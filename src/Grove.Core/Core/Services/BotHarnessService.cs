@@ -19,10 +19,6 @@ public interface IBotHarnessService
     bool DeleteHarnessDirectory(string? harnessPath);
     string EnsureHarnessFile(BotModel bot, string fileName);
     BotHarnessInfo ReadHarnessInfo(BotModel bot);
-    string SyncWorkflowDocument(
-        BotModel chiefBot,
-        IReadOnlyList<WorkflowRuleModel> rules,
-        IReadOnlyList<BotModel> allBots);
     void SyncOrchestratorInstructions(BotModel chiefBot, IReadOnlyList<ProjectModel> projects) { }
     Task<HarnessTreeLoadResult> LoadHarnessTreeAsync(
         string? harnessPath,
@@ -47,7 +43,6 @@ public sealed class BotHarnessService : IBotHarnessService
     public const string MemoryFileName = "MEMORY.md";
     public const string AgentsFileName = "AGENTS.md";
     public const string ClaudeFileName = "CLAUDE.md";
-    public const string WorkflowFileName = "WORKFLOW.md";
 
     private const int MaxHarnessTreeDepth = 8;
     private const int MaxHarnessEntriesPerDirectory = 200;
@@ -62,8 +57,7 @@ public sealed class BotHarnessService : IBotHarnessService
     {
         SoulFileName,
         MemoryFileName,
-        AgentsFileName,
-        WorkflowFileName
+        AgentsFileName
     };
 
     private static readonly HashSet<string> IgnoredHarnessDirectories = new(StringComparer.OrdinalIgnoreCase)
@@ -152,11 +146,6 @@ public sealed class BotHarnessService : IBotHarnessService
         if (bot.IsChief)
         {
             WriteIfMissing(
-                Path.Combine(harnessPath, WorkflowFileName),
-                BuildWorkflowMarkdown(bot, [], []),
-                created,
-                preserved);
-            WriteIfMissing(
                 Path.Combine(harnessPath, ClaudeFileName),
                 BuildOrchestratorGuideMarkdown(bot, []),
                 created,
@@ -193,9 +182,7 @@ public sealed class BotHarnessService : IBotHarnessService
     {
         var resolvedPath = TryNormalizeHarnessPath(bot.HarnessPath);
         var folderExists = !string.IsNullOrWhiteSpace(resolvedPath) && Directory.Exists(resolvedPath);
-        var documentNames = bot.IsChief
-            ? new[] { SoulFileName, MemoryFileName, AgentsFileName, WorkflowFileName, BotConfigFileName }
-            : new[] { SoulFileName, MemoryFileName, AgentsFileName, BotConfigFileName };
+        var documentNames = new[] { SoulFileName, MemoryFileName, AgentsFileName, BotConfigFileName };
 
         var documents = new List<BotHarnessDocumentStatus>(documentNames.Length);
         foreach (var fileName in documentNames)
@@ -409,22 +396,6 @@ public sealed class BotHarnessService : IBotHarnessService
 
         File.WriteAllText(filePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         created.Add(filePath);
-    }
-
-    public string SyncWorkflowDocument(
-        BotModel chiefBot,
-        IReadOnlyList<WorkflowRuleModel> rules,
-        IReadOnlyList<BotModel> allBots)
-    {
-        var harnessPath = string.IsNullOrWhiteSpace(chiefBot.HarnessPath)
-            ? GetDefaultHarnessPath(chiefBot.IsChief ? "chief" : chiefBot.Name)
-            : Path.GetFullPath(chiefBot.HarnessPath.Trim());
-
-        Directory.CreateDirectory(harnessPath);
-        var workflowPath = Path.Combine(harnessPath, WorkflowFileName);
-        var markdown = BuildWorkflowMarkdown(chiefBot, rules, allBots);
-        AtomicFileWriter.WriteAllText(workflowPath, markdown);
-        return workflowPath;
     }
 
     public void SyncOrchestratorInstructions(BotModel chiefBot, IReadOnlyList<ProjectModel> projects)
@@ -860,67 +831,6 @@ public sealed class BotHarnessService : IBotHarnessService
         return string.Empty;
     }
 
-    private static string BuildWorkflowMarkdown(
-        BotModel chiefBot,
-        IReadOnlyList<WorkflowRuleModel> rules,
-        IReadOnlyList<BotModel> allBots)
-    {
-        var botLookup = allBots.ToDictionary(b => b.Id, b => b, StringComparer.OrdinalIgnoreCase);
-        var orderedRules = rules.OrderBy(r => r.Order).ToList();
-        var activeCount = orderedRules.Count(r => r.IsEnabled);
-
-        var sb = new StringBuilder();
-        sb.AppendLine($"# WORKFLOW — {chiefBot.Name} 업무 프로세스 (위임 규칙)");
-        sb.AppendLine();
-        sb.AppendLine("> 이 문서는 Grove `state.json`과 양방향 동기화되는 단일 진실 원천(SSoT) 요약본입니다.");
-        sb.AppendLine("> 대화 중 오너와 새 위임 규칙을 합의하면 `$GROVE_API_URL/api/workflows` (`GET`/`POST`/`PUT`/`DELETE`)로 즉시 반영할 수 있습니다.");
-        sb.AppendLine();
-        sb.AppendLine($"- **메인 비서:** {chiefBot.Name} (`{chiefBot.Id}` · `{chiefBot.AgentBadge}`)");
-        sb.AppendLine($"- **활성 규칙:** {activeCount} / 전체 {orderedRules.Count}");
-        sb.AppendLine();
-
-        if (orderedRules.Count == 0)
-        {
-            sb.AppendLine("## 등록된 위임 규칙 없음");
-            sb.AppendLine("- 아직 등록된 업무 프로세스 규칙이 없습니다. Grove 「업무 프로세스」 탭 또는 `/api/workflows`로 규칙을 추가하세요.");
-            return sb.ToString();
-        }
-
-        sb.AppendLine("## 위임 규칙 목록");
-        sb.AppendLine();
-
-        for (var i = 0; i < orderedRules.Count; i++)
-        {
-            var rule = orderedRules[i];
-            var stateBadge = rule.IsEnabled ? "활성" : "비활성";
-            sb.AppendLine($"### {i + 1}. [{stateBadge}] {rule.Condition}");
-            sb.AppendLine($"- **규칙 ID:** `{rule.Id}`");
-
-            var routeParts = new List<string> { "나", chiefBot.Name };
-            for (var s = 0; s < rule.Steps.Count; s++)
-            {
-                var step = rule.Steps[s];
-                var botName = botLookup.TryGetValue(step.BotId, out var matched)
-                    ? $"{matched.Name} (`{matched.AgentBadge}`)"
-                    : $"`{step.BotId}`";
-                var stepLabel = string.IsNullOrWhiteSpace(step.ActionNote)
-                    ? $"{s + 1}단계: {botName}"
-                    : $"{s + 1}단계: {botName} — {step.ActionNote}";
-                routeParts.Add(stepLabel);
-            }
-
-            sb.AppendLine($"- **흐름:** {string.Join(" → ", routeParts)}");
-            if (!string.IsNullOrWhiteSpace(rule.Guidance))
-            {
-                sb.AppendLine($"- **원칙/메모:** {rule.Guidance}");
-            }
-
-            sb.AppendLine();
-        }
-
-        return sb.ToString();
-    }
-
     private static string BuildBotJson(BotModel bot, string harnessPath)
     {
         var document = new
@@ -962,10 +872,6 @@ public sealed class BotHarnessService : IBotHarnessService
 
     private static string BuildAgentsTemplate(BotModel bot)
     {
-        var workflowLine = bot.IsChief
-            ? "3. `WORKFLOW.md` — 오너와 합의된 전문 봇 위임 규칙 확인 및 `/api/workflows` 동기화\r\n4. `skills/` — 프로젝트 전용 스킬 및 체크리스트 로드\r\n5. `bot.json` — 연결 에이전트(`" + bot.AgentBadge + "`)와 기본 승인 정책 확인"
-            : "3. `skills/` — 프로젝트 전용 스킬 및 체크리스트 로드\r\n4. `bot.json` — 연결 에이전트(`" + bot.AgentBadge + "`)와 기본 승인 정책 확인";
-
         return $"""
             # AGENTS — {bot.Name}
 
@@ -973,7 +879,8 @@ public sealed class BotHarnessService : IBotHarnessService
 
             1. `SOUL.md` — 봇의 정체성, 역할 프리셋(`{bot.RolePreset}`), 작업 원칙 확인
             2. `MEMORY.md` 및 `memory/` — 최근 결정 사항, 제약, 이어받을 작업 맥락 확인
-            {workflowLine}
+            3. `skills/` — 프로젝트 전용 스킬 및 체크리스트 로드
+            4. `bot.json` — 연결 에이전트(`{bot.AgentBadge}`)와 기본 승인 정책 확인
 
             ## 작업 규칙
             - 중요한 설계 결정이나 회귀 위험 요소는 작업 종료 전 `MEMORY.md`에 짧게 남깁니다.

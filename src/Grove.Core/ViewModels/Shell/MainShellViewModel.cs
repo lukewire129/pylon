@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Grove.Core.Core.Domain;
+using Grove.Core.Core.Scratch;
 using Grove.Core.Core.Services;
 using Grove.Core.Core.Workers;
 using Grove.Core.ViewModels.Features.Inspector;
@@ -225,7 +226,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         _isDarkTheme = _themeService.IsDarkTheme;
 
         Sidebar.BotClicked += OnBotClicked;
-        Sidebar.WorkflowProcessRequested += OnWorkflowProcessRequested;
         Sidebar.ProjectClicked += OnProjectClicked;
         Sidebar.WorktreeClicked += OnWorktreeClicked;
         Workspace.WorktreeIdForPath = FindWorktreeIdForPath;
@@ -233,6 +233,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Sidebar.WorktreeCleanupRequested += (_, wt) => _ = CleanupWorktreeFromMenuAsync(wt);
         Sidebar.BranchCreated += OnBranchCreated;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
+        InitScratch();
 
         Inspector.WorkScopeRequested += OnWorkScopeRequested;
         Inspector.WorkOpenProjectSelected += OnWorkOpenProjectSelected;
@@ -241,7 +242,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Inspector.HistoryOpenRequested += OnHistoryOpenRequested;
         Inspector.BotHarnessDocumentRequested += OnBotHarnessFileRequested;
         Inspector.BotHarnessFileNodeOpened += OnBotHarnessFileNodeOpened;
-        Inspector.WorkflowProcessRequested += OnWorkflowProcessRequested;
         Inspector.BotTerminalFocusRequested += OnBotTerminalFocusRequested;
         Inspector.BotWorkSelected += OnBotWorkSelected;
         Inspector.BotWorktreeSelected += OnBotWorktreeSelected;
@@ -281,12 +281,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
     private void ToggleTheme()
     {
         _themeService.ToggleTheme();
-    }
-
-    [RelayCommand]
-    public void OpenWorkflowProcess()
-    {
-        StatusMessage = "봇·업무 프로세스 탭은 제거되었습니다.";
     }
 
     [RelayCommand]
@@ -1414,6 +1408,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
 
         _isInitialized = true;
         PersistAppState();
+        _ = SyncScratchAsync();
         _gitHeadWatcher.SyncWatchedTargets(_workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees());
         _ = RefreshAllProjectsRemoteSyncAsync();
         if (_autoRefreshQuotasOnInit)
@@ -1606,7 +1601,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
                 Workspace.CapturePersistedTabs(),
                 Workspace.ActiveTab?.TabKey,
                 Workspace.HasSplitTab ? Workspace.SplitTab?.TabKey : null,
-                Workspace.HasSplitTab ? Workspace.SplitOrientation.ToString() : null);
+                Workspace.HasSplitTab ? Workspace.SplitOrientation.ToString() : null,
+                _scratchRootPath);
 
             _workspaceState.PersistState(uiState);
         }
@@ -1665,9 +1661,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
 
                     break;
 
-                case PersistedTabKind.WorkflowProcess:
-                    OpenWorkflowProcess();
-                    break;
             }
 
             if (restoredTerminal is not null && entry.HasTerminalSplit)
@@ -1801,9 +1794,28 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         Workspace.SwitchProjectScope(project.Id);
         LastViewStore.Write(project.Id, null, "app");
         _ = Inspector.LoadProjectAsync(project);
+        var isScratch = ScratchFolder.IsScratch(project.RootPath);
+        if (isScratch)
+        {
+            try
+            {
+                ScratchFolder.WriteHarness(project.RootPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                StatusMessage = $"낙서 지침 파일을 쓰지 못했습니다: {ex.Message}";
+            }
+        }
+
         _ = OpenWorkspaceTerminalAsync(project.RootPath, project.Name, project.Id, worktreeId: null, openNew: () =>
         {
             var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
+            // A scratch pad is a place to talk: reopening starts the agent even after the user ended it,
+            // unlike a code workspace where a plain shell is wanted for builds and git.
+            if (isScratch)
+            {
+                resumeCmd ??= ScratchAgentCommand();
+            }
             OpenPowerShellForPath(project.RootPath, project.Name, resumeCmd, resumeId, project.Id);
             StatusMessage = !string.IsNullOrWhiteSpace(resumeCmd)
                 ? $"작업공간 에이전트 복구: {project.Name}"
@@ -2560,11 +2572,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         return (Workspace.ActiveProjectId, "Workspace");
     }
 
-    private void OnWorkflowProcessRequested(object? sender, EventArgs e)
-    {
-        OpenWorkflowProcess();
-    }
-
     private void OnBotHarnessFileNodeOpened(object? sender, (BotModel Bot, HarnessTreeNode Node, FileReadResult ReadResult) args)
     {
         var fileTreeNode = new FileTreeNode
@@ -2988,6 +2995,12 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
                         string.Equals(i.WorktreeId, worktree.Id, StringComparison.OrdinalIgnoreCase) &&
                         i.Bucket is AgentActivityBucket.Running or AgentActivityBucket.WaitingForUser)))
             {
+                return;
+            }
+
+            if (worktree is null && project.GroupId == DefaultProjectGroupIds.Scratch && ScratchFolder.IsScratch(project.RootPath))
+            {
+                await OfferScratchCleanupAsync(project);
                 return;
             }
 

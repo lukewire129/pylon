@@ -273,16 +273,6 @@
                                    Command="{Binding FocusActiveBotTerminalCommand}"
                                    AutomationProperties.AutomationId="FocusActiveBotTerminalButton"
                                    AutomationProperties.Name="봇 터미널 열기" />
-                        <ui:Button Visibility="{Binding IsActiveBotChief, Converter={StaticResource BoolToVisibility}}"
-                                   Content="프로세스 맵 열기"
-                                   Icon="{ui:SymbolIcon Organization20}"
-                                   Appearance="Primary"
-                                   Padding="10,4"
-                                   FontSize="{StaticResource FontSizeSmall}"
-                                   Margin="0,0,0,4"
-                                   Command="{Binding OpenWorkflowProcessCommand}"
-                                   AutomationProperties.AutomationId="ChiefOpenWorkflowMapButton"
-                                   AutomationProperties.Name="업무 프로세스 맵 열기" />
                     </WrapPanel>
                 </StackPanel>
             </Border>
@@ -329,117 +319,6 @@
                                        Command="{Binding RefreshBotInspectorCommand}" />
                         </StackPanel>
                     </Border>
-
-                    <!-- Chief-only Section: Workflow Process Summary & Quick Toggle -->
-                    <StackPanel Visibility="{Binding IsActiveBotChief, Converter={StaticResource BoolToVisibility}}"
-                                AutomationProperties.AutomationId="ChiefWorkflowSummarySection">
-                        <StackPanel Margin="12,16,12,16">
-                            <DockPanel Margin="0,0,0,8">
-                                <StackPanel DockPanel.Dock="Right"
-                                            Orientation="Horizontal"
-                                            VerticalAlignment="Center">
-                                    <Border Style="{StaticResource AgentBadgeBorderStyle}" Margin="0,0,6,0">
-                                        <TextBlock FontFamily="{DynamicResource MonoFontFamily}"
-                                                   FontSize="{StaticResource FontSizeCaption}"
-                                                   Typography.NumeralAlignment="Tabular"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}">
-                                            <Run Text="{Binding ChiefActiveWorkflowRuleCount, Mode=OneWay}" />
-                                            <Run Text="/" />
-                                            <Run Text="{Binding ChiefTotalWorkflowRuleCount, Mode=OneWay}" />
-                                        </TextBlock>
-                                    </Border>
-                                    <ui:Button Content="맵 열기"
-                                               Appearance="Secondary"
-                                               Padding="8,3"
-                                               FontSize="{StaticResource FontSizeCaption}"
-                                               Command="{Binding OpenWorkflowProcessCommand}"
-                                               AutomationProperties.Name="프로세스 맵 열기" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon Symbol="Organization20"
-                                                   FontSize="14"
-                                                   Foreground="{DynamicResource AccentPrimaryBrush}"
-                                                   Margin="0,0,8,0" />
-                                    <TextBlock Text="업무 프로세스"
-                                               Style="{StaticResource SectionHeaderTextStyle}" />
-                                </StackPanel>
-                            </DockPanel>
-
-                            <ItemsControl ItemsSource="{Binding ChiefWorkflowRules}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{DynamicResource AppCanvasBrush}"
-                                                BorderBrush="{DynamicResource AppBorderBrush}"
-                                                BorderThickness="1"
-                                                CornerRadius="6"
-                                                Padding="8,6"
-                                                Margin="0,0,0,6">
-                                            <StackPanel>
-                                                <DockPanel>
-                                                    <StackPanel DockPanel.Dock="Right"
-                                                                Orientation="Horizontal"
-                                                                VerticalAlignment="Center"
-                                                                Margin="6,0,0,0">
-                                                        <ui:Button Icon="{ui:SymbolIcon ArrowUp16}"
-                                                                   Appearance="Transparent"
-                                                                   MinWidth="22"
-                                                                   MinHeight="22"
-                                                                   Padding="2"
-                                                                   IsEnabled="{Binding CanMoveUp}"
-                                                                   ToolTip="위로 이동"
-                                                                   Command="{Binding DataContext.MoveChiefWorkflowRuleUpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                   CommandParameter="{Binding}" />
-                                                        <ui:Button Icon="{ui:SymbolIcon ArrowDown16}"
-                                                                   Appearance="Transparent"
-                                                                   MinWidth="22"
-                                                                   MinHeight="22"
-                                                                   Padding="2"
-                                                                   IsEnabled="{Binding CanMoveDown}"
-                                                                   ToolTip="아래로 이동"
-                                                                   Command="{Binding DataContext.MoveChiefWorkflowRuleDownCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                   CommandParameter="{Binding}" />
-                                                        <ui:ToggleSwitch IsChecked="{Binding IsEnabled, Mode=OneWay}"
-                                                                         Command="{Binding DataContext.ToggleChiefWorkflowRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                         CommandParameter="{Binding}"
-                                                                         Margin="4,0,0,0"
-                                                                         ToolTip="규칙 활성/비활성 전환" />
-                                                    </StackPanel>
-                                                    <TextBlock Text="{Binding Condition}"
-                                                               FontSize="{StaticResource FontSizeSmall}"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                                               TextWrapping="Wrap"
-                                                               VerticalAlignment="Center" />
-                                                </DockPanel>
-                                                <TextBlock Text="{Binding RouteSummaryText}"
-                                                           FontFamily="{DynamicResource MonoFontFamily}"
-                                                           FontSize="{StaticResource FontSizeCaption}"
-                                                           Foreground="{DynamicResource AccentPrimaryBrush}"
-                                                           TextWrapping="Wrap"
-                                                           Margin="0,4,0,0" />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-
-                            <StackPanel Visibility="{Binding HasNoChiefWorkflowRules, Converter={StaticResource BoolToVisibility}}"
-                                        Margin="0,4,0,0">
-                                <TextBlock Text="등록된 위임 규칙이 없습니다."
-                                           FontSize="{StaticResource FontSizeSmall}"
-                                           Foreground="{DynamicResource TextMutedBrush}"
-                                           Margin="0,0,0,6" />
-                                <ui:Button Content="프로세스 맵에서 규칙 추가"
-                                           Appearance="Secondary"
-                                           HorizontalAlignment="Left"
-                                           Padding="10,4"
-                                           FontSize="{StaticResource FontSizeCaption}"
-                                           Command="{Binding OpenWorkflowProcessCommand}" />
-                            </StackPanel>
-                        </StackPanel>
-
-                        <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
-                    </StackPanel>
 
                     <!-- Section 1: Basic Settings (Read <-> Inline Edit) -->
                     <StackPanel Margin="12,16,12,16">

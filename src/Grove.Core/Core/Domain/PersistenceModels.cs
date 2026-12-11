@@ -4,8 +4,7 @@ public enum PersistedTabKind
 {
     AgentTerminal,
     PowerShellTerminal,
-    WorkGraph,
-    WorkflowProcess
+    WorkGraph
 }
 
 public sealed record BotSessionState(
@@ -36,7 +35,8 @@ public sealed record AppUiState(
     List<PersistedTabEntry> OpenTabs,
     string? ActiveTabKey,
     string? SplitTabKey = null,
-    string? SplitOrientation = null);
+    string? SplitOrientation = null,
+    string? ScratchRootPath = null);
 
 public sealed record AppPersistedState(
     int SchemaVersion,
@@ -47,8 +47,7 @@ public sealed record AppPersistedState(
     List<WorktreeModel> Worktrees,
     List<SubtaskModel> Subtasks,
     List<WorkModel> Works,
-    AppUiState Ui,
-    List<WorkflowRuleModel>? WorkflowRules = null)
+    AppUiState Ui)
 {
     /// <summary>
     /// 6: "tickets"/"ticketId" were renamed to "works"/"workId" (2026-12). Version 5 files written

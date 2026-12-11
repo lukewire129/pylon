@@ -7,8 +7,7 @@ public sealed record SeedData(
     List<WorktreeModel> Worktrees,
     List<SubtaskModel> Subtasks,
     List<WorkModel> Works,
-    List<ProjectGroupModel>? ProjectGroups = null,
-    List<WorkflowRuleModel>? WorkflowRules = null);
+    List<ProjectGroupModel>? ProjectGroups = null);
 
 public static class SampleWorkspaceSeed
 {
@@ -38,52 +37,6 @@ public static class SampleWorkspaceSeed
             BotRolePreset.Chief,
             LastWorkingDirectory: string.Empty,
             IsChief: true);
-    }
-
-    public static List<WorkflowRuleModel> CreateDefaultWorkflowRules()
-    {
-        return
-        [
-            new WorkflowRuleModel(
-                "wf-design-review",
-                "새 기능 설계 · 아키텍처 변경 요청",
-                [
-                    new WorkflowStepModel("bot-arch", "도메인 경계·API 계약 설계"),
-                    new WorkflowStepModel("bot-qa", "회귀 테스트 및 경계값 검증")
-                ],
-                "구현 전 인터페이스 계약을 먼저 합의하고, 완료 후 QA 검증을 거칩니다.",
-                IsEnabled: true,
-                Order: 0),
-            new WorkflowRuleModel(
-                "wf-ui-revamp",
-                "화면 레이아웃 · UI/UX 개선 요청",
-                [
-                    new WorkflowStepModel("bot-ui", "WPF·WebView2 화면 구현"),
-                    new WorkflowStepModel("bot-qa", "다크/라이트 테마·최소 폭 검증")
-                ],
-                "테마 토큰만 사용하고 로딩·빈 상태·오류·오래된 데이터 4상태를 포함합니다.",
-                IsEnabled: true,
-                Order: 1),
-            new WorkflowRuleModel(
-                "wf-security-check",
-                "인증 · 토큰 · 보안 정책 점검 요청",
-                [
-                    new WorkflowStepModel("bot-sec", "인증·토큰 보안 정책 점검"),
-                    new WorkflowStepModel("bot-qa", "실패·재사용 경계 시나리오 테스트")
-                ],
-                "인증·권한 변경은 보안봇 검토 후 승인 게이트를 통과해야 합니다.",
-                IsEnabled: true,
-                Order: 2),
-            new WorkflowRuleModel(
-                "wf-release-cleanup",
-                "작업 완료 · 빌드 확인 및 워크트리 정리",
-                [
-                    new WorkflowStepModel("bot-ci", "빌드 검증 및 완료 워크트리 정리")
-                ],
-                "단위 테스트 전량 통과 확인 후 완료된 워크트리를 안전하게 아카이브합니다.",
-                IsEnabled: true,
-                Order: 3)
-        ];
     }
 
     public static SeedData Create(string? detectedRepoPath = null, string? botsRootDirectory = null)
@@ -354,9 +307,7 @@ public static class SampleWorkspaceSeed
                 now.AddDays(-1))
         };
 
-        var workflowRules = CreateDefaultWorkflowRules();
-
-        return new SeedData(bots, projects, worktrees, subtasks, works, projectGroups, workflowRules);
+        return new SeedData(bots, projects, worktrees, subtasks, works, projectGroups);
     }
 
     private static string ResolveRealRepoPath(string? detectedRepoPath)
