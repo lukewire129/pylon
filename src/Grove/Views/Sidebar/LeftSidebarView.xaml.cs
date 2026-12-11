@@ -5,6 +5,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using Grove.Core.Core.Domain;
+using Grove.Windows;
 using Grove.Core.ViewModels.Features.Sidebar;
 
 namespace Grove.Views.Sidebar;
@@ -38,9 +39,63 @@ public partial class LeftSidebarView : UserControl
     private ProjectModel? _pendingDragProject;
     private DependencyObject? _dragSourceElement;
 
+    // Heights of the workspace / agent rows while both are open (the splitter turns them into pixels).
+    private GridLength _openWorkspaceHeight = new(1, GridUnitType.Star);
+    private GridLength _openAgentHeight = new(1, GridUnitType.Star);
+    private bool _bothSectionsWereOpen = true;
+
     public LeftSidebarView()
     {
         InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.OldValue is LeftSidebarViewModel oldVm)
+        {
+            oldVm.PropertyChanged -= OnSidebarPropertyChanged;
+        }
+
+        if (e.NewValue is LeftSidebarViewModel newVm)
+        {
+            newVm.PropertyChanged += OnSidebarPropertyChanged;
+            ApplySectionRows(newVm);
+        }
+    }
+
+    private void OnSidebarPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (sender is LeftSidebarViewModel vm &&
+            e.PropertyName is nameof(LeftSidebarViewModel.IsWorkspaceExpanded) or nameof(LeftSidebarViewModel.IsAgentActivityExpanded))
+        {
+            ApplySectionRows(vm);
+        }
+    }
+
+    /// <summary>
+    /// A collapsed section shrinks to its header; the open one takes the freed space. The splitter only
+    /// makes sense with both open, and their dragged sizes come back when both are open again.
+    /// </summary>
+    private void ApplySectionRows(LeftSidebarViewModel vm)
+    {
+        var workspaceRow = SidebarLayoutGrid.RowDefinitions[3];
+        var agentRow = SidebarLayoutGrid.RowDefinitions[5];
+        var bothOpen = vm.IsWorkspaceExpanded && vm.IsAgentActivityExpanded;
+
+        if (_bothSectionsWereOpen && !bothOpen)
+        {
+            _openWorkspaceHeight = workspaceRow.Height;
+            _openAgentHeight = agentRow.Height;
+        }
+
+        var star = new GridLength(1, GridUnitType.Star);
+        workspaceRow.Height = !vm.IsWorkspaceExpanded ? GridLength.Auto : bothOpen ? _openWorkspaceHeight : star;
+        workspaceRow.MinHeight = vm.IsWorkspaceExpanded ? 140 : 0;
+        agentRow.Height = !vm.IsAgentActivityExpanded ? GridLength.Auto : bothOpen ? _openAgentHeight : star;
+        agentRow.MinHeight = vm.IsAgentActivityExpanded ? 120 : 0;
+        WorkspaceActivitySplitter.Visibility = bothOpen ? Visibility.Visible : Visibility.Collapsed;
+        _bothSectionsWereOpen = bothOpen;
     }
 
     private void OnProjectPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -234,6 +289,38 @@ public partial class LeftSidebarView : UserControl
         var cleanupItem = new MenuItem { Header = "워크트리 정리..." };
         cleanupItem.Click += (_, _) => sidebar.RequestWorktreeCleanup(worktree);
         menu.Items.Add(cleanupItem);
+    }
+
+    private void OnScratchPadContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is not Button btn ||
+            btn.ContextMenu is not { } menu ||
+            btn.DataContext is not ScratchPadItem pad ||
+            DataContext is not LeftSidebarViewModel sidebar)
+        {
+            return;
+        }
+
+        var project = pad.Project;
+        menu.Items.Clear();
+        if (pad.IsPinned)
+        {
+            var unpinItem = new MenuItem { Header = "고정 해제" };
+            unpinItem.Click += (_, _) => sidebar.RequestScratchPinChange(project, null);
+            menu.Items.Add(unpinItem);
+            return;
+        }
+
+        var pinItem = new MenuItem { Header = "고정하고 이름 붙이기" };
+        pinItem.Click += (_, _) =>
+        {
+            var name = ScratchNameDialogWindow.Ask(Window.GetWindow(this), project.Name);
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                sidebar.RequestScratchPinChange(project, name);
+            }
+        };
+        menu.Items.Add(pinItem);
     }
 
     private void OnProjectButtonContextMenuOpening(object sender, ContextMenuEventArgs e)

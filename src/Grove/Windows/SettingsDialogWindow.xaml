@@ -129,6 +129,29 @@
                     </ItemsControl>
                 </Border>
 
+                <!-- Section 2: Scratch folder -->
+                <DockPanel Margin="0,0,0,8">
+                    <ui:Button DockPanel.Dock="Right"
+                               Content="폴더 선택"
+                               Appearance="Secondary"
+                               Padding="10,4"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Click="OnPickScratchRootClick"
+                               AutomationProperties.AutomationId="SettingsPickScratchRootButton" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="낙서장 폴더"
+                                   FontSize="{StaticResource FontSizeBody}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding ScratchRootDisplay}"
+                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,2,8,0" />
+                    </StackPanel>
+                </DockPanel>
+
                 <TextBlock Visibility="{Binding SettingsStatusMessage, Converter={StaticResource StringToVisibility}}"
                            Text="{Binding SettingsStatusMessage}"
                            FontSize="{StaticResource FontSizeCaption}"

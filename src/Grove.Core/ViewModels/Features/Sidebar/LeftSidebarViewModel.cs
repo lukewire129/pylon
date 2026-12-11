@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Grove.Core.Core.Domain;
+using Grove.Core.Core.Scratch;
 using Grove.Core.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -62,6 +63,9 @@ public sealed class SidebarAgentActivityGroup
         }
     }
 }
+
+/// <summary>One row of the sidebar's 낙서장 section.</summary>
+public sealed record ScratchPadItem(ProjectModel Project, bool IsPinned);
 
 public sealed partial class ProjectGroupNodeViewModel : ObservableObject
 {
@@ -149,6 +153,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
     public ObservableCollection<BotModel> Bots { get; } = [];
     public ObservableCollection<SidebarProjectGroup> ProjectGroups { get; } = [];
+    public ObservableCollection<ScratchPadItem> ScratchPads { get; } = [];
     public ObservableCollection<ProjectGroupNodeViewModel> GroupedProjects { get; } = [];
     public ObservableCollection<ProjectGroupModel> AvailableProjectGroups { get; } = [];
     public ObservableCollection<WorkOpenProjectSummary> OpenWorkProjects { get; } = [];
@@ -197,6 +202,18 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowAllScopeEmptyProjectsHint))]
     private bool _hasNoProjectGroups;
+
+    [ObservableProperty]
+    private bool _isScratchExpanded = true;
+
+    [ObservableProperty]
+    private bool _isWorkspaceExpanded = true;
+
+    [ObservableProperty]
+    private bool _isAgentActivityExpanded = true;
+
+    [ObservableProperty]
+    private bool _hasNoScratchPads = true;
 
     public bool ShowAllScopeEmptyProjectsHint => IsAllScope && HasNoProjectGroups;
 
@@ -348,6 +365,26 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             WorktreeCleanupRequested?.Invoke(this, worktree);
         }
     }
+
+    public event EventHandler? ScratchCreateRequested;
+    public event EventHandler<(ProjectModel Project, string? Name)>? ScratchPinChangeRequested;
+
+    [RelayCommand]
+    private void NewScratch() => ScratchCreateRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
+    private void ToggleScratchExpanded() => IsScratchExpanded = !IsScratchExpanded;
+
+    [RelayCommand]
+    private void ToggleWorkspaceExpanded() => IsWorkspaceExpanded = !IsWorkspaceExpanded;
+
+    [RelayCommand]
+    private void ToggleAgentActivityExpanded() => IsAgentActivityExpanded = !IsAgentActivityExpanded;
+
+    /// <summary>"고정하고 이름 붙이기" (name given) or "고정 해제" (name null) from a scratch item's context menu.</summary>
+    public void RequestScratchPinChange(ProjectModel project, string? name)
+        => ScratchPinChangeRequested?.Invoke(this, (project, name));
+
     public event EventHandler<(ProjectModel Project, string BranchName, bool CheckedOut)>? BranchCreated;
     public event EventHandler<string>? StatusNotice;
     public event EventHandler<(SidebarAgentActivityItem Item, string? DetachedSessionKey)>? AgentActivityKillRequested;
@@ -479,8 +516,22 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             ProjectGroups.Add(item);
         }
 
+        // Scratch pads have their own section; pinned first, then newest (folder names are timestamps).
+        ScratchPads.Clear();
+        foreach (var pad in _workspaceState.GetAllProjects()
+                     .Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
+                     .Select(p => new ScratchPadItem(p, ScratchFolder.IsPinned(p.RootPath)))
+                     .OrderByDescending(i => i.IsPinned)
+                     .ThenByDescending(i => Path.GetFileName(i.Project.RootPath), StringComparer.Ordinal))
+        {
+            ScratchPads.Add(pad);
+        }
+
+        HasNoScratchPads = ScratchPads.Count == 0;
+
         GroupedProjects.Clear();
         var hierarchy = _workspaceState.GetSidebarProjectHierarchy(workId)
+            .Where(c => !string.Equals(c.Group.Id, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
             .Where(c => !string.Equals(c.Group.Id, DefaultProjectGroupIds.Uncategorized, StringComparison.OrdinalIgnoreCase) || c.Projects.Count > 0)
             .OrderByDescending(c => string.Equals(c.Group.Id, DefaultProjectGroupIds.Uncategorized, StringComparison.OrdinalIgnoreCase));
 

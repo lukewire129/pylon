@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Grove.Core.Core.Domain;
+using Grove.Core.Core.Scratch;
 using Grove.Core.Core.Services;
 using Microsoft.Extensions.Hosting;
 
@@ -178,6 +179,7 @@ public sealed class AgentHookProcessor
 
         string? additionalContext = null;
         string? contextFilePath = null;
+        var isScratch = ScratchFolder.IsScratch(updated.RootPath);
         if (eventName is "stop" or "turn_complete" or "completed")
         {
             var snapshot = _worktreeContextService.UpdateFromHook(
@@ -187,6 +189,14 @@ public sealed class AgentHookProcessor
                 projTranscriptPath,
                 explicitSummary: payload.Summary);
             contextFilePath = snapshot.ContextFilePath;
+            if (isScratch)
+            {
+                ScratchConversation.AppendLastTurn(updated.RootPath, agentType, projTranscriptPath);
+            }
+        }
+        else if (eventName == "session_start" && isScratch)
+        {
+            additionalContext = ScratchContext.BuildSessionStartContext(updated.RootPath, payload.IsResume);
         }
         else if (eventName == "session_start")
         {
