@@ -2341,7 +2341,11 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
     /// Opens the worktree's terminal and runs <paramref name="launchCommand"/> (an agent with its first prompt) in it.
     /// Used by "start agent from a plugin card" after the user confirmed the preview.
     /// </summary>
-    public void StartAgent(string worktreeId, AgentType agentType, string launchCommand)
+    public void StartAgent(string worktreeId, AgentType agentType, string launchCommand) =>
+        StartAgentCore(worktreeId, agentType, launchCommand, background: false);
+
+    /// <param name="background">Open the card without taking over the view: whatever card was in front stays in front.</param>
+    private void StartAgentCore(string worktreeId, AgentType agentType, string launchCommand, bool background)
     {
         var worktree = _workspaceState.GetWorktree(worktreeId)
             ?? throw new InvalidOperationException("워크트리를 찾을 수 없습니다.");
@@ -2352,12 +2356,194 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
             ? projectRoot
             : (projects.FirstOrDefault(p => p.IsRealPath)?.RootPath ?? Directory.GetCurrentDirectory());
 
+        var previousActive = background ? Workspace.ActiveTab : null;
         _workspaceState.SetWorktreeStatus(worktree.Id, WorkStatus.InProgress);
         _ = OpenWorkspaceTerminalAsync(worktree.Path, worktree.Name, worktree.ProjectId, worktree.Id, openNew: () =>
         {
             Workspace.OpenOrFocusWorktreeResumeTerminal(worktree, agentType, launchCommand, null, bot, projects, fallbackDir);
+            if (previousActive is not null && Workspace.Tabs.Contains(previousActive))
+            {
+                Workspace.ActiveTab = previousActive;
+            }
+
             StatusMessage = $"에이전트 시작: {worktree.Name} ({AgentTypeMetadata.ToBadgeText(agentType)})";
         });
+    }
+
+    /// <summary>
+    /// `grove card open` from an agent: another agent card beside the caller's own card (an existing card in that
+    /// direction is reused), or, with a branch, a new worktree whose agent starts in its own workspace.
+    /// Called on the pipe thread; UI work goes through the dispatcher.
+    /// </summary>
+    public AgentHookEventResponse OpenCardFromAgent(AgentHookEventRequest request)
+    {
+        static AgentHookEventResponse Fail(string message) =>
+            new(false, null, WorktreeRunStatus.Idle, Message: message);
+
+        try
+        {
+            var handoff = request.HandoffFile?.Trim();
+            if (!string.IsNullOrWhiteSpace(handoff) && !File.Exists(handoff))
+            {
+                return Fail($"넘길 요약 파일이 없습니다: {handoff}");
+            }
+
+            var result = Fail("처리하지 못했습니다.");
+            string? projectId = null;
+            var agent = AgentType.Claude;
+            var wantsNewWorktree = !string.IsNullOrWhiteSpace(request.BranchName);
+            var shellOnly = string.Equals(request.AgentType?.Trim(), "shell", StringComparison.OrdinalIgnoreCase);
+            if (shellOnly && (wantsNewWorktree || !string.IsNullOrWhiteSpace(handoff)))
+            {
+                return Fail("--shell은 --dir과만 쓸 수 있고 --handoff와는 함께 쓸 수 없습니다.");
+            }
+
+            _dispatcher.Invoke(() =>
+            {
+                var origin = Workspace.FindTerminalByKey(request.OriginKey);
+                agent = ResolveCardAgent(request.AgentType, origin);
+                if (wantsNewWorktree)
+                {
+                    projectId = origin?.ProjectId;
+                    if (string.IsNullOrWhiteSpace(projectId) && !string.IsNullOrWhiteSpace(origin?.WorktreeId))
+                    {
+                        projectId = _workspaceState.GetWorktree(origin.WorktreeId)?.ProjectId;
+                    }
+                }
+                else
+                {
+                    result = OpenCardBesideOrigin(request, origin, shellOnly ? null : agent, handoff);
+                }
+            });
+
+            // Creating the worktree runs git: keep it off the UI thread, then start the agent on it.
+            return wantsNewWorktree ? OpenCardInNewWorktree(request, projectId, agent, handoff) : result;
+        }
+        catch (Exception ex)
+        {
+            return Fail($"카드를 열지 못했습니다: {ex.Message}");
+        }
+    }
+
+    private AgentType ResolveCardAgent(string? requested, TerminalTabViewModel? origin)
+    {
+        if (AgentTypeMetadata.TryParseAgentType(requested, out var parsed))
+        {
+            return parsed;
+        }
+
+        if (origin?.GetFirstActiveAgentInAnyPane() is { } running)
+        {
+            return running;
+        }
+
+        var worktree = string.IsNullOrWhiteSpace(origin?.WorktreeId) ? null : _workspaceState.GetWorktree(origin.WorktreeId);
+        return worktree?.RunAgentType ?? AgentType.Claude;
+    }
+
+    /// <summary>The command that starts the agent, with a first prompt pointing at the hand-over file when given.</summary>
+    private static string? BuildCardLaunchCommand(AgentType agent, string? handoffFile)
+    {
+        if (!string.IsNullOrWhiteSpace(handoffFile))
+        {
+            return Grove.Core.Core.Plugins.AgentStart.AgentStartContext.BuildLaunchCommand(agent, handoffFile);
+        }
+
+        return agent switch
+        {
+            AgentType.Claude => "claude",
+            AgentType.Codex => "codex",
+            _ => null
+        };
+    }
+
+    /// <param name="agent">The agent to start in the new card; null for a plain shell card.</param>
+    private AgentHookEventResponse OpenCardBesideOrigin(
+        AgentHookEventRequest request, TerminalTabViewModel? origin, AgentType? agent, string? handoff)
+    {
+        static AgentHookEventResponse Fail(string message) =>
+            new(false, null, WorktreeRunStatus.Idle, Message: message);
+
+        if (origin is null)
+        {
+            return Fail("열린 Grove 카드 안의 터미널에서 실행해야 합니다 (GROVE_TERMINAL_KEY를 찾지 못했습니다).");
+        }
+
+        var zone = (request.Direction ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "left" => TileDropZone.Left,
+            "right" => TileDropZone.Right,
+            "up" or "top" => TileDropZone.Top,
+            "down" or "bottom" => TileDropZone.Bottom,
+            _ => TileDropZone.Center
+        };
+        if (zone == TileDropZone.Center)
+        {
+            return Fail("방향은 left / right / up / down 중 하나여야 합니다.");
+        }
+
+        var neighbor = Workspace.FindNeighborTile(origin, zone);
+        if (neighbor is TerminalTabViewModel existing)
+        {
+            return new AgentHookEventResponse(true, existing.WorktreeId, WorktreeRunStatus.Idle,
+                Message: $"그 방향에 있는 카드를 재사용합니다: {existing.Label}", SessionKey: existing.TabKey);
+        }
+
+        if (neighbor is not null)
+        {
+            return Fail("그 방향에는 터미널이 아닌 카드가 있습니다. 다른 방향을 고르거나 먼저 그 카드를 닫아 주세요.");
+        }
+
+        string? launch = null;
+        string? badge = null;
+        if (agent is { } wanted)
+        {
+            launch = BuildCardLaunchCommand(wanted, handoff);
+            if (launch is null)
+            {
+                return Fail($"{AgentTypeMetadata.ToBadgeText(wanted)} 에이전트는 카드에서 시작할 수 없습니다 (claude, codex만 지원).");
+            }
+
+            badge = AgentTypeMetadata.ToBadgeText(wanted);
+        }
+
+        var tab = Workspace.OpenAgentCardBeside(origin, zone, badge is null ? $"{origin.Label} · shell" : $"{origin.Label} · {badge}", launch, badge);
+        StatusMessage = $"카드 열기: {tab.Label}";
+        return new AgentHookEventResponse(true, tab.WorktreeId, WorktreeRunStatus.Idle,
+            Message: $"새 카드를 열었습니다 ({badge ?? "shell"}, {request.Direction}).", SessionKey: tab.TabKey);
+    }
+
+    private AgentHookEventResponse OpenCardInNewWorktree(
+        AgentHookEventRequest request, string? projectId, AgentType agent, string? handoff)
+    {
+        static AgentHookEventResponse Fail(string message) =>
+            new(false, null, WorktreeRunStatus.Idle, Message: message);
+
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            return Fail("새 작업을 만들 프로젝트를 알 수 없습니다. 프로젝트나 워크트리 터미널 안에서 실행해 주세요.");
+        }
+
+        var launch = BuildCardLaunchCommand(agent, handoff);
+        if (launch is null)
+        {
+            return Fail($"{AgentTypeMetadata.ToBadgeText(agent)} 에이전트는 카드에서 시작할 수 없습니다 (claude, codex만 지원).");
+        }
+
+        var created = AgentHookProcessor.CreateWorktree(
+            _workspaceState,
+            new AgentHookEventRequest(AgentReviewRules.CreateWorktreeEvent, ProjectId: projectId, BranchName: request.BranchName));
+        if (!created.Matched || string.IsNullOrWhiteSpace(created.WorktreeId))
+        {
+            return created;
+        }
+
+        var worktreeId = created.WorktreeId;
+        _dispatcher.Invoke(() => StartAgentCore(worktreeId, agent, launch, background: true));
+        return new AgentHookEventResponse(true, worktreeId, WorktreeRunStatus.Idle,
+            Message: $"{created.Message}. {AgentTypeMetadata.ToBadgeText(agent)}를 시작했습니다.",
+            ProjectId: projectId,
+            SessionKey: TerminalSessionKey.ForWorktree(worktreeId));
     }
 
     private void OnWorkScopeRequested(object? sender, string workId)

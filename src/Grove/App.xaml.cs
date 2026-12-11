@@ -120,6 +120,8 @@ public partial class App : Application
 
             AgentStart = _host.Services.GetRequiredService<IAgentStartService>();
             AgentStart.TerminalOpener = _host.Services.GetRequiredService<MainShellViewModel>();
+            _host.Services.GetRequiredService<GroveHookPipeService>().CardOpener =
+                _host.Services.GetRequiredService<MainShellViewModel>().OpenCardFromAgent;
             mainWindow.Show();
 
             if (isSmokeTest)

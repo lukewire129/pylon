@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Grove.Cli;
+using Grove.Core.Core.Domain;
 using Grove.Core.Core.Services;
 
 var installer = new GrovePluginInstallerService();
@@ -106,6 +107,9 @@ switch (command)
 
     case "agent":
         return await HandleAgentCommandAsync(args.Skip(1).ToArray());
+
+    case "card":
+        return await HandleCardCommandAsync(args.Skip(1).ToArray());
 
     case "daemon":
         return await HandleDaemonCommandAsync(args.Skip(1).ToArray());
@@ -628,15 +632,86 @@ static string? TakeOption(List<string> list, string option)
     return value;
 }
 
+static async Task<int> HandleCardCommandAsync(string[] subArgs)
+{
+    const string usage = "Usage: grove card open (--dir left|right|up|down | --branch <name>) [--agent claude|codex | --shell] [--handoff <file>] [--json]";
+    if (subArgs.Length == 0 || !string.Equals(subArgs[0], "open", StringComparison.OrdinalIgnoreCase))
+    {
+        Console.Error.WriteLine(usage);
+        return 1;
+    }
+
+    var rest = subArgs.Skip(1).ToList();
+    var dir = TakeOption(rest, "--dir");
+    var branch = TakeOption(rest, "--branch");
+    var agent = TakeOption(rest, "--agent") ?? Environment.GetEnvironmentVariable("GROVE_AGENT");
+    var handoff = TakeOption(rest, "--handoff");
+    var json = TakeFlag(rest, "--json");
+    if (TakeFlag(rest, "--shell"))
+    {
+        agent = "shell";
+    }
+
+    if (rest.Count > 0 || (dir is null) == (branch is null))
+    {
+        Console.Error.WriteLine(usage);
+        Console.Error.WriteLine("Give exactly one of --dir (a card beside this one, reused if one is already there) or --branch (a new worktree with its own agent).");
+        return 1;
+    }
+
+    if (handoff is not null)
+    {
+        handoff = Path.GetFullPath(handoff);
+    }
+
+    var request = new AgentHookEventRequest(
+        AgentReviewRules.OpenCardEvent,
+        AgentType: agent,
+        BranchName: branch,
+        Direction: dir,
+        OriginKey: Environment.GetEnvironmentVariable("GROVE_TERMINAL_KEY"),
+        HandoffFile: handoff);
+    var response = await AgentReviewNotifier.SendRequestToAppAsync(request);
+    if (response is null)
+    {
+        Console.Error.WriteLine(json
+            ? System.Text.Json.JsonSerializer.Serialize(new { ok = false, message = "Grove app is not running (open Grove first)." })
+            : "Grove app is not running (open Grove first).");
+        return 1;
+    }
+
+    if (json)
+    {
+        var payload = System.Text.Json.JsonSerializer.Serialize(
+            new { ok = response.Matched, message = response.Message, key = response.SessionKey, worktreeId = response.WorktreeId });
+        (response.Matched ? Console.Out : Console.Error).WriteLine(payload);
+        return response.Matched ? 0 : 1;
+    }
+
+    if (!response.Matched)
+    {
+        Console.Error.WriteLine(response.Message);
+        return 1;
+    }
+
+    Console.WriteLine(response.Message);
+    if (!string.IsNullOrWhiteSpace(response.SessionKey))
+    {
+        Console.WriteLine($"key: {response.SessionKey}");
+    }
+
+    return 0;
+}
+
 static async Task<int> HandleAgentCommandAsync(string[] subArgs)
 {
     var sub = subArgs.Length == 0 ? "list" : subArgs[0].Trim().ToLowerInvariant();
     var rest = subArgs.Skip(1).ToList();
     var selfKey = Environment.GetEnvironmentVariable("GROVE_TERMINAL_KEY");
 
-    if (sub is not ("list" or "read" or "send" or "wait"))
+    if (sub is not ("list" or "read" or "send" or "run" or "wait"))
     {
-        Console.Error.WriteLine("Usage: grove agent list [--json] | read <target> [--lines N] [--raw] | send <target> <text...|-> [--no-enter] [--force] | wait <target> [--quiet SEC] [--timeout SEC]");
+        Console.Error.WriteLine("Usage: grove agent list [--json] | read <target> [--lines N] [--raw] | send <target> <text...|-> [--no-enter] [--force] | run <target> <command...> | wait <target> [--quiet SEC | --match TEXT] [--timeout SEC]");
         return 1;
     }
 
@@ -677,6 +752,7 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
     var linesText = TakeOption(rest, "--lines");
     var quietText = TakeOption(rest, "--quiet");
     var timeoutText = TakeOption(rest, "--timeout");
+    var matchText = TakeOption(rest, "--match");
     var lines = GroveTerminalDaemonProtocol.DefaultReadMaxLines;
     if (linesText is not null && (!int.TryParse(linesText, out lines) || lines < 1))
     {
@@ -741,7 +817,8 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSec);
         while (true)
         {
-            var probe = await GroveTerminalDaemonClient.ReadSessionAsync(target.SessionKey, maxLines: 1);
+            var probe = await GroveTerminalDaemonClient.ReadSessionAsync(
+                target.SessionKey, maxLines: matchText is null ? 1 : GroveTerminalDaemonProtocol.DefaultReadMaxLines);
             if (!probe.Ok)
             {
                 // The daemon drops a session the moment its shell exits, so "not found" after we resolved it
@@ -756,13 +833,20 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
                 return 1;
             }
 
+            // The screen is checked before the exit: a command that printed its result and then closed still matches.
+            if (matchText is not null && probe.Text.Contains(matchText, StringComparison.Ordinal))
+            {
+                Console.WriteLine($"matched '{matchText}'");
+                return 0;
+            }
+
             if (!probe.IsRunning)
             {
                 Console.WriteLine("exited");
                 return 3;
             }
 
-            if (probe.IdleMs >= quietSec * 1000L)
+            if (matchText is null && probe.IdleMs >= quietSec * 1000L)
             {
                 Console.WriteLine($"quiet for {probe.IdleMs / 1000}s");
                 return 0;
@@ -770,7 +854,9 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
 
             if (DateTime.UtcNow >= deadline)
             {
-                Console.Error.WriteLine($"timeout after {timeoutSec}s (terminal still producing output)");
+                Console.Error.WriteLine(matchText is null
+                    ? $"timeout after {timeoutSec}s (terminal still producing output)"
+                    : $"timeout after {timeoutSec}s ('{matchText}' did not appear)");
                 return 4;
             }
 
@@ -785,7 +871,13 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
         return 1;
     }
 
-    if (target.ActiveAgent is null && !force)
+    if (sub == "run" && target.ActiveAgent is not null)
+    {
+        Console.Error.WriteLine($"An agent ({target.ActiveAgent}) is running in that terminal; 'run' is for plain shells. Use 'send' to talk to an agent.");
+        return 1;
+    }
+
+    if (sub == "send" && target.ActiveAgent is null && !force)
     {
         Console.Error.WriteLine("No agent is detected in that terminal, so the text would run as a shell command. Use --force if that is intended.");
         return 1;
@@ -811,7 +903,7 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
         return 1;
     }
 
-    Console.WriteLine($"Sent to {target.SessionKey}.");
+    Console.WriteLine(sub == "run" ? $"Ran in {target.SessionKey}." : $"Sent to {target.SessionKey}.");
     return 0;
 }
 
@@ -829,7 +921,10 @@ static void PrintUsage()
     Console.WriteLine("  grove agent list [--json]                  List running Grove terminals");
     Console.WriteLine("  grove agent read <target> [--lines N]      Read another terminal's recent output");
     Console.WriteLine("  grove agent send <target> <text|-> [--no-enter] [--force]  Type into another agent's terminal");
-    Console.WriteLine("  grove agent wait <target> [--quiet SEC] [--timeout SEC]    Wait until that terminal stops producing output");
+    Console.WriteLine("  grove agent run <target> <command...>      Run a command in a plain shell terminal (refuses where an agent runs)");
+    Console.WriteLine("  grove agent wait <target> [--quiet SEC | --match TEXT] [--timeout SEC]  Wait until the terminal goes quiet, or TEXT shows on its screen");
+    Console.WriteLine("  grove card open --dir left|right|up|down [--agent A | --shell] [--handoff F] [--json]  Open a card beside this one (reuses one already there)");
+    Console.WriteLine("  grove card open --branch <name> [--agent A] [--handoff F]          Make a new worktree and start the agent there");
     Console.WriteLine("  grove doctor [--report <file>]             Check state file, running Grove builds, hooks, PATH");
     Console.WriteLine("  grove doctor --clean [--yes]               Also delete old backups, stale logs and orphaned context snapshots");
     Console.WriteLine("  grove --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");

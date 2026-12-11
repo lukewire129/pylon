@@ -128,6 +128,9 @@ public static class AgentReviewRules
     /// <summary>Create a git worktree for a project (from the TUI; the running app owns state.json).</summary>
     public const string CreateWorktreeEvent = "create_worktree";
 
+    /// <summary>An agent asks the running app for another card (`grove card open`): beside its own card, or in a new worktree.</summary>
+    public const string OpenCardEvent = "open_card";
+
     public static bool IsDone(WorktreeRunStatus status) =>
         status is WorktreeRunStatus.Completed or WorktreeRunStatus.Failed;
 
@@ -738,7 +741,10 @@ public sealed record AgentHookEventRequest(
     string? Summary = null,
     bool IsResume = false,
     string? ProjectId = null,
-    string? BranchName = null);
+    string? BranchName = null,
+    string? Direction = null,
+    string? OriginKey = null,
+    string? HandoffFile = null);
 
 public sealed record AgentHookEventResponse(
     bool Matched,
@@ -747,7 +753,8 @@ public sealed record AgentHookEventResponse(
     string? AdditionalContext = null,
     string? ContextFilePath = null,
     string Message = "",
-    string? ProjectId = null);
+    string? ProjectId = null,
+    string? SessionKey = null);
 
 public sealed record WorktreeContextSnapshot(
     string WorktreeId,

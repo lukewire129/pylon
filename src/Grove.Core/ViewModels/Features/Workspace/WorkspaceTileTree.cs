@@ -90,6 +90,73 @@ public sealed partial class WorkspaceTileNode : ObservableObject
         return null;
     }
 
+    /// <summary>
+    /// The card next to <paramref name="content"/> in the given direction, by tree position (not pixels):
+    /// the nearest leaf across the closest ancestor split on that axis. Null when nothing lies that way.
+    /// </summary>
+    public WorkspaceTabViewModel? FindNeighbor(WorkspaceTabViewModel content, TileDropZone zone)
+    {
+        if (zone == TileDropZone.Center)
+        {
+            return null;
+        }
+
+        return FindNeighborCore(this, content, zone, out _);
+    }
+
+    private static WorkspaceTabViewModel? FindNeighborCore(
+        WorkspaceTileNode node, WorkspaceTabViewModel content, TileDropZone zone, out bool contains)
+    {
+        if (!node.IsSplit)
+        {
+            contains = node.IsLeaf && ReferenceEquals(node.Content, content);
+            return null;
+        }
+
+        var wanted = zone is TileDropZone.Top or TileDropZone.Bottom
+            ? WorkspaceSplitOrientation.Vertical
+            : WorkspaceSplitOrientation.Horizontal;
+        var towardFirst = zone is TileDropZone.Left or TileDropZone.Top;
+
+        var inFirst = FindNeighborCore(node.First!, content, zone, out var firstHas);
+        if (firstHas)
+        {
+            contains = true;
+            if (inFirst is not null)
+            {
+                return inFirst;
+            }
+
+            // Leaving First across this split only helps when we are looking at Second's side.
+            return node.Orientation == wanted && !towardFirst ? EdgeLeaf(node.Second!, wanted, nearFirstEdge: true) : null;
+        }
+
+        var inSecond = FindNeighborCore(node.Second!, content, zone, out var secondHas);
+        contains = secondHas;
+        if (!secondHas)
+        {
+            return null;
+        }
+
+        if (inSecond is not null)
+        {
+            return inSecond;
+        }
+
+        return node.Orientation == wanted && towardFirst ? EdgeLeaf(node.First!, wanted, nearFirstEdge: false) : null;
+    }
+
+    /// <summary>The leaf touching one edge of a subtree along an axis (the first edge = left/top).</summary>
+    private static WorkspaceTabViewModel? EdgeLeaf(WorkspaceTileNode node, WorkspaceSplitOrientation axis, bool nearFirstEdge)
+    {
+        while (node.IsSplit)
+        {
+            node = node.Orientation == axis && !nearFirstEdge ? node.Second! : node.First!;
+        }
+
+        return node.Content;
+    }
+
     public bool ReplaceContent(WorkspaceTabViewModel oldContent, WorkspaceTabViewModel newContent)
     {
         if (IsLeaf && ReferenceEquals(Content, oldContent))
@@ -159,6 +226,9 @@ public sealed class WorkspaceTileTreeManager
         _roots[key] = nextRoot;
         return nextRoot;
     }
+
+    public WorkspaceTabViewModel? FindNeighbor(string? projectId, WorkspaceTabViewModel content, TileDropZone zone)
+        => GetRoot(projectId)?.FindNeighbor(content, zone);
 
     public WorkspaceTileNode? ReplaceLeaf(string? projectId, WorkspaceTabViewModel oldContent, WorkspaceTabViewModel newContent)
     {

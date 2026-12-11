@@ -39,14 +39,14 @@ public static class GroveSkillContent
     public const string Markdown = """
         ---
         name: grove-agents
-        description: "Look at, or send a message to, an agent running in another Grove terminal (another worktree or split) with the `grove agent` CLI. Use only when the user explicitly asks to check on, hand work to, or ask another Grove terminal or agent. Requires GROVE_SESSION=1."
+        description: "Look at, talk to, or run commands in another Grove terminal (another worktree or card), and open another card beside yours or in a new worktree, with the `grove agent` and `grove card` CLI. Use only when the user explicitly asks to check on, hand work to, ask, run something in, or split work off to another Grove terminal, card or agent. Requires GROVE_SESSION=1."
         ---
         <!-- managed-by: grove — rewritten by `grove skill install`; edit a copy under another name instead -->
 
-        # Grove: talk to another terminal
+        # Grove: work with other terminals and cards
 
-        Grove keeps every terminal alive in one background daemon. `grove agent` lets you read what another
-        terminal shows and type into it, without attaching to it.
+        Grove keeps every terminal alive in one background daemon, and the desktop app shows them as cards. With the
+        `grove` CLI you can read another terminal, type into it, run a command in it, and open more cards.
 
         Before anything else, confirm you are inside a Grove terminal:
 
@@ -54,41 +54,72 @@ public static class GroveSkillContent
         test "${GROVE_SESSION:-}" = 1
         ```
 
-        If that fails, say you are not in a Grove terminal and stop. `GROVE_TERMINAL_KEY` (when set) is your own
-        session key; never message yourself.
+        If that fails, say you are not in a Grove terminal and stop. `GROVE_TERMINAL_KEY` is your own session key; never
+        message yourself.
 
-        ## Commands
+        ## Learn the current CLI
 
-        ```bash
-        grove agent list [--json]                       # sessions: key, agent, running, working directory (* = you)
-        grove agent read <target> [--lines N] [--raw]   # recent output as plain text (default 200 lines)
-        grove agent send <target> <text...> [--no-enter] [--force]
-        grove agent wait <target> [--quiet SEC] [--timeout SEC]   # returns when the terminal has been silent for SEC (default 5, max wait 300)
-        ```
+        The installed `grove` is the authority for syntax. Run `grove --help`, which lists `grove agent ...` and
+        `grove card open ...` with their options. Do not rely on remembered flags.
 
-        `<target>` can be a session key, a working directory, a folder name (usually the worktree name), or a
-        unique part of any of those. If it matches more than one terminal, the command lists them and exits with
-        an error: pick one by its full key.
+        - `grove agent list | read | send | run | wait` works on terminals that already exist. A `<target>` is a session
+          key, a working directory, a folder name or a unique part of one. If it matches several terminals the command
+          lists them and fails: use the full key.
+        - `grove card open` creates a new card and prints its `key`. Use `--json` to read it reliably. Keep that key and use
+          it as the `<target>` from then on; cards in the same folder cannot be told apart by folder name.
 
-        `send` types the text and presses Enter in one write. `--no-enter` only types it. Use `-` as the text to
-        read it from stdin, which is the way to send several lines. By default `send` refuses a terminal where no
-        agent is detected (it would run the text as a shell command); `--force` overrides that, only when the
-        user asked for it.
+        ## Pick the right tool
 
-        ## How to use it well
+        - **An agent** (claude, codex): `send` it a message. `send` refuses a terminal with no agent detected.
+        - **A plain shell** (tests, builds, servers): `run` a command in it. `run` refuses a terminal where an agent runs.
+          Open one with `grove card open --dir <side> --shell`.
+        - **Work that edits files**: give it its own worktree with `grove card open --branch <name>`. It starts the agent
+          in a new branch and worktree, in its own workspace (it shows up in the sidebar, not beside your card), and it does
+          not take the screen from the person.
+
+        ## Where a new card goes
+
+        - Use the side the user asked for. If they named none, look at what is open and pick one yourself, rather than
+          asking: a card you open should not squeeze the others.
+        - A card already lying on that side is reused: nothing new starts and you get its key. If a non-terminal card is
+          there, the command says so; choose another side.
+        - A card opened with `--dir` runs in the same folder as you. Give it reading, reviewing or testing work, or work
+          on files you are not editing. Never let two agents edit the same files at once.
+        - Do not create a worktree, or a card in another place, unless the user asked for that.
+        - The agent defaults to the one you are. Only claude and codex can be started this way.
+
+        ## Hand work over
+
+        - `--handoff <file>` starts the new agent with a first prompt that points at that file. Write the file yourself
+          first: the goal, what has been decided, the files involved, and what you want back. Do not paste the whole
+          conversation. Without it the agent starts empty and you `send` it the task.
+        - The other agent does not see your conversation. Make every message self-contained: name the files, the goal, and
+          what you want back.
+        - To pass one card's result to another: `read` the first, then `send` the second a message with what matters. If
+          `read` does not show the whole answer, ask the first agent to write it to a file and send the path; do not ask
+          for a file in the first message.
+
+        ## Read before you act, and wait properly
 
         1. `grove agent list` first; do not guess a key.
-        2. `grove agent read <target>` before you send, to see whether the other agent is idle, working, or
-           waiting on a question.
-        3. Never answer an approval or permission prompt on another agent's behalf. If the terminal shows one,
-           tell the user.
-        4. Make the message self-contained. The other agent does not see your conversation: name the files,
-           the goal, and what you want back.
-        5. After sending, run `grove agent wait <target>`, then `grove agent read <target>` for the reply.
-           `wait` only means the terminal went quiet: the agent may be finished, or stuck on a question or an
-           approval prompt, so always read before deciding. Exit codes: 0 quiet, 3 terminal exited, 4 timeout.
-        6. `read` shows the terminal screen text, not a transcript. Long or older output may have scrolled
-           away; ask the other agent to write what you need to a file and read that file instead.
+        2. `grove agent read <target>` before you send, to see whether the other agent is idle, working, or waiting on a
+           question.
+        3. Never answer an approval or permission prompt on another agent's behalf. If the terminal shows one, tell the
+           user.
+        4. A card you just opened takes a moment to start: `grove agent wait <key>`, then `read`, then `send`.
+        5. After sending, `grove agent wait <target>` returns when the terminal has been quiet for a while. That does not
+           mean it finished: the agent may be stuck on a question or an approval. Always `read` before deciding.
+        6. For a command in a shell, `grove agent wait <target> --match "<text>"` waits until that text is on the screen.
+           Pick text the command line itself does not contain (the typed command is on the screen too), and read the
+           output to judge success: you do not get an exit code.
+        7. A timeout does not prove the input was not delivered. `read` first; do not send the same thing again blindly.
+        8. `read` shows the terminal screen, not a transcript; older output may have scrolled away.
+
+        ## Safety
+
+        - Only close or stop what you opened.
+        - Use `send --force` on a terminal without an agent only if the user asked for it; prefer `run` for shells.
+        - Everything here needs the Grove desktop app (for `card`) or its daemon (for `agent`) to be running.
         """;
 
     /// <summary>The file as written to disk: dedented raw literal, normalised newlines, trailing newline.</summary>

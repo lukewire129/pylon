@@ -22,10 +22,14 @@ public sealed record PipeHookEnvelope(
     string? Summary = null,
     bool IsResume = false,
     string? ProjectId = null,
-    string? BranchName = null)
+    string? BranchName = null,
+    string? Direction = null,
+    string? OriginKey = null,
+    string? HandoffFile = null)
 {
     public AgentHookEventRequest ToRequest() => new(
-        Event, AgentType, WorktreeId, Cwd, SessionId, TranscriptPath, SessionTitle, Summary, IsResume, ProjectId, BranchName);
+        Event, AgentType, WorktreeId, Cwd, SessionId, TranscriptPath, SessionTitle, Summary, IsResume, ProjectId, BranchName,
+        Direction, OriginKey, HandoffFile);
 }
 
 /// <summary>
@@ -44,8 +48,18 @@ public sealed class AgentHookProcessor
         _worktreeContextService = worktreeContextService;
     }
 
+    /// <summary>Set by the app: opens a card in the UI (the processor itself has no UI). Null in the daemon / tests.</summary>
+    public Func<AgentHookEventRequest, AgentHookEventResponse>? CardOpener { get; set; }
+
     public AgentHookEventResponse Handle(AgentHookEventRequest payload)
     {
+        if (string.Equals(payload.Event?.Trim(), AgentReviewRules.OpenCardEvent, StringComparison.OrdinalIgnoreCase))
+        {
+            return CardOpener is null
+                ? new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: "카드를 열려면 Grove 앱이 실행 중이어야 합니다.")
+                : CardOpener(payload);
+        }
+
         if (string.Equals(payload.Event?.Trim(), AgentReviewRules.ReviewedEvent, StringComparison.OrdinalIgnoreCase))
         {
             var cleared = _workspaceState.MarkAgentRunReviewed(payload.WorktreeId, payload.ProjectId);
@@ -257,6 +271,13 @@ public sealed class GroveHookPipeService : BackgroundService, ILocalApiInfo
     public string BaseUrl => $"pipe://{PipeName}";
     public string SessionToken { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
     public bool IsRunning { get; private set; }
+
+    /// <summary>The app's handler for `open_card` requests (see <see cref="AgentHookProcessor.CardOpener"/>).</summary>
+    public Func<AgentHookEventRequest, AgentHookEventResponse>? CardOpener
+    {
+        get => _processor.CardOpener;
+        set => _processor.CardOpener = value;
+    }
 
     public event EventHandler? Ready;
 

@@ -803,6 +803,76 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     /// The open terminal tab whose session runs in <paramref name="directory"/> (one with an agent first),
     /// so a workspace keeps one terminal however it was opened (sidebar click, resume, "open terminal").
     /// </summary>
+    public TerminalTabViewModel? FindTerminalByKey(string? key) =>
+        string.IsNullOrWhiteSpace(key) ? null : FindTab<TerminalTabViewModel>(key.Trim());
+
+    /// <summary>The card lying next to <paramref name="origin"/> in that direction within its workspace, if any.</summary>
+    public WorkspaceTabViewModel? FindNeighborTile(WorkspaceTabViewModel origin, TileDropZone zone)
+        => _tileTree.FindNeighbor(AreaKeyOf(origin), origin, zone);
+
+    /// <summary>
+    /// Opens one more terminal card in <paramref name="origin"/>'s workspace and docks it on the given side
+    /// (a plain shell when <paramref name="startupCommand"/> is null).
+    /// It is an extra card (own key), so it does not follow the "one terminal per workspace" reuse rule, and it
+    /// does not take focus: the person keeps looking at what they were looking at.
+    /// </summary>
+    public TerminalTabViewModel OpenAgentCardBeside(
+        TerminalTabViewModel origin,
+        TileDropZone zone,
+        string label,
+        string? startupCommand,
+        string? agentBadge)
+    {
+        var directory = WorkspacePath.Normalize(origin.InitialWorkingDirectory);
+        var key = $"card:{Guid.NewGuid():N}";
+        var apiUrl = string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl)
+            ? "http://127.0.0.1:0"
+            : _localApiInfo.BaseUrl;
+
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["GROVE_PIPE_NAME"] = ResolvePipeName(),
+            ["GROVE_API_URL"] = apiUrl,
+            ["GROVE_API_TOKEN"] = _localApiInfo.SessionToken,
+            ["GROVE_WORKDIR"] = directory
+        };
+        if (!string.IsNullOrWhiteSpace(agentBadge))
+        {
+            env["GROVE_AGENT"] = agentBadge;
+        }
+
+        if (!string.IsNullOrWhiteSpace(origin.WorktreeId))
+        {
+            env["GROVE_WORKTREE_ID"] = origin.WorktreeId;
+        }
+
+        var tab = new TerminalTabViewModel(
+            key,
+            label,
+            directory,
+            _sessionFactory,
+            _dispatcher,
+            env,
+            bot: null,
+            label: label,
+            worktreeId: origin.WorktreeId,
+            overrideLaunchCommand: startupCommand,
+            overrideAgentBadge: agentBadge);
+
+        tab.ProjectId = origin.ProjectId ?? ActiveProjectId;
+        if (origin.HasArea)
+        {
+            tab.AssignArea(origin.AreaWorktreeId);
+        }
+
+        tab.SplitPaneChanged += (_, _) => TabsChanged?.Invoke(this, EventArgs.Empty);
+        WireTerminalNavigation(tab);
+
+        Tabs.Add(tab);
+        DropTileRelativeTo(origin, tab, zone);
+        return tab;
+    }
+
     public TerminalTabViewModel? FindTerminalForDirectory(string? directory)
     {
         if (string.IsNullOrWhiteSpace(directory))

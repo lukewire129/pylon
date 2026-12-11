@@ -44,11 +44,17 @@ public static class AgentReviewNotifier
     /// Sends an event to the running Grove app and returns its response, or null when the app isn't running
     /// (no runtime.json / pipe not reachable).
     /// </summary>
-    public static async Task<AgentHookEventResponse?> SendToAppAsync(
+    public static Task<AgentHookEventResponse?> SendToAppAsync(
         string eventName,
         string? worktreeId,
         string? projectId,
         string? branchName,
+        CancellationToken cancellationToken = default) =>
+        SendRequestToAppAsync(new AgentHookEventRequest(eventName, WorktreeId: worktreeId, ProjectId: projectId, BranchName: branchName), cancellationToken);
+
+    /// <summary>Sends a full request to the running app; null when the app isn't reachable.</summary>
+    public static async Task<AgentHookEventResponse?> SendRequestToAppAsync(
+        AgentHookEventRequest request,
         CancellationToken cancellationToken = default)
     {
         try
@@ -76,10 +82,14 @@ public static class AgentReviewNotifier
             var envelope = JsonSerializer.Serialize(new
             {
                 token,
-                @event = eventName,
-                worktreeId,
-                projectId,
-                branchName
+                @event = request.Event,
+                agentType = request.AgentType,
+                worktreeId = request.WorktreeId,
+                projectId = request.ProjectId,
+                branchName = request.BranchName,
+                direction = request.Direction,
+                originKey = request.OriginKey,
+                handoffFile = request.HandoffFile
             });
             await writer.WriteLineAsync(envelope).ConfigureAwait(false);
             var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
