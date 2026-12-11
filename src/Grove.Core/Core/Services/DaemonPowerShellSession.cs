@@ -395,6 +395,11 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
     private IPowerShellSession? _fallbackSession;
     private volatile bool _isRunning;
     private bool _closed;
+    // Latest size asked for through Resize(). A resize that arrives before the daemon attach finishes has no pipe to
+    // go through, so it is kept here and sent as soon as the pipe is up (first load: the view reports its real size
+    // long before the daemon connection is ready).
+    private int _requestedCols;
+    private int _requestedRows;
 
     public event EventHandler<string>? OutputReceived;
     public event EventHandler<int>? Exited;
@@ -503,6 +508,19 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
             }
 
             _ = Task.Run(() => ReadLoopAsync(reader, readToken), CancellationToken.None);
+
+            int pendingCols;
+            int pendingRows;
+            lock (_sync)
+            {
+                pendingCols = _requestedCols;
+                pendingRows = _requestedRows;
+            }
+
+            if (pendingCols > 0 && pendingRows > 0)
+            {
+                _ = SendDaemonMessageAsync(new DaemonClientMessage("resize", SessionKey: SessionKey, Cols: pendingCols, Rows: pendingRows));
+            }
         }
         catch
         {
@@ -544,6 +562,15 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
 
     public void Resize(int cols, int rows)
     {
+        if (cols > 0 && rows > 0)
+        {
+            lock (_sync)
+            {
+                _requestedCols = cols;
+                _requestedRows = rows;
+            }
+        }
+
         if (_fallbackSession is not null)
         {
             _fallbackSession.Resize(cols, rows);
@@ -755,6 +782,19 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
 
         fallback.Start();
         ShellDisplayName = fallback.ShellDisplayName;
+
+        int fallbackCols;
+        int fallbackRows;
+        lock (_sync)
+        {
+            fallbackCols = _requestedCols;
+            fallbackRows = _requestedRows;
+        }
+
+        if (fallbackCols > 0 && fallbackRows > 0)
+        {
+            fallback.Resize(fallbackCols, fallbackRows);
+        }
     }
 
     private void OnFallbackOutput(object? sender, string chunk) => OutputReceived?.Invoke(this, chunk);

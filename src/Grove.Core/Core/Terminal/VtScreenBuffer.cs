@@ -334,7 +334,47 @@ public sealed class VtScreenBuffer
         }
     }
 
-    public void RenderRow(StringBuilder dest, int row, int maxWidth)
+    /// <summary>
+    /// Plain text of the cells <paramref name="fromCol"/>..<paramref name="toCol"/> (inclusive) of a row as it is shown
+    /// right now (scrollback viewport included), trailing blanks trimmed.
+    /// </summary>
+    public string GetViewText(int row, int fromCol, int toCol)
+    {
+        if (row < 0 || row >= Rows)
+        {
+            return string.Empty;
+        }
+
+        Cell[]? historyLine = null;
+        var gridRow = row;
+        if (ScrollOffset > 0)
+        {
+            var lineIndex = _scrollback.Count - ScrollOffset + row;
+            if (lineIndex < _scrollback.Count)
+            {
+                historyLine = _scrollback[lineIndex];
+            }
+            else
+            {
+                gridRow = lineIndex - _scrollback.Count;
+            }
+        }
+
+        var lineCols = historyLine?.Length ?? Cols;
+        var sb = new StringBuilder();
+        for (var c = Math.Max(0, fromCol); c <= toCol && c < lineCols; c++)
+        {
+            var cell = historyLine is not null ? historyLine[c] : _grid[gridRow, c];
+            if (!cell.IsWideContinuation)
+            {
+                sb.Append(cell.Text ?? " ");
+            }
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    public void RenderRow(StringBuilder dest, int row, int maxWidth, int selFrom = -1, int selTo = -1)
     {
         if (row < 0 || row >= Rows || maxWidth <= 0)
         {
@@ -378,7 +418,7 @@ public sealed class VtScreenBuffer
                 break;
             }
 
-            var sgr = cell.Sgr ?? string.Empty;
+            var sgr = c >= selFrom && c <= selTo ? "\x1b[0;7m" : cell.Sgr ?? string.Empty;
             if (!string.Equals(sgr, lastSgr, StringComparison.Ordinal))
             {
                 dest.Append(string.IsNullOrEmpty(sgr) ? "\x1b[0m" : sgr);

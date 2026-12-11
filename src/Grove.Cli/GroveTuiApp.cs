@@ -111,6 +111,63 @@ internal static class GroveTuiApp
         public static TuiTileNode Leaf(TerminalPane pane) => new() { Pane = pane };
     }
 
+    /// <summary>A mouse drag over a card's text: anchor and head are screen cells inside the card's content.</summary>
+    private sealed class PaneDrag
+    {
+        public PaneDrag(TerminalPane pane, int row, int col, bool clickWanted)
+        {
+            Pane = pane;
+            AnchorRow = HeadRow = row;
+            AnchorCol = HeadCol = col;
+            ClickWanted = clickWanted;
+        }
+
+        public TerminalPane Pane { get; }
+        public int AnchorRow { get; }
+        public int AnchorCol { get; }
+        public int HeadRow { get; set; }
+        public int HeadCol { get; set; }
+        public bool Moved { get; set; }
+        public bool ClickWanted { get; }
+
+        /// <summary>The selection in reading order (start before end).</summary>
+        public void GetRange(out int startRow, out int startCol, out int endRow, out int endCol)
+        {
+            if (!Moved)
+            {
+                startRow = endRow = -1;
+                startCol = endCol = -1;
+                return;
+            }
+
+            if (AnchorRow < HeadRow || (AnchorRow == HeadRow && AnchorCol <= HeadCol))
+            {
+                startRow = AnchorRow; startCol = AnchorCol; endRow = HeadRow; endCol = HeadCol;
+            }
+            else
+            {
+                startRow = HeadRow; startCol = HeadCol; endRow = AnchorRow; endCol = AnchorCol;
+            }
+        }
+
+        public string ExtractText(VtScreenBuffer buf)
+        {
+            GetRange(out var sr, out var sc, out var er, out var ec);
+            if (sr < 0)
+            {
+                return string.Empty;
+            }
+
+            var lines = new List<string>();
+            for (var r = sr; r <= er; r++)
+            {
+                lines.Add(buf.GetViewText(r, r == sr ? sc : 0, r == er ? ec : buf.Cols - 1));
+            }
+
+            return string.Join("\n", lines).Trim('\n');
+        }
+    }
+
     private readonly record struct PaneRect(TerminalPane Pane, int X, int Y, int Width, int Height);
 
     public static async Task<int> RunAsync()
@@ -181,6 +238,12 @@ internal static class GroveTuiApp
         // Sidebar = 작업공간 (top) / 에이전트 (bottom), split 5:5 by default; the divider row is draggable.
         var sidebarSplitRatio = 0.5;
         var draggingSidebarDivider = false;
+        // Text selection by dragging inside a card: highlighted while dragging, copied on mouse-up, and the
+        // highlight + "복사되었습니다." toast stay for a moment afterwards.
+        PaneDrag? paneDrag = null;   // drag in progress
+        PaneDrag? selView = null;    // selection currently highlighted
+        TerminalPane? toastPane = null;
+        var toastUntil = 0L;
         var wsScroll = 0;
         var agentScroll = 0;
         var showSidebar = true;
@@ -451,21 +514,22 @@ internal static class GroveTuiApp
 
             // Nudge ConPTY resize AFTER the async pipe finishes connecting so already-running sessions
             // redraw cleanly into the exact pane dimensions.
-            var nudgeCols = buf.Cols;
-            var nudgeRows = buf.Rows;
+            // Use the pane's size at the time it fires (not the one it was created with): the window may have
+            // settled to a different size meanwhile, and resizing ConPTY back to the stale one would leave it
+            // out of step with the screen model.
             _ = Task.Run(async () =>
             {
                 try
                 {
                     await Task.Delay(180);
                     if (!session.IsRunning) return;
-                    if (nudgeCols > 14)
+                    if (buf.Cols > 14)
                     {
-                        session.Resize(nudgeCols - 1, nudgeRows);
+                        session.Resize(buf.Cols - 1, buf.Rows);
                         await Task.Delay(40);
                     }
                     if (!session.IsRunning) return;
-                    session.Resize(nudgeCols, nudgeRows);
+                    session.Resize(buf.Cols, buf.Rows);
                 }
                 catch
                 {
@@ -1731,13 +1795,34 @@ internal static class GroveTuiApp
                         {
                             sb.Append($"\x1b[{pr.Y + 2 + r};{pr.X + 1}H");
                             sb.Append(borderColor).Append("│\x1b[0m");
-                            pr.Pane.Buffer.RenderRow(sb, r, contentW);
+                            var selFrom = -1;
+                            var selTo = -1;
+                            if (selView is { } sv && ReferenceEquals(sv.Pane, pr.Pane))
+                            {
+                                sv.GetRange(out var sr, out var sc, out var er, out var ec);
+                                if (r >= sr && r <= er)
+                                {
+                                    selFrom = r == sr ? sc : 0;
+                                    selTo = r == er ? ec : contentW - 1;
+                                }
+                            }
+                            pr.Pane.Buffer.RenderRow(sb, r, contentW, selFrom, selTo);
                             sb.Append(borderColor).Append("│\x1b[0m");
                         }
 
                         // Bottom card border: ╰──────────────────────╯
                         sb.Append($"\x1b[{pr.Y + pr.Height};{pr.X + 1}H");
                         sb.Append(borderColor).Append('╰').Append(new string('─', Math.Max(0, pr.Width - 2))).Append("╯\x1b[0m");
+
+                        if (ReferenceEquals(toastPane, pr.Pane) && Environment.TickCount64 < toastUntil)
+                        {
+                            const string toastText = " 복사되었습니다. ";
+                            var toastW = DisplayWidth(toastText);
+                            if (pr.Width >= toastW + 4)
+                            {
+                                sb.Append($"\x1b[{pr.Y + pr.Height};{pr.X + 1 + (pr.Width - toastW) / 2}H\x1b[30;48;5;151m{toastText}\x1b[0m");
+                            }
+                        }
 
                         if (isPaneFocused && scrolledBack == 0 && pr.Pane.Buffer.CursorVisible)
                         {
@@ -1855,6 +1940,14 @@ internal static class GroveTuiApp
                     _ = Task.Run(ReloadEntriesAsync);
                 }
 
+                if (toastUntil != 0 && Environment.TickCount64 >= toastUntil)
+                {
+                    toastUntil = 0;
+                    toastPane = null;
+                    selView = null;
+                    dirty = true;
+                }
+
                 var curW = Console.WindowWidth;
                 var curH = Console.WindowHeight;
                 if (curW != lastWidth || curH != lastHeight)
@@ -1955,6 +2048,69 @@ internal static class GroveTuiApp
                             }
                             continue;
                         }
+                        if (paneDrag is { } drag && (m.dwEventFlags == Win32Console.MOUSE_MOVED || !leftDown))
+                        {
+                            PaneRect dragRect;
+                            lock (renderLock)
+                            {
+                                dragRect = ComputeLayout(rootTile, wsX, wsY, wsW, wsH).FirstOrDefault(r => ReferenceEquals(r.Pane, drag.Pane));
+                            }
+
+                            if (dragRect.Pane is not null)
+                            {
+                                var buf = dragRect.Pane.Buffer;
+                                var headCol = Math.Clamp(m.dwMousePosition.X - dragRect.X - 1, 0, buf.Cols - 1);
+                                var headRow = Math.Clamp(m.dwMousePosition.Y - dragRect.Y - 1, 0, buf.Rows - 1);
+                                if (headCol != drag.HeadCol || headRow != drag.HeadRow)
+                                {
+                                    drag.HeadCol = headCol;
+                                    drag.HeadRow = headRow;
+                                    if (headCol != drag.AnchorCol || headRow != drag.AnchorRow)
+                                    {
+                                        drag.Moved = true;
+                                    }
+                                }
+                            }
+
+                            dirty = true;
+                            if (leftDown)
+                            {
+                                continue;
+                            }
+
+                            // Mouse released.
+                            paneDrag = null;
+                            if (drag.Moved && dragRect.Pane is not null)
+                            {
+                                string text;
+                                lock (renderLock)
+                                {
+                                    text = drag.ExtractText(dragRect.Pane.Buffer);
+                                }
+
+                                if (text.Length > 0 && WinClipboard.SetText(text))
+                                {
+                                    toastPane = drag.Pane;
+                                    toastUntil = Environment.TickCount64 + 1400;
+                                }
+                                else
+                                {
+                                    selView = null;
+                                }
+                            }
+                            else
+                            {
+                                selView = null;
+                                if (drag.ClickWanted && dragRect.Pane is not null)
+                                {
+                                    await ClickInPaneAsync(dragRect, m.dwMousePosition.X, m.dwMousePosition.Y,
+                                        (m.dwControlKeyState & (Win32Console.LEFT_CTRL_PRESSED | Win32Console.RIGHT_CTRL_PRESSED)) != 0);
+                                }
+                            }
+
+                            continue;
+                        }
+
                         if (draggingSidebarDivider)
                         {
                             if (!leftDown)
@@ -2021,11 +2177,14 @@ internal static class GroveTuiApp
                                     focus = FocusRegion.Terminal;
                                     RecordLastView(hit.Pane.BoardKey);
                                     dirty = true;
-                                    if (wasFocused)
-                                    {
-                                        await ClickInPaneAsync(hit, m.dwMousePosition.X, m.dwMousePosition.Y,
-                                            (m.dwControlKeyState & (Win32Console.LEFT_CTRL_PRESSED | Win32Console.RIGHT_CTRL_PRESSED)) != 0);
-                                    }
+                                    // The click itself waits for the button-up: if the mouse moved by then it was a
+                                    // text selection, not a click.
+                                    var startCol = Math.Clamp(m.dwMousePosition.X - hit.X - 1, 0, hit.Pane.Buffer.Cols - 1);
+                                    var startRow = Math.Clamp(m.dwMousePosition.Y - hit.Y - 1, 0, hit.Pane.Buffer.Rows - 1);
+                                    paneDrag = new PaneDrag(hit.Pane, startRow, startCol, wasFocused);
+                                    selView = paneDrag;
+                                    toastUntil = 0;
+                                    toastPane = null;
                                 }
                             }
                         }
@@ -2408,6 +2567,70 @@ internal static class GroveTuiApp
         (c >= 0xF900 && c <= 0xFAFF) ||
         (c >= 0xFE10 && c <= 0xFE6F) ||
         (c >= 0xFF00 && c <= 0xFF60);
+
+    private static class WinClipboard
+    {
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool OpenClipboard(IntPtr owner);
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool CloseClipboard();
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool EmptyClipboard();
+        [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetClipboardData(uint format, IntPtr mem);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr GlobalLock(IntPtr mem);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GlobalUnlock(IntPtr mem);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr GlobalFree(IntPtr mem);
+
+        private const uint CF_UNICODETEXT = 13;
+        private const uint GMEM_MOVEABLE = 0x0002;
+
+        public static bool SetText(string text)
+        {
+            text = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+            var mem = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)((text.Length + 1) * 2));
+            if (mem == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            var ptr = GlobalLock(mem);
+            if (ptr == IntPtr.Zero)
+            {
+                GlobalFree(mem);
+                return false;
+            }
+
+            Marshal.Copy(text.ToCharArray(), 0, ptr, text.Length);
+            Marshal.WriteInt16(ptr, text.Length * 2, 0);
+            GlobalUnlock(mem);
+
+            var opened = false;
+            for (var i = 0; i < 10 && !(opened = OpenClipboard(IntPtr.Zero)); i++)
+            {
+                Thread.Sleep(15);
+            }
+
+            if (!opened)
+            {
+                GlobalFree(mem);
+                return false;
+            }
+
+            try
+            {
+                EmptyClipboard();
+                if (SetClipboardData(CF_UNICODETEXT, mem) == IntPtr.Zero)
+                {
+                    GlobalFree(mem);
+                    return false;
+                }
+
+                return true; // the clipboard owns the memory now
+            }
+            finally
+            {
+                CloseClipboard();
+            }
+        }
+    }
 
     private static class Win32Console
     {
