@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using Grove.Core.Core.Domain;
+using Grove.Core.Core.Scratch;
 using Grove.Core.Core.Services;
 using Grove.Core.Core.Workers;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -480,6 +481,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         {
             ProjectId = effectiveProjectId
         };
+        if (ScratchFolder.IsScratch(normalized))
+        {
+            chat.FollowLatestSession();
+        }
+
         var container = new DocumentWorkspaceTabViewModel(cardKey, projectName ?? title, effectiveProjectId, chat);
         WireDocumentWorkspace(container);
         Tabs.Add(container);

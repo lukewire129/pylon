@@ -189,10 +189,6 @@ public sealed class AgentHookProcessor
                 projTranscriptPath,
                 explicitSummary: payload.Summary);
             contextFilePath = snapshot.ContextFilePath;
-            if (isScratch)
-            {
-                ScratchConversation.AppendLastTurn(updated.RootPath, agentType, projTranscriptPath);
-            }
         }
         else if (eventName == "session_start" && isScratch)
         {

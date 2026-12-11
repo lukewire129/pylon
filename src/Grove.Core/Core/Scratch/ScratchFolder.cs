@@ -14,7 +14,6 @@ public static class ScratchFolder
     public const string BotFileName = "bot.json";
     public const string SoulFileName = "SOUL.md";
     public const string MemoryFileName = "MEMORY.md";
-    public const string ConversationFileName = "conversation.md";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
