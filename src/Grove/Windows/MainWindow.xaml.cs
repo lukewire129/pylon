@@ -210,6 +210,12 @@ public partial class MainWindow : FluentWindow
         var key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
         var mods = Keyboard.Modifiers;
 
+        HandleShortcutKey(key, mods, () => e.Handled = true);
+    }
+
+    /// <summary>Ctrl+B prefix mode, workspace/agent walking and the shortcut help. Keys come from this window's key handler or, for web views that hold the focus, forwarded by the page.</summary>
+    private void HandleShortcutKey(Key key, ModifierKeys mods, Action markHandled)
+    {
         // Ctrl+B w / a: arrows step through workspaces / agents; Enter, Esc or any other key ends it.
         if (_viewModel.IsKeyboardNavActive)
         {
@@ -218,7 +224,7 @@ public partial class MainWindow : FluentWindow
                 return;
             }
 
-            e.Handled = true;
+            markHandled();
             switch (key)
             {
                 case Key.Up or Key.Left:
@@ -240,7 +246,7 @@ public partial class MainWindow : FluentWindow
             if (key is Key.Escape or Key.OemQuestion or Key.Divide or Key.Enter or Key.Space)
             {
                 _viewModel.IsShortcutHelpOpen = false;
-                e.Handled = true;
+                markHandled();
             }
             return;
         }
@@ -252,7 +258,7 @@ public partial class MainWindow : FluentWindow
                 return;
             }
 
-            e.Handled = true;
+            markHandled();
 
             switch (key)
             {
@@ -324,7 +330,7 @@ public partial class MainWindow : FluentWindow
                 return;
             }
 
-            e.Handled = true;
+            markHandled();
             Focus();
             _viewModel.SetPrefixModeActive(true);
         }
@@ -1118,11 +1124,17 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    private bool ActivatePopoutWindow(WorkspaceTabViewModel tab)
+    private bool ActivatePopoutWindow(WorkspaceTabViewModel tab, bool returnToWorkspace)
     {
         if (!_popoutWindows.TryGetValue(tab, out var window))
         {
             return false;
+        }
+
+        if (returnToWorkspace)
+        {
+            window.Close(); // its Closed handler docks the tile back where it was
+            return true;
         }
 
         if (window.WindowState == WindowState.Minimized)
@@ -1134,12 +1146,39 @@ public partial class MainWindow : FluentWindow
         return true;
     }
 
-    /// <summary>Ctrl+B pressed inside a web view (chat): it never reaches this window's key handler, so the page asks for prefix mode.</summary>
+    /// <summary>Ctrl+B pressed inside a web view (chat): the page keeps the keyboard focus, so it asks for prefix mode here.</summary>
     public void BeginPrefixMode()
     {
-        Focus();
         _viewModel.SetPrefixModeActive(true);
     }
+
+    /// <summary>A key the page forwarded while prefix mode is on (<c>code</c> is the DOM key position, e.g. "KeyV").</summary>
+    /// <returns>True while more shortcut keys are still expected, so the page keeps forwarding.</returns>
+    public bool HandleForwardedShortcutKey(string code, bool shift, bool ctrl)
+    {
+        var mods = (shift ? ModifierKeys.Shift : ModifierKeys.None) | (ctrl ? ModifierKeys.Control : ModifierKeys.None);
+        HandleShortcutKey(KeyFromDomCode(code), mods, () => { });
+        return _viewModel.IsPrefixModeActive || _viewModel.IsKeyboardNavActive || _viewModel.IsShortcutHelpOpen;
+    }
+
+    private static Key KeyFromDomCode(string code) => code switch
+    {
+        "Escape" => Key.Escape,
+        "Enter" or "NumpadEnter" => Key.Enter,
+        "Space" => Key.Space,
+        "Minus" => Key.OemMinus,
+        "NumpadSubtract" => Key.Subtract,
+        "NumpadDivide" => Key.Divide,
+        "Slash" => Key.OemQuestion,
+        "BracketLeft" => Key.OemOpenBrackets,
+        "BracketRight" => Key.OemCloseBrackets,
+        "ArrowLeft" => Key.Left,
+        "ArrowRight" => Key.Right,
+        "ArrowUp" => Key.Up,
+        "ArrowDown" => Key.Down,
+        _ when code.Length == 4 && code.StartsWith("Key", StringComparison.Ordinal) && Enum.TryParse<Key>(code[3..], out var letter) => letter,
+        _ => Key.None
+    };
 
     public void PopoutTile(WorkspaceTabViewModel tab)
     {

@@ -438,6 +438,7 @@
   }
 
   var handlers = {
+    keyCapture: function (m) { hostKeys = !!m.active; },
     reset: reset,
     init: function (m) {
       setModeUI(m.mode || '');
@@ -928,11 +929,23 @@
   $('closePanel').addEventListener('click', closePanel);
   $('overlay').addEventListener('click', function (e) { if (e.target === $('overlay')) closePanel(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePanel(); closePanel2(); closeModeMenu(); } });
-  // Ctrl+B (by key position, so it works in Korean IME too): the page owns keyboard focus, so hand the Grove shortcut prefix to the window.
+  // Ctrl+B and the shortcut keys after it (by key position, so Korean IME is fine). The page holds the keyboard
+  // focus, so the window never sees these keys: Ctrl+B asks the window for prefix mode, and while the window
+  // says it is waiting for more keys (hostKeys) every key is handed to it.
+  var hostKeys = false;
   document.addEventListener('keydown', function (e) {
+    var modifierOnly = /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(e.code);
+    if (hostKeys) {
+      if (modifierOnly) return;
+      e.preventDefault();
+      e.stopPropagation();
+      post({ type: 'prefixKey', code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey });
+      return;
+    }
     if (e.code !== 'KeyB' || !e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
     e.preventDefault();
     e.stopPropagation();
+    hostKeys = true;
     post({ type: 'prefixStart' });
   }, true);
   // Shift+Tab: Ask → Accept → Plan → Ask … ("Default"에서는 Ask로)

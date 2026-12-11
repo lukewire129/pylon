@@ -46,8 +46,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     /// <summary>Maps a terminal's folder to the Grove worktree it belongs to (null = not a worktree).</summary>
     public Func<string?, string?>? WorktreeIdForPath { get; set; }
 
-    /// <summary>Set by the window: brings the separate window showing this tile to the front. False when the tile is not in one.</summary>
-    public Func<WorkspaceTabViewModel, bool>? ActivatePoppedOutTile { get; set; }
+    /// <summary>Set by the window: brings the separate window showing this tile to the front, or with <c>returnToWorkspace</c> closes it so the tile docks back here. False when the tile is not in one.</summary>
+    public Func<WorkspaceTabViewModel, bool, bool>? ActivatePoppedOutTile { get; set; }
 
     private string? ActiveAreaKey => AreaKey(ActiveProjectId, ActiveWorktreeId);
 
@@ -468,13 +468,14 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         string workingDirectory,
         string title,
         string? projectId,
-        string? projectName = null)
+        string? projectName = null,
+        bool returnToWorkspace = false)
     {
         var normalized = WorkspacePath.Normalize(workingDirectory);
         var cardKey = AgentChatTabViewModel.CardKeyFor(normalized);
         if (FindTab<DocumentWorkspaceTabViewModel>(cardKey) is { } existing)
         {
-            FocusExistingOrRestoreVisible(existing);
+            FocusExistingOrRestoreVisible(existing, returnToWorkspace);
             TabsChanged?.Invoke(this, EventArgs.Empty);
             return existing;
         }
@@ -895,10 +896,10 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return tab;
     }
 
-    private void FocusExistingOrRestoreVisible(WorkspaceTabViewModel tab)
+    private void FocusExistingOrRestoreVisible(WorkspaceTabViewModel tab, bool returnToWorkspace = false)
     {
         // A tile pulled out into its own window is still an open tab but is not in this window's tile tree.
-        if (ActivatePoppedOutTile?.Invoke(tab) == true)
+        if (ActivatePoppedOutTile?.Invoke(tab, returnToWorkspace) == true)
         {
             return;
         }

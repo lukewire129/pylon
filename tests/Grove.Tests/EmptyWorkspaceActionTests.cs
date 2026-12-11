@@ -58,10 +58,11 @@ public sealed class EmptyWorkspaceActionTests : IDisposable
         var folder = Directory.CreateDirectory(Path.Combine(_root, "chat")).FullName;
         var chat = workspace.OpenOrFocusAgentChat(folder, "chat", projectId: null);
 
-        var activated = new List<WorkspaceTabViewModel>();
-        workspace.ActivatePoppedOutTile = tab => { activated.Add(tab); return true; };
+        var activated = new List<(WorkspaceTabViewModel Tab, bool Return)>();
+        workspace.ActivatePoppedOutTile = (tab, returnToWorkspace) => { activated.Add((tab, returnToWorkspace)); return true; };
 
         Assert.Same(chat, workspace.OpenOrFocusAgentChat(folder, "chat", projectId: null));
-        Assert.Equal([chat], activated);
+        Assert.Same(chat, workspace.OpenOrFocusAgentChat(folder, "chat", projectId: null, returnToWorkspace: true));
+        Assert.Equal([(chat, false), (chat, true)], activated);
     }
 }

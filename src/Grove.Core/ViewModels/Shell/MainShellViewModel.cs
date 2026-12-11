@@ -536,7 +536,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         var project = ResolveCurrentProject();
         if (project is not null && IsScratchWorkspaceSelected())
         {
-            Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name);
+            // The button sits in the empty workspace, so a chat living in its own window comes back here.
+            Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name, returnToWorkspace: true);
             StatusMessage = $"Claude 대화 열기: {project.Name}";
             return;
         }

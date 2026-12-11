@@ -178,6 +178,22 @@ public partial class AgentChatTabView : UserControl
                     (Window.GetWindow(this) as Grove.Windows.MainWindow)?.BeginPrefixMode();
                     break;
 
+                case "prefixKey":
+                    if (Window.GetWindow(this) is Grove.Windows.MainWindow shortcutWindow)
+                    {
+                        var keyCode = root.TryGetProperty("code", out var kc) ? kc.GetString() : null;
+                        var withShift = root.TryGetProperty("shift", out var ks) && ks.ValueKind == JsonValueKind.True;
+                        var withCtrl = root.TryGetProperty("ctrl", out var kct) && kct.ValueKind == JsonValueKind.True;
+                        var more = shortcutWindow.HandleForwardedShortcutKey(keyCode ?? string.Empty, withShift, withCtrl);
+                        Post(new { type = "keyCapture", active = more });
+                    }
+                    else
+                    {
+                        Post(new { type = "keyCapture", active = false });
+                    }
+
+                    break;
+
                 case "listSessions":
                     PostSessionList();
                     break;
