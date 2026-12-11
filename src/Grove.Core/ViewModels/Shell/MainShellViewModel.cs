@@ -235,6 +235,11 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
             {
                 UpdateFocusedChat();
             }
+
+            if (e.PropertyName is nameof(WorkspaceTabsViewModel.ActiveTab) or nameof(WorkspaceTabsViewModel.HasActiveTiles))
+            {
+                OnPropertyChanged(nameof(EmptyWorkspaceActionLabel));
+            }
         };
         Workspace.TabsChanged += (_, _) => UpdateFocusedChat();
         Sidebar.WorktreeAgentChatRequested += (_, wt) => _ = HandleWorktreeClickedAsync(wt, openTerminal: false);
@@ -497,6 +502,22 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
         };
     }
 
+    /// <summary>The project a worktree-less "open" in the empty workspace card acts on: the selected one, else the active scope's, else the first.</summary>
+    private ProjectModel? ResolveCurrentProject() =>
+        !string.IsNullOrWhiteSpace(Sidebar.SelectedProjectId)
+            ? _workspaceState.GetProject(Sidebar.SelectedProjectId)
+            : (!string.IsNullOrWhiteSpace(Workspace.ActiveProjectId)
+                ? _workspaceState.GetProject(Workspace.ActiveProjectId)
+                : _workspaceState.GetAllProjects().FirstOrDefault());
+
+    private bool IsScratchWorkspaceSelected() =>
+        string.IsNullOrWhiteSpace(Sidebar.SelectedWorktreeId) &&
+        ResolveCurrentProject() is { } project &&
+        ScratchFolder.IsScratch(project.RootPath);
+
+    /// <summary>Label of the empty workspace card's button: a scratch pad opens as a chat, anything else as a terminal.</summary>
+    public string EmptyWorkspaceActionLabel => IsScratchWorkspaceSelected() ? "Chat 시작하기" : "터미널 열기";
+
     [RelayCommand]
     public void OpenCurrentWorkspaceTerminal()
     {
@@ -512,11 +533,13 @@ public sealed partial class MainShellViewModel : ObservableObject, Grove.Core.Co
             return;
         }
 
-        var project = !string.IsNullOrWhiteSpace(Sidebar.SelectedProjectId)
-            ? _workspaceState.GetProject(Sidebar.SelectedProjectId)
-            : (!string.IsNullOrWhiteSpace(Workspace.ActiveProjectId)
-                ? _workspaceState.GetProject(Workspace.ActiveProjectId)
-                : _workspaceState.GetAllProjects().FirstOrDefault());
+        var project = ResolveCurrentProject();
+        if (project is not null && IsScratchWorkspaceSelected())
+        {
+            Workspace.OpenOrFocusAgentChat(project.RootPath, $"{project.Name} · Claude", project.Id, project.Name);
+            StatusMessage = $"Claude 대화 열기: {project.Name}";
+            return;
+        }
 
         if (project is not null)
         {

@@ -756,7 +756,7 @@
                                     BorderThickness="0"
                                     Padding="6,2"
                                     Cursor="Hand">
-                                <TextBlock Text="터미널 열기"
+                                <TextBlock Text="{Binding EmptyWorkspaceActionLabel}"
                                            FontSize="12"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource AccentPrimaryBrush}"
