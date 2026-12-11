@@ -72,6 +72,8 @@ public partial class App : Application
 
             await _host.StartAsync();
 
+            WireContextCleanup(workspaceState, _host.Services.GetRequiredService<IWorktreeContextService>());
+
             PluginSidebar = _host.Services.GetRequiredService<PluginSidebarViewModel>();
             if (!isSmokeTest)
             {
@@ -250,6 +252,23 @@ public partial class App : Application
 
         // Windows
         services.AddSingleton<MainWindow>();
+    }
+
+    /// <summary>
+    /// ~/.grove/contexts holds one snapshot per worktree / project; drop it together with its owner.
+    /// Deliberately no startup sweep: Grove never deletes a snapshot unless the user removed its worktree/project.
+    /// </summary>
+    private static void WireContextCleanup(IWorkspaceStateService state, IWorktreeContextService contexts)
+    {
+        state.WorktreeDeleted += (_, wt) => contexts.Delete(wt.Id);
+        state.ProjectDeleted += (_, args) =>
+        {
+            contexts.Delete($"proj-{args.Project.Id}");
+            foreach (var wt in args.Worktrees)
+            {
+                contexts.Delete(wt.Id);
+            }
+        };
     }
 
     private static string? ParseCliOption(string[] args, string optionName)

@@ -22,6 +22,8 @@ public interface IWorktreeContextService
         bool isResume,
         string? workTitle = null,
         IReadOnlyList<(string ProjectName, WorktreeModel Worktree)>? siblingWorktrees = null);
+    /// <summary>Removes the snapshot (.md + .meta.json) and cached usage for one worktree / <c>proj-*</c> key.</summary>
+    void Delete(string targetKey);
     AgentContextUsage? RecordUsageFromTranscript(
         string targetKey,
         AgentType agentType,
@@ -192,6 +194,40 @@ public sealed class WorktreeContextService : IWorktreeContextService
             transcriptPath?.Trim(),
             now,
             markdown);
+    }
+
+    public void Delete(string targetKey)
+    {
+        if (string.IsNullOrWhiteSpace(targetKey))
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            TryDeleteFile(GetContextFilePath(targetKey));
+            TryDeleteFile(GetMetaFilePath(targetKey));
+            _targetUsages.Remove(targetKey);
+        }
+    }
+
+    private static bool TryDeleteFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            File.Delete(path);
+            return true;
+        }
+        catch
+        {
+            // Best effort: a locked or read-only file just stays until the next sweep.
+            return false;
+        }
     }
 
     public string? BuildSessionStartContext(
