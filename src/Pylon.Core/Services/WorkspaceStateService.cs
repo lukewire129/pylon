@@ -135,6 +135,12 @@ public interface IWorkspaceStateService
     ChatMessageModel AppendChatMessage(ChatMessageModel message, bool persist = true);
     ProjectModel? UpdateProjectVerifyCommand(string projectId, string verifyCommand);
     ProjectModel? UpdateProjectSetupCommand(string projectId, string setupCommand);
+
+    /// <summary>
+    /// Remembers the SHA-256 of a <c>.pylon/setup.ps1</c> the user approved for this project.
+    /// Returns null when the project is missing or the hash is not 64 hex characters.
+    /// </summary>
+    ProjectModel? ApproveWorktreeSetupScript(string projectId, string contentHash);
     bool CompleteWork(string workId, IReadOnlyList<string>? removedWorktreeIds = null);
 
     AppPersistedState CreatePersistedSnapshot(AppUiState uiState);
@@ -916,6 +922,37 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return updated;
     }
 
+    public ProjectModel? ApproveWorktreeSetupScript(string projectId, string contentHash)
+    {
+        if (string.IsNullOrWhiteSpace(projectId) || !WorktreeSetupConfirmation.IsContentHash(contentHash))
+        {
+            return null;
+        }
+
+        ProjectModel? updated = null;
+        var normalized = contentHash.Trim().ToLowerInvariant();
+
+        lock (_sync)
+        {
+            var idx = _projects.FindIndex(p => string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            if (string.Equals(_projects[idx].ApprovedSetupScriptHash, normalized, StringComparison.Ordinal))
+            {
+                return _projects[idx];
+            }
+
+            updated = _projects[idx] with { ApprovedSetupScriptHash = normalized };
+            _projects[idx] = updated;
+        }
+
+        PersistIfStoreConfigured();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return updated;
+    }
 
     public bool CompleteWork(string workId, IReadOnlyList<string>? removedWorktreeIds = null)
     {
@@ -2280,6 +2317,10 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         var createdPath = gitResult.CreatedPath ?? resolvedTargetPath;
+        // Local config is copied. .pylon/setup.ps1 is not executed here: that file is the new
+        // checkout's script, and only the desktop shell runs it after WorktreeSetupConfirmation.
+        // CLI, TUI, hooks, the local API, and agent start stop at this method, so they never
+        // launch the script. With no confirmation UI, skipping it is the safe default.
         var bootstrapCopy = await Task.Run(
             () => WorktreeBootstrapService.CopyIncludedFiles(project.RootPath, createdPath),
             cancellationToken);

@@ -679,6 +679,8 @@ internal static class PylonTuiApp
         }
 
         // The running app owns state.json, so it makes the worktree when it's up; otherwise this process does.
+        // Either way this only registers the worktree. .pylon/setup.ps1 is not run here: there is no
+        // confirmation UI, and an unapproved branch script must not start.
         async Task<AgentHookEventResponse> RequestWorktreeAsync(string projectId, string branch)
         {
             try

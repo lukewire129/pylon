@@ -45,6 +45,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private readonly IGitHeadWatcherService _gitHeadWatcher;
     private readonly bool _autoRefreshQuotasOnInit;
     private readonly Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>> _verifyCommandRunner;
+    private readonly Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>> _setupCommandRunner;
     private readonly object _stateChangeUiSync = new();
     private bool _suppressScopeChange;
     private bool _isInitialized;
@@ -53,6 +54,12 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private int _daemonAgentPollStarted;
 
     public Func<string, string, bool>? ConfirmForceRemoveWorktree { get; set; }
+
+    /// <summary>
+    /// Yes/No question before running a worktree's .pylon/setup.ps1.
+    /// A null handler means this host cannot ask, so an unapproved script is not run.
+    /// </summary>
+    public Func<WorktreeSetupPrompt, bool>? ConfirmWorktreeSetupScript { get; set; }
 
     /// <summary>Reopen the workspace last viewed in this app or the TUI on startup (set by the real window only).</summary>
     public bool RestoreLastViewedWorkspaceOnStart { get; set; }
@@ -198,7 +205,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         IWorktreeContextService? worktreeContextService = null,
         IPylonPluginInstallerService? pluginInstaller = null,
         IAgentQuotaService? agentQuotaService = null,
-        IGitHeadWatcherService? gitHeadWatcher = null)
+        IGitHeadWatcherService? gitHeadWatcher = null,
+        Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>>? setupCommandRunner = null)
     {
         _workspaceState = workspaceState;
         _localApiInfo = localApiInfo;
@@ -213,6 +221,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _agentQuotaService = agentQuotaService ?? new AgentQuotaService();
         _gitHeadWatcher = gitHeadWatcher ?? new GitHeadWatcherService();
         _verifyCommandRunner = verifyCommandRunner ?? WorktreeBootstrapService.RunSetupCommandAsync;
+        _setupCommandRunner = setupCommandRunner ?? WorktreeBootstrapService.RunSetupCommandAsync;
 
         Sidebar = sidebar;
         Workspace = workspace;
@@ -2091,16 +2100,40 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             return;
         }
 
-        var setupCmd = WorktreeBootstrapService.ResolveSetupCommand(project, project.RootPath);
-        if (string.IsNullOrWhiteSpace(setupCmd))
+        // The script that would run is the one checked out in this worktree, not the project root.
+        var script = WorktreeSetupConfirmation.ReadScript(worktree.Path);
+        var decision = WorktreeSetupConfirmation.Decide(new WorktreeSetupRequest(
+            project.SetupCommand,
+            script,
+            project.ApprovedSetupScriptHash,
+            CanPrompt: ConfirmWorktreeSetupScript is not null));
+
+        if (decision.Action == WorktreeSetupAction.NeedsConfirmation)
         {
+            var prompt = WorktreeSetupConfirmation.BuildPrompt(decision, worktree.Name, worktree.BranchName);
+            var accepted = prompt is not null && AskWorktreeSetupConfirmation(prompt);
+            // Re-read only after a yes. The bytes can change while the dialog is open, and a decline
+            // does not need another look at the file.
+            var current = accepted ? WorktreeSetupConfirmation.ReadScript(worktree.Path) : null;
+            decision = WorktreeSetupConfirmation.AfterAnswer(decision, accepted, current);
+            if (decision.Action == WorktreeSetupAction.RunApprovedScript &&
+                decision.Script is { IsReadable: true } approved)
+            {
+                _workspaceState.ApproveWorktreeSetupScript(project.Id, approved.ContentHash);
+            }
+        }
+
+        var command = decision.Command;
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            NoteSkippedWorktreeSetup(worktree, decision);
             return;
         }
 
-        _dispatcher.Invoke(() => StatusMessage = $"워크트리 셋업 실행 중: {worktree.Name} ({setupCmd})");
+        _dispatcher.Invoke(() => StatusMessage = $"워크트리 셋업 실행 중: {worktree.Name} ({command})");
         _ = Task.Run(async () =>
         {
-            var result = await WorktreeBootstrapService.RunSetupCommandAsync(worktree.Path, setupCmd);
+            var result = await _setupCommandRunner(worktree.Path, command, CancellationToken.None);
             _dispatcher.Invoke(() =>
             {
                 StatusMessage = result.Succeeded
@@ -2108,6 +2141,47 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                     : $"워크트리 셋업 실패 ({worktree.Name}, exit {result.ExitCode})";
             });
         });
+    }
+
+    private void NoteSkippedWorktreeSetup(WorktreeModel worktree, WorktreeSetupDecision decision)
+    {
+        var message = decision.Action switch
+        {
+            WorktreeSetupAction.SkipUnapproved when decision.DiffersFromApprovedVersion =>
+                $"워크트리 셋업을 건너뜀: {worktree.Name} (.pylon/setup.ps1이 승인한 버전과 달라 확인 없이 실행하지 않습니다)",
+            WorktreeSetupAction.SkipUnapproved =>
+                $"워크트리 셋업을 건너뜀: {worktree.Name} (.pylon/setup.ps1은 확인 후에만 실행됩니다)",
+            WorktreeSetupAction.SkipUnreadable =>
+                $"워크트리 셋업을 건너뜀: {worktree.Name} (.pylon/setup.ps1: {decision.Script?.ReadError ?? "읽지 못했습니다."})",
+            WorktreeSetupAction.Declined =>
+                $"워크트리 셋업을 건너뜀: {worktree.Name} (스크립트 실행을 거부했습니다)",
+            WorktreeSetupAction.ChangedWhileAsking =>
+                $"워크트리 셋업을 건너뜀: {worktree.Name} (확인하는 동안 .pylon/setup.ps1 내용이 바뀌었습니다)",
+            _ => null
+        };
+
+        if (message is null)
+        {
+            return;
+        }
+
+        _dispatcher.Invoke(() => StatusMessage = message);
+    }
+
+    private bool AskWorktreeSetupConfirmation(WorktreeSetupPrompt prompt)
+    {
+        var handler = ConfirmWorktreeSetupScript;
+        if (handler is null)
+        {
+            return false;
+        }
+
+        var accepted = false;
+        _dispatcher.Invoke(() =>
+        {
+            accepted = handler(prompt);
+        });
+        return accepted;
     }
 
     private void OnWorktreeCleanupRequested(object? sender, string worktreeId)

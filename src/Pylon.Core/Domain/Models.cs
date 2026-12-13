@@ -404,7 +404,10 @@ public sealed record ProjectModel(
     bool RunNeedsReview = false,
     bool RunSessionFromPylon = false,
     // The user ended the agent (quit it, or closed its terminal): open a plain terminal next time, don't resume.
-    bool RunEnded = false)
+    bool RunEnded = false,
+    // SHA-256 hex of the .pylon/setup.ps1 bytes the user approved for this project.
+    // Any other hash has to be confirmed again before that script runs.
+    string ApprovedSetupScriptHash = "")
 {
     /// <summary>
     /// The session Pylon may offer to resume for this project folder. Only ids recorded by the

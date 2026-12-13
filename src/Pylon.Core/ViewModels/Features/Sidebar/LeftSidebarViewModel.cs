@@ -1405,8 +1405,10 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             SelectedBotId = null;
             SelectedWorktreeId = created.Id;
             StatusNotice?.Invoke(this, $"워크트리 '{created.Name}' ({created.BranchName}) 생성 완료");
-            WorktreeCreated?.Invoke(this, created);
+            // Open the terminal first. WorktreeCreated may ask about .pylon/setup.ps1 and set the
+            // status line; a click after that would replace that result with the terminal message.
             WorktreeClicked?.Invoke(this, created);
+            WorktreeCreated?.Invoke(this, created);
         }
         catch (Exception ex)
         {

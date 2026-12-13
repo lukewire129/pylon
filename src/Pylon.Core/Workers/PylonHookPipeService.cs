@@ -228,7 +228,11 @@ public sealed class AgentHookProcessor
             ProjectId: updated.Id);
     }
 
-    /// <summary>Creates a new branch + worktree for a project and registers it (shared with the TUI's offline path).</summary>
+    /// <summary>
+    /// Creates a new branch + worktree for a project and registers it (shared with the TUI's offline path).
+    /// Does not run .pylon/setup.ps1. That file is whatever the new checkout contains, and this path has
+    /// no confirmation UI, so the script stays unrun. The desktop shell is the only launcher, and it asks first.
+    /// </summary>
     public static AgentHookEventResponse CreateWorktree(IWorkspaceStateService state, AgentHookEventRequest payload)
     {
         var branch = payload.BranchName?.Trim();
