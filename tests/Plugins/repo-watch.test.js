@@ -138,3 +138,199 @@ test('buildSnapshot computes badgeCount from items with firstSeenAt', () => {
   });
   assert.equal(snap.badgeCount, 2);
 });
+
+const MIB = 1024 * 1024;
+
+/** The items.json shape main.js used to write: pretty-printed, no row cap. */
+function legacyPrettyBytes(repoResults) {
+  const items = repoResults.flatMap((r) => r.items);
+  const doc = {
+    schema: 1,
+    updatedAt: '2026-06-01T00:00:00Z',
+    status: 'ok',
+    message: '',
+    badgeCount: items.filter((i) => i.firstSeenAt).length,
+    host: 'github',
+    hostName: 'github.com',
+    intervalSec: 300,
+    repos: repoResults.map((r) => ({ repo: r.repo, ok: true, error: null, stale: false, count: r.items.length })),
+    items,
+  };
+  return Buffer.byteLength(JSON.stringify(doc, null, 2), 'utf8');
+}
+
+function koreanBody() {
+  return '가'.repeat(lib.MAX_BODY_CHARS);
+}
+
+/** 100 open PRs + 100 open issues, each with a full Korean body. This is the file that blew the 5MB cap. */
+function koreanRepo(name, stamps) {
+  const items = [];
+  const push = (kind, number, title, author) => {
+    stamps.n += 1;
+    const minute = stamps.n % 60;
+    const hour = Math.floor(stamps.n / 60);
+    const updatedAt = `2026-06-01T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00Z`;
+    const item = lib.normalize('github', kind, name, {
+      number,
+      title,
+      body: koreanBody(),
+      author: { login: author },
+      labels: [{ name: kind === 'pr' ? 'bug' : 'docs' }],
+      url: `https://github.com/${name}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`,
+      updatedAt,
+      createdAt: '2026-01-01T00:00:00Z',
+      headRefName: 'feature',
+      isDraft: false,
+      isCrossRepository: false,
+      reviewDecision: 'APPROVED',
+      statusCheckRollup: [{ conclusion: 'SUCCESS' }],
+    });
+    item.firstSeenAt = null;
+    items.push(item);
+  };
+  for (let n = 1; n <= 100; n++) push('pr', n, `풀리퀘스트 ${n}`, 'kim');
+  for (let n = 1; n <= 100; n++) push('issue', 1000 + n, `이슈 ${n}`, 'lee');
+  return { repo: name, ok: true, items };
+}
+
+test('three repos of Korean bodies stay under the items.json budget', () => {
+  const stamps = { n: 0 };
+  const repoResults = ['org/repo-1', 'org/repo-2', 'org/repo-3'].map((name) => koreanRepo(name, stamps));
+  const onePretty = legacyPrettyBytes([repoResults[0]]);
+  const threePretty = legacyPrettyBytes(repoResults);
+  // Review measured about 3.53MB for one repo and about 10.58MB for three. Same shape: 100 PRs + 100 issues, 6000 Hangul, indented JSON.
+  assert.ok(Math.abs(onePretty / MIB - 3.53) < 0.05, `one repo pretty ${onePretty} bytes`);
+  assert.ok(onePretty < 5 * MIB, 'one repo used to fit under the card cap');
+  assert.ok(Math.abs(threePretty / MIB - 10.59) < 0.1, `three repos pretty ${threePretty} bytes`);
+  assert.ok(threePretty > 5 * MIB, 'three repos used to exceed the card cap');
+
+  const oldest = repoResults[0].items[0];
+  const newest = repoResults[2].items[repoResults[2].items.length - 1];
+  oldest.firstSeenAt = '2026-01-01T00:00:00Z';
+  newest.firstSeenAt = '2026-06-02T00:00:00Z';
+  const sourceLengths = repoResults.map((r) => r.items.length);
+
+  const snap = lib.buildSnapshot({
+    host: 'github', intervalSec: 300, nowIso: '2026-06-02T00:00:00Z', repoResults,
+  });
+  const text = lib.serializeSnapshot(snap);
+  const bytes = Buffer.byteLength(text, 'utf8');
+
+  assert.equal(text.includes('\n'), false);
+  assert.equal(text, JSON.stringify(snap));
+  assert.ok(bytes <= lib.MAX_SNAPSHOT_BYTES, `wrote ${bytes} bytes`);
+  assert.ok(bytes < 5 * MIB);
+  assert.ok(bytes * 2 < threePretty, 'the file the plugin writes is well under the old 10.59MB output');
+  assert.equal(snap.items.length, lib.MAX_ITEMS_TOTAL);
+  assert.equal(snap.items[0].id, newest.id);
+  assert.equal(snap.items.some((i) => i.id === oldest.id), false);
+  assert.equal(snap.badgeCount, 1);
+  assert.equal(snap.message, `용량 한도로 최신 ${lib.MAX_ITEMS_TOTAL}개만 표시합니다 (${600 - lib.MAX_ITEMS_TOTAL}개 생략).`);
+  assert.equal(snap.repos.reduce((n, r) => n + r.count, 0), snap.items.length);
+  assert.deepEqual(repoResults.map((r) => r.items.length), sourceLengths);
+});
+
+test('one repo of Korean bodies still fits without dropping rows', () => {
+  const repoResults = [koreanRepo('org/repo-1', { n: 0 })];
+  const snap = lib.buildSnapshot({ host: 'github', intervalSec: 300, nowIso: 'n', repoResults });
+  const bytes = Buffer.byteLength(lib.serializeSnapshot(snap), 'utf8');
+  assert.equal(snap.items.length, 200);
+  assert.equal(snap.message, '');
+  assert.equal(snap.repos[0].count, 200);
+  assert.ok(bytes <= lib.MAX_SNAPSHOT_BYTES, `wrote ${bytes} bytes`);
+  assert.ok(bytes < 5 * MIB);
+});
+
+test('total item cap keeps the newest rows and recomputes the badge from what remains', () => {
+  const items = [];
+  for (let n = 1; n <= 250; n++) {
+    items.push({
+      id: `a/b#${n}`,
+      repo: 'a/b',
+      kind: 'issue',
+      updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+      firstSeenAt: n > 240 ? '2026-02-01T00:00:00Z' : null,
+      title: 't',
+      body: '',
+    });
+  }
+  const snap = lib.buildSnapshot({
+    host: 'github', intervalSec: 300, nowIso: 'n',
+    repoResults: [{ repo: 'a/b', ok: true, items }],
+  });
+  assert.equal(snap.items.length, lib.MAX_ITEMS_TOTAL);
+  assert.equal(snap.items[0].id, 'a/b#250');
+  assert.equal(snap.items.at(-1).id, 'a/b#51');
+  assert.equal(snap.badgeCount, 10);
+  assert.equal(snap.repos[0].count, lib.MAX_ITEMS_TOTAL);
+  assert.equal(snap.message, `용량 한도로 최신 ${lib.MAX_ITEMS_TOTAL}개만 표시합니다 (50개 생략).`);
+  assert.equal(items.length, 250);
+});
+
+test('rows that were new but fell off the cap do not keep the badge', () => {
+  const items = [];
+  for (let n = 1; n <= 250; n++) {
+    items.push({
+      id: `a/b#${n}`,
+      updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+      firstSeenAt: n <= 50 ? '2026-02-01T00:00:00Z' : null,
+    });
+  }
+  const snap = lib.buildSnapshot({
+    host: 'github', intervalSec: 300, nowIso: 'n',
+    repoResults: [{ repo: 'a/b', ok: true, items }],
+  });
+  assert.equal(snap.badgeCount, 0);
+  assert.equal(snap.items.length, lib.MAX_ITEMS_TOTAL);
+});
+
+test('an existing snapshot message is kept when rows are omitted', () => {
+  const items = Array.from({ length: 201 }, (_, i) => ({ id: `a/b#${i + 1}`, updatedAt: `2026-01-01T00:00:${String(i).padStart(2, '0')}Z` }));
+  const snap = lib.buildSnapshot({
+    host: 'github', intervalSec: 300, nowIso: 'n', message: '형식이 올바르지 않아 건너뛴 항목: zz',
+    repoResults: [{ repo: 'a/b', ok: true, items }],
+  });
+  assert.equal(snap.message, `형식이 올바르지 않아 건너뛴 항목: zz 용량 한도로 최신 ${lib.MAX_ITEMS_TOTAL}개만 표시합니다 (1개 생략).`);
+});
+
+test('a snapshot that already fits is not annotated', () => {
+  const items = [{ id: 'a/b#1', updatedAt: '2026-01-01T00:00:00Z', firstSeenAt: '2026-01-02T00:00:00Z' }];
+  const snap = lib.buildSnapshot({
+    host: 'github', intervalSec: 300, nowIso: 'n', message: '그대로',
+    repoResults: [{ repo: 'a/b', ok: true, items }],
+  });
+  assert.equal(snap.items.length, 1);
+  assert.equal(snap.message, '그대로');
+  assert.equal(snap.badgeCount, 1);
+  assert.equal(snap.repos[0].count, 1);
+});
+
+test('byte budget drops rows even when the count cap still has room', () => {
+  const fatTitle = '가'.repeat(20000);
+  const items = [];
+  for (let n = 1; n <= 80; n++) {
+    const item = lib.normalize('github', 'issue', 'a/b', {
+      number: n,
+      title: '제목',
+      body: koreanBody(),
+      updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+    });
+    item.title = fatTitle;
+    item.firstSeenAt = n === 80 ? '2026-06-01T00:00:00Z' : null;
+    items.push(item);
+  }
+  const snap = lib.buildSnapshot({
+    host: 'github', intervalSec: 300, nowIso: 'n',
+    repoResults: [{ repo: 'a/b', ok: true, items }],
+  });
+  const bytes = Buffer.byteLength(lib.serializeSnapshot(snap), 'utf8');
+  assert.ok(bytes <= lib.MAX_SNAPSHOT_BYTES, `wrote ${bytes} bytes`);
+  assert.ok(snap.items.length > 0);
+  assert.ok(snap.items.length < items.length);
+  assert.ok(snap.items.length < lib.MAX_ITEMS_TOTAL);
+  assert.equal(snap.items[0].id, 'a/b#80');
+  assert.equal(snap.badgeCount, 1);
+  assert.match(snap.message, /생략/);
+  assert.equal(items.length, 80);
+});

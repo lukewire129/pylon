@@ -1,18 +1,19 @@
 using System.Text.Json;
+using Pylon.Core.Plugins;
 
 namespace Pylon.Core.Plugins.AgentStart;
 
 /// <summary>Reads one item out of the items.json a plugin wrote. The page only ever sends an id; the data comes from here.</summary>
 public static class PluginItems
 {
-    private const long MaxFileBytes = 5 * 1024 * 1024;
-
     public static AgentStartItem? TryFind(string pluginId, string itemsFilePath, string itemId)
     {
         try
         {
             var info = new FileInfo(itemsFilePath);
-            if (!info.Exists || info.Length > MaxFileBytes || string.IsNullOrWhiteSpace(itemId))
+            // The card stops at MaxFileBytes, but starting an agent only needs this one row.
+            // Keep looking until MaxLookupBytes so a snapshot the page will not render does not fail the start.
+            if (!info.Exists || info.Length > PluginItemsLimits.MaxLookupBytes || string.IsNullOrWhiteSpace(itemId))
             {
                 return null;
             }

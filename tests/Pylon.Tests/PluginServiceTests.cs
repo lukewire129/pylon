@@ -518,6 +518,45 @@ public sealed class PluginServiceTests : IDisposable
         Assert.Equal("3", vm.TotalBadgeText);
     }
 
+    [Fact]
+    public void Badges_DoNotDropToZero_WhenItemsJsonExceedsTheCardLimit()
+    {
+        WritePlugin("watch");
+        using var service = CreateService(new FakeLauncher());
+        using var vm = new PluginSidebarViewModel(service, new ImmediateUiDispatcher());
+        service.Refresh();
+        Assert.True(service.SetEnabled("watch", true));
+
+        var itemsPath = Path.Combine(_root, "data", "watch", "items.json");
+        File.WriteAllText(itemsPath, """{ "badgeCount": 4, "items": [] }""");
+        service.RefreshBadges();
+        var watch = vm.Items.Single(i => i.Id == "watch");
+        Assert.Equal("4", watch.BadgeText);
+
+        var length = ItemsJsonFixtures.WriteKoreanRepoWatch(itemsPath, badgeCount: 7);
+        Assert.True(length > PluginItemsLimits.MaxFileBytes);
+        service.RefreshBadges();
+        Assert.Equal(7, watch.BadgeCount);
+        Assert.Equal("7", watch.BadgeText);
+
+        using (var stream = new FileStream(itemsPath, FileMode.Open, FileAccess.Write, FileShare.Read))
+        {
+            stream.SetLength(PluginItemsLimits.MaxLookupBytes + 1);
+        }
+
+        service.RefreshBadges();
+        Assert.Equal(7, watch.BadgeCount);
+
+        File.WriteAllText(itemsPath, "{");
+        service.RefreshBadges();
+        Assert.Equal(7, watch.BadgeCount);
+
+        File.WriteAllText(itemsPath, """{ "badgeCount": 0, "items": [] }""");
+        service.RefreshBadges();
+        Assert.Equal(0, watch.BadgeCount);
+        Assert.False(watch.HasBadge);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;

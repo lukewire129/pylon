@@ -25,11 +25,17 @@ function readJson(file, fallback) {
   }
 }
 
-function writeJsonAtomic(file, value) {
+function writeTextAtomic(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
+  fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
+}
+
+// seen.json is small and stays indented so a person can read it. items.json must not:
+// pretty-printed Korean bodies were about 3.53MB per repo and about 10.59MB for three.
+function writeJsonAtomic(file, value) {
+  writeTextAtomic(file, JSON.stringify(value, null, 2));
 }
 
 /** Runs gh/glab without a shell and without stdin. Resolves with stdout; rejects with a short, readable message. */
@@ -103,10 +109,10 @@ async function main() {
     const { repos, invalid } = lib.parseRepos(config && config.repos);
 
     if (!config || repos.length === 0) {
-      writeJsonAtomic(ITEMS_FILE, lib.buildSnapshot({
+      writeTextAtomic(ITEMS_FILE, lib.serializeSnapshot(lib.buildSnapshot({
         host: (config && config.host) || 'github', hostName: lib.hostNameFor(config && config.host, config && config.gitlabHost), intervalSec, repoResults: [], nowIso: new Date().toISOString(),
         message: '감시할 레포가 설정되지 않았습니다. 플러그인 설정에서 레포를 입력해 주세요.',
-      }));
+      })));
       log('no repos configured; waiting');
     } else {
       const results = [];
@@ -121,10 +127,10 @@ async function main() {
       const nowIso = new Date().toISOString();
       const seen = lib.applySeen(results.flatMap((r) => r.items), readJson(SEEN_FILE, null), nowIso);
       writeJsonAtomic(SEEN_FILE, seen);
-      writeJsonAtomic(ITEMS_FILE, lib.buildSnapshot({
+      writeTextAtomic(ITEMS_FILE, lib.serializeSnapshot(lib.buildSnapshot({
         host: config.host === 'gitlab' ? 'gitlab' : 'github', hostName: lib.hostNameFor(config.host, config.gitlabHost), intervalSec, repoResults: results, nowIso,
         message: invalid.length ? `형식이 올바르지 않아 건너뛴 항목: ${invalid.join(', ')}` : '',
-      }));
+      })));
     }
 
     log(`next check in ${intervalSec}s`);
