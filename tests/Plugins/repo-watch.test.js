@@ -2,7 +2,7 @@
 // Run: node --test tests/Plugins
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const lib = require('../../src/Grove/Assets/plugins/repo-watch/lib.js');
+const lib = require('../../src/Pylon/Assets/plugins/repo-watch/lib.js');
 
 test('parseRepos keeps owner/repo lines, dedups, and rejects flag-like or malformed input', () => {
   const { repos, invalid } = lib.parseRepos('a/b\n  c/d \n\na/b\n--repo/x\nnot a repo\ngroup/sub/proj\n-R/x');
@@ -105,7 +105,7 @@ test('buildSnapshot status and ordering', () => {
   assert.equal(partial.repos[1].error, 'boom');
 });
 
-test('bodies are clipped, GitLab uses description, and hostName tells Grove which server to match', () => {
+test('bodies are clipped, GitLab uses description, and hostName tells Pylon which server to match', () => {
   const long = 'x'.repeat(lib.MAX_BODY_CHARS + 500);
   assert.equal(lib.normalize('github', 'issue', 'a/b', { number: 1, body: long }).body.length, lib.MAX_BODY_CHARS);
   assert.equal(lib.normalize('gitlab', 'issue', 'g/p', { iid: 2, description: 'desc' }).body, 'desc');
@@ -116,4 +116,25 @@ test('bodies are clipped, GitLab uses description, and hostName tells Grove whic
   assert.equal(lib.hostNameFor('gitlab', ''), 'gitlab.com');
   const snap = lib.buildSnapshot({ host: 'gitlab', hostName: 'git.example.com', intervalSec: 60, repoResults: [], nowIso: 'n' });
   assert.equal(snap.hostName, 'git.example.com');
+  assert.equal(snap.badgeCount, 0);
+});
+
+test('buildSnapshot computes badgeCount from items with firstSeenAt', () => {
+  const snap = lib.buildSnapshot({
+    host: 'github',
+    intervalSec: 300,
+    nowIso: 'now',
+    repoResults: [
+      {
+        repo: 'a/b',
+        ok: true,
+        items: [
+          { id: 'a/b#1', updatedAt: '2026-01-01', firstSeenAt: null },
+          { id: 'a/b#2', updatedAt: '2026-01-02', firstSeenAt: '2026-01-02T00:00:00Z' },
+          { id: 'a/b#3', updatedAt: '2026-01-03', firstSeenAt: '2026-01-03T00:00:00Z' },
+        ],
+      },
+    ],
+  });
+  assert.equal(snap.badgeCount, 2);
 });

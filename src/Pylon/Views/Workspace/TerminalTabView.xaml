@@ -1,0 +1,212 @@
+<UserControl x:Class="Pylon.Views.Workspace.TerminalTabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+             Background="{DynamicResource AppCanvasBrush}">
+    <Border Background="{DynamicResource AppCanvasBrush}" Padding="0">
+
+        <!-- Terminal Split Host (Primary Card + Optional Recursive In-Tab Split Child Terminal) -->
+        <Grid Background="{DynamicResource AppCanvasBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="PrimaryTerminalCol" Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="SplitTerminalCol" Width="0" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="PrimaryTerminalRow" Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition x:Name="SplitTerminalRow" Height="0" />
+            </Grid.RowDefinitions>
+
+            <Border x:Name="PrimaryTerminalHost"
+                    Grid.Row="0"
+                    Grid.RowSpan="3"
+                    Grid.Column="0"
+                    Grid.ColumnSpan="3"
+                    Background="{DynamicResource AppCanvasBrush}"
+                    CornerRadius="8"
+                    ClipToBounds="True"
+                    BorderThickness="0"
+                    SnapsToDevicePixels="True">
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="26" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Per-Pane Compact Header: [Logo] Agent Name  WorkingDirectory ... [Split H][Split V][Close] -->
+                    <Border Grid.Row="0"
+                            Margin="1,1,1,0"
+                            Background="{DynamicResource AppSurfaceBrush}"
+                            BorderBrush="{DynamicResource AppBorderBrush}"
+                            BorderThickness="0,0,0,1"
+                            CornerRadius="7,7,0,0"
+                            Padding="8,0,4,0"
+                            Cursor="SizeAll"
+                            ToolTip="드래그: 위치 이동 · 더블클릭: 별도 창으로 분리"
+                            MouseLeftButtonDown="OnPaneHeaderMouseDown"
+                            MouseLeftButtonUp="OnPaneHeaderMouseUp"
+                            MouseMove="OnPaneHeaderMouseMove">
+                        <DockPanel VerticalAlignment="Center">
+                            <StackPanel DockPanel.Dock="Right"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Margin="6,0,0,0">
+                                <Button Command="{Binding SplitHorizontalCommand}"
+                                        ToolTip="터미널 좌/우 분할 (Alt+Shift+=)"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Padding="4,2"
+                                        Cursor="Hand"
+                                        Foreground="{DynamicResource TextMutedBrush}"
+                                        AutomationProperties.Name="터미널 좌우 분할">
+                                    <ui:SymbolIcon Symbol="SplitVertical20" FontSize="12" />
+                                </Button>
+                                <Button Command="{Binding SplitVerticalCommand}"
+                                        ToolTip="터미널 위/아래 분할 (Alt+Shift+-)"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Padding="4,2"
+                                        Cursor="Hand"
+                                        Foreground="{DynamicResource TextMutedBrush}"
+                                        AutomationProperties.Name="터미널 위아래 분할">
+                                    <ui:SymbolIcon Symbol="SplitHorizontal20" FontSize="12" />
+                                </Button>
+                                <Button Visibility="{Binding CanCloseSelf, Converter={StaticResource BoolToVisibility}}"
+                                        Command="{Binding CloseCurrentPaneCommand}"
+                                        ToolTip="이 터미널 닫기"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Padding="4,1"
+                                        Cursor="Hand"
+                                        Foreground="{DynamicResource TextMutedBrush}"
+                                        FontSize="12.5"
+                                        Content="×"
+                                        AutomationProperties.Name="분할 터미널 닫기" />
+                            </StackPanel>
+
+                            <DockPanel VerticalAlignment="Center">
+                                <StackPanel DockPanel.Dock="Left"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center">
+                                    <Path Width="12"
+                                          Height="12"
+                                          Margin="0,0,6,0"
+                                          Style="{StaticResource AgentLogoPathStyle}" />
+                                    <ui:SymbolIcon Symbol="WindowConsole20"
+                                                   FontSize="12"
+                                                   Margin="0,0,6,0"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   VerticalAlignment="Center">
+                                        <ui:SymbolIcon.Style>
+                                            <Style TargetType="ui:SymbolIcon">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasAgentLogo}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ui:SymbolIcon.Style>
+                                    </ui:SymbolIcon>
+                                    <TextBlock Text="{Binding PaneDisplayName}"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <TextBlock Text="{Binding WorkingDirectory}"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="10.5"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="8,0,0,0"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"
+                                           ToolTip="{Binding WorkingDirectory}" />
+                            </DockPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Terminal Surface (inset 4px on bottom/sides so WebView2 HwndHost never clips rounded card corners) -->
+                    <Grid Grid.Row="1" Margin="4,0,4,4" Background="{DynamicResource AppCanvasBrush}">
+                        <wv2:WebView2 x:Name="TerminalWebView"
+                                      HorizontalAlignment="Stretch"
+                                      VerticalAlignment="Stretch" />
+
+                        <Border x:Name="FallbackBanner"
+                                Visibility="Collapsed"
+                                Background="{DynamicResource AppSurfaceBrush}"
+                                BorderBrush="{DynamicResource StatusDangerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="16"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                MaxWidth="520">
+                            <TextBlock x:Name="FallbackText"
+                                       FontSize="{StaticResource FontSizeBody}"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </Border>
+                    </Grid>
+
+                    <!-- Top-Layer Rounded Border Overlay -->
+                    <Border Grid.Row="0"
+                            Grid.RowSpan="2"
+                            CornerRadius="8"
+                            IsHitTestVisible="False"
+                            Panel.ZIndex="20">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+                                <Setter Property="BorderThickness" Value="1" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowFocusedBorder}" Value="True">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                        <Setter Property="BorderThickness" Value="1.5" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <GridSplitter x:Name="TerminalVerticalSplitter"
+                          Grid.Row="0"
+                          Grid.RowSpan="3"
+                          Grid.Column="1"
+                          Width="6"
+                          ResizeDirection="Columns"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Stretch"
+                          Background="Transparent"
+                          Visibility="Collapsed" />
+
+            <GridSplitter x:Name="TerminalHorizontalSplitter"
+                          Grid.Row="1"
+                          Grid.Column="0"
+                          Grid.ColumnSpan="3"
+                          Height="6"
+                          ResizeDirection="Rows"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Center"
+                          Background="Transparent"
+                          Visibility="Collapsed" />
+
+            <Border x:Name="SplitTerminalContainer"
+                    Grid.Row="0"
+                    Grid.RowSpan="3"
+                    Grid.Column="2"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource AppCanvasBrush}"
+                    BorderThickness="0">
+                <ContentControl x:Name="SplitTerminalContent"
+                                Content="{Binding SplitPaneTerminal}" />
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>

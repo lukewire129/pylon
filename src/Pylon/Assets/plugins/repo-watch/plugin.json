@@ -1,0 +1,22 @@
+{
+  "id": "repo-watch",
+  "name": "레포 감시",
+  "version": "1.2.0",
+  "description": "GitHub 또는 GitLab 레포의 열린 이슈와 PR/MR을 주기적으로 확인해 카드 목록으로 보여 줍니다. gh 또는 glab 로그인이 필요하고, 읽기만 합니다.",
+  "requires": {
+    "node": ">=22",
+    "tools": [
+      { "name": "gh", "when": { "host": "github" } },
+      { "name": "glab", "when": { "host": "gitlab" }, "hostConfigKey": "gitlabHost" }
+    ]
+  },
+  "run": { "command": "node", "args": ["main.js"] },
+  "card": { "title": "레포 감시", "entry": "ui/index.html" },
+  "config": [
+    { "key": "host", "label": "호스트", "type": "select", "options": ["github", "gitlab"], "default": "github", "required": true },
+    { "key": "gitlabHost", "label": "GitLab 주소", "type": "string", "description": "셀프 호스팅 GitLab의 호스트 이름(예: gitlab.example.com). 비우면 glab 기본값을 씁니다.", "showWhen": { "host": "gitlab" } },
+    { "key": "repos", "label": "감시할 레포", "type": "lines", "required": true, "description": "한 줄에 하나씩: owner/repo (GitLab은 group/subgroup/project)" },
+    { "key": "kinds", "label": "가져올 종류", "type": "select", "options": ["all", "pr", "issue"], "default": "all", "description": "all = 이슈와 PR/MR 모두" },
+    { "key": "interval", "label": "확인 간격(초)", "type": "number", "default": 300, "min": 60, "description": "API 한도를 위해 60초 이상" }
+  ]
+}

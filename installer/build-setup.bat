@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 
 REM ============================================================================
-REM Grove Full Build & Inno Setup Installer Packager
+REM Pylon Full Build & Inno Setup Installer Packager
 REM
 REM Version is tracked by an empty marker file in this folder: <last>.version
 REM   e.g. installer\0.0.1.version  = last released build was 0.0.1
@@ -103,22 +103,22 @@ set "PUBLISH_ROOT=%REPO_ROOT%\dist\publish"
 set "PUBLISH_APP=%PUBLISH_ROOT%\app"
 set "PUBLISH_CLI=%PUBLISH_ROOT%\cli"
 set "INSTALLER_OUT=%REPO_ROOT%\dist\installer"
-set "ISS_FILE=%INSTALLER_DIR%\Grove.iss"
+set "ISS_FILE=%INSTALLER_DIR%\Pylon.iss"
 set "VERSION_PROPS=-p:Version=%APP_VERSION%"
 
 echo.
 echo ============================================================================
-echo  Grove Full Build ^& Installer Packaging (v%APP_VERSION%)
+echo  Pylon Full Build ^& Installer Packaging (v%APP_VERSION%)
 echo  Version: !VERSION_NOTE!
 echo  Self-Contained: %SELF_CONTAINED%
 echo ============================================================================
 echo.
 
 REM 1. Stop running daemon if present (non-fatal)
-where grove >nul 2>nul
+where pylon >nul 2>nul
 if %errorlevel%==0 (
-    echo [1/6] Stopping running Grove daemon ^(if any^)...
-    grove --daemon stop >nul 2>nul
+    echo [1/6] Stopping running Pylon daemon ^(if any^)...
+    pylon --daemon stop >nul 2>nul
 ) else (
     echo [1/6] Checking daemon... skipped
 )
@@ -131,22 +131,22 @@ mkdir "%PUBLISH_CLI%" >nul 2>nul
 mkdir "%INSTALLER_OUT%" >nul 2>nul
 
 REM 3. Full solution build (Release)
-echo [3/6] Building Grove.sln (Release, v%APP_VERSION%)...
-dotnet build "%REPO_ROOT%\Grove.sln" -c Release --nologo %VERSION_PROPS%
+echo [3/6] Building Pylon.sln (Release, v%APP_VERSION%)...
+dotnet build "%REPO_ROOT%\Pylon.sln" -c Release --nologo %VERSION_PROPS%
 if errorlevel 1 (
     echo [ERROR] Solution build failed.
     goto :fail
 )
 
 REM 4. Publish Desktop App (WPF) and CLI/TUI
-echo [4/6] Publishing Desktop App (Grove.exe) and CLI (grove.exe)...
-dotnet publish "%REPO_ROOT%\src\Grove\Grove.csproj" -c Release -r win-x64 --self-contained %SELF_CONTAINED% -o "%PUBLISH_APP%" --nologo %VERSION_PROPS%
+echo [4/6] Publishing Desktop App (Pylon.exe) and CLI (pylon.exe)...
+dotnet publish "%REPO_ROOT%\src\Pylon\Pylon.csproj" -c Release -r win-x64 --self-contained %SELF_CONTAINED% -o "%PUBLISH_APP%" --nologo %VERSION_PROPS%
 if errorlevel 1 (
     echo [ERROR] Desktop app publish failed.
     goto :fail
 )
 
-dotnet publish "%REPO_ROOT%\src\Grove.Cli\Grove.Cli.csproj" -c Release -r win-x64 --self-contained %SELF_CONTAINED% -o "%PUBLISH_CLI%" --nologo %VERSION_PROPS%
+dotnet publish "%REPO_ROOT%\src\Pylon.Cli\Pylon.Cli.csproj" -c Release -r win-x64 --self-contained %SELF_CONTAINED% -o "%PUBLISH_CLI%" --nologo %VERSION_PROPS%
 if errorlevel 1 (
     echo [ERROR] CLI publish failed.
     goto :fail
@@ -193,7 +193,7 @@ if errorlevel 1 (
 echo.
 echo ============================================================================
 echo  SUCCESS! Installer created:
-echo    %INSTALLER_OUT%\GroveSetup-%APP_VERSION%.exe
+echo    %INSTALLER_OUT%\PylonSetup-%APP_VERSION%.exe
 echo  Version marker: installer\%APP_VERSION%.version  ^(commit this change^)
 echo ============================================================================
 echo.

@@ -1,0 +1,197 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Pylon.Core.Chat;
+
+public sealed record ClaudeSessionInfo(string Id, DateTime LastWriteUtc, string Preview, string FilePath);
+
+/// <summary>`~/.claude/projects/&lt;폴더 이름&gt;/*.jsonl` — 이 폴더에서 있었던 Claude 대화 목록.</summary>
+public static class ClaudeSessionCatalog
+{
+    private const int PreviewLength = 90;
+    private const int MaxLinesToScanForPreview = 400;
+
+    /// <summary>Claude가 폴더 경로를 디렉터리 이름으로 바꾸는 규칙: 영숫자 외 모든 문자를 '-' 로.</summary>
+    public static string EncodeProjectDirectory(string workingDirectory) =>
+        Regex.Replace(workingDirectory.Trim().TrimEnd('\\', '/'), "[^A-Za-z0-9]", "-");
+
+    public static string ProjectDirectoryFor(string workingDirectory, string? userProfile = null) =>
+        Path.Combine(
+            userProfile ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".claude", "projects", EncodeProjectDirectory(workingDirectory));
+
+    public static string? FindTranscript(string workingDirectory, string sessionId, string? userProfile = null)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || sessionId.IndexOfAny(['\\', '/', ':']) >= 0)
+        {
+            return null;
+        }
+
+        var path = Path.Combine(ProjectDirectoryFor(workingDirectory, userProfile), sessionId + ".jsonl");
+        return File.Exists(path) ? path : null;
+    }
+
+    public static IReadOnlyList<ClaudeSessionInfo> List(string workingDirectory, string? userProfile = null, int max = 30)
+    {
+        var dir = ProjectDirectoryFor(workingDirectory, userProfile);
+        if (!Directory.Exists(dir))
+        {
+            return [];
+        }
+
+        var result = new List<ClaudeSessionInfo>();
+        IEnumerable<FileInfo> files;
+        try
+        {
+            files = new DirectoryInfo(dir).EnumerateFiles("*.jsonl")
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .Take(max * 2)
+                .ToList();
+        }
+        catch (IOException)
+        {
+            return [];
+        }
+
+        foreach (var file in files)
+        {
+            var preview = FirstUserText(file.FullName);
+            if (preview is null)
+            {
+                continue; // 사람이 말한 적 없는 세션(빈 세션, 내부 호출)은 목록에서 뺀다.
+            }
+
+            result.Add(new ClaudeSessionInfo(
+                Path.GetFileNameWithoutExtension(file.Name),
+                file.LastWriteTimeUtc,
+                preview.Length > PreviewLength ? preview[..PreviewLength] + "…" : preview,
+                file.FullName));
+            if (result.Count >= max)
+            {
+                break;
+            }
+        }
+
+        return result;
+    }
+
+    private static string? FirstUserText(string path)
+    {
+        try
+        {
+            using var reader = new StreamReader(path, Encoding.UTF8);
+            for (var i = 0; i < MaxLinesToScanForPreview && reader.ReadLine() is { } line; i++)
+            {
+                if (!line.Contains("\"type\":\"user\"", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                using var doc = JsonDocument.Parse(line);
+                if (ClaudeTranscriptReader.HumanText(doc.RootElement) is { Length: > 0 } text)
+                {
+                    return text.Replace('\n', ' ').Trim();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            // 읽을 수 없는 파일은 건너뛴다.
+        }
+
+        return null;
+    }
+}
+
+/// <summary>Claude 세션 파일(jsonl)을 대화 화면 이벤트로 바꾼다. 서브에이전트(sidechain) 줄과 내부 기록은 건너뛴다.</summary>
+public static class ClaudeTranscriptReader
+{
+    public static List<JsonObject> ReadEvents(string path)
+    {
+        var events = new List<JsonObject>();
+        var translator = new ClaudeStreamTranslator();
+        try
+        {
+            foreach (var line in File.ReadLines(path, Encoding.UTF8))
+            {
+                var isUser = line.Contains("\"type\":\"user\"", StringComparison.Ordinal);
+                var isAssistant = !isUser && line.Contains("\"type\":\"assistant\"", StringComparison.Ordinal);
+                if (!isUser && !isAssistant)
+                {
+                    continue;
+                }
+
+                if (line.Contains("\"isSidechain\":true", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (isUser)
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    if (HumanText(doc.RootElement) is { } text)
+                    {
+                        events.Add(new JsonObject { ["type"] = "userMessage", ["text"] = text });
+                        continue;
+                    }
+                }
+
+                events.AddRange(translator.Translate(line));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            // 읽은 데까지만 보여준다.
+        }
+
+        return events;
+    }
+
+    /// <summary>사람이 입력한 프롬프트 텍스트. 도구 결과, 메타 메시지, 슬래시 명령 흔적이면 null.</summary>
+    public static string? HumanText(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object ||
+            (root.TryGetProperty("isMeta", out var meta) && meta.ValueKind == JsonValueKind.True) ||
+            !root.TryGetProperty("message", out var message) ||
+            !message.TryGetProperty("content", out var content))
+        {
+            return null;
+        }
+
+        string? text = null;
+        if (content.ValueKind == JsonValueKind.String)
+        {
+            text = content.GetString();
+        }
+        else if (content.ValueKind == JsonValueKind.Array)
+        {
+            var parts = new List<string>();
+            foreach (var block in content.EnumerateArray())
+            {
+                var type = block.TryGetProperty("type", out var t) ? t.GetString() : null;
+                if (type == "tool_result")
+                {
+                    return null;
+                }
+
+                if (type == "text" && block.TryGetProperty("text", out var tx) && tx.GetString() is { } s)
+                {
+                    parts.Add(s);
+                }
+            }
+
+            text = string.Join("\n", parts);
+        }
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        text = text.Trim();
+        // 하니스가 끼워 넣는 태그/주의문은 사람이 쓴 말이 아니다.
+        return text.StartsWith('<') || text.StartsWith("Caveat:", StringComparison.Ordinal) ? null : text;
+    }
+}
