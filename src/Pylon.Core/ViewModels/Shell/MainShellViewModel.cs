@@ -41,6 +41,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private readonly IGitService _gitService;
     private readonly IWorktreeContextService _worktreeContextService;
     private readonly IPylonPluginInstallerService _pluginInstaller;
+    private readonly IAgentExtensionsService _agentExtensionsService;
     private readonly IAgentQuotaService _agentQuotaService;
     private readonly IGitHeadWatcherService _gitHeadWatcher;
     private readonly bool _autoRefreshQuotasOnInit;
@@ -206,7 +207,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         IPylonPluginInstallerService? pluginInstaller = null,
         IAgentQuotaService? agentQuotaService = null,
         IGitHeadWatcherService? gitHeadWatcher = null,
-        Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>>? setupCommandRunner = null)
+        Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>>? setupCommandRunner = null,
+        IAgentExtensionsService? agentExtensionsService = null)
     {
         _workspaceState = workspaceState;
         _localApiInfo = localApiInfo;
@@ -217,6 +219,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _gitService = gitService ?? new GitService();
         _worktreeContextService = worktreeContextService ?? new WorktreeContextService();
         _pluginInstaller = pluginInstaller ?? new PylonPluginInstallerService();
+        _agentExtensionsService = agentExtensionsService ?? new AgentExtensionsService();
         _autoRefreshQuotasOnInit = agentQuotaService is not null;
         _agentQuotaService = agentQuotaService ?? new AgentQuotaService();
         _gitHeadWatcher = gitHeadWatcher ?? new GitHeadWatcherService();
@@ -386,6 +389,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     {
         SettingsStatusMessage = null;
         RefreshSettingsStatus();
+        RefreshGlobalExtensions();
         IsSettingsDialogOpen = true;
     }
 

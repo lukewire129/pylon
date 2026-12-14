@@ -3,12 +3,12 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="Pylon 설정"
-                 Width="540"
-                 SizeToContent="Height"
-                 MinHeight="380"
-                 MaxHeight="680"
+                 Width="920"
+                 Height="680"
+                 MinWidth="720"
+                 MinHeight="520"
                  WindowStartupLocation="CenterOwner"
-                 ResizeMode="NoResize"
+                 ResizeMode="CanResize"
                  ShowInTaskbar="False"
                  Background="{DynamicResource AppSurfaceBrush}"
                  Foreground="{DynamicResource TextPrimaryBrush}"
@@ -16,6 +16,143 @@
                  WindowBackdropType="None"
                  WindowCornerPreference="Round"
                  PreviewKeyDown="OnPreviewKeyDown">
+    <ui:FluentWindow.Resources>
+        <Style x:Key="VerticalSettingsTabControlStyle" TargetType="TabControl">
+            <Setter Property="TabStripPlacement" Value="Left" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid SnapsToDevicePixels="True">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="196" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left vertical tab rail -->
+                            <Border Grid.Column="0"
+                                    Background="{DynamicResource AppCanvasBrush}"
+                                    BorderBrush="{DynamicResource AppBorderBrush}"
+                                    BorderThickness="0,1,1,0"
+                                    Padding="10,12">
+                                <StackPanel IsItemsHost="True"
+                                            KeyboardNavigation.TabIndex="1" />
+                            </Border>
+
+                            <!-- Right content pane -->
+                            <Border Grid.Column="1"
+                                    Background="{DynamicResource AppSurfaceBrush}"
+                                    BorderBrush="{DynamicResource AppBorderBrush}"
+                                    BorderThickness="0,1,0,0"
+                                    Padding="20,16,20,12">
+                                <ContentPresenter x:Name="PART_SelectedContentHost"
+                                                  ContentSource="SelectedContent"
+                                                  SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
+                            </Border>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="VerticalSettingsTabItemStyle" TargetType="TabItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="TabBorder"
+                                Background="Transparent"
+                                CornerRadius="6"
+                                Padding="10,9">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="ActiveIndicator"
+                                        Grid.Column="0"
+                                        Width="3"
+                                        Height="16"
+                                        CornerRadius="2"
+                                        Margin="0,0,10,0"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource AccentPrimaryBrush}"
+                                        Visibility="Hidden" />
+                                <ContentPresenter Grid.Column="1"
+                                                  ContentSource="Header"
+                                                  VerticalAlignment="Center"
+                                                  HorizontalAlignment="Left" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AppHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                <Setter TargetName="ActiveIndicator" Property="Visibility" Value="Visible" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="AgentSubTabButtonStyle" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="Margin" Value="0,0,6,6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="PillBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="PillBorder" Property="Background" Value="{DynamicResource AppHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="PillBorder" Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                <Setter TargetName="PillBorder" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </DataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsEmpty}" Value="True" />
+                                    <Condition Binding="{Binding IsSelected}" Value="False" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="PillBorder" Property="Opacity" Value="0.45" />
+                            </MultiDataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </ui:FluentWindow.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
@@ -24,154 +161,559 @@
         </Grid.RowDefinitions>
 
         <ui:TitleBar Grid.Row="0"
-                     Title="Pylon 설정 · 에이전트 플러그인 및 사용량"
+                     Title="Pylon 설정"
                      ShowMaximize="False"
                      ShowMinimize="False"
                      ShowClose="True" />
 
-        <ScrollViewer Grid.Row="1"
-                      VerticalScrollBarVisibility="Auto"
-                      Padding="18,12,18,12">
-            <StackPanel>
-                <!-- Section 1: Agent Hook Plugins -->
-                <DockPanel Margin="0,0,0,8">
-                    <ui:Button DockPanel.Dock="Right"
-                               Content="전체 설치"
-                               Appearance="Primary"
-                               Padding="10,4"
-                               FontSize="{StaticResource FontSizeCaption}"
-                               Command="{Binding InstallPluginCommand}"
-                               CommandParameter="all"
-                               ToolTip="훅 설치 후 열려 있는 터미널을 자동으로 재시작합니다."
-                               AutomationProperties.AutomationId="SettingsInstallAllPluginsButton" />
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="에이전트 훅 플러그인 (pylon --install)"
-                                   FontSize="{StaticResource FontSizeBody}"
+        <TabControl Grid.Row="1"
+                    Style="{StaticResource VerticalSettingsTabControlStyle}"
+                    ItemContainerStyle="{StaticResource VerticalSettingsTabItemStyle}">
+            <!-- Tab 1: General -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="Settings20" FontSize="15" Margin="0,0,9,0" />
+                        <TextBlock Text="일반" VerticalAlignment="Center" />
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              Padding="0,0,6,0">
+                    <StackPanel>
+                        <!-- Section 1: Agent Hook Plugins -->
+                        <DockPanel Margin="0,0,0,10">
+                            <ui:Button DockPanel.Dock="Right"
+                                       Content="전체 설치"
+                                       Appearance="Primary"
+                                       Padding="12,5"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Command="{Binding InstallPluginCommand}"
+                                       CommandParameter="all"
+                                       ToolTip="훅 설치 후 열려 있는 터미널을 자동으로 재시작합니다."
+                                       AutomationProperties.AutomationId="SettingsInstallAllPluginsButton" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="에이전트 훅 플러그인 (pylon --install)"
+                                           FontSize="{StaticResource FontSizeSubtitle}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="설치된 CLI가 상단에 표시되며, 훅 설치 시 열린 터미널이 자동 재시작됩니다."
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,8"
+                                Margin="0,0,0,18">
+                            <ItemsControl ItemsSource="{Binding PluginStatuses}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,6">
+                                            <Grid.Style>
+                                                <Style TargetType="Grid">
+                                                    <Setter Property="Opacity" Value="1.0" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsCliInstalled}" Value="False">
+                                                            <Setter Property="Opacity" Value="0.45" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Grid.Style>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Target}"
+                                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                                               FontSize="{StaticResource FontSizeBody}"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    <TextBlock Text=" · "
+                                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                                    <TextBlock Text="{Binding CliStatusText}"
+                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Text=" · "
+                                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                                    <TextBlock Text="{Binding Detail}"
+                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                               Foreground="{DynamicResource TextMutedBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding ConfigPath}"
+                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                           FontSize="10.5"
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,2,10,0" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ui:Button Content="{Binding InstallButtonText}"
+                                                           IsEnabled="{Binding CanInstall}"
+                                                           Appearance="Secondary"
+                                                           Padding="10,4"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Margin="0,0,4,0"
+                                                           Command="{Binding DataContext.InstallPluginCommand, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}}"
+                                                           CommandParameter="{Binding Target}" />
+                                                <ui:Button Content="제거"
+                                                           Appearance="Transparent"
+                                                           Padding="8,4"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}"
+                                                           Command="{Binding DataContext.UninstallPluginCommand, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}}"
+                                                           CommandParameter="{Binding Target}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+
+                        <!-- Section 2: Scratch folder -->
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,10">
+                            <DockPanel>
+                                <ui:Button DockPanel.Dock="Right"
+                                           Content="폴더 선택"
+                                           Appearance="Secondary"
+                                           Padding="12,5"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           VerticalAlignment="Center"
+                                           Click="OnPickScratchRootClick"
+                                           AutomationProperties.AutomationId="SettingsPickScratchRootButton" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="낙서장 폴더"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="{Binding ScratchRootDisplay}"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,3,12,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 2: Global Skills -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="DocumentText24" FontSize="15" Margin="0,0,9,0" />
+                        <TextBlock Text="{Binding SkillsTabHeader}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                        <TextBlock Text="전역 스킬"
+                                   FontSize="{StaticResource FontSizeSubtitle}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <TextBlock Text="설치된 CLI가 상단에 표시되며, 훅 설치 시 열린 터미널이 자동 재시작됩니다."
+                        <TextBlock Text="PC 전역 경로(~/.agents, ~/.claude, ~/.codex, ~/.gemini, ~/.config/opencode)에 설치된 스킬을 관리합니다."
                                    FontSize="{StaticResource FontSizeCaption}"
-                                   Foreground="{DynamicResource TextMutedBrush}" />
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Margin="0,2,0,0" />
                     </StackPanel>
-                </DockPanel>
 
-                <Border Background="{DynamicResource AppCanvasBrush}"
-                        BorderBrush="{DynamicResource AppBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="6"
-                        Padding="10,8"
-                        Margin="0,0,0,14">
-                    <ItemsControl ItemsSource="{Binding PluginStatuses}">
+                    <ItemsControl Grid.Row="1"
+                                  ItemsSource="{Binding SkillFilterTabs}"
+                                  Margin="0,0,0,6">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="0,5">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Opacity" Value="1.0" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsCliInstalled}" Value="False">
-                                                    <Setter Property="Opacity" Value="0.45" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Target}"
-                                                       FontFamily="{DynamicResource MonoFontFamily}"
-                                                       FontSize="{StaticResource FontSizeBody}"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
-                                            <TextBlock Text=" · "
-                                                       Foreground="{DynamicResource TextMutedBrush}" />
-                                            <TextBlock Text="{Binding CliStatusText}"
-                                                       FontSize="{StaticResource FontSizeCaption}"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       VerticalAlignment="Center" />
-                                            <TextBlock Text=" · "
-                                                       Foreground="{DynamicResource TextMutedBrush}" />
-                                            <TextBlock Text="{Binding Detail}"
-                                                       FontSize="{StaticResource FontSizeCaption}"
-                                                       Foreground="{DynamicResource TextMutedBrush}"
-                                                       VerticalAlignment="Center" />
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding ConfigPath}"
-                                                   FontFamily="{DynamicResource MonoFontFamily}"
-                                                   FontSize="10"
-                                                   Foreground="{DynamicResource TextMutedBrush}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Margin="0,2,8,0" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <ui:Button Content="{Binding InstallButtonText}"
-                                                   IsEnabled="{Binding CanInstall}"
-                                                   Appearance="Secondary"
-                                                   Padding="10,4"
-                                                   FontSize="{StaticResource FontSizeCaption}"
-                                                   Margin="0,0,4,0"
-                                                   Command="{Binding DataContext.InstallPluginCommand, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}}"
-                                                   CommandParameter="{Binding Target}" />
-                                        <ui:Button Content="제거"
-                                                   Appearance="Transparent"
-                                                   Padding="8,4"
-                                                   FontSize="{StaticResource FontSizeCaption}"
-                                                   Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}"
-                                                   Command="{Binding DataContext.UninstallPluginCommand, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}}"
-                                                   CommandParameter="{Binding Target}" />
-                                    </StackPanel>
-                                </Grid>
+                                <Button Content="{Binding Label}"
+                                        Style="{StaticResource AgentSubTabButtonStyle}"
+                                        Command="{Binding DataContext.SelectSkillAgentFilterCommand, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}}"
+                                        CommandParameter="{Binding Key}" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </Border>
 
-                <!-- Section 2: Scratch folder -->
-                <DockPanel Margin="0,0,0,8">
-                    <ui:Button DockPanel.Dock="Right"
-                               Content="폴더 선택"
-                               Appearance="Secondary"
-                               Padding="10,4"
-                               FontSize="{StaticResource FontSizeCaption}"
-                               Click="OnPickScratchRootClick"
-                               AutomationProperties.AutomationId="SettingsPickScratchRootButton" />
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="낙서장 폴더"
-                                   FontSize="{StaticResource FontSizeBody}"
+                    <DockPanel Grid.Row="2" Margin="0,0,0,12">
+                        <ui:Button DockPanel.Dock="Right"
+                                   Content="새로고침"
+                                   Appearance="Secondary"
+                                   Padding="12,5"
+                                   Margin="8,0,0,0"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Command="{Binding RefreshGlobalExtensionsCommand}" />
+                        <ui:TextBox PlaceholderText="전역 스킬 검색 (이름, 에이전트, 설명)..."
+                                    Text="{Binding SkillSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                    FontSize="{StaticResource FontSizeSmall}" />
+                    </DockPanel>
+
+                    <TextBlock Grid.Row="3"
+                               Text="{Binding GlobalSkillsEmptyText}"
+                               Visibility="{Binding HasGlobalSkills, Converter={StaticResource InverseBoolToVisibility}}"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               TextWrapping="Wrap"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Top"
+                               Margin="16,40,16,0" />
+
+                    <ScrollViewer Grid.Row="3"
+                                  VerticalScrollBarVisibility="Auto"
+                                  Visibility="{Binding HasGlobalSkills, Converter={StaticResource BoolToVisibility}}"
+                                  Padding="0,0,6,0">
+                        <ItemsControl ItemsSource="{Binding GlobalSkills}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource AppCanvasBrush}"
+                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="14,10"
+                                            Margin="0,0,0,8">
+                                        <Grid>
+                                            <Grid.Style>
+                                                <Style TargetType="Grid">
+                                                    <Setter Property="Opacity" Value="1.0" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsEnabled}" Value="False">
+                                                            <Setter Property="Opacity" Value="0.55" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Grid.Style>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Border Background="{DynamicResource AppSurfaceBrush}"
+                                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="6,1"
+                                                            Margin="0,0,7,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding AgentDisplayName}"
+                                                                   FontSize="10.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Name}"
+                                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                                               FontSize="{StaticResource FontSizeBody}"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                    <Border Background="{DynamicResource AppSurfaceBrush}"
+                                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="5,1"
+                                                            Margin="6,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{Binding IsEnabled, Converter={StaticResource InverseBoolToVisibility}}">
+                                                        <TextBlock Text="비활성"
+                                                                   FontSize="10"
+                                                                   Foreground="{DynamicResource TextMutedBrush}" />
+                                                    </Border>
+                                                    <Border Background="{DynamicResource AppSurfaceBrush}"
+                                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="5,1"
+                                                            Margin="6,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{Binding IsSymlink, Converter={StaticResource BoolToVisibility}}">
+                                                        <TextBlock Text="링크"
+                                                                   FontSize="10"
+                                                                   Foreground="{DynamicResource TextMutedBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <TextBlock Text="{Binding Description}"
+                                                           Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,5,0,0"
+                                                           ToolTip="{Binding Description}" />
+
+                                                <TextBlock Text="{Binding SkillDirectoryPath}"
+                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                           FontSize="10.5"
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,3,0,0"
+                                                           ToolTip="{Binding SkillDirectoryPath}" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ui:Button Content="{Binding ToggleButtonText}"
+                                                           Appearance="Secondary"
+                                                           Padding="10,4"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Margin="0,0,4,0"
+                                                           Command="{Binding DataContext.ToggleGlobalSkillCommand, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}}"
+                                                           CommandParameter="{Binding}" />
+                                                <ui:Button Content="폴더"
+                                                           Appearance="Transparent"
+                                                           Padding="8,4"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Margin="0,0,2,0"
+                                                           ToolTip="탐색기에서 스킬 폴더 열기"
+                                                           Click="OnOpenSkillFolderClick" />
+                                                <ui:Button Content="삭제"
+                                                           Appearance="Transparent"
+                                                           Padding="8,4"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource StatusDangerBrush}"
+                                                           Click="OnDeleteSkillClick" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 3: Global MCP Servers -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="Share24" FontSize="15" Margin="0,0,9,0" />
+                        <TextBlock Text="{Binding McpTabHeader}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                        <TextBlock Text="전역 MCP 서버"
+                                   FontSize="{StaticResource FontSizeSubtitle}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <TextBlock Text="{Binding ScratchRootDisplay}"
-                                   FontFamily="{DynamicResource MonoFontFamily}"
+                        <TextBlock Text="Claude, Codex, Antigravity, OpenCode 전역 설정 파일에 등록된 MCP 서버를 관리합니다."
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource TextMutedBrush}"
-                                   TextTrimming="CharacterEllipsis"
-                                   Margin="0,2,8,0" />
+                                   Margin="0,2,0,0" />
                     </StackPanel>
-                </DockPanel>
 
-                <TextBlock Visibility="{Binding SettingsStatusMessage, Converter={StaticResource StringToVisibility}}"
-                           Text="{Binding SettingsStatusMessage}"
-                           FontSize="{StaticResource FontSizeCaption}"
-                           Foreground="{DynamicResource AccentPrimaryBrush}"
-                           TextWrapping="Wrap"
-                           Margin="0,2,0,0" />
-            </StackPanel>
-        </ScrollViewer>
+                    <ItemsControl Grid.Row="1"
+                                  ItemsSource="{Binding McpFilterTabs}"
+                                  Margin="0,0,0,6">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Content="{Binding Label}"
+                                        Style="{StaticResource AgentSubTabButtonStyle}"
+                                        Command="{Binding DataContext.SelectMcpAgentFilterCommand, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}}"
+                                        CommandParameter="{Binding Key}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <DockPanel Grid.Row="2" Margin="0,0,0,12">
+                        <ui:Button DockPanel.Dock="Right"
+                                   Content="새로고침"
+                                   Appearance="Secondary"
+                                   Padding="12,5"
+                                   Margin="8,0,0,0"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Command="{Binding RefreshGlobalExtensionsCommand}" />
+                        <ui:TextBox PlaceholderText="전역 MCP 검색 (서버 이름, 에이전트, 명령어/URL)..."
+                                    Text="{Binding McpSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                    FontSize="{StaticResource FontSizeSmall}" />
+                    </DockPanel>
+
+                    <TextBlock Grid.Row="3"
+                               Text="{Binding GlobalMcpEmptyText}"
+                               Visibility="{Binding HasGlobalMcpServers, Converter={StaticResource InverseBoolToVisibility}}"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               TextWrapping="Wrap"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Top"
+                               Margin="16,40,16,0" />
+
+                    <ScrollViewer Grid.Row="3"
+                                  VerticalScrollBarVisibility="Auto"
+                                  Visibility="{Binding HasGlobalMcpServers, Converter={StaticResource BoolToVisibility}}"
+                                  Padding="0,0,6,0">
+                        <ItemsControl ItemsSource="{Binding GlobalMcpServers}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource AppCanvasBrush}"
+                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="14,10"
+                                            Margin="0,0,0,8">
+                                        <Grid>
+                                            <Grid.Style>
+                                                <Style TargetType="Grid">
+                                                    <Setter Property="Opacity" Value="1.0" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsEnabled}" Value="False">
+                                                            <Setter Property="Opacity" Value="0.55" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Grid.Style>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Border Background="{DynamicResource AppSurfaceBrush}"
+                                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="6,1"
+                                                            Margin="0,0,7,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding AgentDisplayName}"
+                                                                   FontSize="10.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Name}"
+                                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                                               FontSize="{StaticResource FontSizeBody}"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                    <Border Background="{DynamicResource AppSurfaceBrush}"
+                                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="5,1"
+                                                            Margin="6,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Transport}"
+                                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                                   FontSize="10"
+                                                                   Foreground="{DynamicResource TextMutedBrush}" />
+                                                    </Border>
+                                                    <Border Background="{DynamicResource AppSurfaceBrush}"
+                                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="5,1"
+                                                            Margin="6,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{Binding IsEnabled, Converter={StaticResource InverseBoolToVisibility}}">
+                                                        <TextBlock Text="비활성"
+                                                                   FontSize="10"
+                                                                   Foreground="{DynamicResource TextMutedBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <TextBlock Text="{Binding Summary}"
+                                                           Visibility="{Binding HasSummary, Converter={StaticResource BoolToVisibility}}"
+                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,5,0,0"
+                                                           ToolTip="{Binding Summary}" />
+
+                                                <TextBlock Text="{Binding ConfigPath}"
+                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                           FontSize="10.5"
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,3,0,0"
+                                                           ToolTip="{Binding ConfigPath}" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ui:Button Content="{Binding ToggleButtonText}"
+                                                           Appearance="Secondary"
+                                                           Padding="10,4"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Margin="0,0,4,0"
+                                                           Command="{Binding DataContext.ToggleGlobalMcpServerCommand, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}}"
+                                                           CommandParameter="{Binding}" />
+                                                <ui:Button Content="설정"
+                                                           Appearance="Transparent"
+                                                           Padding="8,4"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Margin="0,0,2,0"
+                                                           ToolTip="탐색기에서 설정 파일 위치 열기"
+                                                           Click="OnOpenMcpConfigClick" />
+                                                <ui:Button Content="삭제"
+                                                           Appearance="Transparent"
+                                                           Padding="8,4"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource StatusDangerBrush}"
+                                                           Click="OnDeleteMcpClick" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+        </TabControl>
 
         <Border Grid.Row="2"
                 Background="{DynamicResource AppCanvasBrush}"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="18,10">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <ui:Button Content="닫기"
+            <DockPanel>
+                <ui:Button DockPanel.Dock="Right"
+                           Content="닫기"
                            Appearance="Primary"
-                           Padding="16,6"
+                           Padding="18,6"
+                           Margin="12,0,0,0"
                            Command="{Binding CloseSettingsCommand}" />
-            </StackPanel>
+                <TextBlock Visibility="{Binding SettingsStatusMessage, Converter={StaticResource StringToVisibility}}"
+                           Text="{Binding SettingsStatusMessage}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource AccentPrimaryBrush}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"
+                           ToolTip="{Binding SettingsStatusMessage}" />
+            </DockPanel>
         </Border>
     </Grid>
 </ui:FluentWindow>

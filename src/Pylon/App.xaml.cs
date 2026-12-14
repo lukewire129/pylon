@@ -224,6 +224,7 @@ public partial class App : Application
         }
         services.AddSingleton<IWorktreeContextService, WorktreeContextService>();
         services.AddSingleton<IPylonPluginInstallerService, PylonPluginInstallerService>();
+        services.AddSingleton<IAgentExtensionsService, AgentExtensionsService>();
         services.AddSingleton<IAgentQuotaService, AgentQuotaService>();
         services.AddSingleton<IGitHeadWatcherService, GitHeadWatcherService>();
         services.AddSingleton<IWorkspaceStateService>(sp => new WorkspaceStateService(
