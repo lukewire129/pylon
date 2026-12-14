@@ -491,7 +491,10 @@ public sealed class PylonTerminalDaemonTests
             Event: "stop",
             AgentType: "claude",
             WorktreeId: "wt-bg"));
-        Assert.True(await PylonTerminalDaemonClient.EnqueueBufferedHookAsync(stopHook, pipeName, timeoutMs: 5000));
+        // The idle grace period has already passed, so the daemon stops as soon as it applies this hook.
+        // It can close the pipe before the ack is written, so the ack is not what proves delivery:
+        // the daemon exiting below is.
+        _ = await PylonTerminalDaemonClient.EnqueueBufferedHookAsync(stopHook, pipeName, timeoutMs: 5000);
 
         var ran = await serverTask.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.True(ran);
