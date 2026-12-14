@@ -42,9 +42,12 @@ public static class WorktreeHygieneReasons
     public const string UnknownBase = "unknown-base";
     public const string Unmerged = "unmerged";
 
+    /// <summary>Pylon still lists the worktree, but git's worktree list no longer has it.</summary>
+    public const string Unlisted = "unlisted";
+
     public static readonly IReadOnlyList<string> All =
     [
-        Main, Locked, Running, Open, Missing, UnknownStatus, Dirty, Unpushed, UnknownBase, Unmerged
+        Main, Locked, Running, Open, Missing, UnknownStatus, Dirty, Unpushed, UnknownBase, Unmerged, Unlisted
     ];
 }
 
@@ -74,7 +77,10 @@ public sealed record WorktreeHygieneSnapshot(
     bool IsRunning,
     long? SizeBytes,
     DateTimeOffset? SizeMeasuredAt,
-    DateTimeOffset? LastActivityAt);
+    DateTimeOffset? LastActivityAt,
+    // Git no longer lists this worktree (removed or pruned outside Pylon); only Pylon's own entry is left.
+    // Git facts above are not meaningful for such a row.
+    bool Unlisted = false);
 
 public sealed record WorktreeHygieneVerdict(string Grade, string Action, IReadOnlyList<string> Reasons)
 {
@@ -119,6 +125,11 @@ public static partial class WorktreeHygieneRules
 
     public static WorktreeHygieneVerdict Decide(WorktreeHygieneSnapshot snapshot)
     {
+        if (snapshot.Unlisted)
+        {
+            return DecideUnlisted(snapshot);
+        }
+
         var reasons = new List<string>();
         if (IsMainCheckout(snapshot))
         {
@@ -202,6 +213,39 @@ public static partial class WorktreeHygieneRules
         return new WorktreeHygieneVerdict(grade, action, reasons);
     }
 
+    // Git has nothing to say about this folder any more, so there is no commit to lose through git.
+    // What is left is Pylon's entry and, sometimes, a leftover folder; the person is asked before either goes.
+    private static WorktreeHygieneVerdict DecideUnlisted(WorktreeHygieneSnapshot snapshot)
+    {
+        var reasons = new List<string>();
+        if (IsMainCheckout(snapshot))
+        {
+            reasons.Add(WorktreeHygieneReasons.Main);
+        }
+
+        if (snapshot.IsRunning)
+        {
+            reasons.Add(WorktreeHygieneReasons.Running);
+        }
+
+        if (snapshot.IsOpen)
+        {
+            reasons.Add(WorktreeHygieneReasons.Open);
+        }
+
+        if (!snapshot.FolderExists)
+        {
+            reasons.Add(WorktreeHygieneReasons.Missing);
+        }
+
+        reasons.Add(WorktreeHygieneReasons.Unlisted);
+
+        var inUse = IsMainCheckout(snapshot) || snapshot.IsOpen || snapshot.IsRunning;
+        return inUse
+            ? new WorktreeHygieneVerdict(WorktreeHygieneGrades.Blocked, WorktreeHygieneActions.None, reasons)
+            : new WorktreeHygieneVerdict(WorktreeHygieneGrades.Caution, WorktreeHygieneActions.Prune, reasons);
+    }
+
     /// <summary>True only when the branch ref is an ordinary local branch we are willing to pass to <c>git branch -d</c>.</summary>
     public static bool MayDeleteBranch(WorktreeHygieneSnapshot snapshot)
     {
@@ -235,6 +279,23 @@ public static partial class WorktreeHygieneRules
     {
         var branch = string.IsNullOrWhiteSpace(snapshot.Branch) ? "HEAD" : snapshot.Branch;
         var title = "워크트리 정리";
+        if (snapshot.Unlisted)
+        {
+            var folder = !snapshot.FolderExists
+                ? "폴더는 이미 없습니다. Pylon 목록에서만 지웁니다."
+                : snapshot.SizeBytes == 0
+                    ? "남아 있는 빈 폴더를 지우고 Pylon 목록에서도 지웁니다."
+                    : $"남아 있는 폴더({FormatBytes(snapshot.SizeBytes)})를 통째로 삭제하고 Pylon 목록에서도 지웁니다.\n" +
+                      "Git이 더 이상 관리하지 않는 폴더라, 안에 있는 파일은 되돌릴 수 없습니다.";
+            return new WorktreeHygienePrompt(title,
+                $"'{branch}' 워크트리 ({snapshot.ProjectName})는 Git 워크트리 목록에 없고 Pylon에만 남아 있습니다.\n\n" +
+                $"경로: {snapshot.WorktreePath}\n\n" +
+                folder + "\n" +
+                $"브랜치 '{branch}'는 건드리지 않습니다.\n\n" +
+                "아니오를 누르면 아무것도 지우지 않습니다.\n" +
+                "정리할까요?");
+        }
+
         if (verdict.Action == WorktreeHygieneActions.Prune)
         {
             var keepBranch = MayDeleteBranch(snapshot)
@@ -276,6 +337,7 @@ public static partial class WorktreeHygieneRules
         WorktreeHygieneReasons.Unpushed => "푸시하지 않은 커밋",
         WorktreeHygieneReasons.UnknownBase => "기준 브랜치를 찾지 못함",
         WorktreeHygieneReasons.Unmerged => "기본 브랜치에 병합되지 않음",
+        WorktreeHygieneReasons.Unlisted => "Git 목록에 없음",
         _ => "확인이 더 필요함"
     };
 

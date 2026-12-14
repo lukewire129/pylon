@@ -306,7 +306,8 @@ public static class WorktreeHygieneSchema
             isRunning,
             size,
             SizeMeasuredAt: null,
-            LastActivityAt: null);
+            LastActivityAt: null,
+            Unlisted: reasons.Contains(WorktreeHygieneReasons.Unlisted, StringComparer.Ordinal));
         var verdict = WorktreeHygieneRules.Decide(snapshot);
         if (verdict.Grade != grade || verdict.Action != action || !verdict.Reasons.SequenceEqual(reasons))
         {

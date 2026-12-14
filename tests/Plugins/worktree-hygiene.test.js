@@ -53,6 +53,16 @@ function summary(worktrees, overrides = {}) {
   };
 }
 
+test('a worktree git no longer lists is offered as a leftover to clean', () => {
+  const card = lib.buildCard(summary([
+    row('wt_' + 'd'.repeat(20), { grade: 'caution', action: 'prune', reasons: ['unlisted'], branch: 'ghost', sizeBytes: 0 }),
+  ]), { nowMs: NOW });
+
+  assert.equal(card.items[0].canPropose, true);
+  assert.equal(card.items[0].actionLabel, '남은 항목 정리');
+  assert.equal(card.items[0].reasonText, 'Git 목록에 없음');
+});
+
 test('buildCard keeps candidates first and drops paths and credentials', () => {
   const card = lib.buildCard(summary([
     row('wt_' + 'a'.repeat(20), { grade: 'blocked', action: 'none', reasons: ['dirty'], branch: 'dirty', sizeBytes: 9 }),

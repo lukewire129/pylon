@@ -37,7 +37,7 @@ public sealed partial class MainShellViewModel
                 .ToList();
             var links = worktrees
                 .Where(worktree => !string.IsNullOrWhiteSpace(worktree.Path))
-                .Select(worktree => new WorktreeHygieneLink(worktree.Id, worktree.Path))
+                .Select(worktree => new WorktreeHygieneLink(worktree.Id, worktree.Path, worktree.ProjectId, worktree.BranchName))
                 .ToList();
             await WorktreeHygieneStore.TryPublishAsync(
                 WorktreeHygieneStore.ConfiguredStateFile,
@@ -108,7 +108,7 @@ public sealed partial class MainShellViewModel
             .ToList();
         var links = worktrees
             .Where(worktree => !string.IsNullOrWhiteSpace(worktree.Path))
-            .Select(worktree => new WorktreeHygieneLink(worktree.Id, worktree.Path))
+            .Select(worktree => new WorktreeHygieneLink(worktree.Id, worktree.Path, worktree.ProjectId, worktree.BranchName))
             .ToList();
         var cachePath = WorktreeHygienePaths.SizeCache(WorktreeHygieneStore.ConfiguredStateFile ?? "");
         var cache = string.IsNullOrWhiteSpace(WorktreeHygieneStore.ConfiguredStateFile)

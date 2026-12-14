@@ -28,6 +28,7 @@ const REASON_LABELS = {
   unpushed: '푸시하지 않은 커밋',
   'unknown-base': '기준 브랜치를 찾지 못함',
   unmerged: '기본 브랜치에 병합되지 않음',
+  unlisted: 'Git 목록에 없음',
 };
 
 const GRADE_LABELS = { safe: '안전', caution: '주의', blocked: '위험' };
@@ -99,7 +100,8 @@ function pickItem(raw, nowMs) {
     grade: raw.grade,
     gradeLabel: GRADE_LABELS[raw.grade],
     action,
-    actionLabel: ACTION_LABELS[action],
+    // Git no longer lists it: what is left is Pylon's entry and maybe a leftover folder, not a git registration.
+    actionLabel: action === 'prune' && reasons.some((reason) => reason.code === 'unlisted') ? '남은 항목 정리' : ACTION_LABELS[action],
     canPropose: action === 'remove' || action === 'prune',
     reasons,
     reasonText: reasons.map((reason) => reason.label).join(' · '),

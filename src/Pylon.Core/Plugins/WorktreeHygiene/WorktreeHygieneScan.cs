@@ -8,7 +8,11 @@ namespace Pylon.Core.Plugins.WorktreeHygiene;
 
 public sealed record WorktreeHygieneProject(string Id, string Name, string RootPath);
 
-public sealed record WorktreeHygieneLink(string WorktreeId, string Path);
+/// <summary>
+/// A worktree Pylon has on its own list. <paramref name="ProjectId"/> lets the scanner notice an entry
+/// git no longer lists; without it the link is only used to match git's worktrees back to Pylon's.
+/// </summary>
+public sealed record WorktreeHygieneLink(string WorktreeId, string Path, string? ProjectId = null, string? Branch = null);
 
 /// <summary>A workspace tab reduced to the area it keeps open. The scanner does not take a view-model.</summary>
 public readonly record struct WorktreeHygieneArea(string? ProjectId, string? WorktreeId, bool HasArea);
@@ -363,6 +367,15 @@ public static class WorktreeHygieneScanner
                     rows.Add(snapshot);
                 }
             }
+
+            foreach (var link in registered)
+            {
+                var unlisted = ReadUnlisted(project, link, records, usage, now);
+                if (unlisted is not null && seen.Add(unlisted.Id))
+                {
+                    rows.Add(unlisted);
+                }
+            }
         }
 
         if (!listedAny && failed)
@@ -484,6 +497,54 @@ public static class WorktreeHygieneScanner
             size,
             measuredAt,
             lastActivity);
+    }
+
+    /// <summary>
+    /// A worktree Pylon lists for this project that git's own list does not have: it was removed or pruned
+    /// outside Pylon. Null when the link is another project's, or git still lists the folder.
+    /// </summary>
+    private static WorktreeHygieneSnapshot? ReadUnlisted(
+        WorktreeHygieneProject project,
+        WorktreeHygieneLink link,
+        IReadOnlyList<GitWorktreeRecord> records,
+        WorktreeHygieneUsage usage,
+        DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(link.Path) ||
+            !string.Equals(link.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) ||
+            WorkspacePath.IsSame(link.Path, project.RootPath) ||
+            records.Any(record => WorkspacePath.IsSame(record.Path, link.Path)))
+        {
+            return null;
+        }
+
+        var folderExists = Directory.Exists(link.Path);
+        // Always measured: the prompt has to say whether a leftover folder is empty before it is deleted.
+        var size = folderExists ? WorktreeHygieneSizeCache.Measure(link.Path) : 0;
+        return new WorktreeHygieneSnapshot(
+            WorktreeHygieneRules.IdFor(link.Path),
+            SanitizeProjectId(project.Id),
+            project.Name,
+            project.RootPath,
+            link.Path,
+            link.WorktreeId,
+            string.IsNullOrWhiteSpace(link.Branch) ? "HEAD" : link.Branch,
+            BranchRef: null,
+            HeadSha: null,
+            IsMain: false,
+            folderExists,
+            Locked: false,
+            UncommittedCount: null,
+            UnpushedCount: null,
+            Merged: false,
+            MergeKnown: false,
+            BaseBranch: null,
+            usage.IsOpen(link.Path),
+            usage.IsRunning(link.Path),
+            size,
+            size is null ? null : now,
+            LastActivityAt: null,
+            Unlisted: true);
     }
 
     private static (long? Bytes, DateTimeOffset? MeasuredAt) ResolveSize(

@@ -97,6 +97,11 @@ public static class WorktreeHygieneRemoval
             return Refuse("확인하는 동안 상태가 바뀌어 삭제하지 않았습니다. " + ReasonSuffix(afterVerdict));
         }
 
+        if (after.Unlisted)
+        {
+            return await RemoveUnlistedAsync(after, cancellationToken).ConfigureAwait(false);
+        }
+
         var project = new WorktreeHygieneProject(after.ProjectId, after.ProjectName, after.RepositoryPath);
         var live = await WorktreeHygieneScanner.InspectAsync(
             project,
@@ -170,6 +175,105 @@ public static class WorktreeHygieneRemoval
                 : $"워크트리 '{live.Branch}' 폴더를 삭제했습니다. 브랜치 '{live.Branch}'는 남겨 두었습니다.";
         return new WorktreeHygieneRemovalResult(WorktreeHygieneRemovalKind.Removed, message, live.RegisteredWorktreeId, branchDeleted);
     }
+
+    /// <summary>
+    /// Git no longer lists this worktree, so there is nothing for git to remove. Deletes the leftover folder
+    /// when there is one; the caller then forgets Pylon's entry. The branch is not touched.
+    /// </summary>
+    private static async Task<WorktreeHygieneRemovalResult> RemoveUnlistedAsync(
+        WorktreeHygieneSnapshot target,
+        CancellationToken cancellationToken)
+    {
+        if (target.IsOpen || target.IsRunning)
+        {
+            return Refuse("열려 있거나 실행 중인 에이전트의 워크트리는 삭제하지 않습니다.");
+        }
+
+        var records = await WorktreeHygieneGit.ListAsync(target.RepositoryPath, cancellationToken).ConfigureAwait(false);
+        if (records is null)
+        {
+            return Refuse("Git 워크트리 목록을 읽지 못해 정리하지 않았습니다.");
+        }
+
+        if (records.Any(record => WorkspacePathSame(record.Path, target.WorktreePath)))
+        {
+            return Refuse("확인하는 동안 Git이 이 워크트리를 다시 등록해 정리하지 않았습니다.");
+        }
+
+        // The folder must not hold the repository or a worktree git still knows.
+        if (Pylon.Core.Domain.WorkspacePath.IsSameOrUnder(target.RepositoryPath, target.WorktreePath) ||
+            records.Any(record => Pylon.Core.Domain.WorkspacePath.IsSameOrUnder(record.Path, target.WorktreePath)))
+        {
+            return Refuse("이 폴더 안에 다른 워크트리나 저장소가 있어 정리하지 않았습니다.");
+        }
+
+        var folderDeleted = false;
+        if (Directory.Exists(target.WorktreePath))
+        {
+            // A worktree keeps a .git file. A .git directory means someone made this folder a repository of its own.
+            if (Directory.Exists(Path.Combine(target.WorktreePath, ".git")))
+            {
+                return Refuse("이 폴더는 독립된 Git 저장소라 지우지 않았습니다.");
+            }
+
+            if (!TryDeleteFolder(target.WorktreePath))
+            {
+                return new WorktreeHygieneRemovalResult(
+                    WorktreeHygieneRemovalKind.Failed,
+                    "남은 폴더를 다 지우지 못했습니다. Pylon 목록은 그대로 두었습니다.");
+            }
+
+            folderDeleted = true;
+        }
+
+        return new WorktreeHygieneRemovalResult(
+            WorktreeHygieneRemovalKind.Removed,
+            folderDeleted
+                ? $"Git 목록에 없던 워크트리 '{target.Branch}'의 남은 폴더를 지우고 Pylon 목록에서 정리했습니다."
+                : $"Git 목록에 없던 워크트리 '{target.Branch}'를 Pylon 목록에서 정리했습니다.",
+            target.RegisteredWorktreeId);
+    }
+
+    private static bool TryDeleteFolder(string path)
+    {
+        try
+        {
+            DeleteTree(new DirectoryInfo(path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // Reported through the Directory.Exists check below.
+        }
+
+        return !Directory.Exists(path);
+    }
+
+    // Links are removed as links: a junction to a shared node_modules must not take its target with it.
+    // Read-only is cleared first, because git writes its object files read-only.
+    private static void DeleteTree(DirectoryInfo directory)
+    {
+        if (!IsLink(directory))
+        {
+            foreach (var entry in directory.EnumerateFileSystemInfos())
+            {
+                if (entry is DirectoryInfo child)
+                {
+                    DeleteTree(child);
+                }
+                else
+                {
+                    entry.Attributes = FileAttributes.Normal;
+                    entry.Delete();
+                }
+            }
+        }
+
+        directory.Attributes &= ~FileAttributes.ReadOnly;
+        directory.Delete();
+    }
+
+    private static bool IsLink(FileSystemInfo entry) =>
+        entry.Attributes.HasFlag(FileAttributes.ReparsePoint) || entry.LinkTarget is not null;
 
     private static async Task<bool> StillListedAsync(WorktreeHygieneSnapshot live, CancellationToken cancellationToken)
     {

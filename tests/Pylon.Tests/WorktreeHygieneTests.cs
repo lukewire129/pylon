@@ -382,6 +382,79 @@ public class WorktreeHygieneTests
     }
 
     [Fact]
+    public async Task A_worktree_git_no_longer_lists_is_found_and_its_leftover_folder_is_deleted_after_asking()
+    {
+        using var repo = new TempRepo();
+        var ghost = repo.AddWorktree("ghost", "ghost-branch");
+        repo.Git("worktree", "remove", "--force", ghost);
+        // What a forced removal can leave behind: the folder again, with files git knows nothing about.
+        Directory.CreateDirectory(Path.Combine(ghost, "bin"));
+        var leftover = Path.Combine(ghost, "bin", "leftover.dll");
+        File.WriteAllBytes(leftover, new byte[2048]);
+        File.SetAttributes(leftover, FileAttributes.ReadOnly);
+        var links = new[]
+        {
+            new WorktreeHygieneLink("wt-ghost", ghost, "proj-test", "ghost-branch"),
+            new WorktreeHygieneLink("wt-elsewhere", repo.Root + "-elsewhere", "proj-other", "elsewhere-branch")
+        };
+
+        var snapshots = (await WorktreeHygieneScanner.ScanAsync(
+            [new WorktreeHygieneProject("proj-test", "pylon", repo.Root)],
+            links, WorktreeHygieneUsage.None, new WorktreeHygieneSizeCache(), Noon))!;
+        Assert.DoesNotContain(snapshots, snapshot => snapshot.Branch == "elsewhere-branch");
+        var row = One(snapshots, "ghost-branch");
+        Assert.True(row.Unlisted);
+        Assert.Equal("wt-ghost", row.RegisteredWorktreeId);
+        Assert.Equal(2048, row.SizeBytes);
+        var verdict = WorktreeHygieneRules.Decide(row);
+        Assert.Equal(WorktreeHygieneActions.Prune, verdict.Action);
+        Assert.Equal(WorktreeHygieneGrades.Caution, verdict.Grade);
+        Assert.Equal([WorktreeHygieneReasons.Unlisted], verdict.Reasons);
+        var json = WorktreeHygieneSchema.Serialize(WorktreeHygieneSchema.Build(snapshots, Noon));
+        Assert.True(WorktreeHygieneSchema.TryValidate(json, out var error), error);
+
+        // In use: refused without asking.
+        var open = WorktreeHygieneUsage.FromPaths([ghost], []);
+        var asked = 0;
+        var refused = await WorktreeHygieneRemoval.TryRemoveAsync(Catalog(repo, () => open, links), row.Id, _ => { asked++; return true; });
+        Assert.Equal(WorktreeHygieneRemovalKind.Refused, refused.Kind);
+        Assert.Equal(0, asked);
+
+        // No: nothing is touched.
+        WorktreeHygienePrompt? prompt = null;
+        var cancelled = await WorktreeHygieneRemoval.TryRemoveAsync(Catalog(repo, links: links), row.Id, p => { prompt = p; return false; });
+        Assert.Equal(WorktreeHygieneRemovalKind.Cancelled, cancelled.Kind);
+        Assert.Contains("Git 워크트리 목록에 없고", prompt!.Message);
+        Assert.Contains("되돌릴 수 없습니다", prompt.Message);
+        Assert.True(File.Exists(leftover));
+
+        // A folder someone turned into its own repository is not a leftover.
+        Directory.CreateDirectory(Path.Combine(ghost, ".git"));
+        var ownRepo = await WorktreeHygieneRemoval.TryRemoveAsync(Catalog(repo, links: links), row.Id, _ => true);
+        Assert.Equal(WorktreeHygieneRemovalKind.Refused, ownRepo.Kind);
+        Assert.True(File.Exists(leftover));
+        Directory.Delete(Path.Combine(ghost, ".git"));
+
+        // Yes: the folder goes, the caller is told which Pylon entry to forget, the branch stays.
+        var removed = await WorktreeHygieneRemoval.TryRemoveAsync(Catalog(repo, links: links), row.Id, _ => true);
+        Assert.Equal(WorktreeHygieneRemovalKind.Removed, removed.Kind);
+        Assert.Equal("wt-ghost", removed.RegisteredWorktreeId);
+        Assert.False(removed.BranchDeleted);
+        Assert.False(Directory.Exists(ghost));
+        Assert.True(File.Exists(Path.Combine(repo.Root, ".git", "refs", "heads", "ghost-branch")));
+
+        // Folder already gone: only the entry is left to forget.
+        var gone = One((await WorktreeHygieneScanner.ScanAsync(
+            [new WorktreeHygieneProject("proj-test", "pylon", repo.Root)],
+            links, WorktreeHygieneUsage.None, new WorktreeHygieneSizeCache(), Noon))!, "ghost-branch");
+        Assert.False(gone.FolderExists);
+        Assert.Equal(WorktreeHygieneActions.Prune, WorktreeHygieneRules.Decide(gone).Action);
+        var forgotten = await WorktreeHygieneRemoval.TryRemoveAsync(Catalog(repo, links: links), gone.Id, _ => true);
+        Assert.Equal(WorktreeHygieneRemovalKind.Removed, forgotten.Kind);
+        Assert.Equal("wt-ghost", forgotten.RegisteredWorktreeId);
+    }
+
+    [Fact]
     public async Task A_path_sent_as_an_id_never_reaches_deletion()
     {
         var called = false;
