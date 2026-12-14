@@ -72,7 +72,6 @@ public sealed class PluginService : IPluginService
 {
     private const int MaxLogLines = 500;
     private const int MaxConsecutiveFailures = 3;
-    private const long MaxItemsFileBytes = 5 * 1024 * 1024;
     private static readonly TimeSpan HealthyRunTime = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DefaultBadgePollInterval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan[] DefaultBackoff = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
@@ -826,8 +825,14 @@ public sealed class PluginService : IPluginService
                     continue;
                 }
 
-                var count = ReadBadgeCount(info);
-                updates.Add((id, count, info.LastWriteTimeUtc, info.Length));
+                var count = PluginItemsFile.TryReadBadgeCount(info);
+                if (count is null)
+                {
+                    // Unreadable, or larger than the lookup ceiling. Keep the badge the sidebar already shows.
+                    continue;
+                }
+
+                updates.Add((id, count.Value, info.LastWriteTimeUtc, info.Length));
             }
             catch
             {
@@ -864,26 +869,6 @@ public sealed class PluginService : IPluginService
         }
 
         return changed;
-    }
-
-    private static int ReadBadgeCount(FileInfo info)
-    {
-        if (info.Length > MaxItemsFileBytes)
-        {
-            return 0;
-        }
-
-        using var doc = JsonDocument.Parse(File.ReadAllText(info.FullName));
-        var root = doc.RootElement;
-        if (root.ValueKind == JsonValueKind.Object
-            && root.TryGetProperty("badgeCount", out var el)
-            && el.ValueKind == JsonValueKind.Number
-            && el.TryGetInt32(out var count))
-        {
-            return Math.Max(0, count);
-        }
-
-        return 0;
     }
 
     private void SyncBundledPlugins()

@@ -20,8 +20,6 @@ namespace Pylon.Windows;
 /// </summary>
 public partial class PluginCardWindow : FluentWindow
 {
-    private const long MaxDataBytes = 5 * 1024 * 1024;
-
     // Injected before the page's own scripts: window.pylon = { onData(cb), open(url), send(msg) }.
     private const string BridgeScript = """
         (function () {
@@ -48,6 +46,7 @@ public partial class PluginCardWindow : FluentWindow
     private readonly DispatcherTimer _watchTimer;
     private DateTime _lastWriteUtc;
     private long _lastLength = -1;
+    private bool _hasPostedData;
     private bool _closed;
 
     public static void ShowFor(Window? owner, PluginCardInfo info)
@@ -187,6 +186,13 @@ public partial class PluginCardWindow : FluentWindow
                 return;
             }
 
+            var itemsFile = new FileInfo(_info.ItemsFilePath);
+            if (itemsFile.Exists && itemsFile.Length > PluginItemsLimits.MaxLookupBytes)
+            {
+                PostNotice("error", PluginItemsLimits.CardOversizeMessage(itemsFile.Length));
+                return;
+            }
+
             var item = PluginItems.TryFind(_info.PluginId, _info.ItemsFilePath, itemId);
             if (item is null)
             {
@@ -291,19 +297,65 @@ public partial class PluginCardWindow : FluentWindow
         try
         {
             var info = new FileInfo(_info.ItemsFilePath);
-            if (!info.Exists || info.Length > MaxDataBytes)
+            var load = PluginItemsFile.LoadForCard(info.FullName);
+            switch (load.Status)
             {
-                return;
+                case PluginItemsCardStatus.Missing:
+                case PluginItemsCardStatus.Unreadable:
+                    // No file yet, or a rename in progress. Keep the waiting state or the last good page.
+                    return;
+                case PluginItemsCardStatus.Oversize:
+                    RememberFile(info);
+                    ShowOversize(load.ErrorMessage ?? PluginItemsLimits.CardOversizeMessage(info.Length));
+                    return;
+                case PluginItemsCardStatus.Ready when load.Json is { } json:
+                    var payload = JsonNode.Parse(json);
+                    RememberFile(info);
+                    ClearOversize();
+                    _hasPostedData = true;
+                    core.PostWebMessageAsJson(new JsonObject { ["type"] = "data", ["payload"] = payload }.ToJsonString());
+                    return;
             }
-
-            var payload = JsonNode.Parse(File.ReadAllText(info.FullName));
-            _lastWriteUtc = info.LastWriteTimeUtc;
-            _lastLength = info.Length;
-            core.PostWebMessageAsJson(new JsonObject { ["type"] = "data", ["payload"] = payload }.ToJsonString());
         }
         catch
         {
             // Unreadable or half-written JSON: keep showing the previous data.
+        }
+    }
+
+    private void RememberFile(FileInfo info)
+    {
+        _lastWriteUtc = info.LastWriteTimeUtc;
+        _lastLength = info.Length;
+    }
+
+    /// <summary>
+    /// A file the page must not render. If rows are already on screen, keep them (agent start re-reads the file)
+    /// and explain the new file with a banner. The first open has nothing to keep, so the error replaces the
+    /// waiting page instead of looking like an empty list.
+    /// </summary>
+    private void ShowOversize(string message)
+    {
+        if (_hasPostedData)
+        {
+            DataErrorText.Text = message;
+            DataErrorBanner.Visibility = Visibility.Visible;
+            return;
+        }
+
+        DataErrorBanner.Visibility = Visibility.Collapsed;
+        ShowError(message);
+    }
+
+    private void ClearOversize()
+    {
+        DataErrorBanner.Visibility = Visibility.Collapsed;
+        DataErrorText.Text = string.Empty;
+        if (CardWebView.Visibility != Visibility.Visible)
+        {
+            ErrorText.Visibility = Visibility.Collapsed;
+            ErrorText.Text = string.Empty;
+            CardWebView.Visibility = Visibility.Visible;
         }
     }
 

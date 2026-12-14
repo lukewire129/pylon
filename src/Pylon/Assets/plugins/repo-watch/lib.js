@@ -5,6 +5,17 @@ const REPO_RE = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/;
 const MAX_ITEMS_PER_KIND = 100;
 const MAX_BODY_CHARS = 6000;
 
+/** Newest issues and PRs written to items.json across every repo. One repo's full fetch (100 + 100) still fits. */
+const MAX_ITEMS_TOTAL = 200;
+
+/**
+ * UTF-8 budget for the compact items.json this module serializes.
+ * Pylon will not render a file over 5 MiB (PluginItemsLimits.MaxFileBytes). One repository of 200 full
+ * Korean bodies is about 3.5 MiB and must still fit; three repositories were about 10.6 MiB and must not.
+ * Four mebibytes stays a full mebibyte under that cap.
+ */
+const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
+
 /** "a/b\n c/d \n\n" or ["a/b"] -> { repos: ["a/b","c/d"], invalid: [...] }. Rejects anything that is not owner/repo shaped (also blocks "-flag" injection). */
 function parseRepos(input) {
   const lines = Array.isArray(input) ? input : String(input ?? '').split(/\r?\n/);
@@ -141,25 +152,82 @@ function hostNameFor(host, gitlabHost) {
   return 'github.com';
 }
 
-function buildSnapshot({ host, hostName, intervalSec, repoResults, nowIso, message }) {
-  const items = sortItems(repoResults.flatMap((r) => r.items));
-  const failed = repoResults.filter((r) => !r.ok);
-  const badgeCount = items.filter((i) => Boolean(i.firstSeenAt)).length;
+/** items.json is compact. Indentation alone does not cause the 5 MiB failure, but it adds needless bytes on top of Korean bodies. */
+function serializeSnapshot(snapshot) {
+  return JSON.stringify(snapshot);
+}
+
+function omissionNote(kept, omitted) {
+  return `용량 한도로 최신 ${kept}개만 표시합니다 (${omitted}개 생략).`;
+}
+
+function withOmission(message, kept, total) {
+  const omitted = total - kept;
+  if (omitted <= 0) return message || '';
+  const note = omissionNote(kept, omitted);
+  return message ? `${message} ${note}` : note;
+}
+
+function assembleSnapshot(meta, items) {
+  // Identity, not item.repo: callers may hand us rows that have not been normalized yet.
+  const kept = new Set(items);
+  const failed = meta.repoResults.filter((r) => !r.ok);
+  const repoResults = meta.repoResults;
   return {
     schema: 1,
-    updatedAt: nowIso,
+    updatedAt: meta.nowIso,
     status: repoResults.length === 0 ? 'waiting' : failed.length === repoResults.length ? 'error' : failed.length ? 'partial' : 'ok',
-    message: message || '',
-    badgeCount,
-    host,
-    hostName: hostName || hostNameFor(host, ''),
-    intervalSec,
-    repos: repoResults.map((r) => ({ repo: r.repo, ok: r.ok, error: r.error || null, stale: Boolean(r.stale), count: r.items.length })),
+    message: meta.message,
+    badgeCount: items.filter((i) => Boolean(i.firstSeenAt)).length,
+    host: meta.host,
+    hostName: meta.hostName || hostNameFor(meta.host, ''),
+    intervalSec: meta.intervalSec,
+    repos: repoResults.map((r) => ({
+      repo: r.repo,
+      ok: r.ok,
+      error: r.error || null,
+      stale: Boolean(r.stale),
+      count: r.items.reduce((n, item) => n + (kept.has(item) ? 1 : 0), 0),
+    })),
     items,
   };
 }
 
+/**
+ * Keeps the newest rows that fit both the row cap and the byte budget.
+ * The byte check serializes the snapshot we would actually write, omission note included,
+ * so the note itself cannot push the file over the budget.
+ */
+function limitSnapshot(sorted, meta) {
+  const total = sorted.length;
+  const capped = sorted.slice(0, MAX_ITEMS_TOTAL);
+  const snapshotFor = (count) => assembleSnapshot(
+    { ...meta, message: withOmission(meta.message, count, total) },
+    capped.slice(0, count),
+  );
+
+  if (Buffer.byteLength(serializeSnapshot(snapshotFor(capped.length)), 'utf8') <= MAX_SNAPSHOT_BYTES) {
+    return snapshotFor(capped.length);
+  }
+
+  let low = 0;
+  let high = capped.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const bytes = Buffer.byteLength(serializeSnapshot(snapshotFor(mid)), 'utf8');
+    if (bytes <= MAX_SNAPSHOT_BYTES) low = mid;
+    else high = mid - 1;
+  }
+  return snapshotFor(low);
+}
+
+function buildSnapshot({ host, hostName, intervalSec, repoResults, nowIso, message }) {
+  const sorted = sortItems(repoResults.flatMap((r) => r.items));
+  return limitSnapshot(sorted, { host, hostName, intervalSec, repoResults, nowIso, message });
+}
+
 module.exports = {
   parseRepos, kindsToFetch, ghArgs, glabArgs, summarizeChecks, summarizePipeline,
-  reviewFromGh, normalize, applySeen, sortItems, buildSnapshot, hostNameFor, MAX_ITEMS_PER_KIND, MAX_BODY_CHARS,
+  reviewFromGh, normalize, applySeen, sortItems, buildSnapshot, hostNameFor, serializeSnapshot,
+  MAX_ITEMS_PER_KIND, MAX_BODY_CHARS, MAX_ITEMS_TOTAL, MAX_SNAPSHOT_BYTES,
 };
