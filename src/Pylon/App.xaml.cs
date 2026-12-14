@@ -16,6 +16,7 @@ using Pylon.Core.ViewModels.Features.Workspace;
 using Pylon.Core.ViewModels.Shell;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Velopack;
 
 namespace Pylon;
 
@@ -23,6 +24,28 @@ public partial class App : Application
 {
     private IHost? _host;
     private bool _hasUnhandledException;
+
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        VelopackApp.Build()
+            .OnBeforeUninstallFastCallback(_ =>
+            {
+                try
+                {
+                    PylonTerminalDaemonClient.StopDaemonAsync(timeoutMs: 1000).GetAwaiter().GetResult();
+                }
+                catch
+                {
+                    // Best-effort daemon shutdown on uninstall.
+                }
+            })
+            .Run();
+
+        var app = new App();
+        app.InitializeComponent();
+        app.Run();
+    }
 
     public static WebView2EnvironmentProvider WebViewEnvironment { get; private set; } = new();
     public static IThemeService? ThemeService { get; private set; }
@@ -236,6 +259,7 @@ public partial class App : Application
         services.AddSingleton<IWorktreeContextService, WorktreeContextService>();
         services.AddSingleton<IPylonPluginInstallerService, PylonPluginInstallerService>();
         services.AddSingleton<IAgentExtensionsService, AgentExtensionsService>();
+        services.AddSingleton<IPylonUpdateService>(_ => new PylonUpdateService(PylonUpdateChannels.App));
         services.AddSingleton<IAgentQuotaService, AgentQuotaService>();
         services.AddSingleton<IGitHeadWatcherService, GitHeadWatcherService>();
         services.AddSingleton<IWorkspaceStateService>(sp => new WorkspaceStateService(

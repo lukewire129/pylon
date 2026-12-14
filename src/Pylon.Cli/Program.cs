@@ -4,6 +4,30 @@ using System.Text;
 using Pylon.Cli;
 using Pylon.Core.Domain;
 using Pylon.Core.Services;
+using Velopack;
+
+var velopackBuilder = VelopackApp.Build();
+if (OperatingSystem.IsWindows())
+{
+    velopackBuilder
+        .OnAfterInstallFastCallback(_ => PylonPathEnvironmentHelper.AddCurrentAppDirectoryToUserPath())
+        .OnAfterUpdateFastCallback(_ => PylonPathEnvironmentHelper.AddCurrentAppDirectoryToUserPath())
+        .OnBeforeUninstallFastCallback(_ =>
+        {
+            try
+            {
+                PylonTerminalDaemonClient.StopDaemonAsync(timeoutMs: 1000).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // Best-effort daemon shutdown on uninstall.
+            }
+
+            PylonPathEnvironmentHelper.RemoveCurrentAppDirectoryFromUserPath();
+        });
+}
+
+velopackBuilder.Run();
 
 var installer = new PylonPluginInstallerService();
 var skillInstaller = new PylonSkillInstallerService();
@@ -129,6 +153,14 @@ switch (command)
 
     case "doctor":
         return await RunDoctorAsync(args.Skip(1).ToArray());
+
+    case "update":
+        return await HandleUpdateCommandAsync(args.Skip(1).ToArray());
+
+    case "v":
+    case "version":
+        Console.WriteLine($"pylon {PylonUpdateConfig.GetAssemblyVersionString()}");
+        return 0;
 
     default:
         Console.Error.WriteLine($"Unknown command: '{args[0]}'");
@@ -431,23 +463,31 @@ static string? ResolveDesktopUiExecutable()
 
     if (!string.IsNullOrWhiteSpace(dir))
     {
-        // Installed layout: {app}\cli\pylon.exe -> {app}\app\Pylon.exe
+        // Legacy Inno Setup layout: {app}\cli\pylon.exe -> {app}\app\Pylon.exe
         candidates.Add(Path.GetFullPath(Path.Combine(dir, "..", "app", "Pylon.exe")));
 
         // Published alongside pylon.exe (different file name check on case-insensitive Windows)
         var sameDir = Path.Combine(dir, "Pylon.Desktop.exe");
         candidates.Add(sameDir);
 
-        // Dev repo layout: src/Pylon.Cli/bin/{Debug|Release}/net9.0/pylon.exe -> src/Pylon/bin/{Debug|Release}/net9.0-windows/Pylon.exe
+        // Dev repo layout: src/Pylon.Cli/bin/{Debug|Release}/net10.0/pylon.exe -> src/Pylon/bin/{Debug|Release}/net10.0-windows/Pylon.exe
+        // Checked before global Velopack install so local dev CLI launches the local dev desktop app.
         foreach (var cfg in new[] { "Debug", "Release" })
         {
-            candidates.Add(Path.GetFullPath(Path.Combine(dir, "..", "..", "..", "..", "Pylon", "bin", cfg, "net9.0-windows", "Pylon.exe")));
+            candidates.Add(Path.GetFullPath(Path.Combine(dir, "..", "..", "..", "..", "Pylon", "bin", cfg, "net10.0-windows", "Pylon.exe")));
+        }
+
+        // Installed Velopack App layout: %LocalAppData%\Pylon\current\Pylon.exe
+        var velopackApp = PylonUpdateConfig.FindInstalledAppExecutable();
+        if (!string.IsNullOrWhiteSpace(velopackApp))
+        {
+            candidates.Add(velopackApp);
         }
     }
 
     foreach (var cfg in new[] { "Debug", "Release" })
     {
-        candidates.Add(Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "src", "Pylon", "bin", cfg, "net9.0-windows", "Pylon.exe")));
+        candidates.Add(Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "src", "Pylon", "bin", cfg, "net10.0-windows", "Pylon.exe")));
     }
 
     foreach (var candidate in candidates)
@@ -946,6 +986,8 @@ static void PrintUsage()
     Console.WriteLine("  pylon --install <claude|codex|agy|all>     Install Pylon lifecycle hooks");
     Console.WriteLine("  pylon --uninstall <claude|codex|agy|all>   Remove Pylon lifecycle hooks");
     Console.WriteLine("  pylon --status                             Show Pylon paths, daemon, hook and skill status");
+    Console.WriteLine("  pylon update [--check] [--yes] [--prerelease]  Check and apply Pylon CLI updates");
+    Console.WriteLine("  pylon --version                            Show Pylon CLI version");
     Console.WriteLine("  pylon skill [install|uninstall|status]     Install the pylon-agents skill into every installed agent");
     Console.WriteLine("  pylon agent list [--json]                  List running Pylon terminals");
     Console.WriteLine("  pylon agent read <target> [--lines N]      Read another terminal's recent output");
@@ -1022,6 +1064,75 @@ static void EnableVirtualTerminalOutput()
     {
         ConsoleNative.SetConsoleMode(handle, mode | EnableVirtualTerminalProcessing);
     }
+}
+
+static async Task<int> HandleUpdateCommandAsync(string[] subArgs)
+{
+    var checkOnly = subArgs.Any(a => string.Equals(a, "--check", StringComparison.OrdinalIgnoreCase));
+    var autoYes = subArgs.Any(a =>
+        string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase));
+    bool? prerelease = subArgs.Any(a => string.Equals(a, "--prerelease", StringComparison.OrdinalIgnoreCase))
+        ? true
+        : null;
+
+    var updateService = new PylonUpdateService(PylonUpdateChannels.Cli);
+    Console.WriteLine($"Pylon CLI v{updateService.CurrentVersion} (channel: {updateService.Channel})");
+
+    var result = await updateService.CheckForUpdatesAsync(prerelease);
+    if (!result.IsSupported)
+    {
+        Console.Error.WriteLine($"[INFO] {result.ErrorMessage}");
+        return 1;
+    }
+
+    if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
+    {
+        Console.Error.WriteLine($"[ERR] 업데이트 확인 실패: {result.ErrorMessage}");
+        return 1;
+    }
+
+    if (!result.IsUpdateAvailable || string.IsNullOrWhiteSpace(result.TargetVersion))
+    {
+        Console.WriteLine("이미 최신 버전입니다.");
+        return 0;
+    }
+
+    Console.WriteLine($"새 버전 발견: v{result.CurrentVersion} -> v{result.TargetVersion}");
+    if (checkOnly)
+    {
+        return 0;
+    }
+
+    if (!autoYes)
+    {
+        Console.Write("업데이트를 다운로드하고 적용할까요? (실행 중인 터미널 데몬이 종료됩니다) [y/N]: ");
+        var answer = Console.ReadLine()?.Trim();
+        if (!string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("업데이트를 취소했습니다.");
+            return 0;
+        }
+    }
+
+    var lastPercent = -1;
+    await updateService.DownloadUpdatesAsync(result, percent =>
+    {
+        if (percent != lastPercent && (percent == 100 || percent - lastPercent >= 10))
+        {
+            lastPercent = percent;
+            Console.Write($"\r다운로드 중... {percent}%   ");
+        }
+    });
+    Console.WriteLine("\r다운로드 완료 (100%).          ");
+
+    Console.WriteLine("~/.pylon/state.json 백업 및 데몬 종료 중...");
+    await updateService.PrepareForApplyAsync(result.TargetVersion);
+
+    Console.WriteLine($"v{result.TargetVersion} 업데이트를 적용합니다...");
+    updateService.ApplyUpdatesAndExit(result);
+    return 0;
 }
 
 internal static partial class ConsoleNative

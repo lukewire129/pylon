@@ -80,6 +80,22 @@
                                 VerticalAlignment="Center"
                                 Margin="0,0,6,0"
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <ui:Button x:Name="UpdateAvailableButton"
+                                   Visibility="Collapsed"
+                                   Click="OnUpdateAvailableButtonClick"
+                                   Appearance="Primary"
+                                   MinHeight="26"
+                                   Padding="9,3"
+                                   Margin="0,0,4,0"
+                                   shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                   ToolTip="새 버전이 있습니다. 클릭하여 업데이트를 설치합니다."
+                                   AutomationProperties.AutomationId="TitleBarUpdateButton"
+                                   AutomationProperties.Name="업데이트">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="ArrowDownload16" FontSize="12" Margin="0,0,4,0" />
+                                <TextBlock x:Name="UpdateAvailableText" Text="업데이트" FontSize="11.5" />
+                            </StackPanel>
+                        </ui:Button>
                         <ui:Button x:Name="QuickNewWorkButton"
                                    Command="{Binding OpenQuickNewWorkCommand}"
                                    Appearance="Secondary"

@@ -352,21 +352,36 @@ public sealed class DaemonPowerShellSessionFactory : IPowerShellSessionFactory
                 return sibling;
             }
 
-            // Installed layout: {app}\app\Pylon.exe -> {app}\cli\pylon.exe
+            // Bundled subfolder layout: {app}\cli\pylon.exe
+            var nestedCli = Path.Combine(dir, "cli", "pylon.exe");
+            if (File.Exists(nestedCli))
+            {
+                return nestedCli;
+            }
+
+            // Legacy Inno Setup layout: {app}\app\Pylon.exe -> {app}\cli\pylon.exe
             var installedCli = Path.GetFullPath(Path.Combine(dir, "..", "cli", "pylon.exe"));
             if (File.Exists(installedCli))
             {
                 return installedCli;
             }
 
-            // Dev repo layout: src/Pylon/bin/{Debug|Release}/net9.0-windows/Pylon.exe -> src/Pylon.Cli/bin/{Debug|Release}/net9.0/pylon.exe
+            // Dev repo layout: src/Pylon/bin/{Debug|Release}/net10.0-windows/Pylon.exe -> src/Pylon.Cli/bin/{Debug|Release}/net10.0/pylon.exe
+            // Checked before global Velopack install so local dev builds never accidentally spawn an installed older daemon.
             foreach (var cfg in new[] { "Debug", "Release" })
             {
-                var devCli = Path.GetFullPath(Path.Combine(dir, "..", "..", "..", "..", "Pylon.Cli", "bin", cfg, "net9.0", "pylon.exe"));
+                var devCli = Path.GetFullPath(Path.Combine(dir, "..", "..", "..", "..", "Pylon.Cli", "bin", cfg, "net10.0", "pylon.exe"));
                 if (File.Exists(devCli))
                 {
                     return devCli;
                 }
+            }
+
+            // Installed Velopack CLI layout: %LocalAppData%\PylonCli\current\pylon.exe
+            var velopackCli = PylonUpdateConfig.FindInstalledCliExecutable();
+            if (!string.IsNullOrWhiteSpace(velopackCli))
+            {
+                return velopackCli;
             }
         }
 

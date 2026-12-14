@@ -1,0 +1,173 @@
+name: Release (Velopack)
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Parse version from Git tag
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
+            Write-Error "Invalid release tag '$tag'. Expected SemVer tag starting with 'v' (e.g. v0.1.0 or v0.1.0-beta.1)."
+            exit 1
+          }
+          $ver = $Matches[1]
+          $isPre = $ver.Contains('-')
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$($isPre.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Release tag: $tag | Version: $ver | Prerelease: $isPre"
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run unit tests
+        run: dotnet test Pylon.sln -c Release --nologo
+
+      - name: Install Velopack CLI (vpk)
+        run: dotnet tool install -g vpk
+
+      - name: Publish Desktop App and CLI (framework-dependent)
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.version.outputs.version }}"
+          $repoUrl = "https://github.com/${{ github.repository }}"
+
+          dotnet publish src/Pylon/Pylon.csproj `
+            -c Release -r win-x64 --self-contained false `
+            -o dist/publish/app --nologo `
+            -p:Version=$ver `
+            -p:PylonUpdateRepoUrl=$repoUrl
+
+          dotnet publish src/Pylon.Cli/Pylon.Cli.csproj `
+            -c Release -r win-x64 --self-contained false `
+            -o dist/publish/cli --nologo `
+            -p:Version=$ver `
+            -p:PylonUpdateRepoUrl=$repoUrl
+
+      - name: Download previous releases for delta generation (best-effort)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $repoUrl = "https://github.com/${{ github.repository }}"
+          New-Item -ItemType Directory -Force -Path dist/releases/app, dist/releases/cli | Out-Null
+
+          $preArgs = @()
+          if ("${{ steps.version.outputs.prerelease }}" -eq "true") { $preArgs += "--pre" }
+
+          try {
+            vpk download github --repoUrl $repoUrl --token $env:GH_TOKEN --channel win-app --outputDir dist/releases/app @preArgs
+          } catch {
+            Write-Host "No previous win-app release found (first release); skipping delta base."
+          }
+
+          try {
+            vpk download github --repoUrl $repoUrl --token $env:GH_TOKEN --channel win-cli --outputDir dist/releases/cli @preArgs
+          } catch {
+            Write-Host "No previous win-cli release found (first release); skipping delta base."
+          }
+
+      - name: Pack Velopack releases (win-app and win-cli)
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.version.outputs.version }}"
+
+          vpk pack `
+            --packId Pylon `
+            --packTitle "Pylon" `
+            --packVersion $ver `
+            --packDir dist/publish/app `
+            --mainExe Pylon.exe `
+            --icon src/Pylon/Assets/pylon.ico `
+            --channel win-app `
+            --framework net10.0-x64-desktop,net10.0-x64-aspnetcore `
+            --outputDir dist/releases/app
+
+          vpk pack `
+            --packId PylonCli `
+            --packTitle "Pylon CLI" `
+            --packVersion $ver `
+            --packDir dist/publish/cli `
+            --mainExe pylon.exe `
+            --icon src/Pylon/Assets/pylon.ico `
+            --channel win-cli `
+            --framework net10.0-x64-aspnetcore `
+            --outputDir dist/releases/cli
+
+      - name: Build All-in-One installer (App + CLI)
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.version.outputs.version }}"
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            )
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+
+          & $iscc `
+            "/DMyAppVersion=$ver" `
+            "/DAppSetupPath=$PWD\dist\releases\app\Pylon-win-app-Setup.exe" `
+            "/DCliSetupPath=$PWD\dist\releases\cli\PylonCli-win-cli-Setup.exe" `
+            "/DOutputDirPath=$PWD\dist\allinone" `
+            "installer\PylonAllInOne.iss"
+
+      - name: Upload Velopack channels and All-in-One installer to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $ver = "${{ steps.version.outputs.version }}"
+          $repoUrl = "https://github.com/${{ github.repository }}"
+
+          $preArgs = @()
+          if ("${{ steps.version.outputs.prerelease }}" -eq "true") { $preArgs += "--pre" }
+
+          # 1. Upload App channel (draft first so both channels merge atomically before publishing)
+          vpk upload github `
+            --repoUrl $repoUrl `
+            --token $env:GH_TOKEN `
+            --tag $tag `
+            --releaseName "Pylon $tag" `
+            --channel win-app `
+            --outputDir dist/releases/app `
+            --merge `
+            @preArgs
+
+          # 2. Upload CLI channel, merge into the same release, and publish
+          vpk upload github `
+            --repoUrl $repoUrl `
+            --token $env:GH_TOKEN `
+            --tag $tag `
+            --releaseName "Pylon $tag" `
+            --channel win-cli `
+            --outputDir dist/releases/cli `
+            --merge `
+            --publish `
+            @preArgs
+
+          # 3. Attach the All-in-One installer to the same GitHub Release
+          gh release upload $tag "dist/allinone/Pylon-AllInOne-Setup-$ver.exe" --clobber

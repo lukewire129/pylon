@@ -614,12 +614,36 @@ public sealed class PylonWorkAndPluginTests
 
             var restoredTab = Assert.Single(ws2.Tabs.OfType<Pylon.Core.ViewModels.Features.Workspace.TerminalTabViewModel>());
             Assert.Equal("claude --resume claude-sess-777", restoredTab.AgentLaunchCommand);
+            // InitializeAsync starts background refreshes that touch state.json. Stop them before the folder is deleted.
+            shell2.Shutdown();
         }
         finally
         {
-            if (Directory.Exists(tempRoot))
+            DeleteDirectoryWithRetry(tempRoot);
+        }
+    }
+
+    /// <summary>A shell's background work can still hold state.json for a moment after the test body ends.</summary>
+    private static void DeleteDirectoryWithRetry(string path)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
             {
-                Directory.Delete(tempRoot, recursive: true);
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                }
+
+                return;
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                Thread.Sleep(50);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 20)
+            {
+                Thread.Sleep(50);
             }
         }
     }
@@ -695,13 +719,11 @@ public sealed class PylonWorkAndPluginTests
             Assert.Equal(Pylon.Core.ViewModels.Features.Workspace.WorkspaceSplitOrientation.Vertical, restoredPrimary.SplitPaneOrientation);
             Assert.NotNull(restoredPrimary.SplitPaneTerminal);
             Assert.Null(restoredPrimary.SplitPaneTerminal!.AgentLaunchCommand); // same cwd -> does not double-resume
+            shell2.Shutdown();
         }
         finally
         {
-            if (Directory.Exists(tempRoot))
-            {
-                Directory.Delete(tempRoot, recursive: true);
-            }
+            DeleteDirectoryWithRetry(tempRoot);
         }
     }
 
