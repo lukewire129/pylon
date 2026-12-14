@@ -214,6 +214,66 @@ public sealed class WorktreePurposeTests
     }
 
     [Fact]
+    public async Task KestrelWorktreesApi_RejectsControlEndpoints_AndAllowsReadOnlyQueries()
+    {
+        var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
+        var apiHost = new LocalApiHostService(state);
+
+        using var cts = new CancellationTokenSource();
+        var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        apiHost.Ready += (_, _) => readyTcs.TrySetResult();
+
+        await apiHost.StartAsync(cts.Token);
+        await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        try
+        {
+            using var http = new HttpClient { BaseAddress = new Uri(apiHost.BaseUrl) };
+            http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, apiHost.SessionToken);
+
+            var created = state.AddWorktree(new WorktreeCreateRequest(
+                ProjectId: "proj-checkout",
+                Name: "wt-api-debug",
+                BranchName: "fix/api-debug",
+                Purpose: "서비스에서 기록한 디버깅 목적",
+                WorkId: SampleWorkspaceSeed.Work1Id,
+                AssignedBotId: "bot-qa"));
+
+            var createResp = await http.PostAsJsonAsync(
+                "/api/worktrees",
+                new WorktreeCreateRequest(
+                    ProjectId: "proj-checkout",
+                    Name: "wt-api-blocked",
+                    BranchName: "fix/api-blocked",
+                    Purpose: "차단되어야 함",
+                    WorkId: SampleWorkspaceSeed.Work1Id),
+                ApiJsonOptions);
+            Assert.True(createResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+
+            var updateResp = await http.PutAsJsonAsync(
+                $"/api/worktrees/{created.Id}",
+                new WorktreeUpdateRequest(Purpose: "업데이트 차단"),
+                ApiJsonOptions);
+            Assert.True(updateResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+            Assert.Equal("서비스에서 기록한 디버깅 목적", state.GetWorktree(created.Id)!.Purpose);
+
+            var deleteResp = await http.DeleteAsync($"/api/worktrees/{created.Id}");
+            Assert.True(deleteResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+            Assert.NotNull(state.GetWorktree(created.Id));
+
+            var listResp = await http.GetFromJsonAsync<List<WorktreeModel>>(
+                $"/api/worktrees?workId={SampleWorkspaceSeed.Work1Id}",
+                ApiJsonOptions);
+            Assert.NotNull(listResp);
+            Assert.Contains(listResp, w => w.Id == created.Id && w.Purpose == "서비스에서 기록한 디버깅 목적");
+        }
+        finally
+        {
+            await apiHost.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public void Worktree_NoAutoAssign_SingleAssignedBot_AndBotDeleteCleanup()
     {
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
@@ -254,5 +314,41 @@ public sealed class WorktreePurposeTests
         Assert.All(
             snapshotAfterDelete.Nodes.Where(n => n.Kind == GraphNodeKind.Subtask),
             sub => Assert.NotEqual("bot-qa", sub.AssignedBotId));
+    }
+
+    [Fact]
+    public async Task KestrelWorktreesApi_RejectsRemovedParticipantEndpoints()
+    {
+        var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
+        var apiHost = new LocalApiHostService(state);
+
+        using var cts = new CancellationTokenSource();
+        var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        apiHost.Ready += (_, _) => readyTcs.TrySetResult();
+
+        await apiHost.StartAsync(cts.Token);
+        await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        try
+        {
+            using var http = new HttpClient { BaseAddress = new Uri(apiHost.BaseUrl) };
+            http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, apiHost.SessionToken);
+
+            var created = state.AddWorktree(new WorktreeCreateRequest(
+                ProjectId: "proj-checkout",
+                Name: "wt-api-single",
+                BranchName: "feat/api-single",
+                WorkId: SampleWorkspaceSeed.Work1Id));
+            Assert.Equal(string.Empty, created.AssignedBotId);
+
+            var join = await http.PostAsync($"/api/worktrees/{created.Id}/bots/bot-arch", content: null);
+            Assert.True(join.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+            var leave = await http.DeleteAsync($"/api/worktrees/{created.Id}/bots/bot-arch");
+            Assert.True(leave.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+        }
+        finally
+        {
+            await apiHost.StopAsync(CancellationToken.None);
+        }
     }
 }

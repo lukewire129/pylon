@@ -30,12 +30,11 @@ if (OperatingSystem.IsWindows())
 velopackBuilder.Run();
 
 var installer = new PylonPluginInstallerService();
-var skillInstaller = new PylonSkillInstallerService();
 
 var command = args.Length == 0 ? string.Empty : args[0].Trim().ToLowerInvariant().TrimStart('-');
 
 #if DEBUG
-// A Debug build has no setup program: opening a screen puts the agent hooks and the skill in place.
+// A Debug build has no setup program: opening a screen puts the agent hooks in place.
 if (command is "" or "tui" or "ui" or "app")
 {
     var installed = PylonDevSetup.EnsureAgentIntegration();
@@ -86,11 +85,6 @@ switch (command)
         }
 
         Console.WriteLine($"Hook script: {installer.HookScriptPath}");
-        if (string.Equals(target, "all", StringComparison.OrdinalIgnoreCase))
-        {
-            exitCode = Math.Max(exitCode, PrintSkillResults(skillInstaller.Install()));
-        }
-
         return exitCode;
     }
 
@@ -107,11 +101,6 @@ switch (command)
             {
                 exitCode = 1;
             }
-        }
-
-        if (string.Equals(target, "all", StringComparison.OrdinalIgnoreCase))
-        {
-            exitCode = Math.Max(exitCode, PrintSkillResults(skillInstaller.Uninstall()));
         }
 
         return exitCode;
@@ -134,13 +123,8 @@ switch (command)
             Console.WriteLine($"           {item.ConfigPath}");
         }
 
-        Console.WriteLine();
-        PrintSkillStatus(skillInstaller);
         return 0;
     }
-
-    case "skill":
-        return HandleSkillCommand(args.Skip(1).ToArray(), skillInstaller);
 
     case "agent":
         return await HandleAgentCommandAsync(args.Skip(1).ToArray());
@@ -611,55 +595,6 @@ static void RunClean(IReadOnlyList<CleanupItem> items, bool assumeYes)
     }
 }
 
-static int PrintSkillResults(IReadOnlyList<PylonSkillResult> results)
-{
-    var exitCode = 0;
-    foreach (var r in results)
-    {
-        var mark = r.Succeeded ? "[OK]" : "[ERR]";
-        Console.WriteLine($"{mark} skill:{r.Agent,-8} {r.Message}");
-        if (r.Outcome is PylonSkillOutcome.Installed or PylonSkillOutcome.Updated or PylonSkillOutcome.Removed)
-        {
-            Console.WriteLine($"             {r.SkillFilePath}");
-        }
-
-        if (!r.Succeeded)
-        {
-            exitCode = 1;
-        }
-    }
-
-    return exitCode;
-}
-
-static void PrintSkillStatus(PylonSkillInstallerService skills)
-{
-    Console.WriteLine($"Skill '{PylonSkillContent.SkillName}' (pylon agent list/read/send):");
-    foreach (var item in skills.GetStatus())
-    {
-        var state = !item.AgentPresent ? "NO AGENT" : item.IsInstalled ? (item.IsCurrent ? "INSTALLED" : "OUTDATED") : "NOT INSTALLED";
-        Console.WriteLine($"  {item.Agent,-8} [{state,-13}] {item.SkillFilePath}");
-    }
-}
-
-static int HandleSkillCommand(string[] subArgs, PylonSkillInstallerService skills)
-{
-    var sub = subArgs.Length == 0 ? "status" : subArgs[0].Trim().ToLowerInvariant();
-    switch (sub)
-    {
-        case "install":
-            return PrintSkillResults(skills.Install());
-        case "uninstall":
-            return PrintSkillResults(skills.Uninstall());
-        case "status":
-            PrintSkillStatus(skills);
-            return 0;
-        default:
-            Console.Error.WriteLine("Usage: pylon skill [install|uninstall|status]");
-            return 1;
-    }
-}
-
 static bool TakeFlag(List<string> list, string flag)
 {
     var i = list.FindIndex(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
@@ -683,6 +618,21 @@ static string? TakeOption(List<string> list, string option)
     var value = list[i + 1];
     list.RemoveRange(i, 2);
     return value;
+}
+
+static List<string> TakeOptions(List<string> list, string option)
+{
+    var values = new List<string>();
+    while (true)
+    {
+        var value = TakeOption(list, option);
+        if (value is null)
+        {
+            return values;
+        }
+
+        values.Add(value);
+    }
 }
 
 static async Task<int> HandleCardCommandAsync(string[] subArgs)
@@ -772,15 +722,63 @@ static async Task<int> HandleCardCommandAsync(string[] subArgs)
     return 0;
 }
 
+static void PrintAgentUsage()
+{
+    Console.WriteLine("Control and inspect Pylon agent terminals");
+    Console.WriteLine();
+    Console.WriteLine("Usage: pylon agent <COMMAND>");
+    Console.WriteLine();
+    Console.WriteLine("Commands:");
+    Console.WriteLine("  list [--json]                                                          List running Pylon terminals");
+    Console.WriteLine("  read <target> [--lines N] [--raw]                                      Read another terminal's recent output");
+    Console.WriteLine("  prompt <target> <text...|-> [--wait] [--until STATUS] [--timeout MS|Ns] [--quiet SEC] [--no-enter] [--force] [--json]");
+    Console.WriteLine("                                                                         Submit a prompt to another agent terminal");
+    Console.WriteLine("  run <target> <command...>                                              Run a command in a plain shell terminal");
+    Console.WriteLine("  wait <target> [--quiet SEC | --match TEXT] [--timeout SEC]             Wait until quiet or TEXT appears");
+}
+
+static void PrintAgentPromptUsage()
+{
+    Console.WriteLine("Submit a prompt to an agent terminal");
+    Console.WriteLine();
+    Console.WriteLine("Usage: pylon agent prompt <target> <text...|-> [OPTIONS]");
+    Console.WriteLine();
+    Console.WriteLine("Options:");
+    Console.WriteLine("  --wait             Wait for the first matching state observed after submission");
+    Console.WriteLine("  --until <STATUS>   State to match after --wait; repeat for more than one state");
+    Console.WriteLine("                     [possible values: idle, working, blocked, done, unknown]");
+    Console.WriteLine("  --timeout <MS|Ns>  Fail after this duration (milliseconds, or Ns for seconds; default: 300000)");
+    Console.WriteLine("  --quiet <SEC>      Quiet window in seconds when hook status is unavailable (default: 5)");
+    Console.WriteLine("  --no-enter         Type the prompt without pressing Enter (cannot be combined with --wait)");
+    Console.WriteLine("  --force            Allow prompting a terminal where no agent is detected");
+    Console.WriteLine("  --json             Emit structured JSON output");
+    Console.WriteLine();
+    Console.WriteLine("If the agent is already blocked, submission is rejected with agent_blocked before any input is sent.");
+    Console.WriteLine("When an accepted submission starts from a non-working state, --wait requires observed working/blocked");
+    Console.WriteLine("or new terminal output within 5000ms; otherwise it returns agent_prompt_stalled.");
+}
+
 static async Task<int> HandleAgentCommandAsync(string[] subArgs)
 {
-    var sub = subArgs.Length == 0 ? "list" : subArgs[0].Trim().ToLowerInvariant();
+    if (subArgs.Length == 0 || subArgs[0].Trim().ToLowerInvariant() is "-h" or "--help" or "help")
+    {
+        PrintAgentUsage();
+        return 0;
+    }
+
+    var sub = subArgs[0].Trim().ToLowerInvariant();
     var rest = subArgs.Skip(1).ToList();
     var selfKey = Environment.GetEnvironmentVariable("PYLON_TERMINAL_KEY");
 
-    if (sub is not ("list" or "read" or "send" or "run" or "wait"))
+    if (sub == "prompt" && (TakeFlag(rest, "--help") || TakeFlag(rest, "-h")))
     {
-        Console.Error.WriteLine("Usage: pylon agent list [--json] | read <target> [--lines N] [--raw] | send <target> <text...|-> [--no-enter] [--force] | run <target> <command...> | wait <target> [--quiet SEC | --match TEXT] [--timeout SEC]");
+        PrintAgentPromptUsage();
+        return 0;
+    }
+
+    if (sub is not ("list" or "read" or "prompt" or "run" or "wait"))
+    {
+        Console.Error.WriteLine("Usage: pylon agent list [--json] | read <target> [--lines N] [--raw] | prompt <target> <text...|-> [--wait] [--until STATUS] [--timeout MS|Ns] [--no-enter] [--force] [--json] | run <target> <command...> | wait <target> [--quiet SEC | --match TEXT] [--timeout SEC]");
         return 1;
     }
 
@@ -809,7 +807,7 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
         foreach (var s in sessions)
         {
             var me = string.Equals(s.SessionKey, selfKey, StringComparison.OrdinalIgnoreCase) ? "*" : " ";
-            Console.WriteLine($"{me} {s.SessionKey}\tagent={s.ActiveAgent ?? "-"}\trunning={s.IsRunning}\t{s.WorkingDirectory}");
+            Console.WriteLine($"{me} {s.SessionKey}\tagent={s.ActiveAgent ?? "-"}\tstatus={s.AgentStatus ?? "-"}\trunning={s.IsRunning}\t{s.WorkingDirectory}");
         }
 
         return 0;
@@ -818,10 +816,13 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
     var raw = TakeFlag(rest, "--raw");
     var noEnter = TakeFlag(rest, "--no-enter");
     var force = TakeFlag(rest, "--force");
+    var wait = TakeFlag(rest, "--wait");
+    var json = TakeFlag(rest, "--json");
     var linesText = TakeOption(rest, "--lines");
     var quietText = TakeOption(rest, "--quiet");
     var timeoutText = TakeOption(rest, "--timeout");
     var matchText = TakeOption(rest, "--match");
+    var untilRaw = TakeOptions(rest, "--until");
     var lines = PylonTerminalDaemonProtocol.DefaultReadMaxLines;
     if (linesText is not null && (!int.TryParse(linesText, out lines) || lines < 1))
     {
@@ -843,7 +844,7 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
             Console.Error.WriteLine($"'{rest[0]}' matches {resolution.Candidates.Count} terminals; use a full session key:");
             foreach (var c in resolution.Candidates)
             {
-                Console.Error.WriteLine($"  {c.SessionKey}\tagent={c.ActiveAgent ?? "-"}\t{c.WorkingDirectory}");
+                Console.Error.WriteLine($"  {c.SessionKey}\tagent={c.ActiveAgent ?? "-"}\tstatus={c.AgentStatus ?? "-"}\t{c.WorkingDirectory}");
             }
 
             return 2;
@@ -903,7 +904,7 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
             }
 
             // The screen is checked before the exit: a command that printed its result and then closed still matches.
-            if (matchText is not null && probe.Text.Contains(matchText, StringComparison.Ordinal))
+            if (matchText is not null && probe.Text is not null && probe.Text.Contains(matchText, StringComparison.Ordinal))
             {
                 Console.WriteLine($"matched '{matchText}'");
                 return 0;
@@ -933,23 +934,74 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
         }
     }
 
-    // send
+    // prompt / run
+    int WritePromptError(string code, string message, int exitCode = 1)
+    {
+        if (json)
+        {
+            Console.Error.WriteLine(System.Text.Json.JsonSerializer.Serialize(
+                new { ok = false, error = code, message, sessionKey = target.SessionKey }));
+        }
+        else
+        {
+            Console.Error.WriteLine(message);
+        }
+
+        return exitCode;
+    }
+
     if (string.Equals(target.SessionKey, selfKey, StringComparison.OrdinalIgnoreCase))
     {
-        Console.Error.WriteLine("That is this terminal; refusing to send to yourself.");
-        return 1;
+        return WritePromptError("self_target", "That is this terminal; refusing to send to yourself.");
     }
 
     if (sub == "run" && target.ActiveAgent is not null)
     {
-        Console.Error.WriteLine($"An agent ({target.ActiveAgent}) is running in that terminal; 'run' is for plain shells. Use 'send' to talk to an agent.");
+        Console.Error.WriteLine($"An agent ({target.ActiveAgent}) is running in that terminal; 'run' is for plain shells. Use 'prompt' to talk to an agent.");
         return 1;
     }
 
-    if (sub == "send" && target.ActiveAgent is null && !force)
+    if (sub == "prompt" && target.ActiveAgent is null && !force)
     {
-        Console.Error.WriteLine("No agent is detected in that terminal, so the text would run as a shell command. Use --force if that is intended.");
-        return 1;
+        return WritePromptError("no_agent", "No agent is detected in that terminal, so the text would run as a shell command. Use --force if that is intended.");
+    }
+
+    if (sub == "prompt" && noEnter && wait)
+    {
+        return WritePromptError("invalid_options", "--no-enter cannot be combined with --wait.");
+    }
+
+    var untilTargets = new List<string>();
+    if (sub == "prompt")
+    {
+        foreach (var rawStatus in untilRaw)
+        {
+            if (!AgentPromptRules.TryNormalizeStatus(rawStatus, out var normalized))
+            {
+                return WritePromptError(
+                    "invalid_status",
+                    $"Invalid --until value '{rawStatus}'. Expected one of: {string.Join(", ", AgentPromptRules.ValidStatuses)}.");
+            }
+
+            untilTargets.Add(normalized);
+        }
+
+        if (untilTargets.Count == 0)
+        {
+            untilTargets.AddRange(AgentPromptRules.DefaultUntilStatuses);
+        }
+    }
+
+    var promptTimeoutMs = AgentPromptRules.DefaultTimeoutMs;
+    if (sub == "prompt" && timeoutText is not null && !AgentPromptRules.TryParseTimeoutMs(timeoutText, out promptTimeoutMs))
+    {
+        return WritePromptError("invalid_timeout", $"Invalid --timeout value '{timeoutText}'. Use milliseconds (e.g. 120000) or seconds (e.g. 120s).");
+    }
+
+    var promptQuietSec = AgentPromptRules.DefaultQuietMs / 1000;
+    if (sub == "prompt" && quietText is not null && (!int.TryParse(quietText, out promptQuietSec) || promptQuietSec < 1))
+    {
+        return WritePromptError("invalid_quiet", $"Invalid --quiet value '{quietText}'. Must be whole seconds of 1 or more.");
     }
 
     var text = string.Join(' ', rest.Skip(1));
@@ -960,20 +1012,119 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
 
     if (string.IsNullOrWhiteSpace(text))
     {
-        Console.Error.WriteLine("Nothing to send.");
-        return 1;
+        return WritePromptError("empty_prompt", "Nothing to send.");
+    }
+
+    DaemonReadResult? beforeProbe = null;
+    if (sub == "prompt")
+    {
+        beforeProbe = await PylonTerminalDaemonClient.ReadSessionAsync(target.SessionKey, maxLines: 1);
+        if (!beforeProbe.Ok)
+        {
+            return WritePromptError("read_failed", beforeProbe.Error ?? "Failed to inspect target session.");
+        }
+
+        if (string.Equals(beforeProbe.AgentStatus, AgentPromptRules.Blocked, StringComparison.OrdinalIgnoreCase))
+        {
+            return WritePromptError(
+                "agent_blocked",
+                $"agent_blocked: {target.SessionKey} is waiting for approval or user input. Inspect it with 'pylon agent read {target.SessionKey}' before sending.");
+        }
     }
 
     var sent = await PylonTerminalDaemonClient.SendToSessionAsync(
         target.SessionKey, text, submit: !noEnter, paste: text.Contains('\n') ? true : null);
     if (!sent.Ok)
     {
-        Console.Error.WriteLine(sent.Error);
-        return 1;
+        return WritePromptError("send_failed", sent.Error ?? "Failed to submit prompt.");
     }
 
-    Console.WriteLine(sub == "run" ? $"Ran in {target.SessionKey}." : $"Sent to {target.SessionKey}.");
-    return 0;
+    if (sub == "run")
+    {
+        Console.WriteLine($"Ran in {target.SessionKey}.");
+        return 0;
+    }
+
+    if (!wait)
+    {
+        if (json)
+        {
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(
+                new { ok = true, sessionKey = target.SessionKey, status = "submitted" }));
+        }
+        else
+        {
+            Console.WriteLine($"Prompted {target.SessionKey}.");
+        }
+
+        return 0;
+    }
+
+    var startedWorking = string.Equals(beforeProbe?.AgentStatus, AgentPromptRules.Working, StringComparison.OrdinalIgnoreCase);
+    var beforeOutputSeq = beforeProbe?.OutputSeq ?? 0;
+    var activityObserved = startedWorking;
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+
+    while (true)
+    {
+        var probe = await PylonTerminalDaemonClient.ReadSessionAsync(target.SessionKey, maxLines: 1);
+        if (!probe.Ok)
+        {
+            if (probe.Error == "Session not found.")
+            {
+                return WritePromptError("exited", "exited", exitCode: 3);
+            }
+
+            return WritePromptError("read_failed", probe.Error ?? "Failed to read target session.");
+        }
+
+        if (!probe.IsRunning)
+        {
+            return WritePromptError("exited", "exited", exitCode: 3);
+        }
+
+        var tick = AgentPromptRules.EvaluateWaitTick(
+            startedWorking,
+            activityObserved,
+            probe.AgentStatus,
+            probe.IdleMs,
+            probe.OutputSeq,
+            beforeOutputSeq,
+            untilTargets,
+            sw.ElapsedMilliseconds,
+            promptTimeoutMs,
+            quietMs: promptQuietSec * 1000);
+        activityObserved = tick.ActivityObserved;
+
+        switch (tick.Kind)
+        {
+            case AgentPromptRules.WaitTickKind.Matched:
+                if (json)
+                {
+                    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(
+                        new { ok = true, sessionKey = target.SessionKey, status = tick.Status, elapsedMs = sw.ElapsedMilliseconds }));
+                }
+                else
+                {
+                    Console.WriteLine($"Prompted {target.SessionKey} ({tick.Status}).");
+                }
+                return 0;
+
+            case AgentPromptRules.WaitTickKind.Stalled:
+                return WritePromptError(
+                    "agent_prompt_stalled",
+                    $"agent_prompt_stalled: {target.SessionKey} showed no activity within {AgentPromptRules.DefaultActivityGateMs}ms after submission.",
+                    exitCode: 5);
+
+            case AgentPromptRules.WaitTickKind.Timeout:
+                return WritePromptError(
+                    "timeout",
+                    $"timeout after {promptTimeoutMs}ms waiting for {string.Join('|', untilTargets)}.",
+                    exitCode: 4);
+        }
+
+        await Task.Delay(250);
+    }
 }
 
 static void PrintUsage()
@@ -985,13 +1136,12 @@ static void PrintUsage()
     Console.WriteLine("  pylon --ui | --app                         Launch Pylon desktop UI (detached, returns prompt immediately)");
     Console.WriteLine("  pylon --install <claude|codex|agy|all>     Install Pylon lifecycle hooks");
     Console.WriteLine("  pylon --uninstall <claude|codex|agy|all>   Remove Pylon lifecycle hooks");
-    Console.WriteLine("  pylon --status                             Show Pylon paths, daemon, hook and skill status");
+    Console.WriteLine("  pylon --status                             Show Pylon paths, daemon and hook status");
     Console.WriteLine("  pylon update [--check] [--yes] [--prerelease]  Check and apply Pylon CLI updates");
     Console.WriteLine("  pylon --version                            Show Pylon CLI version");
-    Console.WriteLine("  pylon skill [install|uninstall|status]     Install the pylon-agents skill into every installed agent");
     Console.WriteLine("  pylon agent list [--json]                  List running Pylon terminals");
     Console.WriteLine("  pylon agent read <target> [--lines N]      Read another terminal's recent output");
-    Console.WriteLine("  pylon agent send <target> <text|-> [--no-enter] [--force]  Type into another agent's terminal");
+    Console.WriteLine("  pylon agent prompt <target> <text|-> [--wait] [--until STATUS] [--timeout MS|Ns] [--no-enter] [--force] [--json]  Submit a prompt to another agent");
     Console.WriteLine("  pylon agent run <target> <command...>      Run a command in a plain shell terminal (refuses where an agent runs)");
     Console.WriteLine("  pylon agent wait <target> [--quiet SEC | --match TEXT] [--timeout SEC]  Wait until the terminal goes quiet, or TEXT shows on its screen");
     Console.WriteLine("  pylon card open --dir left|right|up|down [--agent A | --shell] [--handoff F] [--json]  Open a card beside this one (reuses one already there)");

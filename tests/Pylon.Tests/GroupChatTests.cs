@@ -75,13 +75,15 @@ public sealed class GroupChatTests
     }
 
     [Fact]
-    public async Task GroupChat_WorkCommand_CreatesWorkWithWorktreeForEachMentionedProject()
+    public async Task GroupChat_WorkCommandAndDynamicInvite_CreatesRoomPostsWorkerResultsAndInvitesExtraProject()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-chat-test-{Guid.NewGuid():N}");
         var liveEdgeDir = Path.Combine(tempRoot, "LiveEdge");
         var edgeManagerDir = Path.Combine(tempRoot, "EdgeManager");
+        var sharedProtoDir = Path.Combine(tempRoot, "SharedProto");
         Directory.CreateDirectory(liveEdgeDir);
         Directory.CreateDirectory(edgeManagerDir);
+        Directory.CreateDirectory(sharedProtoDir);
 
         try
         {
@@ -89,32 +91,57 @@ public sealed class GroupChatTests
             var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create());
             var liveEdge = await state.RegisterLocalProjectAsync(liveEdgeDir, null);
             var edgeManager = await state.RegisterLocalProjectAsync(edgeManagerDir, null);
+            var sharedProto = await state.RegisterLocalProjectAsync(sharedProtoDir, null);
 
-            var host = new FakeLocalApiInfo();
+            using var host = new LocalApiHostService(state);
+            await host.StartAsync(CancellationToken.None);
 
-            var dispatcher = new ImmediateUiDispatcher();
-            var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService());
-            var workspace = new WorkspaceTabsViewModel(
-                new FakePowerShellSessionFactory(),
-                dispatcher,
-                new MarkdownRenderService(),
-                host,
-                new FileSystemService());
-            var inspector = new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService());
-            var shell = new MainShellViewModel(state, host, dispatcher, sidebar, workspace, inspector, gitService: git);
+            try
+            {
+                var dispatcher = new ImmediateUiDispatcher();
+                var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService());
+                var workspace = new WorkspaceTabsViewModel(
+                    new FakePowerShellSessionFactory(),
+                    dispatcher,
+                    new MarkdownRenderService(),
+                    host,
+                    new FileSystemService());
+                var inspector = new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService());
+                var shell = new MainShellViewModel(state, host, dispatcher, sidebar, workspace, inspector, gitService: git);
 
-            // 1. Open #general chat and send /work @LiveEdge @EdgeManager ...
-            shell.OpenGroupChatCommand.Execute(null);
-            var generalChat = Assert.IsType<GroupChatTabViewModel>(shell.Workspace.ActiveTab);
-            Assert.True(generalChat.IsGeneralRoom);
+                // 1. Open #general chat and send /work @LiveEdge @EdgeManager ...
+                shell.OpenGroupChatCommand.Execute(null);
+                var generalChat = Assert.IsType<GroupChatTabViewModel>(shell.Workspace.ActiveTab);
+                Assert.True(generalChat.IsGeneralRoom);
 
-            generalChat.DraftInput = "/작업 @LiveEdge @EdgeManager 연동 버그 체크해줘";
-            await generalChat.SendAsync();
+                generalChat.DraftInput = "/작업 @LiveEdge @EdgeManager 연동 버그 체크해줘";
+                await generalChat.SendAsync();
 
-            // Active tab switched to new work group chat room (or opened worktree terminals)
-            var createdWork = state.GetWorks().First(t => t.Title.Contains("LiveEdge", StringComparison.OrdinalIgnoreCase) || t.RelatedProjectIds.Contains(liveEdge.Id));
-            var workId = createdWork.Id;
-            Assert.Equal(2, state.GetWorktreesForWork(workId).Count);
+                // Active tab switched to new work group chat room (or opened worktree terminals)
+                var createdWork = state.GetWorks().First(t => t.Title.Contains("LiveEdge", StringComparison.OrdinalIgnoreCase) || t.RelatedProjectIds.Contains(liveEdge.Id));
+                var workId = createdWork.Id;
+                Assert.Equal(2, state.GetWorktreesForWork(workId).Count);
+
+                // 2. Removed POST /api/works/{id}/invite control endpoint is rejected and does not mutate state
+                using var http = new HttpClient { BaseAddress = new Uri(host.BaseUrl) };
+                http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, host.SessionToken);
+                var inviteResp = await http.PostAsJsonAsync($"/api/works/{workId}/invite", new
+                {
+                    project = "SharedProto",
+                    prompt = "공통 패킷 스키마 버전 불일치 확인해줘",
+                    autoRun = false
+                });
+
+                Assert.True(inviteResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+
+                var updatedWork = state.GetWork(workId)!;
+                Assert.DoesNotContain(sharedProto.Id, updatedWork.RelatedProjectIds);
+                Assert.Equal(2, state.GetWorktreesForWork(workId).Count);
+            }
+            finally
+            {
+                await host.StopAsync(CancellationToken.None);
+            }
         }
         finally
         {

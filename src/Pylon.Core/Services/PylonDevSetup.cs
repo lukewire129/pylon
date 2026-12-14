@@ -2,7 +2,7 @@ namespace Pylon.Core.Services;
 
 /// <summary>
 /// For Debug builds: a build run from the source tree has no setup program behind it, so the first run puts the
-/// agent hooks and the pylon-agents skill in place itself (what `pylon install all` does). Callers wrap it in
+/// agent hooks in place itself (what `pylon install all` does). Callers wrap it in
 /// <c>#if DEBUG</c>; a release build never changes the agents' settings on its own.
 /// </summary>
 public static class PylonDevSetup
@@ -26,22 +26,6 @@ public static class PylonDevSetup
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             // Non-fatal: the person can still run `pylon install all`.
-        }
-
-        try
-        {
-            var skills = new PylonSkillInstallerService();
-            if (skills.GetStatus().Any(s => s.AgentPresent && !s.IsCurrent))
-            {
-                foreach (var r in skills.Install()
-                             .Where(r => r.Outcome is PylonSkillOutcome.Installed or PylonSkillOutcome.Updated))
-                {
-                    done.Add($"skill {r.Agent}");
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
         }
 
         return done;

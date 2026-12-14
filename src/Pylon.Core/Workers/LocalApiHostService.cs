@@ -1,0 +1,238 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Pylon.Core.Domain;
+using Pylon.Core.Services;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Pylon.Core.Workers;
+
+public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
+{
+    public const string TokenHeaderName = "X-Pylon-Token";
+
+    private readonly IWorkspaceStateService _workspaceState;
+    private readonly AgentHookProcessor _hookProcessor;
+    private readonly IWorktreeContextService _worktreeContextService;
+    private readonly IPylonPluginInstallerService _pluginInstaller;
+    private readonly IAgentQuotaService _agentQuotaService;
+    private readonly bool _publishRuntimeFile;
+    private WebApplication? _webApp;
+
+    public string BaseUrl { get; private set; } = string.Empty;
+    public string SessionToken { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+    public bool IsRunning { get; private set; }
+
+    public event EventHandler? Ready;
+
+    public LocalApiHostService(
+        IWorkspaceStateService workspaceState,
+        IWorktreeContextService? worktreeContextService = null,
+        IPylonPluginInstallerService? pluginInstaller = null,
+        IAgentQuotaService? agentQuotaService = null,
+        bool publishRuntimeFile = false)
+    {
+        _workspaceState = workspaceState;
+        _worktreeContextService = worktreeContextService ?? new WorktreeContextService();
+        _hookProcessor = new AgentHookProcessor(_workspaceState, _worktreeContextService);
+        _pluginInstaller = pluginInstaller ?? new PylonPluginInstallerService();
+        _agentQuotaService = agentQuotaService ?? new AgentQuotaService();
+        _publishRuntimeFile = publishRuntimeFile;
+    }
+
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.Services.ConfigureHttpJsonOptions(options =>
+        {
+            options.SerializerOptions.PropertyNameCaseInsensitive = true;
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        });
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.Listen(IPAddress.Loopback, 0);
+        });
+
+        var app = builder.Build();
+
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase))
+            {
+                await next();
+                return;
+            }
+
+            var providedToken = context.Request.Headers[TokenHeaderName].FirstOrDefault();
+            if (!string.Equals(providedToken, SessionToken, StringComparison.Ordinal))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Invalid session token" }, context.RequestAborted);
+                return;
+            }
+
+            await next();
+        });
+
+        // Health
+        app.MapGet("/health", () => Results.Ok(new
+        {
+            status = "ok",
+            service = "Pylon.LocalApi",
+            timestamp = DateTimeOffset.UtcNow
+        }));
+
+        // Projects
+        app.MapGet("/api/projects", () => Results.Ok(_workspaceState.GetAllProjects()));
+
+        // Works (read-only)
+        app.MapGet("/api/works", () => Results.Ok(_workspaceState.GetWorks()));
+        app.MapGet("/api/works/{id}", (string id) =>
+        {
+            var work = _workspaceState.GetWork(id);
+            return work is null
+                ? Results.NotFound(new { error = $"Work '{id}' not found." })
+                : Results.Ok(work);
+        });
+
+        // Worktrees (read-only)
+        app.MapGet("/api/worktrees", (HttpRequest request) =>
+        {
+            var workId = request.Query["workId"].FirstOrDefault();
+            var list = string.IsNullOrWhiteSpace(workId)
+                ? _workspaceState.GetAllWorktrees()
+                : _workspaceState.GetWorktreesForWork(workId);
+            return Results.Ok(list);
+        });
+
+        app.MapGet("/api/worktrees/{id}", (string id) =>
+        {
+            var wt = _workspaceState.GetWorktree(id);
+            return wt is null
+                ? Results.NotFound(new { error = $"Worktree '{id}' not found." })
+                : Results.Ok(wt);
+        });
+
+        // Pylon Agent Lifecycle Hooks (0-token state/session tracking + cross-agent context handoff)
+        app.MapPost("/api/hooks/agent", (AgentHookEventRequest payload) =>
+        {
+            var response = _hookProcessor.Handle(payload);
+            return Results.Ok(response);
+        });
+
+        app.MapGet("/api/quotas", () => Results.Ok(_agentQuotaService.GetInstalledAgentQuotas()));
+
+        app.MapGet("/api/worktrees/{id}/context", (string id) =>
+        {
+            var snapshot = _worktreeContextService.GetSnapshot(id);
+            return snapshot is null
+                ? Results.NotFound(new { error = $"No saved context for worktree '{id}'." })
+                : Results.Ok(snapshot);
+        });
+
+        // Pylon Plugin status & usage (read-only)
+        app.MapGet("/api/plugins/status", () => Results.Ok(_pluginInstaller.GetStatus()));
+        app.MapGet("/api/usage", () => Results.Ok(_worktreeContextService.GetAgentUsageSummaries()));
+
+        // Bots (read-only)
+        app.MapGet("/api/bots", () => Results.Ok(_workspaceState.GetAllBots()));
+
+        _webApp = app;
+
+        await app.StartAsync(cancellationToken);
+
+        var server = app.Services.GetRequiredService<IServer>();
+        var addressFeature = server.Features.Get<IServerAddressesFeature>();
+        BaseUrl = addressFeature?.Addresses.FirstOrDefault() ?? "http://127.0.0.1";
+        IsRunning = true;
+        WriteRuntimeInfoIfEnabled();
+        Ready?.Invoke(this, EventArgs.Empty);
+
+        await base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal graceful shutdown.
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        IsRunning = false;
+        DeleteRuntimeInfoIfEnabled();
+
+        if (_webApp is not null)
+        {
+            await _webApp.StopAsync(cancellationToken);
+            await _webApp.DisposeAsync();
+            _webApp = null;
+        }
+
+        await base.StopAsync(cancellationToken);
+    }
+
+    private void WriteRuntimeInfoIfEnabled()
+    {
+        if (!_publishRuntimeFile || string.IsNullOrWhiteSpace(BaseUrl))
+        {
+            return;
+        }
+
+        try
+        {
+            var dir = Path.GetDirectoryName(PylonPaths.RuntimeInfoFilePath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            var json = JsonSerializer.Serialize(new
+            {
+                apiUrl = BaseUrl,
+                token = SessionToken,
+                updatedAt = DateTimeOffset.Now
+            });
+            File.WriteAllText(PylonPaths.RuntimeInfoFilePath, json, System.Text.Encoding.UTF8);
+        }
+        catch
+        {
+            // Best-effort runtime discovery file
+        }
+    }
+
+    private void DeleteRuntimeInfoIfEnabled()
+    {
+        if (!_publishRuntimeFile)
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(PylonPaths.RuntimeInfoFilePath))
+            {
+                File.Delete(PylonPaths.RuntimeInfoFilePath);
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup
+        }
+    }
+}

@@ -49,7 +49,9 @@ public sealed record DaemonSessionInfo(
     DateTimeOffset CreatedAt,
     // Agent currently running in this session ("Claude"/"Codex"/"Agy"), from its terminal title.
     // Lets every client (WPF, TUI) list the same live agents regardless of who opened the terminal.
-    string? ActiveAgent = null);
+    string? ActiveAgent = null,
+    // Lifecycle status for the running agent ("idle"/"working"/"blocked"/"done"/"unknown"), when known.
+    string? AgentStatus = null);
 
 public sealed record DaemonPingResult(
     int Pid,
@@ -91,7 +93,10 @@ public sealed record DaemonServerMessage(
     string? Error = null,
     string? ActiveAgent = null,
     // "read": milliseconds since the session last produced output or received input (drives `pylon agent wait`).
-    long? IdleMs = null);
+    long? IdleMs = null,
+    // "read": lifecycle status ("idle"/"working"/"blocked"/"done"/"unknown") and monotonic output counter.
+    string? AgentStatus = null,
+    long? OutputSeq = null);
 
 /// <summary>
 /// Out-of-process ConPTY terminal daemon over Windows Named Pipes (NDJSON).
@@ -291,8 +296,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
                 case "list":
                     ResetIdleShutdownTimerIfEmpty();
+                    var listState = LoadStateSafe();
                     var list = _sessions.Values
-                        .Select(s => s.ToInfo())
+                        .Select(s => s.ToInfo(ResolveAgentStatus(s, listState)))
                         .OrderBy(s => s.CreatedAt)
                         .ToList();
                     await WriteMessageAsync(
@@ -357,6 +363,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
                     var maxLines = Math.Clamp(initial.MaxLines ?? PylonTerminalDaemonProtocol.DefaultReadMaxLines, 1, PylonTerminalDaemonProtocol.MaxReadMaxLines);
                     var text = readTarget.ReadText(initial.Raw == true, maxLines);
+                    var readStatus = ResolveAgentStatus(readTarget, LoadStateSafe());
                     await WriteMessageAsync(
                         writer,
                         writeLock,
@@ -366,7 +373,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                             IsRunning: readTarget.IsRunning,
                             Data: text,
                             ActiveAgent: readTarget.ActiveAgent?.ToString(),
-                            IdleMs: readTarget.IdleMs),
+                            IdleMs: readTarget.IdleMs,
+                            AgentStatus: readStatus,
+                            OutputSeq: readTarget.OutputSeq),
                         serverToken).ConfigureAwait(false);
                     return;
                 }
@@ -727,6 +736,56 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _orphanTimerCts?.Dispose();
             _orphanTimerCts = null;
         }
+    }
+
+    private AppPersistedState? LoadStateSafe()
+    {
+        if (_stateStore is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return _stateStore.Load();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private string? ResolveAgentStatus(ManagedDaemonSession session, AppPersistedState? state)
+    {
+        if (session.ActiveAgent is null)
+        {
+            return null;
+        }
+
+        if (state is not null && !string.IsNullOrWhiteSpace(session.WorkingDirectory))
+        {
+            var sameDirAgents = _sessions.Values.Count(s =>
+                !s.IsDisposed &&
+                s.ActiveAgent is not null &&
+                WorkspacePath.IsSame(s.WorkingDirectory, session.WorkingDirectory));
+
+            if (sameDirAgents == 1)
+            {
+                var (worktree, project) = AgentRunRules.ResolveTarget(
+                    null, null, session.WorkingDirectory, state.Worktrees, state.Projects);
+                if (worktree is not null)
+                {
+                    return AgentPromptRules.FromRunStatus(worktree.RunStatus);
+                }
+
+                if (project is not null)
+                {
+                    return AgentPromptRules.FromRunStatus(project.RunStatus);
+                }
+            }
+        }
+
+        return AgentPromptRules.Unknown;
     }
 
     private void TrackBufferedHookState(string rawHookJson)
@@ -1191,19 +1250,22 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _session.Restart();
         }
 
-        public DaemonSessionInfo ToInfo() => new(
+        public DaemonSessionInfo ToInfo(string? agentStatus = null) => new(
             SessionKey,
             WorkingDirectory,
             IsRunning,
             ShellDisplayName,
             _subscribers.Count,
             CreatedAt,
-            _agentPresence.ActiveAgent?.ToString());
+            _agentPresence.ActiveAgent?.ToString(),
+            agentStatus);
 
         private readonly AgentPresenceTracker _agentPresence = new();
         private readonly Action<string, AgentType>? _onAgentEnded;
+        private long _outputSeq;
 
         public AgentType? ActiveAgent => _agentPresence.ActiveAgent;
+        public long OutputSeq => Interlocked.Read(ref _outputSeq);
 
         public void NoteLaunchCommand(string? startupCommand) => _agentPresence.OnLaunchCommand(startupCommand);
 
@@ -1224,6 +1286,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             List<DaemonClientSubscriber> targets;
             lock (_bufferSync)
             {
+                Interlocked.Increment(ref _outputSeq);
                 LastActivityUtc = DateTimeOffset.UtcNow;
                 _replayBuffer.Append(chunk);
                 if (_replayBuffer.Length > _replayBufferMaxChars)
