@@ -291,7 +291,7 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="ErrorCircle16"
-                                               FontSize="14"
+                                               FontSize="15"
                                                Foreground="{DynamicResource StatusDangerBrush}"
                                                Margin="0,0,6,0"
                                                VerticalAlignment="Center" />
@@ -319,7 +319,7 @@
                     <StackPanel Margin="12,16,12,16">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <ui:SymbolIcon Symbol="Settings20"
-                                           FontSize="14"
+                                           FontSize="15"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            Margin="0,0,8,0"
                                            VerticalAlignment="Center" />
@@ -539,7 +539,7 @@
                                        AutomationProperties.Name="하네스 및 정책 다시 읽기" />
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ui:SymbolIcon Symbol="Folder20"
-                                               FontSize="14"
+                                               FontSize="15"
                                                Foreground="{DynamicResource TextSecondaryBrush}"
                                                Margin="0,0,8,0" />
                                 <TextBlock Text="하네스 · 문서 · 정책"
@@ -570,7 +570,7 @@
                                     <StackPanel Visibility="{Binding HasBotHarnessFolder, Converter={StaticResource BoolToVisibility}}"
                                                 Orientation="Horizontal">
                                         <ui:SymbolIcon Symbol="CheckmarkCircle16"
-                                                       FontSize="13"
+                                                       FontSize="14"
                                                        Foreground="{DynamicResource StatusSuccessBrush}"
                                                        Margin="0,0,4,0"
                                                        VerticalAlignment="Center" />
@@ -582,7 +582,7 @@
                                     <StackPanel Visibility="{Binding HasBotHarnessFolder, Converter={StaticResource InverseBoolToVisibility}}"
                                                 Orientation="Horizontal">
                                         <ui:SymbolIcon Symbol="Warning16"
-                                                       FontSize="13"
+                                                       FontSize="14"
                                                        Foreground="{DynamicResource StatusWarningBrush}"
                                                        Margin="0,0,4,0"
                                                        VerticalAlignment="Center" />
@@ -764,7 +764,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <ui:SymbolIcon Grid.Column="0"
-                                                               FontSize="13"
+                                                               FontSize="14"
                                                                Margin="0,0,6,0"
                                                                VerticalAlignment="Center">
                                                     <ui:SymbolIcon.Style>
@@ -802,13 +802,13 @@
                                                         Margin="6,0,0,0"
                                                         VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding BadgeText}"
-                                                               FontSize="10"
+                                                               FontSize="11"
                                                                Foreground="{DynamicResource TextMutedBrush}" />
                                                 </Border>
                                                 <TextBlock Grid.Column="3"
                                                            Text="{Binding SizeDisplayText}"
                                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                                           FontSize="10"
+                                                           FontSize="11"
                                                            Typography.NumeralAlignment="Tabular"
                                                            Foreground="{DynamicResource TextMutedBrush}"
                                                            Margin="6,0,4,0"
@@ -895,7 +895,7 @@
                         <StackPanel Visibility="{Binding HasBotPolicy, Converter={StaticResource BoolToVisibility}}">
                             <DockPanel Margin="0,0,0,6">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon FontSize="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                                    <ui:SymbolIcon FontSize="13" Margin="0,0,4,0" VerticalAlignment="Center">
                                         <ui:SymbolIcon.Style>
                                             <Style TargetType="ui:SymbolIcon">
                                                 <Setter Property="Symbol" Value="DismissCircle16" />
@@ -931,7 +931,7 @@
 
                             <DockPanel Margin="0,0,0,6">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon FontSize="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                                    <ui:SymbolIcon FontSize="13" Margin="0,0,4,0" VerticalAlignment="Center">
                                         <ui:SymbolIcon.Style>
                                             <Style TargetType="ui:SymbolIcon">
                                                 <Setter Property="Symbol" Value="DismissCircle16" />
@@ -967,7 +967,7 @@
 
                             <DockPanel Margin="0,0,0,6">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon FontSize="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                                    <ui:SymbolIcon FontSize="13" Margin="0,0,4,0" VerticalAlignment="Center">
                                         <ui:SymbolIcon.Style>
                                             <Style TargetType="ui:SymbolIcon">
                                                 <Setter Property="Symbol" Value="DismissCircle16" />
@@ -1003,7 +1003,7 @@
 
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon FontSize="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                                    <ui:SymbolIcon FontSize="13" Margin="0,0,4,0" VerticalAlignment="Center">
                                         <ui:SymbolIcon.Style>
                                             <Style TargetType="ui:SymbolIcon">
                                                 <Setter Property="Symbol" Value="DismissCircle16" />
@@ -1048,7 +1048,7 @@
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                     <ui:SymbolIcon Symbol="Warning16"
-                                                   FontSize="13"
+                                                   FontSize="14"
                                                    Foreground="{DynamicResource StatusWarningBrush}"
                                                    Margin="0,0,6,0"
                                                    VerticalAlignment="Center" />
@@ -1079,7 +1079,7 @@
                     <StackPanel Margin="12,16,12,20">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <ui:SymbolIcon Symbol="History20"
-                                           FontSize="14"
+                                           FontSize="15"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            Margin="0,0,8,0"
                                            VerticalAlignment="Center" />
@@ -1326,7 +1326,7 @@
                                     </Style>
                                 </Button.Style>
                                 <ui:SymbolIcon Symbol="DocumentMultiple20"
-                                               FontSize="16"
+                                               FontSize="17"
                                                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                             </Button>
 
@@ -1363,7 +1363,7 @@
                                     </Style>
                                 </Button.Style>
                                 <ui:SymbolIcon Symbol="BranchCompare20"
-                                               FontSize="16"
+                                               FontSize="17"
                                                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                             </Button>
 
@@ -1394,7 +1394,7 @@
                                     </Style>
                                 </Button.Style>
                                 <ui:SymbolIcon Symbol="History20"
-                                               FontSize="16"
+                                               FontSize="17"
                                                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                             </Button>
                         </StackPanel>
@@ -1456,7 +1456,7 @@
                                         ToolTip="원격에서 Pull 받을 커밋 수 (원격보다 뒤처짐)">
                                     <TextBlock Text="{Binding RemoteBehindBadgeText}"
                                                FontFamily="{DynamicResource MonoFontFamily}"
-                                               FontSize="10.5"
+                                               FontSize="11.5"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource StatusWarningBrush}" />
                                 </Border>
@@ -1471,7 +1471,7 @@
                                         ToolTip="원격으로 Push 할 커밋 수 (로컬이 앞섬)">
                                     <TextBlock Text="{Binding RemoteAheadBadgeText}"
                                                FontFamily="{DynamicResource MonoFontFamily}"
-                                               FontSize="10.5"
+                                               FontSize="11.5"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource StatusInfoBrush}" />
                                 </Border>
@@ -1506,7 +1506,7 @@
                             </WrapPanel>
                             <TextBlock Visibility="{Binding SourceControlMessage, Converter={StaticResource StringToVisibility}}"
                                        Text="{Binding SourceControlMessage}"
-                                       FontSize="11"
+                                       FontSize="12"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        TextWrapping="Wrap"
                                        Margin="2,5,0,0" />
@@ -1521,20 +1521,20 @@
                                     Margin="0,8,0,0">
                                 <StackPanel>
                                     <TextBlock Text="{Binding PostMergeCleanupSummary}"
-                                               FontSize="11"
+                                               FontSize="12"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}"
                                                TextWrapping="Wrap" />
                                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                         <ui:Button Content="워크트리 + 브랜치 정리"
                                                    Appearance="Primary"
-                                                   FontSize="11"
+                                                   FontSize="12"
                                                    Padding="8,3"
                                                    Margin="0,0,6,0"
                                                    Command="{Binding CleanupMergedWorktreeCommand}" />
                                         <ui:Button Content="유지"
                                                    Appearance="Secondary"
-                                                   FontSize="11"
+                                                   FontSize="12"
                                                    Padding="8,3"
                                                    Command="{Binding DismissPostMergeCleanupCommand}" />
                                     </StackPanel>
@@ -1568,14 +1568,14 @@
                                                             Margin="0,0,6,0"
                                                             Padding="5,1">
                                                         <TextBlock Text="{Binding ProjectName}"
-                                                                   FontSize="10"
+                                                                   FontSize="11"
                                                                    FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource AccentPrimaryBrush}" />
                                                     </Border>
                                                     <TextBlock DockPanel.Dock="Right"
                                                                Text="{Binding Change.StatusCode}"
                                                                FontFamily="{DynamicResource MonoFontFamily}"
-                                                               FontSize="10"
+                                                               FontSize="11"
                                                                FontWeight="SemiBold"
                                                                Foreground="{DynamicResource TextMutedBrush}"
                                                                Margin="6,0,0,0"
@@ -1674,29 +1674,29 @@
                             <ContextMenu>
                                 <MenuItem Header="새 파일" Click="OnFileTreeNewFileClick">
                                     <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="DocumentAdd20" FontSize="14" />
+                                        <ui:SymbolIcon Symbol="DocumentAdd20" FontSize="15" />
                                     </MenuItem.Icon>
                                 </MenuItem>
                                 <MenuItem Header="새 폴더" Click="OnFileTreeNewFolderClick">
                                     <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="FolderAdd20" FontSize="14" />
+                                        <ui:SymbolIcon Symbol="FolderAdd20" FontSize="15" />
                                     </MenuItem.Icon>
                                 </MenuItem>
                                 <Separator />
                                 <MenuItem Header="복사" Click="OnFileTreeCopyClick">
                                     <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="Copy20" FontSize="14" />
+                                        <ui:SymbolIcon Symbol="Copy20" FontSize="15" />
                                     </MenuItem.Icon>
                                 </MenuItem>
                                 <MenuItem Header="경로 복사" Click="OnFileTreeCopyPathClick">
                                     <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="Link20" FontSize="14" />
+                                        <ui:SymbolIcon Symbol="Link20" FontSize="15" />
                                     </MenuItem.Icon>
                                 </MenuItem>
                                 <Separator />
                                 <MenuItem Header="탐색기로 열기" Click="OnFileTreeRevealInExplorerClick">
                                     <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="FolderOpen20" FontSize="14" />
+                                        <ui:SymbolIcon Symbol="FolderOpen20" FontSize="15" />
                                     </MenuItem.Icon>
                                 </MenuItem>
                             </ContextMenu>
@@ -1706,7 +1706,7 @@
                             <HierarchicalDataTemplate DataType="{x:Type domain:FileTreeNode}"
                                                       ItemsSource="{Binding Children}">
                                 <StackPanel Orientation="Horizontal" Margin="0,2">
-                                    <ui:SymbolIcon FontSize="14"
+                                    <ui:SymbolIcon FontSize="15"
                                                    Margin="0,0,8,0"
                                                    VerticalAlignment="Center">
                                         <ui:SymbolIcon.Style>

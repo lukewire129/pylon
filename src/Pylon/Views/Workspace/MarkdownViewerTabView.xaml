@@ -93,7 +93,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
-                            <ui:SymbolIcon Symbol="Edit20" FontSize="15" />
+                            <ui:SymbolIcon Symbol="Edit20" FontSize="16" />
                         </Button>
 
                         <Button Command="{Binding SetSplitModeCommand}"
@@ -112,7 +112,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
-                            <ui:SymbolIcon Symbol="SplitVertical20" FontSize="15" />
+                            <ui:SymbolIcon Symbol="SplitVertical20" FontSize="16" />
                         </Button>
 
                         <Button Command="{Binding SetPreviewModeCommand}"
@@ -130,7 +130,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
-                            <ui:SymbolIcon Symbol="Eye20" FontSize="15" />
+                            <ui:SymbolIcon Symbol="Eye20" FontSize="16" />
                         </Button>
                     </StackPanel>
                 </Border>
@@ -152,7 +152,7 @@
                 </Grid.ColumnDefinitions>
                 <ui:SymbolIcon Grid.Column="0"
                                Symbol="LockClosed16"
-                               FontSize="13"
+                               FontSize="14"
                                Foreground="{DynamicResource StatusWarningBrush}"
                                Margin="0,0,6,0"
                                VerticalAlignment="Center" />

@@ -136,7 +136,7 @@
                             </Grid.ColumnDefinitions>
                             <ui:SymbolIcon Grid.Column="0"
                                            Symbol="Warning16"
-                                           FontSize="15"
+                                           FontSize="16"
                                            Foreground="{DynamicResource StatusWarningBrush}"
                                            Margin="0,1,8,0"
                                            VerticalAlignment="Top" />

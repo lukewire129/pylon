@@ -5,14 +5,14 @@
                     xmlns:domain="clr-namespace:Pylon.Core.Domain;assembly=Pylon.Core">
 
     <!-- Typography Tokens (5 consistent scale steps) -->
-    <FontFamily x:Key="UiFontFamily">Segoe UI Variable, Segoe UI</FontFamily>
+    <FontFamily x:Key="UiFontFamily">Segoe UI Variable Text, Segoe UI, Noto Sans KR, Malgun Gothic</FontFamily>
     <FontFamily x:Key="MonoFontFamily">Cascadia Mono, Consolas</FontFamily>
 
-    <sys:Double x:Key="FontSizeCaption">11</sys:Double>
-    <sys:Double x:Key="FontSizeSmall">12</sys:Double>
-    <sys:Double x:Key="FontSizeBody">13</sys:Double>
-    <sys:Double x:Key="FontSizeSubtitle">14</sys:Double>
-    <sys:Double x:Key="FontSizeTitle">16</sys:Double>
+    <sys:Double x:Key="FontSizeCaption">12</sys:Double>
+    <sys:Double x:Key="FontSizeSmall">13</sys:Double>
+    <sys:Double x:Key="FontSizeBody">14</sys:Double>
+    <sys:Double x:Key="FontSizeSubtitle">15</sys:Double>
+    <sys:Double x:Key="FontSizeTitle">17</sys:Double>
 
     <!-- Converters -->
     <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />

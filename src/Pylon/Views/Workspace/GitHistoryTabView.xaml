@@ -184,7 +184,7 @@
                            Visibility="{Binding HasSelection, Converter={StaticResource InverseBoolToVisibility}}" />
                 <DockPanel Visibility="{Binding HasSelection, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel DockPanel.Dock="Top" Margin="16,14,16,8" DataContext="{Binding SelectedCommit}">
-                        <TextBlock Text="{Binding Commit.Subject}" TextWrapping="Wrap" FontSize="13" FontWeight="SemiBold"
+                        <TextBlock Text="{Binding Commit.Subject}" TextWrapping="Wrap" FontSize="14" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock Margin="0,8,0,0" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}">
                             <Run Text="{Binding Commit.Author, Mode=OneWay}" />

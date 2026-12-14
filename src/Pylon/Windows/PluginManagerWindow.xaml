@@ -79,7 +79,7 @@
                         <DockPanel Margin="2,4">
                             <TextBlock DockPanel.Dock="Right"
                                        Text="{Binding Detail}"
-                                       FontSize="11"
+                                       FontSize="12"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        VerticalAlignment="Center"
                                        Margin="8,0,0,0" />
@@ -129,7 +129,7 @@
                                        Command="{Binding DataContext.ToggleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                        CommandParameter="{Binding}" />
                         </StackPanel>
-                        <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Name}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
                         <TextBlock Text="{Binding VersionText}"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    VerticalAlignment="Center"
@@ -175,7 +175,7 @@
                                                                Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}"
                                                                TextWrapping="Wrap"
                                                                Foreground="{DynamicResource TextMutedBrush}"
-                                                               FontSize="11"
+                                                               FontSize="12"
                                                                Margin="0,1,0,4" />
                                                     <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
                                                              Visibility="{Binding IsPlainText, Converter={StaticResource BoolToVisibility}}" />
@@ -219,7 +219,7 @@
                                  IsReadOnly="True"
                                  TextWrapping="NoWrap"
                                  FontFamily="{DynamicResource MonoFontFamily}"
-                                 FontSize="12"
+                                 FontSize="13"
                                  VerticalScrollBarVisibility="Auto"
                                  HorizontalScrollBarVisibility="Auto"
                                  TextChanged="OnLogTextChanged" />

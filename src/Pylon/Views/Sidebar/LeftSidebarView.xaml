@@ -65,7 +65,7 @@
                             VerticalAlignment="Center"
                             Command="{Binding NewScratchCommand}"
                             AutomationProperties.Name="새 낙서">
-                        <ui:SymbolIcon Symbol="Add20" FontSize="15" />
+                        <ui:SymbolIcon Symbol="Add20" FontSize="16" />
                     </Button>
                     <Button Style="{StaticResource SidebarItemButtonStyle}"
                             Padding="4,4"
@@ -75,11 +75,11 @@
                             AutomationProperties.Name="낙서장 접기/펼치기">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <ui:SymbolIcon Symbol="{Binding IsScratchExpanded, Converter={StaticResource BoolToChevron}}"
-                                           FontSize="12"
+                                           FontSize="13"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            Margin="0,0,8,0" />
                             <ui:SymbolIcon Symbol="Notepad20"
-                                           FontSize="14"
+                                           FontSize="15"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            Margin="0,0,8,0" />
                             <TextBlock Text="낙서장"
@@ -136,7 +136,7 @@
                                         </Grid.ColumnDefinitions>
                                         <ui:SymbolIcon Grid.Column="0"
                                                        Symbol="Pin16"
-                                                       FontSize="13"
+                                                       FontSize="14"
                                                        Foreground="{DynamicResource AccentPrimaryBrush}"
                                                        Margin="0,0,8,0"
                                                        VerticalAlignment="Center"
@@ -176,7 +176,7 @@
                         VerticalAlignment="Center"
                         Click="OnAddHeaderMenuClick"
                         AutomationProperties.Name="작업공간 또는 그룹 추가">
-                    <ui:SymbolIcon Symbol="Add20" FontSize="15" />
+                    <ui:SymbolIcon Symbol="Add20" FontSize="16" />
                 </Button>
                 <Button Style="{StaticResource SidebarItemButtonStyle}"
                         Padding="4,4"
@@ -186,11 +186,11 @@
                         AutomationProperties.Name="작업공간 접기/펼치기">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <ui:SymbolIcon Symbol="{Binding IsWorkspaceExpanded, Converter={StaticResource BoolToChevron}}"
-                                       FontSize="12"
+                                       FontSize="13"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        Margin="0,0,8,0" />
                         <ui:SymbolIcon Symbol="Folder20"
-                                       FontSize="14"
+                                       FontSize="15"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        Margin="0,0,8,0" />
                         <TextBlock Text="작업공간"
@@ -257,7 +257,7 @@
                                         </Button.ContextMenu>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <ui:SymbolIcon Symbol="{Binding IsExpanded, Converter={StaticResource BoolToChevron}}"
-                                                           FontSize="12"
+                                                           FontSize="13"
                                                            Foreground="{DynamicResource TextMutedBrush}"
                                                            Margin="0,0,8,0" />
                                             <TextBlock Text="{Binding Group.Name}"
@@ -290,7 +290,7 @@
                                             Command="{Binding DataContext.AddLocalProjectToGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding Group}"
                                             AutomationProperties.Name="이 그룹에 작업공간 추가">
-                                        <ui:SymbolIcon Symbol="Add16" FontSize="14" />
+                                        <ui:SymbolIcon Symbol="Add16" FontSize="15" />
                                     </Button>
                                 </Grid>
 
@@ -352,7 +352,7 @@
                                                                 </Grid.ColumnDefinitions>
                                                                 <ui:SymbolIcon Grid.Column="0"
                                                                                Symbol="Folder20"
-                                                                               FontSize="14"
+                                                                               FontSize="15"
                                                                                Foreground="{DynamicResource TextSecondaryBrush}"
                                                                                Margin="0,0,8,0"
                                                                                VerticalAlignment="Center" />
@@ -392,7 +392,7 @@
                                                                             ToolTip="{Binding Project.RemoteBehindTooltip}">
                                                                         <TextBlock Text="{Binding Project.RemoteBehindBadgeText}"
                                                                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                                                                   FontSize="10"
+                                                                                   FontSize="11"
                                                                                    FontWeight="SemiBold"
                                                                                    Foreground="{DynamicResource StatusWarningBrush}" />
                                                                     </Border>
@@ -407,7 +407,7 @@
                                                                             ToolTip="{Binding Project.RemoteAheadTooltip}">
                                                                         <TextBlock Text="{Binding Project.RemoteAheadBadgeText}"
                                                                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                                                                   FontSize="10"
+                                                                                   FontSize="11"
                                                                                    FontWeight="SemiBold"
                                                                                    Foreground="{DynamicResource StatusInfoBrush}" />
                                                                     </Border>
@@ -483,7 +483,7 @@
                                                                             </Grid>
                                                                             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="14,3,0,0" VerticalAlignment="Center">
                                                                                 <ui:SymbolIcon Symbol="BranchFork20"
-                                                                                               FontSize="11"
+                                                                                               FontSize="12"
                                                                                                Foreground="{DynamicResource TextMutedBrush}"
                                                                                                Margin="0,0,4,0" />
                                                                                 <TextBlock Text="{Binding BranchName}"
@@ -543,7 +543,7 @@
                             AutomationProperties.Name="작업에 작업공간 추가">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <ui:SymbolIcon Symbol="Add16"
-                                           FontSize="12"
+                                           FontSize="13"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            Margin="0,0,7,0"
                                            VerticalAlignment="Center" />
@@ -592,11 +592,11 @@
                             AutomationProperties.Name="에이전트 접기/펼치기">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <ui:SymbolIcon Symbol="{Binding IsAgentActivityExpanded, Converter={StaticResource BoolToChevron}}"
-                                           FontSize="12"
+                                           FontSize="13"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            Margin="0,0,8,0" />
                             <ui:SymbolIcon Symbol="Bot20"
-                                           FontSize="14"
+                                           FontSize="15"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            Margin="0,0,8,0" />
                             <TextBlock Text="에이전트"
@@ -622,11 +622,11 @@
                                             <TextBlock DockPanel.Dock="Right"
                                                        Text="{Binding Count}"
                                                        FontFamily="{DynamicResource MonoFontFamily}"
-                                                       FontSize="10"
+                                                       FontSize="11"
                                                        Foreground="{DynamicResource TextMutedBrush}"
                                                        VerticalAlignment="Center" />
                                             <TextBlock Text="{Binding Title}"
-                                                       FontSize="10.5"
+                                                       FontSize="11.5"
                                                        FontWeight="SemiBold"
                                                        VerticalAlignment="Center">
                                                 <TextBlock.Style>
@@ -672,7 +672,7 @@
                                                                     Cursor="Hand"
                                                                     ToolTip="에이전트 세션 완전 종료 (Kill)"
                                                                     Foreground="{DynamicResource TextMutedBrush}"
-                                                                    FontSize="11.5"
+                                                                    FontSize="12.5"
                                                                     Content="×"
                                                                     VerticalAlignment="Center" />
 
@@ -715,7 +715,7 @@
 
                                                             <!-- {작업공간명} or {작업공간명} - {worktree} -->
                                                             <TextBlock Text="{Binding DisplayText}"
-                                                                       FontSize="11.5"
+                                                                       FontSize="12.5"
                                                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                                                        TextTrimming="CharacterEllipsis"
                                                                        VerticalAlignment="Center" />
@@ -732,7 +732,7 @@
 
                     <TextBlock Visibility="{Binding HasAgentActivities, Converter={StaticResource InverseBoolToVisibility}}"
                                Text="활성 에이전트가 없습니다."
-                               FontSize="11"
+                               FontSize="12"
                                Foreground="{DynamicResource TextMutedBrush}"
                                Margin="12,6" />
                 </Grid>
