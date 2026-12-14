@@ -8,6 +8,7 @@ using Pylon.Adapters;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AgentStart;
+using Pylon.Core.Plugins.SessionJournal;
 using Microsoft.Web.WebView2.Core;
 using Wpf.Ui.Controls;
 
@@ -156,6 +157,10 @@ public partial class PluginCardWindow : FluentWindow
                 case "open" when root.TryGetProperty("url", out var url):
                     OpenExternal(url.GetString());
                     break;
+                case "open-place" when string.Equals(_info.PluginId, SessionJournalPaths.PluginId, StringComparison.Ordinal)
+                    && root.TryGetProperty("id", out var placeId):
+                    OpenJournalPlace(placeId.GetString());
+                    break;
                 case "start-agent" when root.TryGetProperty("id", out var idEl):
                     // Only the item id is taken from the page; its data is re-read from the plugin's own items.json.
                     _ = StartAgentAsync(idEl.GetString());
@@ -166,6 +171,17 @@ public partial class PluginCardWindow : FluentWindow
         {
             // Malformed message from the page: ignore.
         }
+    }
+
+    private void OpenJournalPlace(string? itemId)
+    {
+        if (!SessionJournalNavigation.TryOpen(itemId, out var error))
+        {
+            PostNotice("warn", error ?? "세션을 열 수 없습니다.");
+            return;
+        }
+
+        Application.Current?.MainWindow?.Activate();
     }
 
     private bool _startBusy;

@@ -5,6 +5,7 @@ using Pylon.Windows;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AgentStart;
+using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Services;
 using Pylon.Core.Workers;
 using Pylon.Core.ViewModels.Features.Inspector;
@@ -52,6 +53,9 @@ public partial class App : Application
         try
         {
             var statePathOverride = ParseCliOption(e.Args, "--state-path");
+            SessionJournalStore.UseStateFile(string.IsNullOrWhiteSpace(statePathOverride)
+                ? PylonPaths.DefaultStateFilePath
+                : statePathOverride);
             var disableDaemon = isSmokeTest || e.Args.Any(a => string.Equals(a, "--no-daemon", StringComparison.OrdinalIgnoreCase));
 
             var builder = Host.CreateApplicationBuilder(e.Args);
@@ -127,9 +131,10 @@ public partial class App : Application
             MainWindow = mainWindow;
 
             AgentStart = _host.Services.GetRequiredService<IAgentStartService>();
-            AgentStart.TerminalOpener = _host.Services.GetRequiredService<MainShellViewModel>();
-            _host.Services.GetRequiredService<PylonHookPipeService>().CardOpener =
-                _host.Services.GetRequiredService<MainShellViewModel>().OpenCardFromAgent;
+            var shell = _host.Services.GetRequiredService<MainShellViewModel>();
+            AgentStart.TerminalOpener = shell;
+            SessionJournalNavigation.Open = shell.OpenSessionJournalPlace;
+            _host.Services.GetRequiredService<PylonHookPipeService>().CardOpener = shell.OpenCardFromAgent;
             mainWindow.Show();
 
             if (isSmokeTest)

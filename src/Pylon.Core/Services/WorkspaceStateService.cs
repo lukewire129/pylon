@@ -1,4 +1,5 @@
 using Pylon.Core.Domain;
+using Pylon.Core.Plugins.SessionJournal;
 
 namespace Pylon.Core.Services;
 
@@ -2169,6 +2170,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             // Always persist: the `pylon` TUI reads run status from state.json, not from this process.
             PersistIfStoreConfigured();
             StateChanged?.Invoke(this, EventArgs.Empty);
+            TryNoteWorktree(updated, facts);
         }
 
         return updated;
@@ -2195,9 +2197,62 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         {
             PersistIfStoreConfigured();
             StateChanged?.Invoke(this, EventArgs.Empty);
+            TryNoteProject(updated, facts);
         }
 
         return updated;
+    }
+
+    // Best-effort. A disk error here must not fail the hook that already updated the run.
+    private void TryNoteWorktree(WorktreeModel worktree, AgentHookFacts facts)
+    {
+        if (SessionJournalRecording.IsSuppressed || _appStateStore is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var projectName = GetProject(worktree.ProjectId)?.Name;
+            var record = HookTracking.FromWorktree(worktree, projectName, facts);
+            if (record is not null)
+            {
+                SessionJournalStore.TryAppend(_appStateStore.StateFilePath, record);
+            }
+        }
+        catch (IOException)
+        {
+            // Briefing notes are optional.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Briefing notes are optional.
+        }
+    }
+
+    private void TryNoteProject(ProjectModel project, AgentHookFacts facts)
+    {
+        if (SessionJournalRecording.IsSuppressed || _appStateStore is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var record = HookTracking.FromProject(project, facts);
+            if (record is not null)
+            {
+                SessionJournalStore.TryAppend(_appStateStore.StateFilePath, record);
+            }
+        }
+        catch (IOException)
+        {
+            // Briefing notes are optional.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Briefing notes are optional.
+        }
     }
 
     public bool MarkAgentRunReviewed(string? worktreeId, string? projectId)

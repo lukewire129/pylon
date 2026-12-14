@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>아침 브리핑</title>
+<style>
+  :root {
+    --bg: #11141a; --surface: #181c24; --elevated: #1f2430; --hover: #262c3a; --border: #2a3040;
+    --text: #e6e9ef; --muted: #8b93a7; --accent: #5b9dff;
+    --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f7f9; --surface: #ffffff; --elevated: #f0f2f5; --hover: #e8ecf2; --border: #d8dde6;
+    --text: #1d2330; --muted: #667085; --accent: #1f6feb;
+    --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.45 "Segoe UI", "Malgun Gothic", sans-serif; display: flex; flex-direction: column; }
+  header { padding: 14px 16px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  h1 { margin: 0; font-size: 16px; font-weight: 650; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .banner { margin-top: 8px; padding: 6px 10px; border-radius: 6px; font-size: 12px; background: var(--elevated); color: var(--muted); }
+  .banner.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .quotas { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px; background: var(--elevated); }
+  .chip.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+  .chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+  main { flex: 1; overflow-y: auto; padding: 8px 12px 20px; }
+  section { margin-top: 14px; }
+  h2 { margin: 0 0 6px; font-size: 12px; font-weight: 650; color: var(--muted); letter-spacing: .02em; }
+  h2.waiting { color: var(--warn); }
+  h2.unfinished { color: var(--accent); }
+  h2.done { color: var(--ok); }
+  .row { display: flex; gap: 10px; padding: 9px 8px; border-radius: 7px; cursor: pointer; align-items: flex-start; }
+  .row:hover { background: var(--hover); }
+  .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .mark { flex: none; min-width: 64px; text-align: center; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; margin-top: 2px; }
+  .mark.waiting { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .mark.unfinished { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .mark.done { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .mark.failed { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+  .body { min-width: 0; flex: 1; }
+  .title { font-weight: 600; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>아침 브리핑</h1>
+  <div class="sub" id="sub">어제 세션</div>
+  <div id="banner"></div>
+  <div class="quotas" id="quotas"></div>
+</header>
+<main id="list"></main>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark';
+
+  var SECTIONS = [
+    { state: 'waiting', title: '질문 대기' },
+    { state: 'unfinished', title: '남은 일' },
+    { state: 'done', title: '어제 끝낸 일' }
+  ];
+  var MARK = {
+    waiting: '질문 대기',
+    unfinished: '남음',
+    done: '완료',
+    failed: '실패',
+    running: '진행 중',
+    idle: '끝내지 않음',
+    completed: '완료'
+  };
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function level(quota) {
+    var n = quota.fiveHourPercent != null ? quota.fiveHourPercent : quota.sevenDayPercent;
+    if (n == null) return '';
+    if (n >= 80) return 'danger';
+    if (n >= 60) return 'warn';
+    return '';
+  }
+
+  function quotaText(quota) {
+    var hour = quota.fiveHourPercent == null ? '--' : quota.fiveHourPercent + '%';
+    var week = quota.sevenDayPercent == null ? '--' : quota.sevenDayPercent + '%';
+    var plan = quota.planName ? ' (' + quota.planName + ')' : '';
+    return quota.agent + plan + ' · 5시간 ' + hour + ' · 7일 ' + week;
+  }
+
+  function render(data) {
+    var sub = document.getElementById('sub');
+    var banner = document.getElementById('banner');
+    var quotas = document.getElementById('quotas');
+    var list = document.getElementById('list');
+    banner.textContent = '';
+    quotas.textContent = '';
+    list.textContent = '';
+
+    if (!data) {
+      sub.textContent = '어제 세션';
+      list.appendChild(el('div', 'empty', '브리핑 요약을 기다리는 중입니다.'));
+      return;
+    }
+
+    sub.textContent = data.dayLabel ? ('어제 ' + data.dayLabel) : '어제 세션';
+    if (data.message && (data.items || []).length) banner.appendChild(el('div', 'banner' + (data.status === 'waiting' ? ' warn' : ''), data.message));
+    (data.quotas || []).forEach(function (quota) {
+      quotas.appendChild(el('span', 'chip ' + level(quota), quotaText(quota)));
+    });
+    if (!(data.quotas || []).length) {
+      quotas.appendChild(el('span', 'chip', '쿼터 정보 없음'));
+    }
+
+    var items = data.items || [];
+    if (!items.length) {
+      list.appendChild(el('div', 'empty', data.message || '어제 기록된 세션이 없습니다.'));
+      return;
+    }
+
+    SECTIONS.forEach(function (section) {
+      var rows = items.filter(function (item) { return item.state === section.state; });
+      if (!rows.length) return;
+      var block = el('section');
+      block.appendChild(el('h2', section.state, section.title + ' ' + rows.length));
+      rows.forEach(function (item) {
+        var row = el('div', 'row');
+        row.tabIndex = 0;
+        row.setAttribute('role', 'link');
+        var mark = item.status === 'failed' ? 'failed' : item.state;
+        row.appendChild(el('div', 'mark ' + mark, MARK[item.status] || MARK[item.state] || item.state));
+        var body = el('div', 'body');
+        body.appendChild(el('div', 'title', item.title || item.placeName || '세션'));
+        var bits = [item.agent, item.placeName, item.projectName].filter(Boolean);
+        body.appendChild(el('div', 'meta', bits.join(' · ') + ' · 클릭하면 해당 작업으로 이동합니다'));
+        row.appendChild(body);
+        var open = function () {
+          if (window.pylon) window.pylon.send({ type: 'open-place', id: item.id });
+        };
+        row.addEventListener('click', open);
+        row.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+        });
+        block.appendChild(row);
+      });
+      list.appendChild(block);
+    });
+  }
+
+  if (window.pylon) window.pylon.onData(render);
+  render(null);
+})();
+</script>
+</body>
+</html>
