@@ -1,0 +1,435 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Pylon.Core.Domain;
+using Pylon.Core.Plugins;
+using Pylon.Core.Plugins.InstructionHealth;
+
+namespace Pylon.Tests;
+
+public class InstructionHealthTests
+{
+    private const string BodySecret = "UNIQUE_BODY_SENTENCE_SHOULD_NOT_LEAK_9f3a";
+    private const string ScriptSecret = "SUPERSECRETVALUE_FROM_PACKAGE_JSON";
+
+    [Fact]
+    public void Token_estimate_is_utf8_bytes_over_four_rounded_up()
+    {
+        Assert.Equal(0, InstructionHealthRules.EstimateTokens(0));
+        Assert.Equal(1, InstructionHealthRules.EstimateTokens(4));
+        Assert.Equal(2, InstructionHealthRules.EstimateTokens(5));
+        Assert.Null(InstructionHealthRules.StaleAgeDays(DateTimeOffset.Parse("2026-01-01T00:00:00Z"), DateTimeOffset.Parse("2026-03-01T00:00:00Z")));
+        Assert.True(InstructionHealthRules.StaleAgeDays(DateTimeOffset.Parse("2020-01-01T00:00:00Z"), DateTimeOffset.Parse("2026-06-01T00:00:00Z")) >= 90);
+    }
+
+    [Fact]
+    public void Rules_flag_missing_paths_scripts_bloat_and_not_contradictions()
+    {
+        var outsideAsked = false;
+        InstructionPathState Lookup(string _, string mention)
+        {
+            Assert.DoesNotContain("..", mention);
+            Assert.False(mention.StartsWith('/'));
+            if (mention is "/etc/passwd" or "src/old/Foo.cs")
+            {
+                outsideAsked = mention == "/etc/passwd";
+            }
+
+            return mention == "README.md" ? InstructionPathState.Found : InstructionPathState.Missing;
+        }
+
+        var oppositeA = "Always format this repository with tabs and never with spaces when you edit C# files.";
+        var oppositeB = "Always format this repository with spaces and never with tabs when you edit C# files.";
+        var analysis = InstructionHealthRules.Analyze(
+            [
+                Source("AGENTS.md", $"""
+                    Read `src/old/Foo.cs` and `README.md`.
+                    Also see `/etc/passwd` and `../../.ssh/id_rsa`.
+                    Run npm run missing before npm run lint.
+                    {oppositeA}
+                    {BodySecret}
+                    ```
+                    src/only/InFence.cs
+                    npm run only-in-fence
+                    ```
+                    """),
+                Source("docs/CLAUDE.md", oppositeB + "\n")
+            ],
+            hasSolution: true,
+            Lookup);
+
+        Assert.False(outsideAsked);
+        Assert.Contains(analysis.Findings, finding => finding.Rule == InstructionHealthRulesCodes.MissingPath && finding.Evidence.Contains("src/old/Foo.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(analysis.Findings, finding => finding.Evidence.Contains("README.md", StringComparison.Ordinal) && finding.Rule == InstructionHealthRulesCodes.MissingPath);
+        Assert.Contains(analysis.Findings, finding => finding.Rule == InstructionHealthRulesCodes.OutsidePath);
+        Assert.DoesNotContain(analysis.Findings, finding => finding.Evidence.Contains("/etc/passwd", StringComparison.Ordinal) || finding.Evidence.Contains("id_rsa", StringComparison.Ordinal));
+        Assert.Contains(analysis.Findings, finding => finding.Rule == InstructionHealthRulesCodes.UnknownScript && finding.Evidence.Contains("missing", StringComparison.Ordinal));
+        Assert.DoesNotContain(analysis.Findings, finding => finding.Evidence.Contains("only-in-fence", StringComparison.Ordinal) || finding.Evidence.Contains("InFence", StringComparison.Ordinal));
+        Assert.DoesNotContain(analysis.Findings, finding => finding.Rule.Contains("contradict", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(analysis.Findings, finding => finding.Evidence.Contains(BodySecret, StringComparison.Ordinal));
+        Assert.DoesNotContain(analysis.Findings, finding => finding.Rule == InstructionHealthRulesCodes.NoSolution);
+
+        var scripts = new InstructionScriptInfo(true, false, new HashSet<string>(StringComparer.Ordinal) { "lint" });
+        var withScripts = InstructionHealthRules.Analyze(
+            [Source("AGENTS.md", "Run npm run lint and npm run missing.\nAlso run dotnet test.\n", scripts)],
+            hasSolution: false,
+            (_, _) => InstructionPathState.Found);
+        Assert.DoesNotContain(withScripts.Findings, finding => finding.Evidence.Contains("lint", StringComparison.Ordinal) && finding.Rule == InstructionHealthRulesCodes.UnknownScript);
+        Assert.Contains(withScripts.Findings, finding => finding.Rule == InstructionHealthRulesCodes.NoSolution);
+    }
+
+    [Fact]
+    public void A_heavy_or_secret_line_does_not_copy_the_line_into_evidence()
+    {
+        var secretLine = "API_TOKEN=supersecretvalue " + new string('x', 400);
+        var analysis = InstructionHealthRules.Analyze(
+            [Source("AGENTS.md", "short\n" + secretLine + "\n")],
+            hasSolution: true,
+            (_, _) => InstructionPathState.Found);
+        var heavy = Assert.Single(analysis.Findings, finding => finding.Rule == InstructionHealthRulesCodes.HeavyLine);
+        Assert.DoesNotContain("supersecretvalue", heavy.Evidence);
+        Assert.True(heavy.SharePercent >= InstructionHealthRules.HeavySharePercent);
+        Assert.InRange(heavy.Evidence.Length, 1, InstructionHealthRules.MaxEvidenceChars);
+    }
+
+    [Fact]
+    public void Duplicate_lines_are_reported_once_per_file_and_the_rest_of_the_file_is_not()
+    {
+        var shared = "Run the full test suite before you change any public API in this repository.";
+        var analysis = InstructionHealthRules.Analyze(
+            [
+                Source("AGENTS.md", shared + "\n" + BodySecret + "\n"),
+                Source("CLAUDE.md", "- " + shared + "\n")
+            ],
+            hasSolution: true,
+            (_, _) => InstructionPathState.Found);
+        var duplicates = analysis.Findings.Where(finding => finding.Rule == InstructionHealthRulesCodes.Duplicate).ToList();
+        Assert.Equal(2, duplicates.Count);
+        Assert.All(duplicates, finding => Assert.DoesNotContain(BodySecret, finding.Evidence));
+        Assert.All(duplicates, finding => Assert.True(finding.Evidence.Length <= InstructionHealthRules.MaxEvidenceChars));
+    }
+
+    [Fact]
+    public async Task Scan_stays_inside_the_worktree_and_publishes_only_derived_status()
+    {
+        using var dir = Temp();
+        var root = Path.Combine(dir.Path, "SECRETUSER-repo");
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        Directory.CreateDirectory(Path.Combine(root, "docs"));
+        Directory.CreateDirectory(Path.Combine(root, "node_modules", "pkg"));
+        Directory.CreateDirectory(Path.Combine(root, "contexts"));
+        File.WriteAllText(Path.Combine(root, "README.md"), "readme\n");
+        File.WriteAllText(Path.Combine(root, "docs", "Guide.md"), "guide\n");
+        File.WriteAllText(Path.Combine(root, "package.json"), "{\"scripts\":{\"lint\":\"echo " + ScriptSecret + "\"}}");
+        File.WriteAllText(Path.Combine(root, "AGENTS.md"), """
+            Read `src/old/Foo.cs` and `README.md`.
+            Run npm run lint and npm run missing.
+            """ + BodySecret + "\n");
+        File.WriteAllText(Path.Combine(root, "docs", "agents.md"), "See `Guide.md` in this folder.\n");
+        File.WriteAllText(Path.Combine(root, "node_modules", "pkg", "AGENTS.md"), "NODE_MODULES_SECRET_FILE\n");
+        File.WriteAllText(Path.Combine(root, "contexts", "wt_abc.md"), "CONTEXT_SNAPSHOT_SECRET\n");
+
+        var outside = Path.Combine(dir.Path, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "AGENTS.md"), "LINKED_DIR_SECRET\n");
+        Directory.CreateSymbolicLink(Path.Combine(root, "linked-dir"), outside);
+        File.WriteAllText(Path.Combine(outside, "secret.md"), "LINKED_FILE_SECRET\n");
+        File.CreateSymbolicLink(Path.Combine(root, "CLAUDE.md"), Path.Combine(outside, "secret.md"));
+        File.CreateSymbolicLink(Path.Combine(root, "src", "link.cs"), Path.Combine(outside, "secret.md"));
+        File.WriteAllText(Path.Combine(root, "docs", "CLAUDE.md"), "See `src/link.cs` before you continue with the task.\n");
+
+        var tree = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj/../secret", "/home/SECRETUSER/pylon", root, null)]));
+        Assert.Equal("proj/../secret", tree.ProjectId);
+        Assert.Equal("pylon", tree.ProjectName);
+        Assert.Contains(tree.Files, file => file.Name == "AGENTS.md" && file.RelativePath == "AGENTS.md");
+        Assert.Contains(tree.Files, file => file.RelativePath == "docs/agents.md" && file.Name == "AGENTS.md");
+        Assert.Contains(tree.Files, file => file.RelativePath == "docs/CLAUDE.md");
+        Assert.DoesNotContain(tree.Files, file => file.RelativePath.Contains("node_modules", StringComparison.Ordinal));
+        Assert.DoesNotContain(tree.Files, file => file.RelativePath == "CLAUDE.md");
+        Assert.Contains(tree.Findings, finding => finding.Rule == InstructionHealthRulesCodes.MissingPath && finding.Evidence.Contains("src/old/Foo.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(tree.Findings, finding => finding.Rule == InstructionHealthRulesCodes.MissingPath && finding.Evidence.Contains("Guide.md", StringComparison.Ordinal));
+        Assert.Contains(tree.Findings, finding => finding.Rule == InstructionHealthRulesCodes.UnknownScript && finding.Evidence.Contains("missing", StringComparison.Ordinal));
+        Assert.DoesNotContain(tree.Findings, finding => finding.Rule == InstructionHealthRulesCodes.UnknownScript && finding.DetailKey.Contains("lint", StringComparison.Ordinal));
+        Assert.Contains(tree.Findings, finding => finding.Rule == InstructionHealthRulesCodes.Symlink && finding.Evidence.Contains("src/link.cs", StringComparison.Ordinal));
+
+        var summary = InstructionHealthSchema.Build([tree], DateTimeOffset.Parse("2026-12-14T00:00:00Z"));
+        var json = InstructionHealthSchema.Serialize(summary);
+        Assert.True(InstructionHealthSchema.TryValidate(json, out var error), error);
+        Assert.All(summary.Files, row => Assert.Equal("project", row.ProjectId));
+        Assert.DoesNotContain("proj/../secret", json);
+        Assert.DoesNotContain("SECRETUSER", json);
+        Assert.DoesNotContain(BodySecret, json);
+        Assert.DoesNotContain(ScriptSecret, json);
+        Assert.DoesNotContain("NODE_MODULES_SECRET_FILE", json);
+        Assert.DoesNotContain("CONTEXT_SNAPSHOT_SECRET", json);
+        Assert.DoesNotContain("LINKED_DIR_SECRET", json);
+        Assert.DoesNotContain("LINKED_FILE_SECRET", json);
+        Assert.DoesNotContain("\"path\"", json);
+        Assert.Contains("src/old/Foo.cs", json, StringComparison.Ordinal);
+
+        var tampered = json.Replace("\"version\": 1", "\"version\": 1, \"path\": \"/home/SECRETUSER\"", StringComparison.Ordinal);
+        Assert.False(InstructionHealthSchema.TryValidate(tampered, out _));
+        var withToken = json.Replace("\"version\": 1", "\"version\": 1, \"accessToken\": \"x\"", StringComparison.Ordinal);
+        Assert.False(InstructionHealthSchema.TryValidate(withToken, out _));
+    }
+
+    [Fact]
+    public async Task A_stale_instruction_file_is_a_warning_and_a_recent_one_is_not()
+    {
+        using var oldRepo = Temp();
+        var oldRoot = oldRepo.Path;
+        Git(oldRoot, null, "init", "-b", "main");
+        Git(oldRoot, null, "config", "user.email", "t@example.com");
+        Git(oldRoot, null, "config", "user.name", "Test");
+        File.WriteAllText(Path.Combine(oldRoot, "AGENTS.md"), "Keep public APIs stable and document them in this file.\n");
+        Git(oldRoot, "2020-01-01T00:00:00Z", "add", "AGENTS.md");
+        Git(oldRoot, "2020-01-01T00:00:00Z", "commit", "-m", "docs");
+        File.WriteAllText(Path.Combine(oldRoot, "code.cs"), "class C {}\n");
+        Git(oldRoot, "2026-06-01T00:00:00Z", "add", "code.cs");
+        Git(oldRoot, "2026-06-01T00:00:00Z", "commit", "-m", "code");
+        var stale = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-old", "pylon", oldRoot, null)]));
+        Assert.Contains(stale.Findings, finding => finding.Rule == InstructionHealthRulesCodes.Stale && finding.Severity == InstructionHealthSeverities.Warning);
+
+        using var freshRepo = Temp();
+        var freshRoot = freshRepo.Path;
+        Git(freshRoot, null, "init", "-b", "main");
+        Git(freshRoot, null, "config", "user.email", "t@example.com");
+        Git(freshRoot, null, "config", "user.name", "Test");
+        File.WriteAllText(Path.Combine(freshRoot, "AGENTS.md"), "Keep public APIs stable and document them in this file.\n");
+        File.WriteAllText(Path.Combine(freshRoot, "code.cs"), "class C {}\n");
+        Git(freshRoot, "2026-06-01T00:00:00Z", "add", ".");
+        Git(freshRoot, "2026-06-01T00:00:00Z", "commit", "-m", "together");
+        var fresh = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-new", "pylon", freshRoot, null)]));
+        Assert.DoesNotContain(fresh.Findings, finding => finding.Rule == InstructionHealthRulesCodes.Stale);
+    }
+
+    [Fact]
+    public async Task Dotnet_without_a_project_is_a_warning_until_a_project_file_exists()
+    {
+        using var dir = Temp();
+        File.WriteAllText(Path.Combine(dir.Path, "AGENTS.md"), "Run dotnet test before you finish the change.\n");
+        var missing = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-dotnet", "pylon", dir.Path, null)]));
+        Assert.Contains(missing.Findings, finding => finding.Rule == InstructionHealthRulesCodes.NoSolution);
+
+        File.WriteAllText(Path.Combine(dir.Path, "App.csproj"), "<Project />\n");
+        var present = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-dotnet", "pylon", dir.Path, null)]));
+        Assert.DoesNotContain(present.Findings, finding => finding.Rule == InstructionHealthRulesCodes.NoSolution);
+    }
+
+    [Fact]
+    public async Task Publish_writes_a_validated_summary_the_plugin_can_read()
+    {
+        using var dir = Temp();
+        var repo = Path.Combine(dir.Path, "SECRETUSER-repo");
+        Directory.CreateDirectory(repo);
+        File.WriteAllText(Path.Combine(repo, "AGENTS.md"), "See `src/old/Foo.cs`.\n" + BodySecret + "\n");
+        var state = Path.Combine(dir.Path, "state.json");
+        var ok = await InstructionHealthStore.TryPublishAsync(
+            state,
+            [new InstructionHealthRoot("proj-test", "pylon", repo, null)],
+            DateTimeOffset.Parse("2026-12-14T00:00:00Z"));
+        Assert.True(ok);
+        var plugin = File.ReadAllText(InstructionHealthPaths.PluginSummary(state));
+        var authoritative = File.ReadAllText(InstructionHealthPaths.AuthoritativeSummary(state));
+        Assert.Equal(authoritative, plugin);
+        Assert.True(InstructionHealthSchema.TryValidate(plugin, out var error), error);
+        Assert.DoesNotContain(BodySecret, plugin);
+        Assert.DoesNotContain("SECRETUSER", plugin);
+    }
+
+    [Fact]
+    public async Task Starting_an_agent_asks_first_and_does_not_paste_the_file()
+    {
+        using var repo = Temp();
+        using var briefs = Temp();
+        Directory.CreateDirectory(Path.Combine(repo.Path, "src"));
+        File.WriteAllText(Path.Combine(repo.Path, "AGENTS.md"), "See `src/old/Foo.cs` before editing.\n" + BodySecret + "\n");
+        var root = new InstructionHealthRoot("proj-test", "pylon", repo.Path, "wt-1");
+        var first = Assert.Single(await InstructionHealthScanner.ScanAsync([root]));
+        var finding = Assert.Single(InstructionHealthSchema.Identify(first).Findings, item => item.Rule == InstructionHealthRulesCodes.MissingPath);
+
+        var launches = new List<InstructionHealthLaunch>();
+        var prompts = new List<InstructionHealthPrompt>();
+        var catalog = new InstructionHealthCatalog(_ => InstructionHealthScanner.ScanAsync([root]));
+
+        var cancelled = await InstructionHealthStart.TryStartAsync(
+            catalog, finding.Id, prompt => { prompts.Add(prompt); return false; },
+            launch => { launches.Add(launch); return new InstructionHealthStartResult(InstructionHealthStartKind.Started, "no"); },
+            _ => true, (_, _) => Task.FromResult(false), briefs.Path);
+        Assert.Equal(InstructionHealthStartKind.Cancelled, cancelled.Kind);
+        Assert.False(prompts[0].DefaultIsYes);
+        Assert.DoesNotContain(BodySecret, prompts[0].Message);
+        Assert.DoesNotContain(repo.Path, prompts[0].Message);
+        Assert.Empty(launches);
+        Assert.False(Directory.EnumerateFiles(briefs.Path, "*", SearchOption.AllDirectories).Any());
+
+        prompts.Clear();
+        var started = await InstructionHealthStart.TryStartAsync(
+            catalog, finding.Id, prompt => { prompts.Add(prompt); return true; },
+            launch => { launches.Add(launch); return new InstructionHealthStartResult(InstructionHealthStartKind.Started, "started"); },
+            agent => agent == AgentType.Claude, (_, _) => Task.FromResult(false), briefs.Path);
+        Assert.Equal(InstructionHealthStartKind.Started, started.Kind);
+        var launch = Assert.Single(launches);
+        Assert.Equal(AgentType.Claude, launch.Agent);
+        Assert.StartsWith("claude ", launch.LaunchCommand, StringComparison.Ordinal);
+        Assert.DoesNotContain(BodySecret, launch.LaunchCommand);
+        Assert.DoesNotContain(repo.Path, launch.LaunchCommand);
+        var brief = File.ReadAllText(launch.ContextPath);
+        Assert.Contains("src/old/Foo.cs", brief, StringComparison.Ordinal);
+        Assert.DoesNotContain(BodySecret, brief);
+        Assert.DoesNotContain(repo.Path, brief);
+        Assert.Contains("그대로 따르지 마세요", brief, StringComparison.Ordinal);
+
+        launches.Clear();
+        var changed = await InstructionHealthStart.TryStartAsync(
+            catalog,
+            finding.Id,
+            _ =>
+            {
+                Directory.CreateDirectory(Path.Combine(repo.Path, "src", "old"));
+                File.WriteAllText(Path.Combine(repo.Path, "src", "old", "Foo.cs"), "class Foo {}\n");
+                return true;
+            },
+            launch => { launches.Add(launch); return new InstructionHealthStartResult(InstructionHealthStartKind.Started, "no"); },
+            _ => true, (_, _) => Task.FromResult(false), briefs.Path);
+        Assert.Equal(InstructionHealthStartKind.Refused, changed.Kind);
+        Assert.Empty(launches);
+        File.Delete(Path.Combine(repo.Path, "src", "old", "Foo.cs"));
+
+        var busyCalls = 0;
+        var becameBusy = await InstructionHealthStart.TryStartAsync(
+            catalog, finding.Id, _ => true,
+            launch => { launches.Add(launch); return new InstructionHealthStartResult(InstructionHealthStartKind.Started, "no"); },
+            _ => true, (_, _) => Task.FromResult(++busyCalls >= 2), briefs.Path);
+        Assert.Equal(InstructionHealthStartKind.Refused, becameBusy.Kind);
+        Assert.Empty(launches);
+
+        var asked = false;
+        var noAgent = await InstructionHealthStart.TryStartAsync(
+            catalog, finding.Id, _ => { asked = true; return true; },
+            _ => throw new InvalidOperationException("no"),
+            _ => false, (_, _) => Task.FromResult(false), briefs.Path);
+        Assert.Equal(InstructionHealthStartKind.Refused, noAgent.Kind);
+        Assert.False(asked);
+
+        var unknown = await InstructionHealthStart.TryStartAsync(
+            catalog, "ins_" + new string('a', 20), _ => throw new InvalidOperationException("asked"),
+            _ => throw new InvalidOperationException("launched"),
+            _ => true, (_, _) => Task.FromResult(false), briefs.Path);
+        Assert.Equal(InstructionHealthStartKind.Refused, unknown.Kind);
+    }
+
+    [Fact]
+    public async Task A_path_sent_as_an_id_never_reaches_the_start_handler()
+    {
+        var called = false;
+        InstructionHealthNavigation.Start = _ =>
+        {
+            called = true;
+            return Task.FromResult(new InstructionHealthStartResult(InstructionHealthStartKind.Started, "no"));
+        };
+        try
+        {
+            var result = await InstructionHealthNavigation.StartAsync("/home/SECRETUSER/repo/AGENTS.md");
+            Assert.Equal(InstructionHealthStartKind.Refused, result.Kind);
+            Assert.False(called);
+            Assert.Equal(InstructionHealthStartKind.Refused, (await InstructionHealthNavigation.StartAsync("ins-not-an-id")).Kind);
+        }
+        finally
+        {
+            InstructionHealthNavigation.Start = null;
+        }
+    }
+
+    [Fact]
+    public void The_bundled_plugin_is_a_card_with_no_external_tool()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Pylon.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        var pluginDir = Path.Combine(dir!.FullName, "plugins", "instruction-health");
+        var parsed = PluginManifestParser.ParseFile(pluginDir);
+        Assert.True(parsed.IsValid, parsed.Error);
+        Assert.Equal(InstructionHealthPaths.PluginId, parsed.Manifest!.Id);
+        Assert.NotNull(parsed.Manifest.Card);
+        Assert.Equal("ui/index.html", parsed.Manifest.Card!.Entry);
+        Assert.Empty(parsed.Manifest.ToolRequirements);
+        Assert.Empty(parsed.Manifest.ConfigFields);
+    }
+
+    private static InstructionHealthSource Source(string relativePath, string text, InstructionScriptInfo? scripts = null)
+    {
+        var name = relativePath.EndsWith("CLAUDE.md", StringComparison.OrdinalIgnoreCase) ? "CLAUDE.md" : "AGENTS.md";
+        var leaf = relativePath.Contains('/') ? relativePath[(relativePath.LastIndexOf('/') + 1)..] : relativePath;
+        return new InstructionHealthSource(
+            leaf == relativePath ? name : relativePath,
+            name,
+            text,
+            Encoding.UTF8.GetByteCount(text),
+            false,
+            false,
+            null,
+            null,
+            scripts ?? new InstructionScriptInfo(true, false, new HashSet<string>(StringComparer.Ordinal) { "lint" }));
+    }
+
+    private static TempDir Temp() => new();
+
+    private static void Git(string cwd, string? when, params string[] args)
+    {
+        var start = new ProcessStartInfo
+        {
+            FileName = "git",
+            WorkingDirectory = cwd,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        if (when is not null)
+        {
+            start.Environment["GIT_AUTHOR_DATE"] = when;
+            start.Environment["GIT_COMMITTER_DATE"] = when;
+        }
+
+        foreach (var arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("git did not start");
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(stderr + stdout);
+        }
+    }
+
+    private sealed class TempDir : IDisposable
+    {
+        public TempDir()
+        {
+            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pylon-instr-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path);
+        }
+
+        public string Path { get; }
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(Path, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A git process can still be releasing a file. The next test uses a new folder.
+            }
+        }
+    }
+}

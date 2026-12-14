@@ -1,0 +1,895 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Pylon.Core.Domain;
+
+namespace Pylon.Core.Plugins.InstructionHealth;
+
+public static class InstructionHealthSeverities
+{
+    public const string High = "high";
+    public const string Warning = "warning";
+}
+
+/// <summary>
+/// Stable rule codes. The card translates them. Evidence is a short derived sentence, never the file body.
+/// </summary>
+public static class InstructionHealthRulesCodes
+{
+    public const string MissingPath = "missing-path";
+    public const string OutsidePath = "outside-path";
+    public const string Symlink = "symlink";
+    public const string UnknownScript = "unknown-script";
+    public const string NoSolution = "no-solution";
+    public const string Bloated = "bloated";
+    public const string HeavyLine = "heavy-line";
+    public const string Duplicate = "duplicate";
+    public const string Stale = "stale";
+    public const string Unreadable = "unreadable";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        MissingPath, OutsidePath, Symlink, UnknownScript, NoSolution, Bloated, HeavyLine, Duplicate, Stale, Unreadable
+    ];
+
+    public static bool CanFix(string rule) => rule is not (Symlink or Unreadable);
+}
+
+/// <summary>How a path mentioned in an instruction file sits inside the worktree. Links are not followed.</summary>
+public enum InstructionPathState
+{
+    Found,
+    Missing,
+    Linked
+}
+
+/// <summary>One registered folder the scanner may read. Paths stay in the core.</summary>
+public sealed record InstructionHealthRoot(string ProjectId, string ProjectName, string RootPath, string? WorktreeId);
+
+/// <summary>
+/// package.json as the scanner saw it. <see cref="Unreadable"/> means a file was there but was not a normal
+/// file we could parse, so script names are not used (a missing script is not reported).
+/// </summary>
+public readonly record struct InstructionScriptInfo(bool FoundFile, bool Unreadable, IReadOnlySet<string> Names)
+{
+    public static InstructionScriptInfo None { get; } = new(false, false, new HashSet<string>(StringComparer.Ordinal));
+}
+
+/// <summary>One instruction file after the core read it. <see cref="Text"/> is the capped head, not stored in the summary.</summary>
+public sealed record InstructionHealthSource(
+    string RelativePath,
+    string Name,
+    string Text,
+    long Utf8Bytes,
+    bool TruncatedRead,
+    bool Binary,
+    DateTimeOffset? InstructionAt,
+    DateTimeOffset? HeadAt,
+    InstructionScriptInfo Scripts);
+
+public sealed record InstructionHealthFile(
+    string RelativePath,
+    string Name,
+    long EstimatedTokens,
+    int LineCount,
+    int HeaviestLineShare,
+    bool TruncatedRead);
+
+public sealed record InstructionHealthFinding(
+    string Rule,
+    string Severity,
+    string RelativePath,
+    int Line,
+    int? SharePercent,
+    string Evidence,
+    string DetailKey,
+    bool CanFix);
+
+public sealed record InstructionHealthAnalysis(
+    IReadOnlyList<InstructionHealthFile> Files,
+    IReadOnlyList<InstructionHealthFinding> Findings,
+    bool Truncated);
+
+/// <summary>
+/// One worktree after a scan. <see cref="RootPath"/> and <see cref="WorktreeId"/> never go into the plugin summary.
+/// </summary>
+public sealed record InstructionHealthTree(
+    string ProjectId,
+    string ProjectName,
+    string RootPath,
+    string? WorktreeId,
+    bool Truncated,
+    IReadOnlyList<InstructionHealthFile> Files,
+    IReadOnlyList<InstructionHealthFinding> Findings);
+
+/// <summary>
+/// Rule checks for AGENTS.md and CLAUDE.md. No tokenizer, no network, no process.
+/// Open questions, settled on the safe side:
+/// tokens are ceil(utf-8 bytes / 4), not a model tokenizer;
+/// contradiction detection is not attempted (exact duplicate lines only);
+/// Pylon context snapshots are not an input — only these two file names, inside the worktree.
+/// </summary>
+public static partial class InstructionHealthRules
+{
+    public const int IdHexLength = 20;
+    public const int MaxReadBytes = 256 * 1024;
+    public const int MaxRelativeChars = 180;
+    public const int MaxEvidenceChars = 160;
+    public const int MaxExcerptChars = 80;
+    public const int MaxProjectNameChars = 120;
+    public const int MaxMentionsPerFile = 50;
+    public const int MaxDuplicateFindings = 30;
+    public const int BloatTokens = 2_000;
+    public const int HighTokens = 8_000;
+    public const int BloatLines = 300;
+    public const int HighLines = 800;
+    public const int HeavySharePercent = 20;
+    public const int HeavyMinTokens = 80;
+    public const int DuplicateMinChars = 40;
+    public const int StaleDays = 90;
+    public const int MaxFilesPerTree = 40;
+
+    private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".csproj", ".sln", ".slnx", ".fsproj", ".md", ".json", ".js", ".jsx", ".ts", ".tsx",
+        ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".kt", ".yml", ".yaml", ".toml", ".xml",
+        ".props", ".targets", ".ps1", ".sh", ".html", ".css", ".sql", ".config", ".cshtml", ".razor",
+        ".xaml", ".fs", ".vb", ".cpp", ".h", ".hpp", ".c", ".rb", ".php", ".gradle"
+    };
+
+    [GeneratedRegex("^doc_[0-9a-f]{20}$", RegexOptions.CultureInvariant)]
+    private static partial Regex FileIdPattern();
+
+    [GeneratedRegex("^ins_[0-9a-f]{20}$", RegexOptions.CultureInvariant)]
+    private static partial Regex FindingIdPattern();
+
+    [GeneratedRegex(@"\[[^\]]*\]\(([^)\s]+)\)", RegexOptions.CultureInvariant)]
+    private static partial Regex LinkPattern();
+
+    [GeneratedRegex(@"https?://\S+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex UrlPattern();
+
+    [GeneratedRegex(@"\b(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:_-]{1,40})\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex RunScriptPattern();
+
+    [GeneratedRegex(@"\bnpm\s+(test|start)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex NpmAliasPattern();
+
+    [GeneratedRegex(@"\bdotnet\s+(test|build|run)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex DotnetPattern();
+
+    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex WhitespacePattern();
+
+    [GeneratedRegex(@"(token|secret|password|passwd|credential|authorization|api[-_]?key)\s*[:=]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SecretAssignmentPattern();
+
+    [GeneratedRegex(@"\b(?:sk|ghp|github_pat|xox[baprs])-[A-Za-z0-9_\-]{8,}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SecretPrefixPattern();
+
+    public static bool IsFileId(string? id) => id is not null && FileIdPattern().IsMatch(id);
+
+    public static bool IsFindingId(string? id) => id is not null && FindingIdPattern().IsMatch(id);
+
+    public static string? CanonicalFileName(string fileName)
+    {
+        if (fileName.Equals("AGENTS.md", StringComparison.OrdinalIgnoreCase))
+        {
+            return "AGENTS.md";
+        }
+
+        if (fileName.Equals("CLAUDE.md", StringComparison.OrdinalIgnoreCase))
+        {
+            return "CLAUDE.md";
+        }
+
+        return null;
+    }
+
+    /// <summary>Rough token count. Four UTF-8 bytes per token, rounded up. Not a model tokenizer.</summary>
+    public static long EstimateTokens(long utf8Bytes) => utf8Bytes <= 0 ? 0 : (utf8Bytes + 3) / 4;
+
+    /// <summary>Days the instruction lags the latest commit, when that gap is at least <see cref="StaleDays"/>.</summary>
+    public static int? StaleAgeDays(DateTimeOffset? instructionAt, DateTimeOffset? headAt)
+    {
+        if (instructionAt is null || headAt is null)
+        {
+            return null;
+        }
+
+        var days = (headAt.Value - instructionAt.Value).TotalDays;
+        if (days < StaleDays)
+        {
+            return null;
+        }
+
+        return (int)Math.Min(days, 100_000);
+    }
+
+    public static string FileIdFor(string rootPath, string relativePath)
+    {
+        var key = WorkspacePath.Normalize(rootPath) + "\n" + relativePath.Replace('\\', '/');
+        return "doc_" + Hash20(key);
+    }
+
+    public static string FindingIdFor(string fileId, string rule, int line, string detailKey) =>
+        "ins_" + Hash20(fileId + "\n" + rule + "\n" + line.ToString(CultureInfo.InvariantCulture) + "\n" + detailKey);
+
+    public static string DisplayName(string? name)
+    {
+        var trimmed = (name ?? "").Trim();
+        if (trimmed.Contains('/') || trimmed.Contains('\\'))
+        {
+            trimmed = trimmed.TrimEnd('/', '\\');
+            var slash = Math.Max(trimmed.LastIndexOf('/'), trimmed.LastIndexOf('\\'));
+            trimmed = slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
+        }
+
+        trimmed = new string(trimmed.Where(ch => !char.IsControl(ch)).ToArray()).Trim();
+        if (trimmed.Length == 0)
+        {
+            trimmed = "project";
+        }
+
+        return trimmed.Length <= MaxProjectNameChars ? trimmed : trimmed[..MaxProjectNameChars];
+    }
+
+    public static string SafeProjectId(string? id)
+    {
+        var trimmed = (id ?? "").Trim();
+        if (trimmed.Length is 0 or > 80 ||
+            trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains(':') ||
+            trimmed.Contains("..", StringComparison.Ordinal) ||
+            trimmed.Any(char.IsControl))
+        {
+            return "project";
+        }
+
+        return trimmed;
+    }
+
+    public static InstructionHealthAnalysis Analyze(
+        IReadOnlyList<InstructionHealthSource> files,
+        bool hasSolution,
+        Func<string, string, InstructionPathState> lookup)
+    {
+        var publishedFiles = new List<InstructionHealthFile>();
+        var findings = new List<InstructionHealthFinding>();
+        var truncated = files.Count > MaxFilesPerTree;
+        var kept = files.Take(MaxFilesPerTree).ToList();
+        var lineIndex = new List<(string Normalized, string RelativePath, int Line, string Excerpt)>();
+
+        foreach (var source in kept)
+        {
+            var lines = SplitLines(source.Binary ? "" : source.Text);
+            var analyzedBytes = source.Binary ? 0 : Encoding.UTF8.GetByteCount(source.Text);
+            var (heaviestShare, heaviestLine, heaviestTokens, heaviestText) = Heaviest(lines, analyzedBytes);
+            var lineCount = source.Binary ? 0 : lines.Count;
+            var tokens = EstimateTokens(source.Utf8Bytes);
+            publishedFiles.Add(new InstructionHealthFile(
+                source.RelativePath,
+                source.Name,
+                tokens,
+                lineCount,
+                heaviestShare,
+                source.TruncatedRead));
+
+            if (source.Binary)
+            {
+                Add(findings, source, InstructionHealthRulesCodes.Unreadable, InstructionHealthSeverities.Warning, 1, null,
+                    "텍스트로 읽지 못해 내용 검사는 건너뛰었습니다.", "unreadable");
+                AddStale(findings, source);
+                continue;
+            }
+
+            if (source.TruncatedRead || tokens >= HighTokens || lineCount >= HighLines)
+            {
+                Add(findings, source, InstructionHealthRulesCodes.Bloated, InstructionHealthSeverities.High, 1, null,
+                    BloatEvidence(source, tokens, lineCount), "bloated");
+            }
+            else if (tokens >= BloatTokens || lineCount >= BloatLines)
+            {
+                Add(findings, source, InstructionHealthRulesCodes.Bloated, InstructionHealthSeverities.Warning, 1, null,
+                    BloatEvidence(source, tokens, lineCount), "bloated");
+            }
+
+            if (lineCount > 1 && heaviestShare >= HeavySharePercent && heaviestTokens >= HeavyMinTokens && heaviestLine > 0)
+            {
+                Add(findings, source, InstructionHealthRulesCodes.HeavyLine, InstructionHealthSeverities.Warning, heaviestLine, heaviestShare,
+                    HeavyEvidence(heaviestShare, heaviestText), "heavy");
+            }
+
+            AddStale(findings, source);
+            truncated |= AddPaths(findings, source, lines, lookup);
+            AddScripts(findings, source, lines);
+            if (!hasSolution && MentionsDotnet(lines))
+            {
+                Add(findings, source, InstructionHealthRulesCodes.NoSolution, InstructionHealthSeverities.Warning, FirstDotnetLine(lines), null,
+                    "dotnet test/build/run을 안내하지만, 워크트리 루트와 바로 아래 폴더에서 솔루션이나 프로젝트를 찾지 못했습니다.",
+                    "dotnet");
+            }
+
+            CollectDuplicateLines(source.RelativePath, lines, lineIndex);
+        }
+
+        truncated |= AddDuplicates(findings, kept, lineIndex);
+        return new InstructionHealthAnalysis(publishedFiles, findings, truncated);
+    }
+
+    private static void AddStale(List<InstructionHealthFinding> findings, InstructionHealthSource source)
+    {
+        var days = StaleAgeDays(source.InstructionAt, source.HeadAt);
+        if (days is null)
+        {
+            return;
+        }
+
+        Add(findings, source, InstructionHealthRulesCodes.Stale, InstructionHealthSeverities.Warning, 1, null,
+            "이 파일의 마지막 수정이 그 뒤의 코드보다 " + days.Value.ToString(CultureInfo.InvariantCulture) + "일 이릅니다.",
+            "stale");
+    }
+
+    private static bool AddPaths(
+        List<InstructionHealthFinding> findings,
+        InstructionHealthSource source,
+        List<string> lines,
+        Func<string, string, InstructionPathState> lookup)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var count = 0;
+        var overflow = false;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (InFence(lines, i))
+            {
+                continue;
+            }
+
+            foreach (var token in TokensOnLine(lines[i]))
+            {
+                if (!TryClassifyPath(token, out var outside, out var normalized))
+                {
+                    continue;
+                }
+
+                var key = (outside ? "out:" : "in:") + normalized;
+                if (!seen.Add(key))
+                {
+                    continue;
+                }
+
+                count++;
+                if (count > MaxMentionsPerFile)
+                {
+                    overflow = true;
+                    break;
+                }
+
+                var line = i + 1;
+                if (outside)
+                {
+                    Add(findings, source, InstructionHealthRulesCodes.OutsidePath, InstructionHealthSeverities.High, line, null,
+                        "이 줄의 경로가 워크트리 밖을 가리킵니다.", "out:" + Hash20(normalized));
+                    continue;
+                }
+
+                var state = lookup(source.RelativePath, normalized);
+                if (state == InstructionPathState.Found)
+                {
+                    continue;
+                }
+
+                var rule = state == InstructionPathState.Linked
+                    ? InstructionHealthRulesCodes.Symlink
+                    : InstructionHealthRulesCodes.MissingPath;
+                var severity = state == InstructionPathState.Linked
+                    ? InstructionHealthSeverities.Warning
+                    : InstructionHealthSeverities.High;
+                var evidence = state == InstructionPathState.Linked
+                    ? "`" + normalized + "` 경로는 심볼릭 링크라 따라가지 않았습니다."
+                    : "`" + normalized + "` 경로가 워크트리 안에 없습니다.";
+                Add(findings, source, rule, severity, line, null, evidence, "path:" + normalized);
+            }
+
+            if (overflow)
+            {
+                break;
+            }
+        }
+
+        return overflow;
+    }
+
+    private static void AddScripts(List<InstructionHealthFinding> findings, InstructionHealthSource source, List<string> lines)
+    {
+        if (source.Scripts.Unreadable)
+        {
+            return;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (InFence(lines, i))
+            {
+                continue;
+            }
+
+            var line = StripUrls(lines[i]);
+            foreach (Match match in RunScriptPattern().Matches(line))
+            {
+                NoteScript(findings, source, seen, match.Groups[1].Value, i + 1);
+            }
+
+            foreach (Match match in NpmAliasPattern().Matches(line))
+            {
+                NoteScript(findings, source, seen, match.Groups[1].Value, i + 1);
+            }
+        }
+    }
+
+    private static void NoteScript(
+        List<InstructionHealthFinding> findings,
+        InstructionHealthSource source,
+        HashSet<string> seen,
+        string name,
+        int line)
+    {
+        if (!seen.Add(name))
+        {
+            return;
+        }
+
+        if (source.Scripts.Names.Any(script => string.Equals(script, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        var evidence = source.Scripts.FoundFile
+            ? "`npm run " + name + "` 이 package.json에 없습니다."
+            : "`npm run " + name + "` 을 안내하지만 package.json이 없습니다.";
+        Add(findings, source, InstructionHealthRulesCodes.UnknownScript, InstructionHealthSeverities.High, line, null,
+            evidence, "script:" + name.ToLowerInvariant());
+    }
+
+    private static bool AddDuplicates(
+        List<InstructionHealthFinding> findings,
+        List<InstructionHealthSource> files,
+        List<(string Normalized, string RelativePath, int Line, string Excerpt)> rows)
+    {
+        var dropped = false;
+        var added = 0;
+        foreach (var group in rows.GroupBy(row => row.Normalized, StringComparer.Ordinal))
+        {
+            var places = group
+                .GroupBy(row => row.RelativePath, StringComparer.Ordinal)
+                .Select(g => g.First())
+                .ToList();
+            if (places.Count < 2)
+            {
+                continue;
+            }
+
+            foreach (var place in places)
+            {
+                if (added >= MaxDuplicateFindings)
+                {
+                    dropped = true;
+                    break;
+                }
+
+                var other = places.First(row => !string.Equals(row.RelativePath, place.RelativePath, StringComparison.Ordinal));
+                var source = files.First(file => string.Equals(file.RelativePath, place.RelativePath, StringComparison.Ordinal));
+                var evidence = "같은 문장이 다른 지침 파일에도 있습니다 (" + other.RelativePath + ":" +
+                               other.Line.ToString(CultureInfo.InvariantCulture) + ")." + ExcerptSuffix(place.Excerpt);
+                Add(findings, source, InstructionHealthRulesCodes.Duplicate, InstructionHealthSeverities.Warning, place.Line, null,
+                    evidence, "dup:" + Hash20(group.Key));
+                added++;
+            }
+
+            if (dropped)
+            {
+                break;
+            }
+        }
+
+        return dropped;
+    }
+
+    private static void CollectDuplicateLines(
+        string relativePath,
+        List<string> lines,
+        List<(string Normalized, string RelativePath, int Line, string Excerpt)> sink)
+    {
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (InFence(lines, i))
+            {
+                continue;
+            }
+
+            var normalized = NormalizeInstruction(lines[i]);
+            if (normalized is null)
+            {
+                continue;
+            }
+
+            sink.Add((normalized, relativePath, i + 1, Excerpt(lines[i])));
+        }
+    }
+
+    private static string? NormalizeInstruction(string line)
+    {
+        var text = line.Trim();
+        if (text.StartsWith("- ", StringComparison.Ordinal) || text.StartsWith("* ", StringComparison.Ordinal) || text.StartsWith("+ ", StringComparison.Ordinal))
+        {
+            text = text[2..].Trim();
+        }
+        else if (text.StartsWith('>'))
+        {
+            text = text.TrimStart('>').Trim();
+        }
+
+        text = WhitespacePattern().Replace(text, " ").Trim();
+        if (text.Length < DuplicateMinChars)
+        {
+            return null;
+        }
+
+        if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("```", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return text;
+    }
+
+    private static void Add(
+        List<InstructionHealthFinding> findings,
+        InstructionHealthSource source,
+        string rule,
+        string severity,
+        int line,
+        int? sharePercent,
+        string evidence,
+        string detailKey)
+    {
+        var safe = SafeEvidence(evidence) ?? FallbackEvidence(rule, sharePercent);
+        if (safe is null || line < 1)
+        {
+            return;
+        }
+
+        findings.Add(new InstructionHealthFinding(
+            rule,
+            severity,
+            source.RelativePath,
+            line,
+            sharePercent,
+            safe,
+            detailKey,
+            InstructionHealthRulesCodes.CanFix(rule)));
+    }
+
+    private static string? FallbackEvidence(string rule, int? sharePercent)
+    {
+        if (rule == InstructionHealthRulesCodes.HeavyLine && sharePercent is int share)
+        {
+            return SafeEvidence("이 줄이 확인한 내용의 " + share.ToString(CultureInfo.InvariantCulture) + "%입니다.");
+        }
+
+        if (rule == InstructionHealthRulesCodes.Duplicate)
+        {
+            return SafeEvidence("같은 문장이 다른 지침 파일에도 있습니다.");
+        }
+
+        return null;
+    }
+
+    /// <summary>Evidence the plugin may show. Absolute paths and secret-shaped text are refused.</summary>
+    public static string? SafeEvidence(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var clean = new string(text.Where(ch => !char.IsControl(ch)).ToArray()).Trim();
+        if (clean.Length > MaxEvidenceChars)
+        {
+            clean = clean[..(MaxEvidenceChars - 1)].TrimEnd() + "…";
+        }
+
+        if (clean.Contains("://", StringComparison.Ordinal) ||
+            clean.Contains('\\') ||
+            clean.Contains("/home/", StringComparison.OrdinalIgnoreCase) ||
+            clean.Contains("/Users/", StringComparison.OrdinalIgnoreCase) ||
+            clean.Contains("~/", StringComparison.Ordinal) ||
+            clean.Contains("..", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return clean.Length == 0 ? null : clean;
+    }
+
+    public static bool LooksSecret(string text) =>
+        SecretAssignmentPattern().IsMatch(text) || SecretPrefixPattern().IsMatch(text);
+
+    private static string BloatEvidence(InstructionHealthSource source, long tokens, int lineCount)
+    {
+        if (source.TruncatedRead)
+        {
+            return "지침 파일이 커서 앞부분만 확인했습니다. 추정 토큰 " + tokens.ToString(CultureInfo.InvariantCulture) + ".";
+        }
+
+        return "지침 파일이 큽니다. 추정 토큰 " + tokens.ToString(CultureInfo.InvariantCulture) +
+               ", " + lineCount.ToString(CultureInfo.InvariantCulture) + "줄.";
+    }
+
+    private static string HeavyEvidence(int share, string lineText)
+    {
+        var head = "이 줄이 확인한 내용의 " + share.ToString(CultureInfo.InvariantCulture) + "%입니다.";
+        if (LooksSecret(lineText))
+        {
+            return head;
+        }
+
+        var excerpt = Excerpt(lineText);
+        if (excerpt.Length == 0 || LooksSecret(excerpt))
+        {
+            return head;
+        }
+
+        return head + " \"" + excerpt + "\"";
+    }
+
+    private static string ExcerptSuffix(string excerpt)
+    {
+        if (excerpt.Length == 0 || LooksSecret(excerpt))
+        {
+            return "";
+        }
+
+        return " \"" + excerpt + "\"";
+    }
+
+    private static string Excerpt(string line)
+    {
+        var text = WhitespacePattern().Replace(line.Trim(), " ");
+        if (text.Length > MaxExcerptChars)
+        {
+            text = text[..(MaxExcerptChars - 1)].TrimEnd() + "…";
+        }
+
+        return text;
+    }
+
+    private static (int Share, int Line, long Tokens, string Text) Heaviest(List<string> lines, int analyzedBytes)
+    {
+        if (analyzedBytes <= 0 || lines.Count == 0)
+        {
+            return (0, 0, 0, "");
+        }
+
+        var bestBytes = 0;
+        var bestLine = 0;
+        var bestText = "";
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var bytes = Encoding.UTF8.GetByteCount(lines[i]);
+            if (bytes > bestBytes)
+            {
+                bestBytes = bytes;
+                bestLine = i + 1;
+                bestText = lines[i];
+            }
+        }
+
+        var share = (int)Math.Round(100.0 * bestBytes / analyzedBytes);
+        if (share > 100)
+        {
+            share = 100;
+        }
+
+        return (share, bestLine, EstimateTokens(bestBytes), bestText);
+    }
+
+    private static bool MentionsDotnet(List<string> lines)
+    {
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (!InFence(lines, i) && DotnetPattern().IsMatch(StripUrls(lines[i])))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static int FirstDotnetLine(List<string> lines)
+    {
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (!InFence(lines, i) && DotnetPattern().IsMatch(StripUrls(lines[i])))
+            {
+                return i + 1;
+            }
+        }
+
+        return 1;
+    }
+
+    private static bool InFence(List<string> lines, int index)
+    {
+        var open = false;
+        for (var i = 0; i <= index && i < lines.Count; i++)
+        {
+            if (lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal))
+            {
+                if (i == index)
+                {
+                    return true;
+                }
+
+                open = !open;
+            }
+        }
+
+        return open;
+    }
+
+    private static IEnumerable<string> TokensOnLine(string line)
+    {
+        var start = 0;
+        while (start < line.Length)
+        {
+            var open = line.IndexOf('`', start);
+            if (open < 0 || open + 1 >= line.Length)
+            {
+                break;
+            }
+
+            var close = line.IndexOf('`', open + 1);
+            if (close < 0)
+            {
+                break;
+            }
+
+            var token = line[(open + 1)..close];
+            if (token.Length is > 0 and <= 200)
+            {
+                yield return token;
+            }
+
+            start = close + 1;
+        }
+
+        foreach (Match match in LinkPattern().Matches(line))
+        {
+            yield return match.Groups[1].Value;
+        }
+    }
+
+    private static bool TryClassifyPath(string raw, out bool outside, out string normalized)
+    {
+        outside = false;
+        normalized = "";
+        var text = raw.Trim().Trim('"', '\'', '<', '>');
+        while (text.Length > 0 && text[^1] is ',' or ';' or ')' or ']')
+        {
+            text = text[..^1];
+        }
+
+        text = StripLineSuffix(text);
+        if (text.Length is < 3 or > MaxRelativeChars || text.Any(char.IsControl) || text.Any(char.IsWhiteSpace))
+        {
+            return false;
+        }
+
+        if (text.IndexOfAny(['*', '?', '$', '{', '}', '|', '<', '>']) >= 0)
+        {
+            return false;
+        }
+
+        if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith('#'))
+        {
+            return false;
+        }
+
+        var slashText = text.Replace('\\', '/');
+        if (slashText.StartsWith("~/", StringComparison.Ordinal) ||
+            slashText.StartsWith('/') ||
+            slashText.StartsWith("//", StringComparison.Ordinal) ||
+            (text.Length >= 2 && char.IsLetter(text[0]) && text[1] == ':'))
+        {
+            outside = true;
+            normalized = Hash20(text);
+            return true;
+        }
+
+        var segments = slashText.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Any(segment => segment is ".."))
+        {
+            outside = true;
+            normalized = Hash20(text);
+            return true;
+        }
+
+        if (segments.Length == 0 || segments.Any(segment => segment is "."))
+        {
+            return false;
+        }
+
+        normalized = string.Join('/', segments);
+        if (normalized.Length is < 3 or > MaxRelativeChars)
+        {
+            return false;
+        }
+
+        var leaf = segments[^1];
+        var extension = Path.GetExtension(leaf);
+        if (segments.Length == 1 && !Extensions.Contains(extension))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string StripLineSuffix(string text)
+    {
+        var colon = text.LastIndexOf(':');
+        if (colon <= 0)
+        {
+            return text;
+        }
+
+        var suffix = text[(colon + 1)..];
+        if (suffix.Length == 0 || !suffix.All(char.IsDigit))
+        {
+            return text;
+        }
+
+        var head = text[..colon];
+        var previous = head.LastIndexOf(':');
+        if (previous > 0 && head[(previous + 1)..].All(char.IsDigit))
+        {
+            head = head[..previous];
+        }
+
+        return head;
+    }
+
+    private static string StripUrls(string line) => UrlPattern().Replace(line, " ");
+
+    private static List<string> SplitLines(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return [];
+        }
+
+        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var parts = normalized.Split('\n');
+        if (parts.Length > 1 && parts[^1].Length == 0)
+        {
+            return parts.Take(parts.Length - 1).ToList();
+        }
+
+        return parts.ToList();
+    }
+
+    private static string Hash20(string text)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+        return hash[..IdHexLength];
+    }
+}

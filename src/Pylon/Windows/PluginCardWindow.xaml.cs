@@ -9,6 +9,7 @@ using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Plugins.InstructionHealth;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Microsoft.Web.WebView2.Core;
 using Wpf.Ui.Controls;
@@ -18,8 +19,9 @@ namespace Pylon.Windows;
 /// <summary>
 /// Shows a plugin's card page in its own window. The page is sandboxed: it is served from a virtual host that maps
 /// only the plugin folder, it cannot navigate away, and it talks to Pylon through a few messages
-/// (data in, open a link, start an agent, open a briefing row, propose a worktree cleanup).
-/// Pylon API tokens never reach the page. A cleanup message carries only an item id.
+/// (data in, open a link, start an agent, open a briefing row, propose a worktree cleanup,
+/// propose an instruction-file fix).
+/// Pylon API tokens never reach the page. A cleanup or fix message carries only an item id.
 /// </summary>
 public partial class PluginCardWindow : FluentWindow
 {
@@ -135,6 +137,11 @@ public partial class PluginCardWindow : FluentWindow
                 WorktreeHygieneNavigation.RequestRefresh();
             }
 
+            if (string.Equals(_info.PluginId, InstructionHealthPaths.PluginId, StringComparison.Ordinal))
+            {
+                InstructionHealthNavigation.RequestRefresh();
+            }
+
             var theme = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";
             core.Navigate($"https://{_hostName}/{entry}?theme={theme}");
             _watchTimer.Start();
@@ -206,6 +213,11 @@ public partial class PluginCardWindow : FluentWindow
                     // Only the id is taken from the page. The core reads git again and asks before deleting.
                     _ = RemoveWorktreeAsync(removeId.GetString());
                     break;
+                case "fix-instruction" when string.Equals(_info.PluginId, InstructionHealthPaths.PluginId, StringComparison.Ordinal)
+                    && root.TryGetProperty("id", out var fixId):
+                    // Only the id is taken from the page. The core scans again and asks before starting an agent.
+                    _ = FixInstructionAsync(fixId.GetString());
+                    break;
             }
         }
         catch
@@ -227,6 +239,40 @@ public partial class PluginCardWindow : FluentWindow
 
     private bool _startBusy;
     private bool _removeBusy;
+    private bool _fixBusy;
+
+    private async Task FixInstructionAsync(string? itemId)
+    {
+        if (_fixBusy || _closed)
+        {
+            return;
+        }
+
+        _fixBusy = true;
+        try
+        {
+            var result = await InstructionHealthNavigation.StartAsync(itemId);
+            var level = result.Kind switch
+            {
+                InstructionHealthStartKind.Started => "info",
+                InstructionHealthStartKind.Failed => "error",
+                _ => "warn"
+            };
+            PostNotice(level, result.Message);
+            if (result.Succeeded)
+            {
+                Application.Current?.MainWindow?.Activate();
+            }
+        }
+        catch (Exception ex)
+        {
+            PostNotice("error", "에이전트를 시작하지 못했습니다: " + ex.Message);
+        }
+        finally
+        {
+            _fixBusy = false;
+        }
+    }
 
     private async Task RemoveWorktreeAsync(string? itemId)
     {
