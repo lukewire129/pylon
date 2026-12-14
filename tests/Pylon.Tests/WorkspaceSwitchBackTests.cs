@@ -49,6 +49,8 @@ public sealed class WorkspaceSwitchBackTests
             }
 
             Click(w); var wTab = Shown();
+            // The session starts on a background thread; its start banner must be in before the view takes the first screen.
+            SpinWait.SpinUntil(() => sessions.CreatedSessions.Count > 0 && sessions.CreatedSessions[0].IsRunning, TimeSpan.FromSeconds(5));
             // The view draws what the agent printed, then is thrown away when another workspace is shown.
             var firstScreen = wTab.AttachRendererAndTakeInitialOutput();
             sessions.CreatedSessions[0].EmitOutput("\x1b[?1049h╭ Claude Code ╮\r\n> ");

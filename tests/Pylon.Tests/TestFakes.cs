@@ -21,8 +21,9 @@ internal sealed class FakePowerShellSession : IPowerShellSession
 
     public void Start()
     {
-        IsRunning = true;
+        // Output first: a test that waits for IsRunning then sees the start banner already delivered.
         OutputReceived?.Invoke(this, "fake-started\r\n");
+        IsRunning = true;
     }
 
     public Task SendInputAsync(string data)
