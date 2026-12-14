@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <!-- Passed by GitHub Actions (-p:PylonUpdateRepoUrl=https://github.com/owner/repo) or set locally -->
+    <PylonUpdateRepoUrl Condition="'$(PylonUpdateRepoUrl)' == ''"></PylonUpdateRepoUrl>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PylonUpdateRepoUrl)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>PylonUpdateRepoUrl</_Parameter1>
+      <_Parameter2>$(PylonUpdateRepoUrl)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

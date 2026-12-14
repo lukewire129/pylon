@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Pylon.Core.Domain;
+using Pylon.Core.Services;
 using Pylon.Core.ViewModels.Features.Sidebar;
 using Pylon.Core.ViewModels.Features.Workspace;
 using Pylon.Core.ViewModels.Shell;
@@ -14,6 +15,9 @@ namespace Pylon.Windows;
 public partial class MainWindow : FluentWindow
 {
     private readonly MainShellViewModel _viewModel;
+    private readonly IPylonUpdateService? _updateService;
+    private PylonUpdateCheckResult? _availableUpdate;
+    private bool _isUpdating;
     private bool _isModalDialogActive;
     private GridLength _savedLeftSidebarWidth = new(272);
     private GridLength _savedRightInspectorWidth = new(320);
@@ -42,10 +46,11 @@ public partial class MainWindow : FluentWindow
         public bool HasValidTarget { get; set; }
     }
 
-    public MainWindow(MainShellViewModel viewModel)
+    public MainWindow(MainShellViewModel viewModel, IPylonUpdateService? updateService = null)
     {
         InitializeComponent();
         _viewModel = viewModel;
+        _updateService = updateService;
         DataContext = viewModel;
 
         Loaded += OnLoaded;
@@ -125,6 +130,101 @@ public partial class MainWindow : FluentWindow
         await _viewModel.InitializeAsync(restoreOpenTabs: true, autoOpenInitialTab: false);
         _viewModel.StartDaemonAgentPolling();
         _ = _viewModel.RefreshDaemonStatusAsync();
+        _ = CheckForAppUpdatesInBackgroundAsync();
+    }
+
+    private async Task CheckForAppUpdatesInBackgroundAsync()
+    {
+        if (_updateService is null || !_updateService.IsInstalled || string.IsNullOrWhiteSpace(_updateService.RepoUrl))
+        {
+            return;
+        }
+
+        try
+        {
+            var result = await _updateService.CheckForUpdatesAsync();
+            if (result.IsUpdateAvailable && !string.IsNullOrWhiteSpace(result.TargetVersion))
+            {
+                _availableUpdate = result;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    UpdateAvailableText.Text = $"v{result.TargetVersion} 업데이트";
+                    UpdateAvailableButton.ToolTip = $"현재 v{result.CurrentVersion} → v{result.TargetVersion} 업데이트 설치";
+                    UpdateAvailableButton.Visibility = Visibility.Visible;
+                });
+            }
+        }
+        catch
+        {
+            // Silent background update check: never interrupt user workflow.
+        }
+    }
+
+    private async void OnUpdateAvailableButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdating || _updateService is null || _availableUpdate is not { IsUpdateAvailable: true, TargetVersion: { } targetVersion } update)
+        {
+            return;
+        }
+
+        var hasCli = PylonUpdateConfig.FindInstalledCliExecutable() is not null;
+        var cliNote = hasCli
+            ? "\n\n참고: 별도 설치된 Pylon CLI는 업데이트 후 터미널에서 `pylon update`로 최신화할 수 있습니다."
+            : string.Empty;
+
+        var confirm = System.Windows.MessageBox.Show(
+            this,
+            $"Pylon v{targetVersion}(으)로 업데이트할까요?\n\n" +
+            $"현재 버전: v{update.CurrentVersion}\n" +
+            "업데이트 적용 전에 ~/.pylon/state.json이 자동 백업되며,\n" +
+            "실행 중인 터미널 데몬과 앱이 재시작됩니다." + cliNote,
+            "Pylon 업데이트",
+            System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Question,
+            System.Windows.MessageBoxResult.Yes);
+
+        if (confirm != System.Windows.MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        _isUpdating = true;
+        UpdateAvailableButton.IsEnabled = false;
+        UpdateAvailableText.Text = "다운로드 중...";
+
+        try
+        {
+            await _updateService.DownloadUpdatesAsync(update, percent =>
+            {
+                _ = Dispatcher.InvokeAsync(() => UpdateAvailableText.Text = $"다운로드 중 {percent}%");
+            });
+
+            UpdateAvailableText.Text = "적용 준비 중...";
+            await _updateService.PrepareForApplyAsync(targetVersion);
+
+            try
+            {
+                _viewModel.Shutdown();
+            }
+            catch
+            {
+                // Best-effort cleanup before restart.
+            }
+
+            _updateService.ApplyUpdatesAndRestart(update);
+        }
+        catch (Exception ex)
+        {
+            _isUpdating = false;
+            UpdateAvailableButton.IsEnabled = true;
+            UpdateAvailableText.Text = $"v{targetVersion} 업데이트";
+            System.Windows.MessageBox.Show(
+                this,
+                $"업데이트 중 오류가 발생했습니다.\n\n{ex.Message}",
+                "Pylon 업데이트 실패",
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Warning);
+        }
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)

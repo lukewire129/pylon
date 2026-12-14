@@ -56,7 +56,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         _publishRuntimeFile = publishRuntimeFile;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    public override async Task StartAsync(CancellationToken cancellationToken)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -84,7 +84,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             if (!string.Equals(providedToken, SessionToken, StringComparison.Ordinal))
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                await context.Response.WriteAsJsonAsync(new { error = "Invalid session token" }, stoppingToken);
+                await context.Response.WriteAsJsonAsync(new { error = "Invalid session token" }, context.RequestAborted);
                 return;
             }
 
@@ -481,7 +481,7 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
 
         _webApp = app;
 
-        await app.StartAsync(stoppingToken);
+        await app.StartAsync(cancellationToken);
 
         var server = app.Services.GetRequiredService<IServer>();
         var addressFeature = server.Features.Get<IServerAddressesFeature>();
@@ -490,6 +490,11 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
         WriteRuntimeInfoIfEnabled();
         Ready?.Invoke(this, EventArgs.Empty);
 
+        await base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
         try
         {
             await Task.Delay(Timeout.Infinite, stoppingToken);
