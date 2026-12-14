@@ -884,7 +884,7 @@ public sealed class BotHarnessService : IBotHarnessService
 
             ## 작업 규칙
             - 중요한 설계 결정이나 회귀 위험 요소는 작업 종료 전 `MEMORY.md`에 짧게 남깁니다.
-            - 작업·워크트리 상태 변경 및 `-p` 비대화형 실행은 Pylon 로컬 API(`/api/works`, `/api/worktrees`)를 통해 동기화합니다.
+            - 프로젝트·작업·워크트리 현황 조회는 필요 시 Pylon 로컬 읽기 전용 API(`/api/projects`, `/api/works`, `/api/worktrees`)를 참고합니다.
             """;
     }
 
@@ -906,41 +906,19 @@ public sealed class BotHarnessService : IBotHarnessService
             - 코드를 수정하지 않고 빠르게 답할 수 있는 가벼운 질문
             → 이 경우에는 워크트리를 열지 말고 **이 대화창에서 바로 자연스럽게 답변**하세요.
 
-            ## 2. 워크트리·워커로 위임할 때 (`POST /api/orchestrate`)
+            ## 2. 워크트리·워커로 위임할 때
             - **2개 이상 프로젝트**를 교차 조사·비교·연동 점검해야 할 때 (예: "LiveEdge와 EdgeManager 간 버그 체크해줘")
             - 실제 **코드 수정·기능 구현·리팩터링·테스트**처럼 브랜치/워크트리 격리가 필요한 작업일 때
             - 사용자가 명시적으로 작업 생성이나 워크트리 작업을 지시했을 때
 
             ## 3. 애매할 때의 안전장치
-            - 단순 질문인지 본격적인 프로젝트 조사/수정인지 애매하면, **무작정 워크트리를 열지 말고** 먼저 *"워크트리 열어서 조사/진행할까요?"*라고 짧게 물어보거나 `autoRun = $false`로 승인 대기 작업만 생성하세요.
+            - 단순 질문인지 본격적인 프로젝트 조사/수정인지 애매하면, **무작정 워크트리를 열지 말고** 먼저 *"워크트리 열어서 조사/진행할까요?"*라고 짧게 물어보세요.
 
             ## 현재 등록된 프로젝트
             {{projectLines}}
 
-            ## 멀티 프로젝트 조사/구현 실행 방법 (원샷 API)
-            환경변수 `$env:PYLON_API_URL`, `$env:PYLON_API_TOKEN`이 자동으로 주입되어 있습니다.
-            위 2번 조건에 해당할 때만 PowerShell에서 아래처럼 호출해 **작업 생성 + 프로젝트별 실제 Git 워크트리 생성 + 워커 병렬 실행**을 시작하세요:
-
-            ```powershell
-            $body = @{
-              title = "LiveEdge - EdgeManager 연동 버그 조사"
-              summary = "두 프로젝트 간 인터페이스/이벤트/예외 처리 불일치 점검"
-              autoRun = $true
-              tasks = @(
-                @{ project = "LiveEdge"; prompt = "EdgeManager와 통신하는 코드에서 잠재적 버그나 스펙 불일치를 조사하고 핵심 원인과 파일 경로를 요약해줘." }
-                @{ project = "EdgeManager"; prompt = "LiveEdge와 연동되는 코드에서 잠재적 버그나 예외 처리 누락을 조사하고 핵심 원인과 파일 경로를 요약해줘." }
-              )
-            } | ConvertTo-Json -Depth 5
-
-            Invoke-RestMethod -Method Post -Uri "$env:PYLON_API_URL/api/orchestrate" `
-              -Headers @{ "X-Pylon-Token" = $env:PYLON_API_TOKEN } `
-              -ContentType "application/json; charset=utf-8" `
-              -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
-            ```
-
-            ## 결과 수신 및 동적 초대 규칙 (Zero-Protocol)
+            ## 결과 수신 규칙 (Zero-Protocol)
             - 워커 에이전트에게 별도 API 호출이나 JSON 규격을 강요하지 마세요. 워커는 각 워크트리에서 평소처럼 조사/코딩하고 자연어로 결과만 남기면 됩니다.
-            - 진행 중 다른 등록 프로젝트도 추가로 확인이 필요하면 `POST $env:PYLON_API_URL/api/works/{workId}/invite` (`{ project, prompt, autoRun: true }`)로 해당 프로젝트를 이 작업방에 바로 초대하세요.
             - 모든 워크트리 워커가 종료되면 Pylon가 자동으로 각 워크트리의 결과 요약을 이 대화창으로 전달(Wake-up)합니다.
             - 전달받은 프로젝트별 결과를 교차 분석해 사용자에게 최종 결론과 수정 제안을 보고하세요.
             """;

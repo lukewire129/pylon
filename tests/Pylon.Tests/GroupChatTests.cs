@@ -122,7 +122,7 @@ public sealed class GroupChatTests
                 var workId = createdWork.Id;
                 Assert.Equal(2, state.GetWorktreesForWork(workId).Count);
 
-                // 2. Dynamically invite SharedProto via POST /api/works/{id}/invite
+                // 2. Removed POST /api/works/{id}/invite control endpoint is rejected and does not mutate state
                 using var http = new HttpClient { BaseAddress = new Uri(host.BaseUrl) };
                 http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, host.SessionToken);
                 var inviteResp = await http.PostAsJsonAsync($"/api/works/{workId}/invite", new
@@ -132,16 +132,11 @@ public sealed class GroupChatTests
                     autoRun = false
                 });
 
-                Assert.Equal(HttpStatusCode.Created, inviteResp.StatusCode);
+                Assert.True(inviteResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
 
                 var updatedWork = state.GetWork(workId)!;
-                Assert.Contains(sharedProto.Id, updatedWork.RelatedProjectIds);
-                Assert.Equal(3, state.GetWorktreesForWork(workId).Count);
-
-                var updatedMessages = state.GetChatMessages(workId);
-                Assert.Contains(updatedMessages, m =>
-                    m.SenderKind == ChatMessageSenderKind.System &&
-                    m.Content.Contains("@SharedProto", StringComparison.Ordinal));
+                Assert.DoesNotContain(sharedProto.Id, updatedWork.RelatedProjectIds);
+                Assert.Equal(2, state.GetWorktreesForWork(workId).Count);
             }
             finally
             {

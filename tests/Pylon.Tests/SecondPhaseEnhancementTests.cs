@@ -168,13 +168,15 @@ public sealed class SecondPhaseEnhancementTests
             using var http = new HttpClient { BaseAddress = new Uri(apiHost.BaseUrl) };
             http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, apiHost.SessionToken);
 
-            // PUT /api/bots/{id} applies immediately.
+            // GET /api/bots remains readable, while removed PUT /api/bots/{id} control endpoint is rejected.
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/bots")).StatusCode);
+            var originalRole = state.GetBot("bot-arch")!.Role;
             var updateResp = await http.PutAsJsonAsync(
                 "/api/bots/bot-arch",
                 new BotUpdateRequest(Role: "API 게이트웨이 설계", CurrentActivity: "즉시 반영 업데이트 확인"),
                 ApiJsonOptions);
-            Assert.Equal(HttpStatusCode.OK, updateResp.StatusCode);
-            Assert.Equal("API 게이트웨이 설계", state.GetBot("bot-arch")!.Role);
+            Assert.True(updateResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+            Assert.Equal(originalRole, state.GetBot("bot-arch")!.Role);
 
             // Removed proposal / A2A endpoints no longer exist.
             Assert.True((await http.GetAsync("/api/bots/proposals")).StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);

@@ -46,7 +46,7 @@ public sealed class OrchestrationLifecycleTests
     }
 
     [Fact]
-    public async Task OrchestrateApi_LiveEdgeAndEdgeManager_CreatesWorktreesUnderPylonWorks()
+    public async Task OrchestrateApi_RemovedControlEndpoint_IsRejected()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-orch-test-{Guid.NewGuid():N}");
         var botsRoot = Path.Combine(tempRoot, "bots");
@@ -64,6 +64,9 @@ public sealed class OrchestrationLifecycleTests
             var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create(), harness);
             await state.RegisterLocalProjectAsync(liveEdgeDir, activeWorkId: null);
             await state.RegisterLocalProjectAsync(edgeManagerDir, activeWorkId: null);
+
+            var workCountBefore = state.GetWorks().Count;
+            var worktreeCountBefore = state.GetAllWorktrees().Count;
 
             using var host = new LocalApiHostService(state);
             await host.StartAsync(CancellationToken.None);
@@ -85,15 +88,9 @@ public sealed class OrchestrationLifecycleTests
                     }
                 });
 
-                Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
-
-                var jsonOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-                jsonOpts.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
-                var body = await resp.Content.ReadFromJsonAsync<OrchestrateResponse>(jsonOpts);
-
-                Assert.NotNull(body);
-                Assert.Equal(2, body!.Dispatches.Count);
-                Assert.All(body.Dispatches, d => Assert.NotNull(d.Worktree));
+                Assert.True(resp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+                Assert.Equal(workCountBefore, state.GetWorks().Count);
+                Assert.Equal(worktreeCountBefore, state.GetAllWorktrees().Count);
             }
             finally
             {

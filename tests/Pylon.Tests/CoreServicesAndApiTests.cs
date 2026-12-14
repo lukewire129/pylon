@@ -99,9 +99,21 @@ public sealed class CoreServicesAndApiTests
             var worksResp = await http.GetAsync("/api/works");
             Assert.Equal(HttpStatusCode.OK, worksResp.StatusCode);
 
+            // Removed control endpoints are rejected
             var inviteResp = await http.PostAsJsonAsync("/api/works/no-such-work/invite", new { project = "p", prompt = "x" });
-            Assert.Equal(HttpStatusCode.NotFound, inviteResp.StatusCode);
-            Assert.Contains("Work 'no-such-work' not found", await inviteResp.Content.ReadAsStringAsync());
+            Assert.True(inviteResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+
+            var createWorkResp = await http.PostAsJsonAsync("/api/works", new { title = "blocked" });
+            Assert.True(createWorkResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+
+            var updateWorkResp = await http.PutAsJsonAsync($"/api/works/{SampleWorkspaceSeed.Work1Id}", new { title = "blocked" });
+            Assert.True(updateWorkResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+
+            var installPluginResp = await http.PostAsync("/api/plugins/install/claude", content: null);
+            Assert.True(installPluginResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+
+            var uninstallPluginResp = await http.PostAsync("/api/plugins/uninstall/claude", content: null);
+            Assert.True(uninstallPluginResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
 
             async Task<List<string>> WorktreeIdsAsync(string query)
             {
