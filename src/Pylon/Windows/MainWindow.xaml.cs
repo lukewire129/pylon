@@ -58,6 +58,8 @@ public partial class MainWindow : FluentWindow
         PreviewKeyDown += OnWindowPreviewKeyDown;
         Deactivated += OnWindowDeactivated;
         _viewModel.Sidebar.PropertyChanged += OnSidebarPropertyChanged;
+        _viewModel.Sidebar.ProjectClicked += OnSidebarWorkspaceClicked;
+        _viewModel.Sidebar.WorktreeClicked += OnSidebarWorkspaceClicked;
         _viewModel.PropertyChanged += OnShellPropertyChanged;
         _viewModel.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
         _viewModel.Workspace.ActivatePoppedOutTile = ActivatePopoutWindow;
@@ -637,6 +639,16 @@ public partial class MainWindow : FluentWindow
         }
     }
 
+    // The plugin catalog covers the workspace area (the terminals are hidden while it is open), so picking a
+    // project, worktree or agent from the sidebar has to close it or the terminal would never show.
+    private void OnSidebarWorkspaceClicked(object? sender, object e)
+    {
+        if (App.PluginSidebar is { IsCatalogOpen: true } plugins)
+        {
+            plugins.IsCatalogOpen = false;
+        }
+    }
+
     private void OnSidebarPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(LeftSidebarViewModel.IsAddGroupDialogOpen) && _viewModel.Sidebar.IsAddGroupDialogOpen)
@@ -707,6 +719,8 @@ public partial class MainWindow : FluentWindow
         PreviewKeyDown -= OnWindowPreviewKeyDown;
         Deactivated -= OnWindowDeactivated;
         _viewModel.Sidebar.PropertyChanged -= OnSidebarPropertyChanged;
+        _viewModel.Sidebar.ProjectClicked -= OnSidebarWorkspaceClicked;
+        _viewModel.Sidebar.WorktreeClicked -= OnSidebarWorkspaceClicked;
         _viewModel.PropertyChanged -= OnShellPropertyChanged;
         _viewModel.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
         _viewModel.Shutdown();

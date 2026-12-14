@@ -111,7 +111,7 @@
                                     <TextBlock DockPanel.Dock="Right"
                                                Text="{Binding CreatedAt, StringFormat=HH:mm:ss}"
                                                FontFamily="{DynamicResource MonoFontFamily}"
-                                               FontSize="10"
+                                               FontSize="11"
                                                Foreground="{DynamicResource TextMutedBrush}" />
                                     <TextBlock Text="{Binding SenderName}"
                                                FontSize="{StaticResource FontSizeCaption}"

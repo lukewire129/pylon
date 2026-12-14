@@ -6,9 +6,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const lib = require('../../src/Pylon/Assets/plugins/worktree-hygiene/lib.js');
+const lib = require('../../plugins/worktree-hygiene/lib.js');
 
-const pluginDir = path.join(__dirname, '../../src/Pylon/Assets/plugins/worktree-hygiene');
+const pluginDir = path.join(__dirname, '../../plugins/worktree-hygiene');
 const NOW = Date.parse('2026-12-14T12:00:00Z');
 
 function row(id, overrides = {}) {

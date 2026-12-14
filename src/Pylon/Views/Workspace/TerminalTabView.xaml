@@ -62,7 +62,7 @@
                                         Cursor="Hand"
                                         Foreground="{DynamicResource TextMutedBrush}"
                                         AutomationProperties.Name="터미널 좌우 분할">
-                                    <ui:SymbolIcon Symbol="SplitVertical20" FontSize="12" />
+                                    <ui:SymbolIcon Symbol="SplitVertical20" FontSize="13" />
                                 </Button>
                                 <Button Command="{Binding SplitVerticalCommand}"
                                         ToolTip="터미널 위/아래 분할 (Alt+Shift+-)"
@@ -72,7 +72,7 @@
                                         Cursor="Hand"
                                         Foreground="{DynamicResource TextMutedBrush}"
                                         AutomationProperties.Name="터미널 위아래 분할">
-                                    <ui:SymbolIcon Symbol="SplitHorizontal20" FontSize="12" />
+                                    <ui:SymbolIcon Symbol="SplitHorizontal20" FontSize="13" />
                                 </Button>
                                 <Button Visibility="{Binding CanCloseSelf, Converter={StaticResource BoolToVisibility}}"
                                         Command="{Binding CloseCurrentPaneCommand}"
@@ -82,7 +82,7 @@
                                         Padding="4,1"
                                         Cursor="Hand"
                                         Foreground="{DynamicResource TextMutedBrush}"
-                                        FontSize="12.5"
+                                        FontSize="13.5"
                                         Content="×"
                                         AutomationProperties.Name="분할 터미널 닫기" />
                             </StackPanel>
@@ -96,7 +96,7 @@
                                           Margin="0,0,6,0"
                                           Style="{StaticResource AgentLogoPathStyle}" />
                                     <ui:SymbolIcon Symbol="WindowConsole20"
-                                                   FontSize="12"
+                                                   FontSize="13"
                                                    Margin="0,0,6,0"
                                                    Foreground="{DynamicResource TextMutedBrush}"
                                                    VerticalAlignment="Center">
@@ -112,7 +112,7 @@
                                         </ui:SymbolIcon.Style>
                                     </ui:SymbolIcon>
                                     <TextBlock Text="{Binding PaneDisplayName}"
-                                               FontSize="11"
+                                               FontSize="12"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}"
                                                VerticalAlignment="Center" />
@@ -120,7 +120,7 @@
 
                                 <TextBlock Text="{Binding WorkingDirectory}"
                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                           FontSize="10.5"
+                                           FontSize="11.5"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            Margin="8,0,0,0"
                                            TextTrimming="CharacterEllipsis"

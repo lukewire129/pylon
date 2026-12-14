@@ -19,19 +19,32 @@
 
 ## 설정 · 카드 계약
 
-- **설정**: `plugin.json`의 `config`(string/number/select/lines)로 입력 항목을 선언하면 Pylon가 관리 창에 폼을 그립니다. 저장하면 `~/.pylon/plugin-data/<id>/config.json`에 쓰고 플러그인을 재시작합니다.
+- **소스와 설치**: 플러그인은 앱에 들어 있지 않고 git 저장소의 `plugins/` 폴더에서 받습니다. 기본 소스는 이 앱의 저장소(`PluginCatalog.DefaultSourceUrl`)이고, 카탈로그의 `소스 관리`에서 저장소 URL(`https://github.com/owner/repo`, GitLab/Enterprise 주소, `#브랜치` 가능)을 더 추가할 수 있습니다. 목록과 내려받기는 `gh`(GitHub) / `glab`(GitLab) CLI의 로그인으로 하므로 private 저장소도 됩니다(Pylon은 토큰을 다루지 않습니다). 카탈로그는 `~/.pylon/plugin-catalog/`에 캐시되어 오프라인에서도 보이고, 앱 시작과 카탈로그의 `새로고침`, 30분이 지난 뒤 카탈로그를 열 때 다시 읽습니다. 사이드바 플러그인 줄의 아이콘 → 메인 영역 전체 화면에 카드로 나열되고, `설치`를 눌러야 파일을 내려받아 `~/.pylon/plugins`에 놓고 켭니다(설정이 필요하면 설정 페이지가 바로 열림). 설치한 폴더의 `.pylon-source.json`에 출처와 내용 지문이 기록되고, 소스에서 바뀌면 `업데이트`가 뜨며 누를 때만 적용됩니다(켜기/끄기·설정·데이터는 유지). `제거`는 카탈로그에서 설치한 것만 지웁니다(설정과 데이터는 남김). 직접 만든 플러그인 폴더는 지우지 않습니다.
+- **저장소 규칙**: `plugins/<id>/plugin.json`이 있는 폴더가 플러그인이고 폴더 이름이 `id`입니다. 폴더당 파일 200개·24MB(파일당 6MB) 이하이며, 경로가 폴더 밖을 가리키는 파일과 `.pylon-source.json`은 무시합니다. 소스를 추가하는 것은 그 저장소의 코드를 이 PC에서 실행하겠다는 뜻이므로 신뢰하는 저장소만 추가하세요.
+- **이미지**: `plugin.json`의 `"image": "cover.png"`(플러그인 폴더 안의 png/jpg/gif/bmp)를 카탈로그 카드와 상세에 보여 줍니다. 없으면 이름 첫 글자 타일이 나옵니다.
+- **팝업**: 카탈로그에서 카드를 누르면 그 플러그인의 팝업이 열립니다. 첫 페이지는 설명(설치·제거·켜기/끄기·카드 열기·로그), `설정` 버튼으로 같은 팝업 안에서 설정 페이지로 바뀌고 `설명으로`로 돌아옵니다. 설정이 있는 플러그인은 설치 직후 설정 페이지가 바로 열립니다.
+- **설정**: `plugin.json`의 `config`(string/number/select/lines/list)로 입력 항목을 선언하면 Pylon가 팝업의 설정 페이지에 폼을 그립니다.
+- **카드가 관리하는 설정(`hidden`)**: 항목에 `"hidden": true`를 주면 Pylon 설정 폼에 나오지 않고, 저장된 값은 폼을 저장해도 그대로 유지됩니다. 카드 페이지가 직접 편집합니다: `window.pylon.send({ type: 'config-get' })`로 현재 값을 요청하면 `{ type: 'config', config: { <키>: 값 } }`이 오고, `send({ type: 'config-save', key, value })`로 저장하면(Pylon이 검증·저장·플러그인 재시작) `{ type: 'config-saved', ok, errors, message }`가 옵니다. `send({ type: 'discover', id, values })`는 discover 스크립트를 한 번 실행해 `{ type: 'discover-result', id, ok, options, message }`로 답합니다(`values`는 문자열만, 각 500자). `hidden`으로 선언한 항목만 카드에서 바꿀 수 있고 64KB까지입니다.
+- **하위 항목(`list`)**: `"type": "list"`와 `"fields": [...]`(중첩 list 불가)를 두면 사용자가 항목을 추가·삭제하는 목록이 됩니다. `itemTitle`(예: `"{kind} {host}"`), `addLabel`로 제목과 추가 버튼 문구를 정하고, `config.json`에는 객체 배열로 저장됩니다. 항목 안의 `picker` 필드는 그 항목의 값(`PYLON_PLUGIN_CONFIG`)만 discover 스크립트에 넘깁니다. 필요 도구는 `"eachIn": "<list 키>"`로 항목마다 선언할 수 있습니다. 저장하면 `~/.pylon/plugin-data/<id>/config.json`에 쓰고 플러그인을 재시작합니다.
+- **목록에서 고르기**: `lines` 항목에 `"picker": true`와 루트의 `"discover": { "entry": "discover.js" }`를 두면 `목록에서 고르기` 버튼이 생깁니다. 클릭할 때 Pylon이 `node discover.js`를 한 번 실행하고(환경변수 `PYLON_PLUGIN_CONFIG`에 저장 전 폼 값 JSON), stdout의 `{ "options": [{ "value", "label", "group" }], "warnings": [], "error": null }`을 체크박스 목록(검색·전체 선택)으로 보여 줍니다. 적용하면 목록에 있는 항목만 줄에 더하거나 빼고, 손으로 쓴 다른 줄은 그대로 둡니다. 60초·2MB·2000개 제한.
 - **필요 도구**: `requires.tools`는 `gh`, `glab`만 허용하며, `when`으로 선택한 호스트에 따라 필요 여부가 정해집니다. Pylon는 설치와 `auth status` 로그인만 확인합니다.
 - **데이터**: 플러그인은 결과를 `~/.pylon/plugin-data/<id>/items.json`에 씁니다. 카드 창은 이 파일을 읽어 WebView2로 전달하고, 카드 페이지(`card.entry`)는 `window.pylon.onData / open` 두 가지만 쓸 수 있습니다(외부 네트워크 차단).
 
-## 내장 플러그인
+## 기본 소스의 플러그인
 
 | 플러그인 | 역할 |
 | --- | --- |
-| `repo-watch` | GitHub/GitLab 열린 이슈·PR/MR 감시 |
-| `session-journal` | 어제 세션 아침 브리핑 (읽기 전용) |
+| `repo-watch` | GitHub/GitLab 열린 이슈·PR/MR 감시 (여러 서버 동시 지원) |
+| `session-journal` | 에이전트 세션 브리핑 — 종료되지 않은 작업·질문 대기·완료 요약 (읽기 전용) |
 | `worktree-hygiene` | 정리해도 되는 워크트리와 디스크 사용량 (읽기 전용) |
 
-### 아침 브리핑
+### 레포지토리 알림: 서버별 하위 항목
+
+서버와 레포별 설정은 Pylon 설정 팝업이 아니라 **레포지토리 알림 카드 안**에서 모두 관리합니다(`plugin.json`의 설정이 모두 `hidden`이므로 팝업에는 `설정` 버튼 없이 `카드 열기`만 표시됩니다). 사이드바의 `카드 열기`로 카드를 열면 왼쪽에 등록된 서버 목록(GH/GL, 서버 주소, 레포·항목 수)이 보이고, 서버를 누르면 그 서버의 이슈·PR만 필터링됩니다. `+ 서버 추가`에서 `종류`(GitHub/GitLab), `서버 주소`(비우면 github.com / gitlab.com, Enterprise·셀프 호스팅이면 주소), `감시할 레포`를 정하고, 서버마다 `목록에서 고르기`로 그 서버에서 로그인된 gh/glab 계정이 접근할 수 있는 레포(보관됨 제외)를 가져와 고를 수 있습니다. 추가된 레포마다 `가져올 종류`(전체·PR/MR·이슈)와 `확인 간격`(기본 240초, 최소 60초)을 따로 지정할 수 있으며, `편집`으로 바꾸고 편집 화면의 `서버 삭제`(한 번 더 눌러 확인)로 지웁니다.
+
+같은 경로가 두 서버에 있으면 카드의 레포 필터와 항목 id에 `호스트:경로`가 붙습니다. 필요한 도구는 서버 항목에서 정해집니다: github 서버가 있으면 `gh`, gitlab 서버가 있으면 `glab`(그 서버 주소로 로그인 확인). 이전 버전의 평평한 설정(`host`·`gitlabHost`·`repos`)은 `sources`가 없을 때 그대로 읽습니다.
+
+### 세션 브리핑
 
 코어가 훅 기록으로 요약(`version` 1)을 만들어 `plugin-data/session-journal/summary.json`에 넣습니다. 플러그인은 그 파일만 읽고, 세션을 여는 일은 코어가 합니다. 활동 기록과 토큰은 플러그인 폴더에 복사하지 않습니다.
 

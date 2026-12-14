@@ -4,6 +4,7 @@ using Pylon.Adapters;
 using Pylon.Windows;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
+using Pylon.Core.Plugins.Catalog;
 using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Plugins.WorktreeHygiene;
@@ -52,6 +53,7 @@ public partial class App : Application
     public static WpfThemeAdapter? ThemeAdapter { get; private set; }
     public static PluginSidebarViewModel? PluginSidebar { get; private set; }
     public static IAgentStartService? AgentStart { get; private set; }
+    public static IPluginService? Plugins { get; private set; }
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -109,12 +111,16 @@ public partial class App : Application
             {
                 // Node detection spawns a process, so keep it off the UI thread.
                 var plugins = _host.Services.GetRequiredService<IPluginService>();
+                Plugins = plugins;
                 _ = Task.Run(() =>
                 {
                     try
                     {
                         plugins.Refresh();
                         plugins.StartEnabled();
+                        // Reads the plugin sources (gh / glab) for new plugins and updates; a failure only shows in the catalog's status line.
+                        plugins.RefreshCatalog();
+                        plugins.Refresh();
                     }
                     catch (Exception ex)
                     {
@@ -280,15 +286,21 @@ public partial class App : Application
         var pluginRoot = !string.IsNullOrWhiteSpace(statePathOverride)
             ? System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(statePathOverride.Trim()))
             : null;
+#if DEBUG
+        var devPluginsDir = pluginRoot is null ? FindWorkspacePluginsDirectory() : null;
+#else
+        string? devPluginsDir = null;
+#endif
         services.AddSingleton<IPluginProcessLauncher, JobObjectPluginProcessLauncher>();
         services.AddSingleton<INodeRuntimeProbe>(_ => new NodeRuntimeProbe());
         services.AddSingleton<IPluginService>(sp => new PluginService(
             sp.GetRequiredService<IPluginProcessLauncher>(),
             sp.GetRequiredService<INodeRuntimeProbe>(),
             pluginsDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins"),
-            bundledDirectory: System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "plugins"),
+            catalog: new PluginCatalog(pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-catalog")),
             dataDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-data"),
-            stateFilePath: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins.json")));
+            stateFilePath: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins.json"),
+            devPluginsDirectory: devPluginsDir));
         services.AddSingleton<PluginSidebarViewModel>();
         services.AddSingleton<IAgentStartService>(sp => new AgentStartService(
             sp.GetRequiredService<IWorkspaceStateService>(),
@@ -328,6 +340,32 @@ public partial class App : Application
             }
         };
     }
+
+#if DEBUG
+    private static string? FindWorkspacePluginsDirectory()
+    {
+        try
+        {
+            var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+            for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+            {
+                var candidate = System.IO.Path.Combine(dir.FullName, "plugins");
+                if (System.IO.Directory.Exists(candidate)
+                    && System.IO.Directory.EnumerateDirectories(candidate)
+                        .Any(sub => System.IO.File.Exists(System.IO.Path.Combine(sub, PluginManifestParser.FileName))))
+                {
+                    return candidate;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore probe errors; fall back to ~/.pylon/plugins only.
+        }
+
+        return null;
+    }
+#endif
 
     private static string? ParseCliOption(string[] args, string optionName)
     {

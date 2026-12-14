@@ -24,7 +24,7 @@ public partial class PluginSidebarSection : UserControl
     {
         if (DataContext is PluginSidebarViewModel vm)
         {
-            PluginManagerWindow.ShowSingle(Window.GetWindow(this), vm);
+            vm.OpenCatalogCommand.Execute(null);
         }
     }
 }

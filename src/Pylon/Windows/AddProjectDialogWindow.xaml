@@ -38,12 +38,14 @@
                                VerticalAlignment="Center" />
                 </DockPanel>
 
-                <TextBlock Text="소속 그룹" Style="{StaticResource FormLabelTextStyle}" />
-                <ComboBox ItemsSource="{Binding AvailableProjectGroups}"
-                          SelectedItem="{Binding SelectedProjectGroupForAdd, Mode=TwoWay}"
-                          DisplayMemberPath="Name"
-                          Margin="0,0,0,12"
-                          AutomationProperties.Name="소속 작업공간 그룹 선택" />
+                <StackPanel Visibility="{Binding HasCustomProjectGroups, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="소속 그룹 (선택)" Style="{StaticResource FormLabelTextStyle}" />
+                    <ComboBox ItemsSource="{Binding AvailableProjectGroups}"
+                              SelectedItem="{Binding SelectedProjectGroupForAdd, Mode=TwoWay}"
+                              DisplayMemberPath="Name"
+                              Margin="0,0,0,12"
+                              AutomationProperties.Name="소속 작업공간 그룹 선택" />
+                </StackPanel>
 
                 <TextBlock Text="작업공간 폴더 경로" Style="{StaticResource FormLabelTextStyle}" />
                 <Grid Margin="0,0,0,8">

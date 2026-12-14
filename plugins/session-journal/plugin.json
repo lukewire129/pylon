@@ -1,0 +1,9 @@
+{
+  "id": "session-journal",
+  "name": "세션 브리핑",
+  "version": "0.0.1",
+  "description": "에이전트 세션의 종료되지 않은 작업, 질문 대기, 완료된 일, 쿼터를 읽기 전용 카드로 요약해 보여 줍니다. 요약은 Pylon이 만들고, 이 플러그인은 네트워크를 쓰지 않습니다.",
+  "requires": { "node": ">=22" },
+  "run": { "command": "node", "args": ["main.js"] },
+  "card": { "title": "세션 브리핑", "entry": "ui/index.html" }
+}

@@ -39,14 +39,19 @@ public static class PluginItems
                     ? l.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
                     : [];
 
-                if (hostKind.Length == 0 || hostName.Length == 0 || Str(el, "repo").Length == 0
+                // A plugin that watches several servers states the host per item; older snapshots only have the file-level one.
+                var itemHost = Str(el, "host");
+                var itemHostName = Str(el, "hostName");
+                var rowHostKind = itemHost.Length > 0 ? itemHost : hostKind;
+                var rowHostName = itemHostName.Length > 0 ? itemHostName : hostName;
+                if (rowHostKind.Length == 0 || rowHostName.Length == 0 || Str(el, "repo").Length == 0
                     || !el.TryGetProperty("number", out var num) || !num.TryGetInt32(out var number) || number <= 0)
                 {
                     return null;
                 }
 
                 return new AgentStartItem(
-                    pluginId, itemId, kind, hostKind, hostName, Str(el, "repo"), number,
+                    pluginId, itemId, kind, rowHostKind, rowHostName, Str(el, "repo"), number,
                     Str(el, "title"), Str(el, "author"), labels, Str(el, "url"), Str(el, "body"),
                     Bool(el, "draft"), Bool(el, "fromFork"), Str(el, "branch"), Str(el, "ci"), Str(el, "review"));
             }

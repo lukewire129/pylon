@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Pylon.Core.Plugins.Catalog;
 using Pylon.Core.Services;
 
 namespace Pylon.Core.Plugins;
@@ -30,7 +31,12 @@ public sealed record PluginInfo(
     bool HasCard,
     string Directory,
     IReadOnlyList<string> ToolLines,
-    int BadgeCount = 0)
+    int BadgeCount = 0,
+    bool IsInstalled = true,
+    bool CanUninstall = false,
+    string? ImagePath = null,
+    bool HasUpdate = false,
+    string? SourceName = null)
 {
     public bool CanToggle => IsEnabled || Status is not (PluginStatus.Unavailable or PluginStatus.NeedsSetup);
 }
@@ -58,10 +64,29 @@ public interface IPluginService : IDisposable
     /// <summary>Starts every plugin the user switched on (call once at app start).</summary>
     void StartEnabled();
     bool SetEnabled(string id, bool enabled);
+    /// <summary>Downloads a catalog plugin into the plugins folder and switches it on (it starts once its settings are filled in). Blocks: call off the UI thread.</summary>
+    CatalogOperationResult Install(string id);
+    /// <summary>Replaces an installed plugin with the catalog's newer files; it keeps its on/off state, settings and data. Blocks.</summary>
+    CatalogOperationResult Update(string id);
+    /// <summary>Stops an installed catalog plugin and removes its files (settings and data are kept).</summary>
+    CatalogOperationResult Uninstall(string id);
+
+    IReadOnlyList<PluginSourceInfo> Sources { get; }
+    DateTimeOffset? CatalogRefreshed { get; }
+    /// <summary>Reads every plugin source (gh / glab) and updates the catalog. Blocks: call off the UI thread.</summary>
+    void RefreshCatalog();
+    CatalogOperationResult AddSource(string url);
+    bool RemoveSource(string sourceId);
     IReadOnlyList<string> GetLogs(string id);
     PluginConfigView? GetConfig(string id);
     /// <summary>Validates and stores the settings, re-checks required tools and restarts the plugin if it is on.</summary>
     PluginConfigSaveResult SaveConfig(string id, IReadOnlyDictionary<string, string> values);
+    /// <summary>Current values of the fields the plugin's own card page manages (manifest "hidden": true), as stored JSON text.</summary>
+    IReadOnlyDictionary<string, string>? GetManagedConfig(string id);
+    /// <summary>Saves one card-managed field (a list as JSON) like the settings form would: validates, writes, restarts the plugin.</summary>
+    PluginConfigSaveResult SaveManagedConfig(string id, string key, string json);
+    /// <summary>Runs the plugin's discover script with the (unsaved) form values and returns what it offers to pick from. Blocks: call off the UI thread.</summary>
+    PluginDiscoverResult Discover(string id, IReadOnlyDictionary<string, string> values);
     PluginCardInfo? GetCard(string id);
     /// <summary>Re-reads badgeCount from each running plugin's items.json and notifies listeners if any changed.</summary>
     void RefreshBadges();
@@ -82,6 +107,7 @@ public sealed class PluginService : IPluginService
         public string Directory = "";
         public PluginManifest? Manifest;
         public string? ManifestError;
+        public PluginInstallMarker? Marker;
         public Dictionary<string, string> Config = new(StringComparer.Ordinal);
         public IPluginProcess? Process;
         public int Generation;
@@ -103,17 +129,20 @@ public sealed class PluginService : IPluginService
     private readonly List<IPluginProcess> _graveyard = [];
     private readonly IPluginProcessLauncher _launcher;
     private readonly INodeRuntimeProbe _nodeProbe;
-    private readonly string? _bundledDirectory;
+    private readonly IPluginCatalog? _catalog;
     private readonly string _dataDirectory;
     private readonly string _stateFilePath;
+    private readonly string? _devPluginsDirectory;
     private readonly TimeSpan[] _backoff;
     private readonly IPluginToolChecker _toolChecker;
+    private readonly IPluginDiscoverRunner _discoverRunner;
     private readonly Dictionary<string, PluginToolStatus> _toolStatus = new(StringComparer.Ordinal);
     private readonly Timer? _badgeTimer;
     private int _badgePollBusy;
     private bool _disposed;
     private bool _started;
     private IReadOnlyList<PluginInfo> _snapshot = [];
+    private List<PluginInfo> _available = [];
 
     public string PluginsDirectory { get; }
     public NodeRuntimeInfo Node { get; private set; } = NodeRuntimeInfo.Missing;
@@ -124,19 +153,28 @@ public sealed class PluginService : IPluginService
         IPluginProcessLauncher launcher,
         INodeRuntimeProbe nodeProbe,
         string? pluginsDirectory = null,
-        string? bundledDirectory = null,
+        IPluginCatalog? catalog = null,
         string? dataDirectory = null,
         string? stateFilePath = null,
         TimeSpan[]? restartBackoff = null,
         IPluginToolChecker? toolChecker = null,
-        TimeSpan? badgePollInterval = null)
+        TimeSpan? badgePollInterval = null,
+        IPluginDiscoverRunner? discoverRunner = null,
+        string? devPluginsDirectory = null)
     {
+        _discoverRunner = discoverRunner ?? new NodePluginDiscoverRunner();
         _toolChecker = toolChecker ?? new PluginToolChecker();
         _backoff = restartBackoff is { Length: > 0 } ? restartBackoff : DefaultBackoff;
         _launcher = launcher;
         _nodeProbe = nodeProbe;
         PluginsDirectory = pluginsDirectory ?? Path.Combine(PylonPaths.UserRootDirectory, "plugins");
-        _bundledDirectory = bundledDirectory;
+        _devPluginsDirectory = string.IsNullOrWhiteSpace(devPluginsDirectory) ? null : devPluginsDirectory;
+        _catalog = catalog;
+        if (_catalog is not null)
+        {
+            _catalog.Changed += OnCatalogChanged;
+        }
+
         _dataDirectory = dataDirectory ?? Path.Combine(PylonPaths.UserRootDirectory, "plugin-data");
         _stateFilePath = stateFilePath ?? Path.Combine(PylonPaths.UserRootDirectory, "plugins.json");
         LoadEnabledState();
@@ -151,6 +189,7 @@ public sealed class PluginService : IPluginService
     public void Refresh()
     {
         var node = _nodeProbe.Probe();
+        SyncNewerDevPlugins();
         List<Slot> removed = [];
         List<(string Name, string? Host)> needed;
 
@@ -162,7 +201,6 @@ public sealed class PluginService : IPluginService
             }
 
             Node = node;
-            SyncBundledPlugins();
 
             var found = new HashSet<string>(StringComparer.Ordinal);
             if (Directory.Exists(PluginsDirectory))
@@ -170,6 +208,11 @@ public sealed class PluginService : IPluginService
                 foreach (var dir in Directory.GetDirectories(PluginsDirectory))
                 {
                     var id = Path.GetFileName(dir);
+                    if (id.StartsWith('.'))
+                    {
+                        continue;
+                    }
+
                     found.Add(id);
                     if (!_slots.TryGetValue(id, out var slot))
                     {
@@ -181,6 +224,7 @@ public sealed class PluginService : IPluginService
                     var parsed = PluginManifestParser.ParseFile(dir);
                     slot.Manifest = parsed.Manifest;
                     slot.ManifestError = parsed.Error;
+                    slot.Marker = PluginInstallMarker.Read(dir);
                     slot.Config = parsed.Manifest is null
                         ? new Dictionary<string, string>(StringComparer.Ordinal)
                         : PluginConfig.Load(parsed.Manifest, _dataDirectory);
@@ -194,6 +238,7 @@ public sealed class PluginService : IPluginService
             }
 
             needed = _slots.Values.SelectMany(ActiveTools).ToList();
+            _available = ScanAvailable();
         }
 
         // `gh auth status` and friends start processes: never under the lock.
@@ -298,6 +343,210 @@ public sealed class PluginService : IPluginService
         return true;
     }
 
+    private void OnCatalogChanged()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _available = ScanAvailable();
+        }
+
+        PublishSnapshot();
+    }
+
+    public IReadOnlyList<PluginSourceInfo> Sources => _catalog?.Sources ?? [];
+    public DateTimeOffset? CatalogRefreshed => _catalog?.LastRefreshed;
+
+    public void RefreshCatalog() => _catalog?.Refresh();
+
+    public CatalogOperationResult AddSource(string url)
+        => _catalog?.AddSource(url) ?? new CatalogOperationResult(false, "플러그인 소스를 사용할 수 없습니다.");
+
+    public bool RemoveSource(string sourceId) => _catalog?.RemoveSource(sourceId) ?? false;
+
+    public CatalogOperationResult Install(string id) => InstallCore(id, isUpdate: false);
+
+    public CatalogOperationResult Update(string id) => InstallCore(id, isUpdate: true);
+
+    private string StagingRoot
+        => Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(PluginsDirectory))) ?? PluginsDirectory, "plugin-staging");
+
+    private CatalogOperationResult InstallCore(string id, bool isUpdate)
+    {
+        var failed = (string message) => new CatalogOperationResult(false, message);
+        CatalogPlugin? entry;
+        lock (_gate)
+        {
+            if (_disposed || _catalog is null)
+            {
+                return failed("플러그인 소스를 사용할 수 없습니다.");
+            }
+
+            entry = _catalog.Plugins.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+        }
+
+        if (entry is null)
+        {
+            return failed("카탈로그에서 찾을 수 없는 플러그인입니다. 새로고침 후 다시 시도해 주세요.");
+        }
+
+        // Download first, into a staging folder: nothing of the running plugin changes until the files are complete.
+        var staging = Path.Combine(StagingRoot, Guid.NewGuid().ToString("N"));
+        var staged = Path.Combine(staging, id);
+        try
+        {
+            var download = _catalog!.Download(entry, staged);
+            if (!download.Succeeded)
+            {
+                return download;
+            }
+
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return failed("종료 중입니다.");
+                }
+
+                if (_slots.TryGetValue(id, out var slot))
+                {
+                    StopLocked(slot); // files are about to change; it restarts below if enabled
+                }
+            }
+
+            DrainGraveyard();
+            var target = Path.Combine(PluginsDirectory, id);
+            try
+            {
+                if (Directory.Exists(target))
+                {
+                    Directory.Delete(target, recursive: true);
+                }
+
+                Directory.CreateDirectory(PluginsDirectory);
+                Directory.Move(staged, target);
+            }
+            catch (Exception ex)
+            {
+                return failed($"설치 폴더를 바꾸지 못했습니다: {ex.Message}");
+            }
+
+            lock (_gate)
+            {
+                if (!isUpdate)
+                {
+                    _enabled.Add(id);
+                    SaveEnabledState();
+                }
+
+                if (_slots.TryGetValue(id, out var existing))
+                {
+                    existing.Failures = 0;
+                    existing.Failed = false;
+                }
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(staging);
+        }
+
+        Refresh();
+        return new CatalogOperationResult(true, string.Empty);
+    }
+
+    public CatalogOperationResult Uninstall(string id)
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_slots.TryGetValue(id, out var slot))
+            {
+                return new CatalogOperationResult(false, "설치된 플러그인이 아닙니다.");
+            }
+
+            if (!CanUninstallLocked(slot))
+            {
+                // A folder the user made themselves is never deleted from here.
+                return new CatalogOperationResult(false, "카탈로그에서 설치한 플러그인만 제거할 수 있습니다.");
+            }
+
+            StopLocked(slot);
+            _enabled.Remove(id);
+            SaveEnabledState();
+        }
+
+        DrainGraveyard();
+        try
+        {
+            var target = Path.Combine(PluginsDirectory, id);
+            if (Directory.Exists(target))
+            {
+                Directory.Delete(target, recursive: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            return new CatalogOperationResult(false, $"파일을 지우지 못했습니다: {ex.Message}");
+        }
+
+        Refresh();
+        return new CatalogOperationResult(true, string.Empty);
+    }
+
+    /// <summary>Installed from a catalog (marker), or an older copy of a plugin the catalog still offers (requires _gate).</summary>
+    private bool CanUninstallLocked(Slot slot)
+        => slot.Marker is not null || (_catalog?.Plugins.Any(p => string.Equals(p.Id, slot.Id, StringComparison.Ordinal)) ?? false);
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch
+        {
+            // Leftover staging files are harmless; the next install uses a new folder.
+        }
+    }
+
+    private static string? ResolveImage(string directory, PluginManifest manifest)
+    {
+        if (manifest.Image is null)
+        {
+            return null;
+        }
+
+        var full = Path.GetFullPath(Path.Combine(directory, manifest.Image));
+        return File.Exists(full) ? full : null;
+    }
+
+    /// <summary>Catalog plugins that are not installed yet; the first source that offers an id wins (requires _gate).</summary>
+    private List<PluginInfo> ScanAvailable()
+    {
+        var list = new List<PluginInfo>();
+        foreach (var plugin in (_catalog?.Plugins ?? []).GroupBy(p => p.Id, StringComparer.Ordinal).Select(g => g.First()))
+        {
+            if (_slots.ContainsKey(plugin.Id))
+            {
+                continue;
+            }
+
+            var tools = plugin.Tools.Select(n => $"필요 도구: {n}").ToList();
+            list.Add(new PluginInfo(plugin.Id, plugin.Name, plugin.Version, plugin.Description, false, PluginStatus.Disabled,
+                "설치 안 됨", plugin.HasCard, string.Empty, tools, 0, IsInstalled: false,
+                ImagePath: plugin.ImagePath, SourceName: plugin.SourceName));
+        }
+
+        return list;
+    }
+
     public PluginConfigView? GetConfig(string id)
     {
         lock (_gate)
@@ -311,9 +560,49 @@ public sealed class PluginService : IPluginService
         }
     }
 
-    public PluginConfigSaveResult SaveConfig(string id, IReadOnlyDictionary<string, string> values)
+    public IReadOnlyDictionary<string, string>? GetManagedConfig(string id)
+    {
+        lock (_gate)
+        {
+            if (!_slots.TryGetValue(id, out var slot) || slot.Manifest is null)
+            {
+                return null;
+            }
+
+            return slot.Manifest.ConfigFields.Where(f => f.Hidden)
+                .ToDictionary(f => f.Key, f => slot.Config.TryGetValue(f.Key, out var v) ? v : string.Empty, StringComparer.Ordinal);
+        }
+    }
+
+    public PluginConfigSaveResult SaveManagedConfig(string id, string key, string json)
+    {
+        Dictionary<string, string> values;
+        lock (_gate)
+        {
+            if (_disposed || !_slots.TryGetValue(id, out var slot) || slot.Manifest is null)
+            {
+                return new PluginConfigSaveResult(false, new Dictionary<string, string> { [""] = "플러그인을 찾을 수 없습니다." });
+            }
+
+            var field = slot.Manifest.ConfigFields.FirstOrDefault(f => f.Hidden && string.Equals(f.Key, key, StringComparison.Ordinal));
+            if (field is null)
+            {
+                return new PluginConfigSaveResult(false, new Dictionary<string, string> { [""] = "카드에서 바꿀 수 없는 설정입니다." });
+            }
+
+            values = new Dictionary<string, string>(slot.Config, StringComparer.Ordinal)
+            {
+                [key] = field.Type == PluginConfigFieldType.List ? PluginConfig.FormatItems(field, PluginConfig.ParseItems(json)) : json,
+            };
+        }
+
+        return SaveConfig(id, values);
+    }
+
+    public PluginConfigSaveResult SaveConfig(string id, IReadOnlyDictionary<string, string> submitted)
     {
         PluginManifest manifest;
+        IReadOnlyDictionary<string, string> values;
         lock (_gate)
         {
             if (_disposed || !_slots.TryGetValue(id, out var existing) || existing.Manifest is null)
@@ -322,6 +611,14 @@ public sealed class PluginService : IPluginService
             }
 
             manifest = existing.Manifest;
+            // Fields the form does not show (managed by the plugin's card) keep their stored value.
+            var merged = new Dictionary<string, string>(existing.Config, StringComparer.Ordinal);
+            foreach (var (k, v) in submitted)
+            {
+                merged[k] = v;
+            }
+
+            values = merged;
         }
 
         var errors = PluginConfig.Validate(manifest, values);
@@ -383,6 +680,36 @@ public sealed class PluginService : IPluginService
         return new PluginConfigSaveResult(true, new Dictionary<string, string>());
     }
 
+    public PluginDiscoverResult Discover(string id, IReadOnlyDictionary<string, string> values)
+    {
+        string scriptPath, directory, nodePath;
+        lock (_gate)
+        {
+            if (_disposed || !_slots.TryGetValue(id, out var slot) || slot.Manifest?.Discover is not { } entry)
+            {
+                return PluginDiscoverResult.Fail("이 플러그인은 목록 가져오기를 지원하지 않습니다.");
+            }
+
+            if (!Node.IsAvailable || Node.Path is null)
+            {
+                return PluginDiscoverResult.Fail("Node.js가 설치되어 있지 않습니다.");
+            }
+
+            directory = slot.Directory;
+            scriptPath = Path.GetFullPath(Path.Combine(slot.Directory, entry));
+            nodePath = Node.Path;
+        }
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["PYLON_PLUGIN_ID"] = id,
+            ["PYLON_PLUGIN_DIR"] = directory,
+            ["PYLON_PLUGIN_DATA_DIR"] = Path.Combine(_dataDirectory, id),
+            ["PYLON_PLUGIN_CONFIG"] = JsonSerializer.Serialize(values),
+        };
+        return _discoverRunner.Run(nodePath, scriptPath, directory, env, TimeSpan.FromSeconds(60));
+    }
+
     public PluginCardInfo? GetCard(string id)
     {
         lock (_gate)
@@ -436,6 +763,11 @@ public sealed class PluginService : IPluginService
             }
 
             _disposed = true;
+            if (_catalog is not null)
+            {
+                _catalog.Changed -= OnCatalogChanged;
+            }
+
             foreach (var slot in _slots.Values)
             {
                 StopLocked(slot);
@@ -508,6 +840,32 @@ public sealed class PluginService : IPluginService
 
         foreach (var req in slot.Manifest.ToolRequirements)
         {
+            if (req.EachIn is not null)
+            {
+                // One requirement per item of a list field whose [when] matches; the host comes from that item.
+                if (slot.Config.TryGetValue(req.EachIn, out var listJson))
+                {
+                    foreach (var item in PluginConfig.ParseItems(listJson))
+                    {
+                        if (req.WhenKey is not null
+                            && !(item.TryGetValue(req.WhenKey, out var itemValue) && string.Equals(itemValue, req.WhenValue, StringComparison.Ordinal)))
+                        {
+                            continue;
+                        }
+
+                        string? itemHost = null;
+                        if (req.HostConfigKey is not null && item.TryGetValue(req.HostConfigKey, out var ih) && !string.IsNullOrWhiteSpace(ih))
+                        {
+                            itemHost = ih.Trim();
+                        }
+
+                        yield return (req.Name, itemHost);
+                    }
+                }
+
+                continue;
+            }
+
             if (req.WhenKey is not null
                 && !(slot.Config.TryGetValue(req.WhenKey, out var current) && string.Equals(current, req.WhenValue, StringComparison.Ordinal)))
             {
@@ -711,8 +1069,9 @@ public sealed class PluginService : IPluginService
         lock (_gate)
         {
             _snapshot = _slots.Values
-                .OrderBy(s => s.Manifest?.Name ?? s.Id, StringComparer.CurrentCultureIgnoreCase)
                 .Select(BuildInfo)
+                .Concat(_available)
+                .OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
         }
 
@@ -755,12 +1114,20 @@ public sealed class PluginService : IPluginService
             detail = slot.RestartPending ? "재시작 대기 중" : "시작 중";
         }
 
-        var toolLines = ActiveTools(slot)
+        var toolLines = ActiveTools(slot).Distinct()
             .Select(t => _toolStatus.TryGetValue(ToolKey(t.Name, t.Host), out var st) ? st.Detail : $"{t.Name} 확인 중…")
             .ToList();
 
         var badgeCount = status == PluginStatus.Running ? slot.BadgeCount : 0;
-        return new PluginInfo(slot.Id, name, version, description, enabled, status, detail, hasCard, slot.Directory, toolLines, badgeCount);
+        var offered = _catalog?.Plugins.FirstOrDefault(p => string.Equals(p.Id, slot.Id, StringComparison.Ordinal));
+        // Installed from a catalog: newer when its files changed there. An older copy without a marker: newer when the version is higher.
+        var hasUpdate = offered is not null
+            && (slot.Marker is null ? IsNewer(offered.Version, version) : slot.Marker.SourceId == offered.SourceId && slot.Marker.Stamp != offered.Stamp);
+        return new PluginInfo(slot.Id, name, version, description, enabled, status, detail, hasCard, slot.Directory, toolLines, badgeCount, true,
+            CanUninstallLocked(slot),
+            slot.Manifest is null ? null : ResolveImage(slot.Directory, slot.Manifest),
+            hasUpdate,
+            slot.Marker is not null ? offered?.SourceName ?? slot.Marker.Url : offered?.SourceName);
     }
 
     private void PollBadgesTick()
@@ -871,67 +1238,180 @@ public sealed class PluginService : IPluginService
         return changed;
     }
 
-    private void SyncBundledPlugins()
-    {
-        if (string.IsNullOrWhiteSpace(_bundledDirectory) || !Directory.Exists(_bundledDirectory))
-        {
-            return;
-        }
-
-        foreach (var source in Directory.GetDirectories(_bundledDirectory))
-        {
-            try
-            {
-                var id = Path.GetFileName(source);
-                var target = Path.Combine(PluginsDirectory, id);
-                var bundled = PluginManifestParser.ParseFile(source).Manifest;
-                if (bundled is null)
-                {
-                    continue;
-                }
-
-                var installed = Directory.Exists(target) ? PluginManifestParser.ParseFile(target).Manifest : null;
-                if (installed is not null && !IsNewer(bundled.Version, installed.Version))
-                {
-                    continue;
-                }
-
-                if (_slots.TryGetValue(id, out var slot))
-                {
-                    StopLocked(slot); // files are about to change; it restarts below if enabled
-                }
-
-                CopyDirectory(source, target);
-                if (slot is not null && _enabled.Contains(id))
-                {
-                    slot.Failures = 0;
-                    slot.Failed = false;
-                }
-            }
-            catch
-            {
-                // A broken bundled copy must not block the other plugins.
-            }
-        }
-    }
-
     private static bool IsNewer(string candidate, string current)
         => Version.TryParse(candidate, out var a) && Version.TryParse(current, out var b)
             ? a > b
             : !string.Equals(candidate, current, StringComparison.Ordinal);
 
-    private static void CopyDirectory(string source, string target)
+    /// <summary>
+    /// In Debug builds, when a plugin that is already installed in <see cref="PluginsDirectory"/> also exists
+    /// in the workspace's <c>plugins/</c> folder and the workspace copy has a newer file modification timestamp
+    /// (regardless of version), copies the workspace files into the installed folder while preserving the
+    /// catalog install marker (<c>.pylon-source.json</c>).
+    /// </summary>
+    private void SyncNewerDevPlugins()
     {
-        Directory.CreateDirectory(target);
-        foreach (var file in Directory.GetFiles(source))
+        if (_devPluginsDirectory is null
+            || !Directory.Exists(_devPluginsDirectory)
+            || !Directory.Exists(PluginsDirectory)
+            || string.Equals(Path.GetFullPath(_devPluginsDirectory), Path.GetFullPath(PluginsDirectory), StringComparison.OrdinalIgnoreCase))
         {
-            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
+            return;
         }
 
-        foreach (var dir in Directory.GetDirectories(source))
+        foreach (var devDir in Directory.GetDirectories(_devPluginsDirectory))
         {
-            CopyDirectory(dir, Path.Combine(target, Path.GetFileName(dir)));
+            var id = Path.GetFileName(devDir);
+            if (id.StartsWith('.'))
+            {
+                continue;
+            }
+
+            var installedDir = Path.Combine(PluginsDirectory, id);
+            if (!Directory.Exists(installedDir))
+            {
+                continue;
+            }
+
+            var devParsed = PluginManifestParser.ParseFile(devDir);
+            var installedParsed = PluginManifestParser.ParseFile(installedDir);
+            if (!IsDevNewer(devDir, devParsed, installedDir, installedParsed))
+            {
+                continue;
+            }
+
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                if (_slots.TryGetValue(id, out var running) && running.Process is not null)
+                {
+                    StopLocked(running);
+                }
+            }
+
+            DrainGraveyard();
+            TryMirrorDevPlugin(devDir, installedDir);
         }
+    }
+
+    private static bool IsDevNewer(string devDir, PluginManifestParseResult devParsed, string installedDir, PluginManifestParseResult installedParsed)
+    {
+        if (devParsed.Manifest is null)
+        {
+            return false;
+        }
+
+        if (installedParsed.Manifest is null)
+        {
+            return true;
+        }
+
+        return LatestWriteTimeUtc(devDir) > LatestWriteTimeUtc(installedDir);
+    }
+
+    private static void TryMirrorDevPlugin(string sourceDir, string targetDir)
+    {
+        try
+        {
+            // Remove existing non-hidden files/subfolders in targetDir so deleted dev files don't linger,
+            // while preserving .pylon-source.json and other dot-prefixed metadata.
+            foreach (var file in Directory.GetFiles(targetDir))
+            {
+                if (!Path.GetFileName(file).StartsWith('.'))
+                {
+                    File.Delete(file);
+                }
+            }
+
+            foreach (var sub in Directory.GetDirectories(targetDir))
+            {
+                if (!Path.GetFileName(sub).StartsWith('.'))
+                {
+                    Directory.Delete(sub, recursive: true);
+                }
+            }
+
+            CopyDirectoryContents(sourceDir, targetDir);
+        }
+        catch
+        {
+            // Best-effort dev sync: ignore transient file locks.
+        }
+    }
+
+    private static void CopyDirectoryContents(string sourceDir, string targetDir)
+    {
+        Directory.CreateDirectory(targetDir);
+        foreach (var file in Directory.GetFiles(sourceDir))
+        {
+            var name = Path.GetFileName(file);
+            if (name.StartsWith('.'))
+            {
+                continue;
+            }
+
+            var dest = Path.Combine(targetDir, name);
+            File.Copy(file, dest, overwrite: true);
+            File.SetLastWriteTimeUtc(dest, File.GetLastWriteTimeUtc(file));
+        }
+
+        foreach (var sub in Directory.GetDirectories(sourceDir))
+        {
+            var name = Path.GetFileName(sub);
+            if (name.StartsWith('.'))
+            {
+                continue;
+            }
+
+            CopyDirectoryContents(sub, Path.Combine(targetDir, name));
+        }
+    }
+
+    private static DateTime LatestWriteTimeUtc(string directory)
+    {
+        var latest = DateTime.MinValue;
+        try
+        {
+            var stack = new Stack<string>();
+            stack.Push(directory);
+            while (stack.Count > 0)
+            {
+                var current = stack.Pop();
+                foreach (var file in Directory.EnumerateFiles(current))
+                {
+                    if (Path.GetFileName(file).StartsWith('.'))
+                    {
+                        continue;
+                    }
+
+                    var t = File.GetLastWriteTimeUtc(file);
+                    if (t > latest)
+                    {
+                        latest = t;
+                    }
+                }
+
+                foreach (var sub in Directory.EnumerateDirectories(current))
+                {
+                    if (Path.GetFileName(sub).StartsWith('.'))
+                    {
+                        continue;
+                    }
+
+                    stack.Push(sub);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore transient I/O errors; fall back to whatever timestamp was seen.
+        }
+
+        return latest;
     }
 
     private void LoadEnabledState()

@@ -413,7 +413,7 @@ public class WorktreeHygieneTests
         }
 
         Assert.NotNull(dir);
-        var pluginDir = Path.Combine(dir!.FullName, "src", "Pylon", "Assets", "plugins", "worktree-hygiene");
+        var pluginDir = Path.Combine(dir!.FullName, "plugins", "worktree-hygiene");
         var parsed = PluginManifestParser.ParseFile(pluginDir);
         Assert.True(parsed.IsValid, parsed.Error);
         Assert.Equal(WorktreeHygienePaths.PluginId, parsed.Manifest!.Id);

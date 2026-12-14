@@ -71,7 +71,7 @@
                 </Grid.ColumnDefinitions>
                 <ui:SymbolIcon Grid.Column="0"
                                Symbol="LockClosed16"
-                               FontSize="13"
+                               FontSize="14"
                                Foreground="{DynamicResource StatusWarningBrush}"
                                Margin="0,0,6,0"
                                VerticalAlignment="Center" />

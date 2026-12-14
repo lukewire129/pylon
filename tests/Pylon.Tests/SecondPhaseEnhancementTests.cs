@@ -334,4 +334,54 @@ public sealed class SecondPhaseEnhancementTests
             }
         }
     }
+
+    [Fact]
+    public async Task FreshWorkspace_HasNoDefaultGroups_AndRegistersProjectsWithoutGroupByDefault()
+    {
+        var state = new WorkspaceStateService(new GitService(), seedData: null);
+        Assert.Empty(state.GetProjectGroups());
+
+        var folderPicker = new FakeFolderPickerService();
+        var sidebar = new LeftSidebarViewModel(state, folderPicker);
+        sidebar.RefreshForScope(null);
+
+        sidebar.OpenAddProjectDialogCommand.Execute(null);
+        Assert.False(sidebar.HasCustomProjectGroups);
+        Assert.Equal(DefaultProjectGroupIds.Uncategorized, sidebar.SelectedProjectGroupForAdd?.Id);
+
+        var tempDir1 = Path.Combine(Path.GetTempPath(), $"pylon-nogrp-1-{Guid.NewGuid():N}");
+        var tempDir2 = Path.Combine(Path.GetTempPath(), $"pylon-nogrp-2-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir1);
+        Directory.CreateDirectory(tempDir2);
+        try
+        {
+            sidebar.NewProjectFolderPath = tempDir1;
+            await sidebar.ConfirmAddProjectCommand.ExecuteAsync(null);
+
+            var proj1 = Assert.Single(state.GetAllProjects());
+            Assert.Equal(DefaultProjectGroupIds.Uncategorized, proj1.GroupId);
+            var rootNode = Assert.Single(sidebar.GroupedProjects);
+            Assert.False(rootNode.ShowHeader);
+            Assert.Single(rootNode.Projects);
+
+            // Adding a custom group still keeps "그룹 없음" as the default in AddProject dialog.
+            sidebar.OpenAddGroupDialogCommand.Execute(null);
+            sidebar.NewGroupName = "내 그룹";
+            sidebar.ConfirmAddGroupCommand.Execute(null);
+
+            sidebar.OpenAddProjectDialogCommand.Execute(null);
+            Assert.True(sidebar.HasCustomProjectGroups);
+            Assert.Equal(DefaultProjectGroupIds.Uncategorized, sidebar.SelectedProjectGroupForAdd?.Id);
+
+            sidebar.NewProjectFolderPath = tempDir2;
+            await sidebar.ConfirmAddProjectCommand.ExecuteAsync(null);
+            var proj2 = state.GetAllProjects().First(p => p.RootPath.Equals(tempDir2, StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(DefaultProjectGroupIds.Uncategorized, proj2.GroupId);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir1)) Directory.Delete(tempDir1, recursive: true);
+            if (Directory.Exists(tempDir2)) Directory.Delete(tempDir2, recursive: true);
+        }
+    }
 }

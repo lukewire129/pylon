@@ -189,9 +189,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             InitialUiState = loaded.Ui;
             _lastUiState = loaded.Ui;
             _bots = loaded.Bots ?? [];
-            _projectGroups = loaded.ProjectGroups is { Count: > 0 }
-                ? loaded.ProjectGroups
-                : CreateDefaultProjectGroups();
+            _projectGroups = loaded.ProjectGroups ?? [];
             // Running/Waiting can't survive a restart (stale); finished runs keep their state so a pending
             // "검토 요청" stays until someone opens it, in this app or the `pylon` TUI.
             static bool IsStaleLive(WorktreeRunStatus s) => s is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting;
@@ -228,9 +226,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         if (seedData is not null)
         {
             _bots = seedData.Bots;
-            _projectGroups = seedData.ProjectGroups is { Count: > 0 }
-                ? seedData.ProjectGroups
-                : CreateDefaultProjectGroups();
+            _projectGroups = seedData.ProjectGroups ?? [];
             _projects = seedData.Projects;
             _worktrees = seedData.Worktrees;
             _subtasks = seedData.Subtasks;
@@ -239,7 +235,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         else
         {
             _bots = [SampleWorkspaceSeed.CreateDefaultChiefBot(_botHarnessService.GetDefaultHarnessPath("chief"))];
-            _projectGroups = CreateDefaultProjectGroups();
+            _projectGroups = [];
             _projects = [];
             _worktrees = [];
             _subtasks = [];
@@ -265,15 +261,6 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         {
             PersistState(initialUi);
         }
-    }
-
-    private static List<ProjectGroupModel> CreateDefaultProjectGroups()
-    {
-        return
-        [
-            new ProjectGroupModel(DefaultProjectGroupIds.Company, "회사 프로젝트", IsDefault: true),
-            new ProjectGroupModel(DefaultProjectGroupIds.Personal, "개인 프로젝트", IsDefault: true)
-        ];
     }
 
     public IReadOnlyList<BotModel> GetAllBots()
@@ -2856,12 +2843,13 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private string ResolveGroupIdLocked(string? requestedGroupId)
     {
         if (!string.IsNullOrWhiteSpace(requestedGroupId) &&
+            !string.Equals(requestedGroupId, DefaultProjectGroupIds.Uncategorized, StringComparison.OrdinalIgnoreCase) &&
             _projectGroups.Any(g => string.Equals(g.Id, requestedGroupId, StringComparison.OrdinalIgnoreCase)))
         {
             return requestedGroupId;
         }
 
-        return _projectGroups.FirstOrDefault()?.Id ?? DefaultProjectGroupIds.Uncategorized;
+        return DefaultProjectGroupIds.Uncategorized;
     }
 
     private static WorkStatus MapBotStatusToWorkStatus(BotStatus status)

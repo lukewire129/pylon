@@ -56,17 +56,17 @@
                                 Cursor="Hand"
                                 Foreground="{DynamicResource TextMutedBrush}"
                                 AutomationProperties.Name="문서 닫기">
-                            <ui:SymbolIcon Symbol="Dismiss12" FontSize="11" />
+                            <ui:SymbolIcon Symbol="Dismiss12" FontSize="12" />
                         </Button>
 
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <ui:SymbolIcon Symbol="Document20" FontSize="12"
+                            <ui:SymbolIcon Symbol="Document20" FontSize="13"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            Margin="0,0,5,0"
                                            VerticalAlignment="Center">
                             </ui:SymbolIcon>
                             <TextBlock Text="{Binding DocumentTitle}"
-                                       FontSize="11"
+                                       FontSize="12"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        VerticalAlignment="Center" />
@@ -78,7 +78,7 @@
                                      Visibility="{Binding IsDocumentDirty, Converter={StaticResource BoolToVisibility}}"
                                      ToolTip="저장되지 않은 변경사항 있음" />
                             <TextBlock Text="{Binding DocumentSubtitle}"
-                                       FontSize="10.5"
+                                       FontSize="11.5"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        Margin="8,0,0,0"
                                        TextTrimming="CharacterEllipsis"
@@ -110,7 +110,7 @@
                                 Padding="10,5">
                             <TextBlock x:Name="DropOverlayLabel"
                                        Text="여기에 놓아 분할 열기"
-                                       FontSize="11.5"
+                                       FontSize="12.5"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}" />
                         </Border>

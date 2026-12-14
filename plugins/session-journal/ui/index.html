@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
-<title>아침 브리핑</title>
+<title>세션 브리핑</title>
 <style>
   :root {
     --bg: #11141a; --surface: #181c24; --elevated: #1f2430; --hover: #262c3a; --border: #2a3040;
@@ -50,8 +50,8 @@
 </head>
 <body>
 <header>
-  <h1>아침 브리핑</h1>
-  <div class="sub" id="sub">어제 세션</div>
+  <h1>세션 브리핑</h1>
+  <div class="sub" id="sub">최근 세션</div>
   <div id="banner"></div>
   <div class="quotas" id="quotas"></div>
 </header>
@@ -64,7 +64,7 @@
   var SECTIONS = [
     { state: 'waiting', title: '질문 대기' },
     { state: 'unfinished', title: '남은 일' },
-    { state: 'done', title: '어제 끝낸 일' }
+    { state: 'done', title: '완료된 일' }
   ];
   var MARK = {
     waiting: '질문 대기',

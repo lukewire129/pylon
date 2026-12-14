@@ -173,7 +173,7 @@
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:SymbolIcon Symbol="Settings20" FontSize="15" Margin="0,0,9,0" />
+                        <ui:SymbolIcon Symbol="Settings20" FontSize="16" Margin="0,0,9,0" />
                         <TextBlock Text="일반" VerticalAlignment="Center" />
                     </StackPanel>
                 </TabItem.Header>
@@ -249,7 +249,7 @@
                                                 </StackPanel>
                                                 <TextBlock Text="{Binding ConfigPath}"
                                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                                           FontSize="10.5"
+                                                           FontSize="11.5"
                                                            Foreground="{DynamicResource TextMutedBrush}"
                                                            TextTrimming="CharacterEllipsis"
                                                            Margin="0,2,10,0" />
@@ -314,7 +314,7 @@
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:SymbolIcon Symbol="DocumentText24" FontSize="15" Margin="0,0,9,0" />
+                        <ui:SymbolIcon Symbol="DocumentText24" FontSize="16" Margin="0,0,9,0" />
                         <TextBlock Text="{Binding SkillsTabHeader}" VerticalAlignment="Center" />
                     </StackPanel>
                 </TabItem.Header>
@@ -417,7 +417,7 @@
                                                             Margin="0,0,7,0"
                                                             VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding AgentDisplayName}"
-                                                                   FontSize="10.5"
+                                                                   FontSize="11.5"
                                                                    FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                                                     </Border>
@@ -436,7 +436,7 @@
                                                             VerticalAlignment="Center"
                                                             Visibility="{Binding IsEnabled, Converter={StaticResource InverseBoolToVisibility}}">
                                                         <TextBlock Text="비활성"
-                                                                   FontSize="10"
+                                                                   FontSize="11"
                                                                    Foreground="{DynamicResource TextMutedBrush}" />
                                                     </Border>
                                                     <Border Background="{DynamicResource AppSurfaceBrush}"
@@ -448,7 +448,7 @@
                                                             VerticalAlignment="Center"
                                                             Visibility="{Binding IsSymlink, Converter={StaticResource BoolToVisibility}}">
                                                         <TextBlock Text="링크"
-                                                                   FontSize="10"
+                                                                   FontSize="11"
                                                                    Foreground="{DynamicResource TextMutedBrush}" />
                                                     </Border>
                                                 </StackPanel>
@@ -463,7 +463,7 @@
 
                                                 <TextBlock Text="{Binding SkillDirectoryPath}"
                                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                                           FontSize="10.5"
+                                                           FontSize="11.5"
                                                            Foreground="{DynamicResource TextMutedBrush}"
                                                            TextTrimming="CharacterEllipsis"
                                                            Margin="0,3,0,0"
@@ -505,7 +505,7 @@
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:SymbolIcon Symbol="Share24" FontSize="15" Margin="0,0,9,0" />
+                        <ui:SymbolIcon Symbol="Share24" FontSize="16" Margin="0,0,9,0" />
                         <TextBlock Text="{Binding McpTabHeader}" VerticalAlignment="Center" />
                     </StackPanel>
                 </TabItem.Header>
@@ -608,7 +608,7 @@
                                                             Margin="0,0,7,0"
                                                             VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding AgentDisplayName}"
-                                                                   FontSize="10.5"
+                                                                   FontSize="11.5"
                                                                    FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                                                     </Border>
@@ -627,7 +627,7 @@
                                                             VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding Transport}"
                                                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                                                   FontSize="10"
+                                                                   FontSize="11"
                                                                    Foreground="{DynamicResource TextMutedBrush}" />
                                                     </Border>
                                                     <Border Background="{DynamicResource AppSurfaceBrush}"
@@ -639,7 +639,7 @@
                                                             VerticalAlignment="Center"
                                                             Visibility="{Binding IsEnabled, Converter={StaticResource InverseBoolToVisibility}}">
                                                         <TextBlock Text="비활성"
-                                                                   FontSize="10"
+                                                                   FontSize="11"
                                                                    Foreground="{DynamicResource TextMutedBrush}" />
                                                     </Border>
                                                 </StackPanel>
@@ -655,7 +655,7 @@
 
                                                 <TextBlock Text="{Binding ConfigPath}"
                                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                                           FontSize="10.5"
+                                                           FontSize="11.5"
                                                            Foreground="{DynamicResource TextMutedBrush}"
                                                            TextTrimming="CharacterEllipsis"
                                                            Margin="0,3,0,0"

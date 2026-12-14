@@ -75,7 +75,7 @@
                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
                                         <TextBlock Text="{Binding RootPath}"
                                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                                   FontSize="10"
+                                                   FontSize="11"
                                                    Foreground="{DynamicResource TextMutedBrush}"
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>

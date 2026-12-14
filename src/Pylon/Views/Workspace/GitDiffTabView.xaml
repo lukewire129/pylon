@@ -23,7 +23,7 @@
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <ui:SymbolIcon Symbol="BranchCompare24"
-                                   FontSize="14"
+                                   FontSize="15"
                                    Foreground="{DynamicResource AccentPrimaryBrush}"
                                    Margin="0,0,8,0" />
                     <TextBlock Text="{Binding Document.FilePath}"

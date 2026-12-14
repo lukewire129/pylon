@@ -34,7 +34,7 @@
             </Grid.RowDefinitions>
 
             <StackPanel Grid.Row="0">
-                <TextBlock x:Name="TitleText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock x:Name="TitleText" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock x:Name="SummaryText"
                            Margin="0,6,0,0"
                            FontSize="{StaticResource FontSizeSmall}"
@@ -74,7 +74,7 @@
             <StackPanel Grid.Row="3" Margin="0,12,0,4">
                 <TextBlock Text="에이전트에게 전달할 안내문" Style="{StaticResource FormLabelTextStyle}" />
                 <TextBlock Text="에이전트는 시작하면서 이 내용을 읽습니다. 보내기 전에 확인하고, 필요하면 고치세요."
-                           FontSize="11"
+                           FontSize="12"
                            Foreground="{DynamicResource TextMutedBrush}"
                            Margin="0,1,0,0" />
             </StackPanel>
@@ -85,7 +85,7 @@
                      TextWrapping="Wrap"
                      VerticalScrollBarVisibility="Auto"
                      FontFamily="{DynamicResource MonoFontFamily}"
-                     FontSize="12" />
+                     FontSize="13" />
         </Grid>
 
         <DockPanel Grid.Row="2" Margin="18,4,18,16" LastChildFill="False">

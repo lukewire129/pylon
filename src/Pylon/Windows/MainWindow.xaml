@@ -3,6 +3,8 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+                 xmlns:app="clr-namespace:Pylon"
+                 xmlns:pluginViews="clr-namespace:Pylon.Views.Plugins"
                  Title="Pylon"
                  Icon="pack://application:,,,/Assets/pylon.ico"
                  Width="1440"
@@ -37,14 +39,14 @@
                          ShowClose="True">
                 <ui:TitleBar.Icon>
                     <ui:SymbolIcon Symbol="Share24"
-                                   FontSize="14"
+                                   FontSize="15"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    Margin="12,0,4,0" />
                 </ui:TitleBar.Icon>
 
                 <ui:TitleBar.Header>
                     <TextBlock Text="Pylon"
-                               FontSize="12.5"
+                               FontSize="13.5"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}"
                                VerticalAlignment="Center"
@@ -62,7 +64,7 @@
                               ItemsSource="{Binding ScopeOptions}"
                               SelectedItem="{Binding SelectedScope, Mode=TwoWay}"
                               DisplayMemberPath="DisplayName"
-                              FontSize="12"
+                              FontSize="13"
                               VerticalAlignment="Center"
                               VerticalContentAlignment="Center"
                               ToolTip="전역 작업(Work) 스코프 선택 (전체 또는 개별 작업)"
@@ -105,8 +107,8 @@
                                    AutomationProperties.AutomationId="TitleBarQuickNewWorkButton"
                                    AutomationProperties.Name="새 작업">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <ui:SymbolIcon Symbol="Add16" FontSize="12" Margin="0,0,4,0" />
-                                <TextBlock Text="새 작업" FontSize="11.5" />
+                                <ui:SymbolIcon Symbol="Add16" FontSize="13" Margin="0,0,4,0" />
+                                <TextBlock Text="새 작업" FontSize="12.5" />
                             </StackPanel>
                         </ui:Button>
                         <ui:Button x:Name="CloseActiveWorkButton"
@@ -121,8 +123,8 @@
                                    AutomationProperties.AutomationId="TitleBarCloseWorkButton"
                                    AutomationProperties.Name="작업 종료">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <ui:SymbolIcon Symbol="CheckmarkCircle20" FontSize="13" Margin="0,0,4,0" />
-                                <TextBlock Text="종료" FontSize="11.5" />
+                                <ui:SymbolIcon Symbol="CheckmarkCircle20" FontSize="14" Margin="0,0,4,0" />
+                                <TextBlock Text="종료" FontSize="12.5" />
                             </StackPanel>
                         </ui:Button>
 
@@ -136,7 +138,7 @@
                                    ToolTip="왼쪽 사이드바 접기/펼치기 (Ctrl+B → Shift+L)"
                                    AutomationProperties.AutomationId="LeftSidebarToggleButton"
                                    AutomationProperties.Name="왼쪽 사이드바 토글">
-                            <ui:SymbolIcon Symbol="PanelLeft20" FontSize="14">
+                            <ui:SymbolIcon Symbol="PanelLeft20" FontSize="15">
                                 <ui:SymbolIcon.Style>
                                     <Style TargetType="ui:SymbolIcon">
                                         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
@@ -160,7 +162,7 @@
                                    ToolTip="오른쪽 사이드바 접기/펼치기 (Ctrl+B → Shift+R)"
                                    AutomationProperties.AutomationId="RightInspectorToggleButton"
                                    AutomationProperties.Name="오른쪽 사이드바 토글">
-                            <ui:SymbolIcon Symbol="PanelRight20" FontSize="14">
+                            <ui:SymbolIcon Symbol="PanelRight20" FontSize="15">
                                 <ui:SymbolIcon.Style>
                                     <Style TargetType="ui:SymbolIcon">
                                         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
@@ -185,7 +187,7 @@
                                    AutomationProperties.AutomationId="ThemeToggleButton"
                                    AutomationProperties.Name="{Binding ThemeToggleTooltip}">
                             <ui:SymbolIcon Symbol="{Binding IsDarkTheme, Converter={StaticResource ThemeToSymbol}}"
-                                           FontSize="14"
+                                           FontSize="15"
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                         </ui:Button>
 
@@ -200,7 +202,7 @@
                                    AutomationProperties.AutomationId="TitleBarSettingsButton"
                                    AutomationProperties.Name="설정">
                             <ui:SymbolIcon Symbol="Settings20"
-                                           FontSize="14"
+                                           FontSize="15"
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                         </ui:Button>
                     </StackPanel>
@@ -289,8 +291,8 @@
                                        Margin="0,0,4,0"
                                        ToolTip="터미널과 문서를 좌/우 나란히 보기">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon Symbol="SplitVertical20" FontSize="12.5" Margin="0,0,5,0" />
-                                    <TextBlock Text="나란히 보기" FontSize="11" />
+                                    <ui:SymbolIcon Symbol="SplitVertical20" FontSize="13.5" Margin="0,0,5,0" />
+                                    <TextBlock Text="나란히 보기" FontSize="12" />
                                 </StackPanel>
                             </ui:Button>
                             <ui:Button Command="{Binding Workspace.QuickSplitTopBottomCommand}"
@@ -298,7 +300,7 @@
                                        Height="30"
                                        Padding="6,0"
                                        ToolTip="터미널과 문서를 위/아래 나란히 보기">
-                                <ui:SymbolIcon Symbol="SplitHorizontal20" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <ui:SymbolIcon Symbol="SplitHorizontal20" FontSize="13.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                             </ui:Button>
                         </StackPanel>
 
@@ -396,7 +398,7 @@
                                                       Margin="0,0,7,0"
                                                       Style="{StaticResource TabAgentLogoPathStyle}" />
                                                 <ui:SymbolIcon Symbol="{Binding Kind, Converter={StaticResource TabKindToSymbol}}"
-                                                               FontSize="13"
+                                                               FontSize="14"
                                                                Foreground="{DynamicResource AccentPrimaryBrush}"
                                                                Margin="0,0,8,0"
                                                                VerticalAlignment="Center">
@@ -434,7 +436,7 @@
                                                         Background="Transparent"
                                                         BorderThickness="0"
                                                         Foreground="{DynamicResource TextMutedBrush}"
-                                                        FontSize="14"
+                                                        FontSize="15"
                                                         Padding="4,0"
                                                         Margin="8,0,0,0"
                                                         Cursor="Hand"
@@ -563,8 +565,8 @@
                                        Padding="8,0"
                                        ToolTip="분할 해제 (단일 보기로 합치기)">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ui:SymbolIcon Symbol="Dismiss12" FontSize="11" Margin="0,0,4,0" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                    <TextBlock Text="합치기" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <ui:SymbolIcon Symbol="Dismiss12" FontSize="12" Margin="0,0,4,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <TextBlock Text="합치기" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                                 </StackPanel>
                             </ui:Button>
                             <Border Height="32"
@@ -662,7 +664,7 @@
                                                       Margin="0,0,7,0"
                                                       Style="{StaticResource TabAgentLogoPathStyle}" />
                                                 <ui:SymbolIcon Symbol="{Binding Kind, Converter={StaticResource TabKindToSymbol}}"
-                                                               FontSize="13"
+                                                               FontSize="14"
                                                                Foreground="{DynamicResource AccentPrimaryBrush}"
                                                                Margin="0,0,8,0"
                                                                VerticalAlignment="Center">
@@ -690,7 +692,7 @@
                                                         Background="Transparent"
                                                         BorderThickness="0"
                                                         Foreground="{DynamicResource TextMutedBrush}"
-                                                        FontSize="14"
+                                                        FontSize="15"
                                                         Padding="4,0"
                                                         Margin="8,0,0,0"
                                                         Cursor="Hand"
@@ -745,8 +747,21 @@
                                 Grid.Column="0"
                                 Grid.ColumnSpan="3"
                                 Content="{Binding Workspace.ActiveTileRoot}"
-                                Focusable="False"
-                                Visibility="{Binding Workspace.HasActiveTiles, Converter={StaticResource BoolToVisibility}}" />
+                                Focusable="False">
+                    <ContentControl.Style>
+                        <Style TargetType="ContentControl">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Workspace.HasActiveTiles}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <!-- Terminals are WebView2 (always drawn on top), so hide the tiles while the plugin catalog is shown. -->
+                                <DataTrigger Binding="{Binding Source={x:Static app:App.PluginSidebar}, Path=IsCatalogOpen}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ContentControl.Style>
+                </ContentControl>
 
                 <!-- Empty Workspace Hint Card -->
                 <Border Grid.Row="0"
@@ -760,7 +775,7 @@
                         Visibility="{Binding Workspace.HasActiveTiles, Converter={StaticResource InverseBoolToVisibility}}">
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock Text="현재 작업영역에 띄워진 탭이 없습니다."
-                                   FontSize="13"
+                                   FontSize="14"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    HorizontalAlignment="Center" />
@@ -773,7 +788,7 @@
                                     Padding="6,2"
                                     Cursor="Hand">
                                 <TextBlock Text="{Binding EmptyWorkspaceActionLabel}"
-                                           FontSize="12"
+                                           FontSize="13"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource AccentPrimaryBrush}"
                                            TextDecorations="Underline" />
@@ -786,7 +801,7 @@
                                     Cursor="Hand"
                                     ToolTip="방금 닫은 에이전트 세션을 --resume으로 다시 복구합니다.">
                                 <TextBlock Text="{Binding LastClosedAgentLabel, StringFormat=· 방금 닫은 에이전트 복구 ({0})}"
-                                           FontSize="12"
+                                           FontSize="13"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource StatusSuccessBrush}"
                                            TextDecorations="Underline" />
@@ -824,13 +839,20 @@
                             BorderThickness="1.5">
                         <TextBlock x:Name="DropPreviewLabel"
                                    Text="여기에 놓기"
-                                   FontSize="13"
+                                   FontSize="14"
                                    FontWeight="SemiBold"
                                    Foreground="#F2F2F5"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center" />
                     </Border>
                 </Grid>
+
+                <!-- Plugin catalog: replaces the workspace area while open -->
+                <pluginViews:PluginCatalogView Grid.Row="0"
+                                               Grid.RowSpan="3"
+                                               Grid.Column="0"
+                                               Grid.ColumnSpan="3"
+                                               Panel.ZIndex="50" />
             </Grid>
 
             <GridSplitter x:Name="RightInspectorSplitter"
@@ -901,7 +923,7 @@
                                         </Path>
                                         <TextBlock Text="{Binding CompactChipText}"
                                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                                   FontSize="10.5"
+                                                   FontSize="11.5"
                                                    VerticalAlignment="Center">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
@@ -947,11 +969,11 @@
                                                Content="갱신"
                                                Appearance="Transparent"
                                                Padding="6,2"
-                                               FontSize="11"
+                                               FontSize="12"
                                                Command="{Binding RefreshQuotasCommand}"
                                                ToolTip="Claude OAuth · Codex app-server · agy /usage 수동 갱신" />
                                     <TextBlock Text="에이전트 사용량 (5시간 · 7일)"
-                                               FontSize="12"
+                                               FontSize="13"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}"
                                                VerticalAlignment="Center" />
@@ -978,7 +1000,7 @@
                                                                 VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding PlanName}"
                                                                        FontFamily="{DynamicResource MonoFontFamily}"
-                                                                       FontSize="9.5"
+                                                                       FontSize="10.5"
                                                                        FontWeight="SemiBold"
                                                                        Foreground="{DynamicResource AccentPrimaryBrush}" />
                                                         </Border>
@@ -988,7 +1010,7 @@
                                                                   Margin="0,0,6,0"
                                                                   Style="{StaticResource AgentLogoPathStyle}" />
                                                             <TextBlock Text="{Binding DisplayName}"
-                                                                       FontSize="11.5"
+                                                                       FontSize="12.5"
                                                                        FontWeight="SemiBold"
                                                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                                                        VerticalAlignment="Center" />
@@ -1002,7 +1024,7 @@
                                                                 <StackPanel Margin="0,2,0,4">
                                                                     <TextBlock Visibility="{Binding HasGroupName, Converter={StaticResource BoolToVisibility}}"
                                                                                Text="{Binding GroupName}"
-                                                                               FontSize="10"
+                                                                               FontSize="11"
                                                                                FontWeight="SemiBold"
                                                                                Foreground="{DynamicResource TextSecondaryBrush}"
                                                                                Margin="0,2,0,3" />
@@ -1012,16 +1034,16 @@
                                                                         <TextBlock DockPanel.Dock="Right"
                                                                                    Text="{Binding FiveHour.PercentText}"
                                                                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                                                                   FontSize="10.5"
+                                                                                   FontSize="11.5"
                                                                                    FontWeight="SemiBold"
                                                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
                                                                         <StackPanel Orientation="Horizontal">
                                                                             <TextBlock Text="5시간"
-                                                                                       FontSize="10.5"
+                                                                                       FontSize="11.5"
                                                                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                                                                        Margin="0,0,6,0" />
                                                                             <TextBlock Text="{Binding FiveHour.ResetCountdownText}"
-                                                                                       FontSize="9.5"
+                                                                                       FontSize="10.5"
                                                                                        Foreground="{DynamicResource TextMutedBrush}"
                                                                                        VerticalAlignment="Center" />
                                                                         </StackPanel>
@@ -1049,16 +1071,16 @@
                                                                         <TextBlock DockPanel.Dock="Right"
                                                                                    Text="{Binding SevenDay.PercentText}"
                                                                                    FontFamily="{DynamicResource MonoFontFamily}"
-                                                                                   FontSize="10.5"
+                                                                                   FontSize="11.5"
                                                                                    FontWeight="SemiBold"
                                                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
                                                                         <StackPanel Orientation="Horizontal">
                                                                             <TextBlock Text="7일"
-                                                                                       FontSize="10.5"
+                                                                                       FontSize="11.5"
                                                                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                                                                        Margin="0,0,6,0" />
                                                                             <TextBlock Text="{Binding SevenDay.ResetCountdownText}"
-                                                                                       FontSize="9.5"
+                                                                                       FontSize="10.5"
                                                                                        Foreground="{DynamicResource TextMutedBrush}"
                                                                                        VerticalAlignment="Center" />
                                                                         </StackPanel>
@@ -1122,7 +1144,7 @@
                                 </Ellipse>
                                 <TextBlock Text="{Binding DaemonChipText}"
                                            FontFamily="{DynamicResource MonoFontFamily}"
-                                           FontSize="10.5"
+                                           FontSize="11.5"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
@@ -1147,17 +1169,17 @@
                                                    Content="새로고침"
                                                    Appearance="Transparent"
                                                    Padding="6,2"
-                                                   FontSize="11"
+                                                   FontSize="12"
                                                    Command="{Binding RefreshDaemonStatusCommand}" />
                                         <TextBlock Text="터미널 데몬 (pylon-pty-daemon)"
-                                                   FontSize="12"
+                                                   FontSize="13"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                                    VerticalAlignment="Center" />
                                     </DockPanel>
 
                                     <TextBlock Text="{Binding DaemonDetailHeader}"
-                                               FontSize="11"
+                                               FontSize="12"
                                                Foreground="{DynamicResource TextSecondaryBrush}"
                                                Margin="0,0,0,8" />
 
@@ -1178,14 +1200,14 @@
                                                                     VerticalAlignment="Center"
                                                                     Margin="6,0,0,0">
                                                             <TextBlock Text="{Binding ClientCount, StringFormat=연결 {0}}"
-                                                                       FontSize="10"
+                                                                       FontSize="11"
                                                                        Foreground="{DynamicResource TextMutedBrush}"
                                                                        VerticalAlignment="Center"
                                                                        Margin="0,0,6,0" />
                                                             <ui:Button Content="복사"
                                                                        Appearance="Transparent"
                                                                        Padding="5,1"
-                                                                       FontSize="10"
+                                                                       FontSize="11"
                                                                        Tag="{Binding SessionKey}"
                                                                        Click="OnCopyDaemonSessionKeyClick"
                                                                        ToolTip="세션 키 복사" />
@@ -1193,11 +1215,11 @@
                                                         <StackPanel>
                                                             <TextBlock Text="{Binding SessionKey}"
                                                                        FontFamily="{DynamicResource MonoFontFamily}"
-                                                                       FontSize="10.5"
+                                                                       FontSize="11.5"
                                                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                                                        TextTrimming="CharacterEllipsis" />
                                                             <TextBlock Text="{Binding WorkingDirectory}"
-                                                                       FontSize="10"
+                                                                       FontSize="11"
                                                                        Foreground="{DynamicResource TextMutedBrush}"
                                                                        TextTrimming="CharacterEllipsis" />
                                                         </StackPanel>
@@ -1209,13 +1231,13 @@
 
                                     <TextBlock Text="활성 세션 없음"
                                                Visibility="{Binding HasDaemonSessions, Converter={StaticResource InverseBoolToVisibility}}"
-                                               FontSize="10.5"
+                                               FontSize="11.5"
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                Margin="0,0,0,6" />
 
                                     <TextBlock Text="자동 종료 정책: UI 미연결 + 모든 에이전트 대기/완료 상태 3분 유지 시 자동 종료"
                                                TextWrapping="Wrap"
-                                               FontSize="10.5"
+                                               FontSize="11.5"
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                Margin="0,4,0,0" />
                                 </StackPanel>
@@ -1226,7 +1248,7 @@
                     <TextBlock Visibility="{Binding HasActiveTabContextUsage, Converter={StaticResource BoolToVisibility}}"
                                Text="{Binding ActiveTabContextUsageText}"
                                FontFamily="{DynamicResource MonoFontFamily}"
-                               FontSize="10.5"
+                               FontSize="11.5"
                                FontWeight="SemiBold"
                                Margin="0,0,4,0"
                                ToolTip="현재 활성 터미널 탭의 Context 사용량">
@@ -1246,7 +1268,7 @@
                     </TextBlock>
                 </StackPanel>
                 <TextBlock Text="{Binding StatusMessage}"
-                           FontSize="10.5"
+                           FontSize="11.5"
                            Foreground="{DynamicResource TextMutedBrush}"
                            TextTrimming="CharacterEllipsis" />
             </DockPanel>
@@ -1267,7 +1289,7 @@
                     <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.4" />
                 </Border.Effect>
                 <TextBlock Text="Ctrl+B 모드  (? 도움말 · Esc / Ctrl+B 해제)"
-                           FontSize="12"
+                           FontSize="13"
                            FontWeight="SemiBold"
                            Foreground="White" />
             </Border>
@@ -1288,7 +1310,7 @@
                     <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.4" />
                 </Border.Effect>
                 <TextBlock Text="{Binding KeyboardNavHint}"
-                           FontSize="12"
+                           FontSize="13"
                            FontWeight="SemiBold"
                            Foreground="White" />
             </Border>
@@ -1313,11 +1335,11 @@
                     <DockPanel Margin="0,0,0,10">
                         <TextBlock DockPanel.Dock="Right"
                                    Text="Esc 닫기"
-                                   FontSize="10.5"
+                                   FontSize="11.5"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    VerticalAlignment="Center" />
                         <TextBlock Text="Pylon 단축키 (Prefix: Ctrl+B · 한/영 무관)"
-                                   FontSize="12.5"
+                                   FontSize="13.5"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" />
                     </DockPanel>
@@ -1342,41 +1364,41 @@
                             <RowDefinition Height="26" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="세로 분할 (좌/우)" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="0" Grid.Column="1" Text="Ctrl+B → V" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="세로 분할 (좌/우)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="Ctrl+B → V" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="가로 분할 (상/하)" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="1" Grid.Column="1" Text="Ctrl+B → -" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="가로 분할 (상/하)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="Ctrl+B → -" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="패인 / 탭 이동" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="2" Grid.Column="1" Text="Ctrl+B → ← ↑ → ↓" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="패인 / 탭 이동" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="Ctrl+B → ← ↑ → ↓" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="이전 / 다음 탭" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="3" Grid.Column="1" Text="Ctrl+B → P / N" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="이전 / 다음 탭" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="Ctrl+B → P / N" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="새 작업 만들기" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="4" Grid.Column="1" Text="Ctrl+B → C" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="새 작업 만들기" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Text="Ctrl+B → C" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="이전 / 다음 작업 이동" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="5" Grid.Column="1" Text="Ctrl+B → [ / ]" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="이전 / 다음 작업 이동" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Text="Ctrl+B → [ / ]" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="6" Grid.Column="0" Text="현재 패인(탭) 닫기" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="6" Grid.Column="1" Text="Ctrl+B → X" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="현재 패인(탭) 닫기" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" Text="Ctrl+B → X" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="7" Grid.Column="0" Text="왼쪽 / 오른쪽 사이드바 토글" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Ctrl+B → Shift+L / R" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="7" Grid.Column="0" Text="왼쪽 / 오른쪽 사이드바 토글" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="7" Grid.Column="1" Text="Ctrl+B → Shift+L / R" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="8" Grid.Column="0" Text="도움말 열기/닫기" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="8" Grid.Column="1" Text="Ctrl+B → ?" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="8" Grid.Column="0" Text="도움말 열기/닫기" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="8" Grid.Column="1" Text="Ctrl+B → ?" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="9" Grid.Column="0" Text="Prefix 모드 해제" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="9" Grid.Column="1" Text="Esc / Ctrl+B" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="9" Grid.Column="0" Text="Prefix 모드 해제" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="9" Grid.Column="1" Text="Esc / Ctrl+B" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="10" Grid.Column="0" Text="작업공간 이동 (↑↓, Enter/Esc 끝)" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Ctrl+B → W" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="10" Grid.Column="0" Text="작업공간 이동 (↑↓, Enter/Esc 끝)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="10" Grid.Column="1" Text="Ctrl+B → W" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="11" Grid.Column="0" Text="에이전트 이동 (↑↓, Enter/Esc 끝)" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="11" Grid.Column="1" Text="Ctrl+B → A" FontFamily="{DynamicResource MonoFontFamily}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="11" Grid.Column="0" Text="에이전트 이동 (↑↓, Enter/Esc 끝)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="11" Grid.Column="1" Text="Ctrl+B → A" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                     </Grid>
                 </StackPanel>
             </Border>
