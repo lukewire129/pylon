@@ -130,6 +130,39 @@ public static class SessionJournalStore
         });
     }
 
+    /// <summary>
+    /// A copy of the hook log. The attention queue reads it to tell a permission block from an input wait.
+    /// The log itself is never copied into a plugin folder.
+    /// </summary>
+    public static bool TryCopyRecords(string stateFilePath, out List<HookTrackingRecord> records)
+    {
+        records = [];
+        try
+        {
+            List<HookTrackingRecord>? loaded = null;
+            var ok = WithLock(stateFilePath, () =>
+            {
+                if (!TryLoad(stateFilePath, out var list))
+                {
+                    return false;
+                }
+
+                loaded = list.ToList();
+                return true;
+            });
+            if (ok && loaded is not null)
+            {
+                records = loaded;
+            }
+
+            return ok;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Refreshes the summary with the app's current quota snapshots. No-op until <see cref="UseStateFile"/>.</summary>
     public static void PublishCurrentQuotas(IReadOnlyList<AgentQuotaSnapshot> snapshots)
     {

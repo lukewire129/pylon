@@ -6,6 +6,7 @@ using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.Catalog;
 using Pylon.Core.Plugins.AgentStart;
+using Pylon.Core.Plugins.AttentionQueue;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Pylon.Core.Services;
@@ -84,6 +85,7 @@ public partial class App : Application
                 : statePathOverride;
             SessionJournalStore.UseStateFile(stateFile);
             WorktreeHygieneStore.UseStateFile(stateFile);
+            AttentionQueueStore.UseStateFile(stateFile);
             var disableDaemon = isSmokeTest || e.Args.Any(a => string.Equals(a, "--no-daemon", StringComparison.OrdinalIgnoreCase));
 
             var builder = Host.CreateApplicationBuilder(e.Args);
@@ -168,6 +170,8 @@ public partial class App : Application
             SessionJournalNavigation.Open = shell.OpenSessionJournalPlace;
             WorktreeHygieneNavigation.Remove = shell.RemoveWorktreeFromHygieneCardAsync;
             WorktreeHygieneNavigation.Refresh = () => { _ = shell.PublishWorktreeHygieneAsync(); };
+            AttentionQueueNavigation.Open = shell.OpenAttentionQueuePlaceAsync;
+            AttentionQueueNavigation.Refresh = shell.PublishAttentionQueue;
             _host.Services.GetRequiredService<PylonHookPipeService>().CardOpener = shell.OpenCardFromAgent;
             mainWindow.Show();
 
