@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Pylon.Core.Domain;
+using Pylon.Core.Services;
 using Pylon.Core.ViewModels.Features.Sidebar;
 using Pylon.Core.ViewModels.Features.Workspace;
 using Pylon.Core.ViewModels.Shell;
@@ -56,6 +57,7 @@ public partial class MainWindow : FluentWindow
         _viewModel.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
         _viewModel.Workspace.ActivatePoppedOutTile = ActivatePopoutWindow;
         _viewModel.ConfirmForceRemoveWorktree = OnConfirmForceRemoveWorktree;
+        _viewModel.ConfirmWorktreeSetupScript = OnConfirmWorktreeSetupScript;
         _viewModel.ConfirmWorkspaceCleanup = (title, message) =>
             System.Windows.MessageBox.Show(this, message, title,
                 System.Windows.MessageBoxButton.YesNo,
@@ -79,6 +81,19 @@ public partial class MainWindow : FluentWindow
             this,
             message,
             "워크트리 강제 삭제 확인",
+            System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Warning,
+            System.Windows.MessageBoxResult.No);
+
+        return result == System.Windows.MessageBoxResult.Yes;
+    }
+
+    private bool OnConfirmWorktreeSetupScript(WorktreeSetupPrompt prompt)
+    {
+        var result = System.Windows.MessageBox.Show(
+            this,
+            prompt.Message,
+            prompt.Title,
             System.Windows.MessageBoxButton.YesNo,
             System.Windows.MessageBoxImage.Warning,
             System.Windows.MessageBoxResult.No);

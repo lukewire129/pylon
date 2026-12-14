@@ -209,6 +209,7 @@ public sealed class AgentStartService : IAgentStartService
                 ? plan.TargetPathPreview
                 : TargetPath(project, plan.WorktreeName, attachedWork.EffectiveFolderName);
 
+            // The new checkout may contain someone else's .pylon/setup.ps1. This path does not run it.
             var (wt, git) = await _workspace.CreateGitWorktreeAsync(
                 project.Id,
                 plan.WorktreeName,

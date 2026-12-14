@@ -199,26 +199,26 @@ public static class WorktreeBootstrapService
         return new WorktreeBootstrapCopyResult(copied, summary);
     }
 
-    public static string? ResolveSetupCommand(ProjectModel? project, string sourceRootPath)
+    /// <summary>
+    /// The setup command the user saved on the project, if any.
+    /// A <c>.pylon/setup.ps1</c> that merely exists in the repository is not a command.
+    /// The copy inside the new worktree is judged by <see cref="WorktreeSetupConfirmation"/>.
+    /// </summary>
+    public static string? ResolveSetupCommand(ProjectModel? project)
     {
-        if (project is not null && !string.IsNullOrWhiteSpace(project.SetupCommand))
+        if (project is null || string.IsNullOrWhiteSpace(project.SetupCommand))
         {
-            return project.SetupCommand.Trim();
+            return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(sourceRootPath))
-        {
-            var pylonScriptPath = Path.Combine(sourceRootPath, ".pylon", "setup.ps1");
-            if (File.Exists(pylonScriptPath))
-            {
-                return "& \".pylon\\setup.ps1\"";
-            }
-
-        }
-
-        return null;
+        return project.SetupCommand.Trim();
     }
 
+    /// <summary>
+    /// Runs a PowerShell command in the worktree. A caller that passes
+    /// <see cref="WorktreeSetupConfirmation.ScriptCommand"/> must already have a decision
+    /// that allows that script to run.
+    /// </summary>
     public static async Task<WorktreeSetupRunResult> RunSetupCommandAsync(
         string targetWorktreePath,
         string setupCommand,
