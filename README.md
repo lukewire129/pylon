@@ -69,4 +69,5 @@ dotnet run --project src/Pylon
 - **설정**: `plugin.json`의 `config`(string/number/select/lines)로 입력 항목을 선언하면 Pylon가 관리 창에 폼을 그리고, 저장하면 `~/.pylon/plugin-data/<id>/config.json`에 쓴 뒤 플러그인을 재시작합니다.
 - **필요 도구**: `requires.tools`는 `gh`, `glab`만 허용하며, `when`으로 선택한 호스트에 따라 필요 여부가 정해집니다. Pylon는 설치와 `auth status` 로그인만 확인합니다.
 - **데이터**: 플러그인은 결과를 `~/.pylon/plugin-data/<id>/items.json`에 씁니다. 카드 창은 이 파일을 읽어 WebView2로 전달하고, 카드 페이지(`card.entry`)는 `window.pylon.onData / open` 두 가지만 쓸 수 있습니다(외부 네트워크 차단).
-- **내장 플러그인**: `repo-watch`(GitHub/GitLab 열린 이슈·PR/MR 감시). 순수 함수 테스트는 `node --test tests/Plugins`.
+- **아침 브리핑**: 코어가 훅 기록으로 요약(`version` 1)을 만들어 `plugin-data/session-journal/summary.json`에 넣습니다. 플러그인은 그 파일만 읽고, 세션을 여는 일은 코어가 합니다. 활동 기록과 토큰은 플러그인 폴더에 복사하지 않습니다.
+- **내장 플러그인**: `repo-watch`(GitHub/GitLab 열린 이슈·PR/MR 감시), `session-journal`(어제 세션 아침 브리핑, 읽기 전용). 순수 함수 테스트는 `node --test tests/Plugins`.

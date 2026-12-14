@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Pylon.Core.Domain;
+using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Terminal;
 
 namespace Pylon.Core.Services;
@@ -875,13 +876,16 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         }
 
         var facts = AgentHookFacts.From(evt, agentTypeRaw, sessionId, transcriptPath, summary, DateTimeOffset.Now);
-        _stateStore.Update(state =>
+        HookTrackingRecord? noted = null;
+        var changed = _stateStore.Update(state =>
         {
             var (worktree, project) = AgentRunRules.ResolveTarget(wtId, projId, cwd, state.Worktrees, state.Projects);
             if (worktree is not null)
             {
                 var updated = AgentRunRules.Apply(worktree, facts);
                 if (Equals(updated, worktree)) return null;
+                var projectName = state.Projects.FirstOrDefault(p => string.Equals(p.Id, updated.ProjectId, StringComparison.OrdinalIgnoreCase))?.Name;
+                noted = HookTracking.FromWorktree(updated, projectName, facts);
                 var worktrees = state.Worktrees.ToList();
                 worktrees[worktrees.IndexOf(worktree)] = updated;
                 return state with { Worktrees = worktrees };
@@ -891,6 +895,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             {
                 var updated = AgentRunRules.Apply(project, facts);
                 if (Equals(updated, project)) return null;
+                noted = HookTracking.FromProject(updated, facts);
                 var projects = state.Projects.ToList();
                 projects[projects.IndexOf(project)] = updated;
                 return state with { Projects = projects };
@@ -898,6 +903,21 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
             return null;
         });
+
+        // The UI is closed, so this process is the one that saw the hook at the time it happened.
+        if (changed && noted is not null)
+        {
+            try
+            {
+                SessionJournalStore.TryAppend(_stateStore.StateFilePath, noted);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     private bool HasRunningHookTarget() => _runningHookTargets.Values.Any(v => v);

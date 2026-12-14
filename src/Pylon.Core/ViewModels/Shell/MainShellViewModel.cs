@@ -370,6 +370,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         }
 
         HasInstalledAgentQuotas = InstalledAgentQuotas.Count > 0;
+        PublishSessionJournal();
     }
 
     [RelayCommand]

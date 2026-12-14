@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
@@ -353,30 +354,34 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
             .ConfigureAwait(false);
 
         var applied = 0;
-        foreach (var raw in buffered)
+        // The daemon journaled these when they arrived. Replaying them now would date yesterday's work as today.
+        using (SessionJournalRecording.Suppress())
         {
-            if (string.IsNullOrWhiteSpace(raw))
+            foreach (var raw in buffered)
             {
-                continue;
-            }
-
-            try
-            {
-                var envelope = JsonSerializer.Deserialize<PipeHookEnvelope>(raw, JsonOptions);
-                if (envelope is null)
+                if (string.IsNullOrWhiteSpace(raw))
                 {
                     continue;
                 }
 
-                var result = _processor.Handle(envelope.ToRequest());
-                if (result.Matched)
+                try
                 {
-                    applied++;
+                    var envelope = JsonSerializer.Deserialize<PipeHookEnvelope>(raw, JsonOptions);
+                    if (envelope is null)
+                    {
+                        continue;
+                    }
+
+                    var result = _processor.Handle(envelope.ToRequest());
+                    if (result.Matched)
+                    {
+                        applied++;
+                    }
                 }
-            }
-            catch
-            {
-                // Skip malformed buffered hook payloads without breaking subsequent entries.
+                catch
+                {
+                    // Skip malformed buffered hook payloads without breaking subsequent entries.
+                }
             }
         }
 
