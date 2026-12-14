@@ -327,7 +327,7 @@ public class SessionJournalTests
         }
 
         Assert.NotNull(dir);
-        var pluginDir = Path.Combine(dir!.FullName, "src", "Pylon", "Assets", "plugins", "session-journal");
+        var pluginDir = Path.Combine(dir!.FullName, "plugins", "session-journal");
         var parsed = PluginManifestParser.ParseFile(pluginDir);
         Assert.True(parsed.IsValid, parsed.Error);
         Assert.Equal("session-journal", parsed.Manifest!.Id);

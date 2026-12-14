@@ -3,6 +3,8 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+                 xmlns:app="clr-namespace:Pylon"
+                 xmlns:pluginViews="clr-namespace:Pylon.Views.Plugins"
                  Title="Pylon"
                  Icon="pack://application:,,,/Assets/pylon.ico"
                  Width="1440"
@@ -729,8 +731,21 @@
                                 Grid.Column="0"
                                 Grid.ColumnSpan="3"
                                 Content="{Binding Workspace.ActiveTileRoot}"
-                                Focusable="False"
-                                Visibility="{Binding Workspace.HasActiveTiles, Converter={StaticResource BoolToVisibility}}" />
+                                Focusable="False">
+                    <ContentControl.Style>
+                        <Style TargetType="ContentControl">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Workspace.HasActiveTiles}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <!-- Terminals are WebView2 (always drawn on top), so hide the tiles while the plugin catalog is shown. -->
+                                <DataTrigger Binding="{Binding Source={x:Static app:App.PluginSidebar}, Path=IsCatalogOpen}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ContentControl.Style>
+                </ContentControl>
 
                 <!-- Empty Workspace Hint Card -->
                 <Border Grid.Row="0"
@@ -815,6 +830,13 @@
                                    VerticalAlignment="Center" />
                     </Border>
                 </Grid>
+
+                <!-- Plugin catalog: replaces the workspace area while open -->
+                <pluginViews:PluginCatalogView Grid.Row="0"
+                                               Grid.RowSpan="3"
+                                               Grid.Column="0"
+                                               Grid.ColumnSpan="3"
+                                               Panel.ZIndex="50" />
             </Grid>
 
             <GridSplitter x:Name="RightInspectorSplitter"

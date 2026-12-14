@@ -1,0 +1,30 @@
+{
+  "id": "repo-watch",
+  "name": "레포 감시",
+  "version": "1.3.0",
+  "description": "GitHub·GitLab 레포의 열린 이슈와 PR/MR을 주기적으로 확인해 카드 목록으로 보여 줍니다. GitHub, GitHub Enterprise, GitLab, 셀프 호스팅 GitLab을 서버별로 따로 추가해 한 번에 감시할 수 있고, gh 또는 glab 로그인이 필요하며 읽기만 합니다.",
+  "requires": {
+    "node": ">=22",
+    "tools": [
+      { "name": "gh", "eachIn": "sources", "when": { "kind": "github" } },
+      { "name": "glab", "eachIn": "sources", "when": { "kind": "gitlab" }, "hostConfigKey": "host" }
+    ]
+  },
+  "run": { "command": "node", "args": ["main.js"] },
+  "card": { "title": "레포 감시", "entry": "ui/index.html" },
+  "discover": { "entry": "discover.js" },
+  "config": [
+    {
+      "key": "sources", "label": "감시할 서버", "type": "list", "hidden": true,
+      "itemTitle": "{kind} {host}", "addLabel": "서버 추가",
+      "description": "레포 감시 카드의 왼쪽 서버 목록에서 추가·삭제합니다. 서버마다 로그인된 gh 또는 glab이 필요합니다.",
+      "fields": [
+        { "key": "kind", "label": "종류", "type": "select", "options": ["github", "gitlab"], "default": "github", "required": true },
+        { "key": "host", "label": "서버 주소", "type": "string", "description": "비우면 github.com / gitlab.com. GitHub Enterprise나 셀프 호스팅 GitLab이면 주소를 적습니다(예: git.example.com)." },
+        { "key": "repos", "label": "감시할 레포", "type": "lines", "picker": true, "required": true, "description": "한 줄에 하나씩: owner/repo (GitLab은 group/subgroup/project). 목록에서 고르면 이 서버에서 접근할 수 있는 레포를 가져옵니다." }
+      ]
+    },
+    { "key": "kinds", "label": "가져올 종류", "type": "select", "options": ["all", "pr", "issue"], "default": "all", "description": "all = 이슈와 PR/MR 모두" },
+    { "key": "interval", "label": "확인 간격(초)", "type": "number", "default": 240, "min": 60, "description": "기본 240초(4분). API 한도를 위해 60초 이상" }
+  ]
+}

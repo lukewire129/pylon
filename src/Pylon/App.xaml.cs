@@ -4,6 +4,7 @@ using Pylon.Adapters;
 using Pylon.Windows;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
+using Pylon.Core.Plugins.Catalog;
 using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Services;
@@ -28,6 +29,7 @@ public partial class App : Application
     public static WpfThemeAdapter? ThemeAdapter { get; private set; }
     public static PluginSidebarViewModel? PluginSidebar { get; private set; }
     public static IAgentStartService? AgentStart { get; private set; }
+    public static IPluginService? Plugins { get; private set; }
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -83,12 +85,16 @@ public partial class App : Application
             {
                 // Node detection spawns a process, so keep it off the UI thread.
                 var plugins = _host.Services.GetRequiredService<IPluginService>();
+                Plugins = plugins;
                 _ = Task.Run(() =>
                 {
                     try
                     {
                         plugins.Refresh();
                         plugins.StartEnabled();
+                        // Reads the plugin sources (gh / glab) for new plugins and updates; a failure only shows in the catalog's status line.
+                        plugins.RefreshCatalog();
+                        plugins.Refresh();
                     }
                     catch (Exception ex)
                     {
@@ -257,7 +263,7 @@ public partial class App : Application
             sp.GetRequiredService<IPluginProcessLauncher>(),
             sp.GetRequiredService<INodeRuntimeProbe>(),
             pluginsDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins"),
-            bundledDirectory: System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "plugins"),
+            catalog: new PluginCatalog(pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-catalog")),
             dataDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-data"),
             stateFilePath: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins.json")));
         services.AddSingleton<PluginSidebarViewModel>();

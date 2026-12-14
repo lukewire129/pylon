@@ -4,9 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const lib = require('../../src/Pylon/Assets/plugins/session-journal/lib.js');
+const lib = require('../../plugins/session-journal/lib.js');
 
-const pluginDir = path.join(__dirname, '../../src/Pylon/Assets/plugins/session-journal');
+const pluginDir = path.join(__dirname, '../../plugins/session-journal');
 
 function summary(overrides = {}) {
   return {

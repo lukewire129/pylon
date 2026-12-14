@@ -2,7 +2,7 @@
 // Run: node --test tests/Plugins
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const lib = require('../../src/Pylon/Assets/plugins/repo-watch/lib.js');
+const lib = require('../../plugins/repo-watch/lib.js');
 
 test('parseRepos keeps owner/repo lines, dedups, and rejects flag-like or malformed input', () => {
   const { repos, invalid } = lib.parseRepos('a/b\n  c/d \n\na/b\n--repo/x\nnot a repo\ngroup/sub/proj\n-R/x');
@@ -10,6 +10,62 @@ test('parseRepos keeps owner/repo lines, dedups, and rejects flag-like or malfor
   assert.deepEqual(invalid, ['--repo/x', 'not a repo', '-R/x']);
   assert.deepEqual(lib.parseRepos(['x/y', ' ']).repos, ['x/y']);
   assert.deepEqual(lib.parseRepos(undefined), { repos: [], invalid: [] });
+});
+
+test('parseSources: prefixes pick the server, unprefixed lines use the default host', () => {
+  const lines = 'a/b\ngh:c/d\ngl:g/p\ngl@git.example.com:team/x\ngh@ghe.corp.com:o/r\nGitHub:E/f\ngl:g/p\nbad line\ngl@-evil:g/p\nzz:a/b';
+  const { repos, invalid } = lib.parseSources(lines, { host: 'github', gitlabHost: '' });
+  assert.deepEqual(repos.map((r) => [r.host, r.hostName, r.repo]), [
+    ['github', 'github.com', 'a/b'],
+    ['github', 'github.com', 'c/d'],
+    ['gitlab', 'gitlab.com', 'g/p'],
+    ['gitlab', 'git.example.com', 'team/x'],
+    ['github', 'ghe.corp.com', 'o/r'],
+    ['github', 'github.com', 'E/f'],
+  ]);
+  assert.deepEqual(invalid, ['bad line', 'gl@-evil:g/p', 'zz:a/b']);
+  assert.ok(repos.every((r) => r.key === r.repo));
+});
+
+test('parseSources: default host gitlab uses the configured address; "both" defaults unprefixed lines to GitHub', () => {
+  assert.deepEqual(lib.parseSources('g/p', { host: 'gitlab', gitlabHost: ' Git.Example.com ' }).repos[0],
+    { host: 'gitlab', hostName: 'git.example.com', repo: 'g/p', key: 'g/p' });
+  assert.equal(lib.parseSources('a/b', { host: 'both' }).repos[0].host, 'github');
+  assert.equal(lib.parseSources('gl:a/b', { host: 'both' }).repos[0].hostName, 'gitlab.com');
+});
+
+test('parseSources: the same path on two servers gets a host-qualified key so ids stay unique', () => {
+  const { repos } = lib.parseSources('gh:team/app\ngl:team/app\nsolo/one', { host: 'both' });
+  assert.deepEqual(repos.map((r) => r.key), ['github.com:team/app', 'gitlab.com:team/app', 'solo/one']);
+  const a = lib.normalize('github', 'issue', 'team/app', { number: 1 }, repos[0].key, repos[0].hostName);
+  const b = lib.normalize('gitlab', 'issue', 'team/app', { iid: 1 }, repos[1].key, repos[1].hostName);
+  assert.notEqual(a.id, b.id);
+  assert.equal(b.hostName, 'gitlab.com');
+});
+
+test('sourcesFromConfig: each source is its own server; the legacy flat config still works', () => {
+  const { repos, invalid } = lib.sourcesFromConfig({
+    sources: [
+      { kind: 'github', host: '', repos: ['a/b', 'a/b', 'bad line'] },
+      { kind: 'gitlab', host: ' Git.Example.com ', repos: ['team/app'] },
+      { kind: 'github', host: 'ghe.corp.com', repos: ['team/app'] },
+      { kind: 'gitlab', host: '-evil', repos: ['x/y'] },
+    ],
+  });
+  assert.deepEqual(repos.map((r) => [r.host, r.hostName, r.repo, r.key]), [
+    ['github', 'github.com', 'a/b', 'a/b'],
+    ['gitlab', 'git.example.com', 'team/app', 'git.example.com:team/app'],
+    ['github', 'ghe.corp.com', 'team/app', 'ghe.corp.com:team/app'],
+  ]);
+  assert.deepEqual(invalid, ['bad line', '서버 주소: -evil']);
+
+  const legacy = lib.sourcesFromConfig({ host: 'gitlab', gitlabHost: 'git.example.com', repos: ['g/p'] });
+  assert.deepEqual(legacy.repos.map((r) => [r.host, r.hostName, r.repo]), [['gitlab', 'git.example.com', 'g/p']]);
+  assert.deepEqual(lib.sourcesFromConfig(null).repos, []);
+});
+
+test('cleanPaths drops junk and duplicates', () => {
+  assert.deepEqual(lib.cleanPaths(['a/b', ' a/b ', '', null, '-x/y', 'nope', 'g/s/p']), ['a/b', 'g/s/p']);
 });
 
 test('kindsToFetch', () => {
@@ -48,7 +104,7 @@ test('normalize GitHub PR and issue', () => {
     isCrossRepository: true, reviewDecision: 'CHANGES_REQUESTED', statusCheckRollup: [{ conclusion: 'FAILURE' }],
   });
   assert.deepEqual(pr, {
-    id: 'a/b#7', repo: 'a/b', kind: 'pr', number: 7, title: 'Fix', body: 'Details here', author: 'kim', labels: ['bug'],
+    id: 'a/b#7', repo: 'a/b', kind: 'pr', number: 7, host: 'github', hostName: 'github.com', repoKey: 'a/b', title: 'Fix', body: 'Details here', author: 'kim', labels: ['bug'],
     url: 'https://github.com/a/b/pull/7', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z',
     draft: true, branch: 'fix', fromFork: true, ci: 'failure', review: 'changes',
   });

@@ -33,6 +33,102 @@ function parseRepos(input) {
   return { repos, invalid };
 }
 
+const SOURCE_RE = /^(gh|github|gl|gitlab)(?:@([A-Za-z0-9][A-Za-z0-9.-]*))?:(.+)$/i;
+
+/**
+ * One "repos" line -> a source. A line is `path`, or `<prefix>[@host]:path`:
+ *   gh:owner/repo                     GitHub (github.com)
+ *   gh@ghe.example.com:owner/repo     GitHub Enterprise
+ *   gl:group/project                  GitLab (the configured GitLab address, else gitlab.com)
+ *   gl@git.example.com:group/project  another GitLab server
+ * A line without prefix uses the default host ("host" setting; "both" means GitHub).
+ * Returns { repos: [{ host, hostName, repo, key }], invalid }. `key` is the path, or `hostName:path` when two
+ * sources share the same path, so ids and the card's repo filter stay unique.
+ */
+function parseSources(input, defaults = {}) {
+  const lines = Array.isArray(input) ? input : String(input ?? '').split(/\r?\n/);
+  const defaultHost = defaults.host === 'gitlab' ? 'gitlab' : 'github';
+  const defaultGitlabHost = String(defaults.gitlabHost || '').trim() || 'gitlab.com';
+  const sources = [];
+  const invalid = [];
+  for (const raw of lines) {
+    const line = String(raw).trim();
+    if (!line) continue;
+    let host = defaultHost;
+    let explicitHost = '';
+    let repo = line;
+    const m = SOURCE_RE.exec(line);
+    if (m) {
+      host = /^g(h|ithub)$/i.test(m[1]) ? 'github' : 'gitlab';
+      explicitHost = m[2] || '';
+      repo = m[3].trim();
+    }
+    if (!REPO_RE.test(repo) || repo.startsWith('-') || explicitHost.startsWith('-')) {
+      invalid.push(line);
+      continue;
+    }
+    const hostName = (explicitHost || (host === 'gitlab' ? defaultGitlabHost : 'github.com')).toLowerCase();
+    sources.push({ host, hostName, repo, key: repo });
+  }
+  return { repos: finalizeSources(sources), invalid };
+}
+
+const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
+
+/**
+ * Sources of the settings: config.sources = [{ kind: "github"|"gitlab", host: "" | "ghe.example.com", repos: ["a/b"] }].
+ * A config from before sources existed ({ host, gitlabHost, repos }) still works through parseSources.
+ * Returns { repos: [{ host, hostName, repo, key }], invalid }; `key` is the path, or `hostName:path` when two sources share a path.
+ */
+function sourcesFromConfig(config) {
+  const cfg = config || {};
+  if (!Array.isArray(cfg.sources)) return parseSources(cfg.repos, cfg);
+
+  const found = [];
+  const invalid = [];
+  for (const item of cfg.sources) {
+    if (!item || typeof item !== 'object') continue;
+    const host = item.kind === 'gitlab' ? 'gitlab' : 'github';
+    const typed = String(item.host ?? '').trim().toLowerCase();
+    if (typed && (!HOST_RE.test(typed) || typed.startsWith('-'))) {
+      invalid.push(`서버 주소: ${typed}`);
+      continue;
+    }
+    const hostName = typed || (host === 'gitlab' ? 'gitlab.com' : 'github.com');
+    const lines = Array.isArray(item.repos) ? item.repos : String(item.repos ?? '').split(/\r?\n/);
+    const { repos, invalid: bad } = parseRepos(lines);
+    invalid.push(...bad);
+    for (const repo of repos) found.push({ host, hostName, repo, key: repo });
+  }
+  return { repos: finalizeSources(found), invalid };
+}
+
+/** Drops duplicates (same kind, server and path) and gives colliding paths a host-qualified key. */
+function finalizeSources(list) {
+  const sources = [];
+  for (const s of list) {
+    if (!sources.some((x) => x.host === s.host && x.hostName === s.hostName && x.repo === s.repo)) sources.push({ ...s });
+  }
+  const counts = new Map();
+  for (const s of sources) counts.set(s.repo, (counts.get(s.repo) || 0) + 1);
+  for (const s of sources) if (counts.get(s.repo) > 1) s.key = `${s.hostName}:${s.repo}`;
+  return sources;
+}
+
+/** Keeps only owner/repo shaped paths, once each, in the given order (discovery output is untrusted text). */
+function cleanPaths(paths) {
+  const seen = new Set();
+  const result = [];
+  for (const raw of paths) {
+    const path = String(raw ?? '').trim();
+    if (path && REPO_RE.test(path) && !path.startsWith('-') && !seen.has(path)) {
+      seen.add(path);
+      result.push(path);
+    }
+  }
+  return result;
+}
+
 /** Which kinds to fetch for the "kinds" setting. */
 function kindsToFetch(kinds) {
   return { pr: kinds !== 'issue', issue: kinds !== 'pr' };
@@ -90,12 +186,13 @@ const clip = (text) => {
 
 const labelNames = (labels) => (Array.isArray(labels) ? labels : []).map((l) => (typeof l === 'string' ? l : l && l.name)).filter(Boolean);
 
-function normalize(host, kind, repo, raw) {
+function normalize(host, kind, repo, raw, key = repo, hostName = hostNameFor(host, '')) {
+  const where = { host, hostName, repoKey: key };
   if (host === 'gitlab') {
     const number = raw.iid;
     return {
-      id: `${repo}#${kind === 'pr' ? '!' : ''}${number}`,
-      repo, kind, number,
+      id: `${key}#${kind === 'pr' ? '!' : ''}${number}`,
+      repo, kind, number, ...where,
       title: raw.title || '',
       body: clip(raw.description),
       author: (raw.author && (raw.author.username || raw.author.name)) || '',
@@ -112,8 +209,8 @@ function normalize(host, kind, repo, raw) {
   }
   const isPr = kind === 'pr';
   return {
-    id: `${repo}#${raw.number}`,
-    repo, kind, number: raw.number,
+    id: `${key}#${raw.number}`,
+    repo, kind, number: raw.number, ...where,
     title: raw.title || '',
     body: clip(raw.body),
     author: (raw.author && raw.author.login) || '',
@@ -227,7 +324,7 @@ function buildSnapshot({ host, hostName, intervalSec, repoResults, nowIso, messa
 }
 
 module.exports = {
-  parseRepos, kindsToFetch, ghArgs, glabArgs, summarizeChecks, summarizePipeline,
+  parseRepos, parseSources, sourcesFromConfig, cleanPaths, kindsToFetch, ghArgs, glabArgs, summarizeChecks, summarizePipeline,
   reviewFromGh, normalize, applySeen, sortItems, buildSnapshot, hostNameFor, serializeSnapshot,
   MAX_ITEMS_PER_KIND, MAX_BODY_CHARS, MAX_ITEMS_TOTAL, MAX_SNAPSHOT_BYTES,
 };

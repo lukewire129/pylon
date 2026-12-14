@@ -13,7 +13,9 @@ public enum PluginConfigFieldType
     Number,
     Select,
     /// <summary>One value per line; stored as a JSON string array.</summary>
-    Lines
+    Lines,
+    /// <summary>A list of sub-items the user adds and removes; each item has the fields of <see cref="PluginConfigField.ItemFields"/>. Stored as a JSON array of objects.</summary>
+    List
 }
 
 /// <summary>One input of the settings form Pylon draws for a plugin. Values end up in &lt;data dir&gt;/config.json.</summary>
@@ -27,13 +29,23 @@ public sealed record PluginConfigField(
     double? Min,
     bool Required,
     string? ShowWhenKey,
-    string? ShowWhenValue);
+    string? ShowWhenValue,
+    /// <summary>Lines field only: the form offers "목록에서 고르기", filled by the plugin's discover script.</summary>
+    bool Picker = false,
+    /// <summary>List field only: the fields of every item (no nested lists).</summary>
+    IReadOnlyList<PluginConfigField>? ItemFields = null,
+    /// <summary>List field only: how an item is titled, e.g. "{kind} {host}" (a field key in braces is replaced by its value).</summary>
+    string? ItemTitle = null,
+    /// <summary>List field only: text of the add button.</summary>
+    string? AddLabel = null,
+    /// <summary>Not in Pylon's settings form: the plugin's own card page edits it (see "config-save"). Kept as is when the form is saved.</summary>
+    bool Hidden = false);
 
 /// <summary>
 /// A command-line tool the plugin needs (only allow-listed names, see <see cref="PluginToolChecker"/>).
 /// It is required only while config[WhenKey] == WhenValue (always when WhenKey is null).
 /// </summary>
-public sealed record PluginToolRequirement(string Name, string? WhenKey, string? WhenValue, string? HostConfigKey);
+public sealed record PluginToolRequirement(string Name, string? WhenKey, string? WhenValue, string? HostConfigKey, string? EachIn = null);
 
 /// <summary>
 /// plugin.json of a Pylon plugin. Plugins are out-of-process Node programs: Pylon only starts/stops them.
@@ -47,7 +59,9 @@ public sealed record PluginManifest(
     int MinNodeMajor,
     PluginCardSpec? Card,
     IReadOnlyList<PluginConfigField>? Config = null,
-    IReadOnlyList<PluginToolRequirement>? Tools = null)
+    IReadOnlyList<PluginToolRequirement>? Tools = null,
+    string? Image = null,
+    string? Discover = null)
 {
     public IReadOnlyList<PluginConfigField> ConfigFields => Config ?? [];
     public IReadOnlyList<PluginToolRequirement> ToolRequirements => Tools ?? [];
@@ -202,86 +216,34 @@ public static partial class PluginManifestParser
                         }
                     }
 
-                    tools.Add(new PluginToolRequirement(toolName, whenKey, whenValue, GetString(t, "hostConfigKey")));
+                    // "eachIn": a list field; the tool is needed once per item whose [when] matches, with the item's [hostConfigKey] as host.
+                    tools.Add(new PluginToolRequirement(toolName, whenKey, whenValue, GetString(t, "hostConfigKey"), GetString(t, "eachIn")));
                 }
             }
 
             var configFields = new List<PluginConfigField>();
             if (root.TryGetProperty("config", out var cfgEl) && cfgEl.ValueKind == JsonValueKind.Array)
             {
-                var keys = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var f in cfgEl.EnumerateArray())
+                var fieldError = ParseConfigFields(cfgEl, configFields, allowList: true);
+                if (fieldError is not null)
                 {
-                    var key = GetString(f, "key");
-                    if (key is null || !KeyRegex().IsMatch(key))
-                    {
-                        return new(null, "config[].key는 영문, 숫자, '_'만 사용할 수 있습니다.");
-                    }
-
-                    if (!keys.Add(key))
-                    {
-                        return new(null, $"config key '{key}'가 중복됩니다.");
-                    }
-
-                    var type = (GetString(f, "type") ?? "string").ToLowerInvariant() switch
-                    {
-                        "string" => PluginConfigFieldType.String,
-                        "number" => PluginConfigFieldType.Number,
-                        "select" => PluginConfigFieldType.Select,
-                        "lines" => PluginConfigFieldType.Lines,
-                        _ => (PluginConfigFieldType?)null
-                    };
-                    if (type is null)
-                    {
-                        return new(null, $"config '{key}'의 type은 string, number, select, lines 중 하나여야 합니다.");
-                    }
-
-                    var options = new List<string>();
-                    if (f.TryGetProperty("options", out var optEl) && optEl.ValueKind == JsonValueKind.Array)
-                    {
-                        options.AddRange(optEl.EnumerateArray().Where(o => o.ValueKind == JsonValueKind.String).Select(o => o.GetString()!));
-                    }
-
-                    if (type == PluginConfigFieldType.Select && options.Count == 0)
-                    {
-                        return new(null, $"config '{key}'(select)에 options가 필요합니다.");
-                    }
-
-                    string? def = null;
-                    if (f.TryGetProperty("default", out var defEl))
-                    {
-                        def = defEl.ValueKind switch
-                        {
-                            JsonValueKind.String => defEl.GetString(),
-                            JsonValueKind.Number => defEl.GetRawText(),
-                            _ => null
-                        };
-                    }
-
-                    double? min = f.TryGetProperty("min", out var minEl) && minEl.ValueKind == JsonValueKind.Number ? minEl.GetDouble() : null;
-                    string? showKey = null, showValue = null;
-                    if (f.TryGetProperty("showWhen", out var sw) && sw.ValueKind == JsonValueKind.Object)
-                    {
-                        var first = sw.EnumerateObject().FirstOrDefault();
-                        if (first.Value.ValueKind == JsonValueKind.String)
-                        {
-                            showKey = first.Name;
-                            showValue = first.Value.GetString();
-                        }
-                    }
-
-                    configFields.Add(new PluginConfigField(
-                        key,
-                        GetString(f, "label") ?? key,
-                        GetString(f, "description") ?? string.Empty,
-                        type.Value,
-                        options,
-                        def,
-                        min,
-                        f.TryGetProperty("required", out var reqEl) && reqEl.ValueKind == JsonValueKind.True,
-                        showKey,
-                        showValue));
+                    return new(null, fieldError);
                 }
+            }
+
+            string? discover = null;
+            if (root.TryGetProperty("discover", out var discEl) && discEl.ValueKind == JsonValueKind.Object)
+            {
+                discover = GetString(discEl, "entry");
+                if (string.IsNullOrWhiteSpace(discover) || !IsInsideDirectory(pluginDir, discover) || discover.StartsWith('-'))
+                {
+                    return new(null, "discover.entry는 플러그인 폴더 안의 스크립트여야 합니다.");
+                }
+            }
+
+            if (discover is null && configFields.Any(c => c.Picker || (c.ItemFields?.Any(n => n.Picker) ?? false)))
+            {
+                return new(null, "config의 picker를 쓰려면 discover.entry가 필요합니다.");
             }
 
             PluginCardSpec? card = null;
@@ -306,9 +268,131 @@ public static partial class PluginManifestParser
                     minNode,
                     card,
                     configFields,
-                    tools),
+                    tools,
+                    ImageRelativePath(root, pluginDir),
+                    discover),
                 null);
         }
+    }
+
+    /// <summary>Parses a config[] (or a list field's fields[]) array into <paramref name="into"/>; returns an error text or null.</summary>
+    private static string? ParseConfigFields(JsonElement array, List<PluginConfigField> into, bool allowList)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var f in array.EnumerateArray())
+        {
+            var key = GetString(f, "key");
+            if (key is null || !KeyRegex().IsMatch(key))
+            {
+                return "config[].key는 영문, 숫자, '_'만 사용할 수 있습니다.";
+            }
+
+            if (!keys.Add(key))
+            {
+                return $"config key '{key}'가 중복됩니다.";
+            }
+
+            var type = (GetString(f, "type") ?? "string").ToLowerInvariant() switch
+            {
+                "string" => PluginConfigFieldType.String,
+                "number" => PluginConfigFieldType.Number,
+                "select" => PluginConfigFieldType.Select,
+                "lines" => PluginConfigFieldType.Lines,
+                "list" when allowList => PluginConfigFieldType.List,
+                _ => (PluginConfigFieldType?)null
+            };
+            if (type is null)
+            {
+                return $"config '{key}'의 type은 string, number, select, lines{(allowList ? ", list" : "")} 중 하나여야 합니다.";
+            }
+
+            var options = new List<string>();
+            if (f.TryGetProperty("options", out var optEl) && optEl.ValueKind == JsonValueKind.Array)
+            {
+                options.AddRange(optEl.EnumerateArray().Where(o => o.ValueKind == JsonValueKind.String).Select(o => o.GetString()!));
+            }
+
+            if (type == PluginConfigFieldType.Select && options.Count == 0)
+            {
+                return $"config '{key}'(select)에 options가 필요합니다.";
+            }
+
+            List<PluginConfigField>? itemFields = null;
+            if (type == PluginConfigFieldType.List)
+            {
+                itemFields = [];
+                if (!f.TryGetProperty("fields", out var fieldsEl) || fieldsEl.ValueKind != JsonValueKind.Array)
+                {
+                    return $"config '{key}'(list)에 fields가 필요합니다.";
+                }
+
+                var nestedError = ParseConfigFields(fieldsEl, itemFields, allowList: false);
+                if (nestedError is not null)
+                {
+                    return nestedError;
+                }
+
+                if (itemFields.Count == 0)
+                {
+                    return $"config '{key}'(list)의 fields가 비어 있습니다.";
+                }
+            }
+
+            string? def = null;
+            if (f.TryGetProperty("default", out var defEl))
+            {
+                def = defEl.ValueKind switch
+                {
+                    JsonValueKind.String => defEl.GetString(),
+                    JsonValueKind.Number => defEl.GetRawText(),
+                    _ => null
+                };
+            }
+
+            double? min = f.TryGetProperty("min", out var minEl) && minEl.ValueKind == JsonValueKind.Number ? minEl.GetDouble() : null;
+            string? showKey = null, showValue = null;
+            if (f.TryGetProperty("showWhen", out var sw) && sw.ValueKind == JsonValueKind.Object)
+            {
+                var first = sw.EnumerateObject().FirstOrDefault();
+                if (first.Value.ValueKind == JsonValueKind.String)
+                {
+                    showKey = first.Name;
+                    showValue = first.Value.GetString();
+                }
+            }
+
+            into.Add(new PluginConfigField(
+                key,
+                GetString(f, "label") ?? key,
+                GetString(f, "description") ?? string.Empty,
+                type.Value,
+                options,
+                def,
+                min,
+                f.TryGetProperty("required", out var reqEl) && reqEl.ValueKind == JsonValueKind.True,
+                showKey,
+                showValue,
+                type == PluginConfigFieldType.Lines && f.TryGetProperty("picker", out var pickEl) && pickEl.ValueKind == JsonValueKind.True,
+                itemFields,
+                GetString(f, "itemTitle"),
+                GetString(f, "addLabel"),
+                f.TryGetProperty("hidden", out var hidEl) && hidEl.ValueKind == JsonValueKind.True));
+        }
+
+        return null;
+    }
+
+    /// <summary>Optional catalog picture ("image" in plugin.json): a png/jpg/gif/bmp inside the plugin folder; anything else is ignored.</summary>
+    private static string? ImageRelativePath(JsonElement root, string pluginDir)
+    {
+        var image = GetString(root, "image");
+        if (string.IsNullOrWhiteSpace(image) || !IsInsideDirectory(pluginDir, image))
+        {
+            return null;
+        }
+
+        var ext = Path.GetExtension(image).ToLowerInvariant();
+        return ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" ? image : null;
     }
 
     public static bool IsInsideDirectory(string directory, string relativePath)

@@ -40,9 +40,9 @@
             <DockPanel>
                 <Button DockPanel.Dock="Right"
                         Style="{StaticResource PluginIconButtonStyle}"
-                        ToolTip="플러그인 관리"
+                        ToolTip="플러그인 목록 열기"
                         Click="OnOpenManagerClick"
-                        AutomationProperties.Name="플러그인 관리">
+                        AutomationProperties.Name="플러그인 목록 열기">
                     <ui:SymbolIcon Symbol="Settings20" FontSize="16" />
                 </Button>
                 <Button Style="{StaticResource SidebarItemButtonStyle}"

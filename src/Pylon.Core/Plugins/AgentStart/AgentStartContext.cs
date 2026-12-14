@@ -105,6 +105,14 @@ public static class AgentStartContext
             return list;
         }
 
+        if (!string.Equals(item.HostName, "github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var ghe = $"GH_HOST={item.HostName}";
+            return isPr
+                ? [$"gh pr view {n} -R {repo} --comments", $"gh pr diff {n} -R {repo}", $"gh pr checks {n} -R {repo}", $"(GitHub Enterprise이면 환경변수 {ghe} 를 지정)"]
+                : [$"gh issue view {n} -R {repo} --comments", $"(GitHub Enterprise이면 환경변수 {ghe} 를 지정)"];
+        }
+
         return isPr
             ? [$"gh pr view {n} -R {repo} --comments", $"gh pr diff {n} -R {repo}", $"gh pr checks {n} -R {repo}"]
             : [$"gh issue view {n} -R {repo} --comments"];

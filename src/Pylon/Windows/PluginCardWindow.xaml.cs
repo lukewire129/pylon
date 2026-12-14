@@ -161,6 +161,15 @@ public partial class PluginCardWindow : FluentWindow
                     && root.TryGetProperty("id", out var placeId):
                     OpenJournalPlace(placeId.GetString());
                     break;
+                case "config-get":
+                    PostManagedConfig();
+                    break;
+                case "config-save" when root.TryGetProperty("key", out var cfgKey) && root.TryGetProperty("value", out var cfgValue):
+                    _ = SaveManagedConfigAsync(cfgKey.GetString(), cfgValue.GetRawText());
+                    break;
+                case "discover":
+                    _ = DiscoverForPageAsync(root);
+                    break;
                 case "start-agent" when root.TryGetProperty("id", out var idEl):
                     // Only the item id is taken from the page; its data is re-read from the plugin's own items.json.
                     _ = StartAgentAsync(idEl.GetString());
@@ -265,6 +274,105 @@ public partial class PluginCardWindow : FluentWindow
         finally
         {
             _startBusy = false;
+        }
+    }
+
+    // ---- the card page manages fields the manifest marks "hidden" (e.g. repo-watch's servers) ----
+
+    private const int MaxManagedJsonChars = 64 * 1024;
+
+    /// <summary>{ type: "config", config: { key: value } } for the card-managed fields only.</summary>
+    private void PostManagedConfig()
+    {
+        if (_closed || CardWebView.CoreWebView2 is not { } core || App.Plugins?.GetManagedConfig(_info.PluginId) is not { } managed)
+        {
+            return;
+        }
+
+        var config = new JsonObject();
+        foreach (var (key, text) in managed)
+        {
+            try
+            {
+                config[key] = string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text);
+            }
+            catch (JsonException)
+            {
+                config[key] = null;
+            }
+        }
+
+        core.PostWebMessageAsJson(new JsonObject { ["type"] = "config", ["config"] = config }.ToJsonString());
+    }
+
+    private async Task SaveManagedConfigAsync(string? key, string json)
+    {
+        if (_closed || App.Plugins is not { } plugins || string.IsNullOrWhiteSpace(key) || json.Length > MaxManagedJsonChars)
+        {
+            PostMessage(new JsonObject { ["type"] = "config-saved", ["ok"] = false, ["message"] = "저장할 수 없는 내용입니다." });
+            return;
+        }
+
+        var id = _info.PluginId;
+        // Saving re-checks gh/glab login (starts a process): keep it off the UI thread.
+        var result = await Task.Run(() => plugins.SaveManagedConfig(id, key, json));
+        var errors = new JsonObject();
+        foreach (var (k, message) in result.Errors)
+        {
+            errors[k] = message;
+        }
+
+        PostMessage(new JsonObject
+        {
+            ["type"] = "config-saved",
+            ["ok"] = result.Succeeded,
+            ["errors"] = errors,
+            ["message"] = result.Succeeded ? null : result.Errors.Values.FirstOrDefault() ?? "저장하지 못했습니다.",
+        });
+        PostManagedConfig();
+    }
+
+    /// <summary>Runs the plugin's discover script for the values the page sends and answers { type: "discover-result", id, ok, options, message }.</summary>
+    private async Task DiscoverForPageAsync(JsonElement request)
+    {
+        var requestId = request.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (request.TryGetProperty("values", out var valuesEl) && valuesEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in valuesEl.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String).Take(20))
+            {
+                values[prop.Name] = prop.Value.GetString()![..Math.Min(prop.Value.GetString()!.Length, 500)];
+            }
+        }
+
+        if (_closed || App.Plugins is not { } plugins)
+        {
+            return;
+        }
+
+        var pluginId = _info.PluginId;
+        var result = await Task.Run(() => plugins.Discover(pluginId, values));
+        var options = new JsonArray();
+        foreach (var o in result.Options)
+        {
+            options.Add(new JsonObject { ["value"] = o.Value, ["label"] = o.Label, ["group"] = o.Group });
+        }
+
+        PostMessage(new JsonObject
+        {
+            ["type"] = "discover-result",
+            ["id"] = requestId,
+            ["ok"] = result.Succeeded,
+            ["options"] = options,
+            ["message"] = result.Message,
+        });
+    }
+
+    private void PostMessage(JsonObject message)
+    {
+        if (!_closed && CardWebView.CoreWebView2 is { } core)
+        {
+            core.PostWebMessageAsJson(message.ToJsonString());
         }
     }
 

@@ -72,11 +72,14 @@ function run(command, args, env) {
   });
 }
 
-async function fetchRepo(config, repo, lastGood) {
-  const host = config.host === 'gitlab' ? 'gitlab' : 'github';
+async function fetchRepo(config, source, lastGood) {
+  const { host, repo, key } = source;
   const command = host === 'gitlab' ? 'glab' : 'gh';
   const argsFor = host === 'gitlab' ? lib.glabArgs : lib.ghArgs;
-  const env = host === 'gitlab' && config.gitlabHost ? { GITLAB_HOST: String(config.gitlabHost).trim() } : {};
+  // The default servers (github.com, gitlab.com) need no override; anything else is addressed through the CLI's host variable.
+  const env = host === 'gitlab'
+    ? (source.hostName !== 'gitlab.com' ? { GITLAB_HOST: source.hostName } : {})
+    : (source.hostName !== 'github.com' ? { GH_HOST: source.hostName } : {});
   const wanted = lib.kindsToFetch(config.kinds);
 
   const items = [];
@@ -85,13 +88,13 @@ async function fetchRepo(config, repo, lastGood) {
       if (!wanted[kind]) continue;
       const out = await run(command, argsFor(kind, repo), env);
       const parsed = out.trim() ? JSON.parse(out) : [];
-      for (const raw of Array.isArray(parsed) ? parsed : []) items.push(lib.normalize(host, kind, repo, raw));
+      for (const raw of Array.isArray(parsed) ? parsed : []) items.push(lib.normalize(host, kind, repo, raw, key, source.hostName));
     }
-    return { repo, ok: true, items };
+    return { repo: key, ok: true, items };
   } catch (e) {
     // Keep what we showed last time so a flaky network does not empty the card.
-    const previous = lastGood.get(repo);
-    return { repo, ok: false, error: e.message, stale: Boolean(previous), items: previous || [] };
+    const previous = lastGood.get(key);
+    return { repo: key, ok: false, error: e.message, stale: Boolean(previous), items: previous || [] };
   }
 }
 
@@ -105,30 +108,30 @@ async function main() {
 
   while (!stopping) {
     const config = readJson(CONFIG_FILE, null);
-    const intervalSec = Math.max(60, Number(config && config.interval) || 300);
-    const { repos, invalid } = lib.parseRepos(config && config.repos);
+    const intervalSec = Math.max(60, Number(config && config.interval) || 240);
+    const { repos, invalid } = lib.sourcesFromConfig(config);
 
     if (!config || repos.length === 0) {
       writeTextAtomic(ITEMS_FILE, lib.serializeSnapshot(lib.buildSnapshot({
-        host: (config && config.host) || 'github', hostName: lib.hostNameFor(config && config.host, config && config.gitlabHost), intervalSec, repoResults: [], nowIso: new Date().toISOString(),
-        message: '감시할 레포가 설정되지 않았습니다. 플러그인 설정에서 레포를 입력해 주세요.',
+        host: 'github', hostName: 'github.com', intervalSec, repoResults: [], nowIso: new Date().toISOString(),
+        message: '감시할 레포가 설정되지 않았습니다. 카드 왼쪽 '서버 추가'에서 서버와 레포를 등록해 주세요.',
       })));
       log('no repos configured; waiting');
     } else {
       const results = [];
-      for (const repo of repos) {
+      for (const source of repos) {
         if (stopping) return;
-        const r = await fetchRepo(config, repo, lastGood);
-        if (r.ok) lastGood.set(repo, r.items);
+        const r = await fetchRepo(config, source, lastGood);
+        if (r.ok) lastGood.set(source.key, r.items);
         results.push(r);
-        log(`${repo}: ${r.ok ? `${r.items.length} item(s)` : `error: ${r.error}`}`);
+        log(`${source.key}: ${r.ok ? `${r.items.length} item(s)` : `error: ${r.error}`}`);
       }
 
       const nowIso = new Date().toISOString();
       const seen = lib.applySeen(results.flatMap((r) => r.items), readJson(SEEN_FILE, null), nowIso);
       writeJsonAtomic(SEEN_FILE, seen);
       writeTextAtomic(ITEMS_FILE, lib.serializeSnapshot(lib.buildSnapshot({
-        host: config.host === 'gitlab' ? 'gitlab' : 'github', hostName: lib.hostNameFor(config.host, config.gitlabHost), intervalSec, repoResults: results, nowIso,
+        host: repos[0].host, hostName: repos[0].hostName, intervalSec, repoResults: results, nowIso,
         message: invalid.length ? `형식이 올바르지 않아 건너뛴 항목: ${invalid.join(', ')}` : '',
       })));
     }

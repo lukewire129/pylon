@@ -18,6 +18,7 @@
     <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
     <conv:BoolToVisibilityConverter x:Key="InverseBoolToVisibility" Invert="True" />
     <conv:StringNullOrEmptyToVisibilityConverter x:Key="StringToVisibility" />
+    <conv:CountToVisibilityConverter x:Key="CountToVisibility" />
     <conv:TabKindToSymbolConverter x:Key="TabKindToSymbol" />
     <conv:AgentTypeToDisplayConverter x:Key="AgentTypeToDisplay" />
     <conv:BotRolePresetToDisplayConverter x:Key="BotRolePresetToDisplay" />

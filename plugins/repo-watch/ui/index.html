@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>레포 감시</title>
+<style>
+  :root {
+    --bg: #11141a; --surface: #181c24; --elevated: #1f2430; --hover: #262c3a; --border: #2a3040;
+    --text: #e6e9ef; --muted: #8b93a7; --accent: #5b9dff;
+    --ok: #3fb950; --warn: #d29922; --bad: #f85149; --new: #a371f7;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f7f9; --surface: #ffffff; --elevated: #f0f2f5; --hover: #e8ecf2; --border: #d8dde6;
+    --text: #1d2330; --muted: #667085; --accent: #1f6feb;
+    --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e; --new: #8250df;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", "Noto Sans KR", "Malgun Gothic", sans-serif; display: flex; flex-direction: row; }
+  .content { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; }
+  aside { width: 236px; flex: none; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+  .side-head { padding: 14px 16px 8px; font-weight: 700; font-size: 15px; }
+  #sources { flex: 1; overflow-y: auto; padding: 0 8px; }
+  .src { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--text); padding: 8px 8px; border-radius: 8px; cursor: pointer; font: inherit; }
+  .src:hover { background: var(--hover); }
+  .src[aria-current="true"] { background: var(--elevated); box-shadow: 0 0 0 1px var(--border); }
+  .src .logo { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; background: #6e7681; }
+  .src .logo.gitlab { background: #fc6d26; }
+  .src .logo.github { background: #3d444d; }
+  .src .logo.all { background: var(--accent); }
+  .src .name { min-width: 0; flex: 1; }
+  .src .name b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .src .name small { color: var(--muted); font-size: 12px; }
+  .src .edit { flex: none; opacity: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 5px; }
+  .src:hover .edit, .src:focus-within .edit { opacity: 1; }
+  .src .edit:hover { background: var(--hover); color: var(--text); }
+  .add { margin: 8px; padding: 9px 10px; border: 1px dashed var(--border); border-radius: 8px; background: transparent; color: var(--accent); cursor: pointer; font: inherit; font-weight: 600; }
+  .add:hover { background: var(--hover); }
+  .btn { border: 1px solid var(--border); background: var(--elevated); color: var(--text); border-radius: 7px; padding: 6px 14px; font: inherit; cursor: pointer; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.danger { color: var(--bad); }
+  .btn[disabled] { opacity: .55; cursor: default; }
+  #editor { flex: 1; overflow-y: auto; padding: 24px 28px; max-width: 640px; }
+  #editor h2 { margin: 0 0 18px; font-size: 18px; }
+  #editor label { display: block; margin: 16px 0 6px; font-weight: 600; font-size: 13px; }
+  #editor .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  #editor input[type=text], #editor textarea { width: 100%; }
+  textarea { background: var(--elevated); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font: 13px/1.5 "Cascadia Mono", Consolas, monospace; resize: vertical; }
+  .seg { display: inline-flex; background: var(--elevated); border-radius: 8px; padding: 2px; gap: 2px; }
+  .seg button { border: 0; background: transparent; color: var(--muted); padding: 6px 16px; border-radius: 6px; cursor: pointer; font: inherit; }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
+  #picker { margin-top: 10px; padding: 10px; background: var(--elevated); border: 1px solid var(--border); border-radius: 8px; }
+  #pick-list { max-height: 240px; overflow-y: auto; margin-top: 8px; }
+  #pick-list label { display: flex; gap: 8px; align-items: center; margin: 0; padding: 3px 2px; font-weight: 400; cursor: pointer; }
+  .row-actions { display: flex; gap: 8px; margin-top: 22px; align-items: center; }
+  .row-actions .spacer { flex: 1; }
+  .msg { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .msg.bad { color: var(--bad); }
+  .welcome { text-align: center; padding: 70px 24px; }
+  .welcome h2 { margin: 0 0 8px; font-size: 18px; }
+  .welcome p { color: var(--muted); margin: 0 0 18px; }
+  header { padding: 12px 16px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .top { display: flex; justify-content: flex-end; }
+  .stamp { color: var(--muted); font-size: 12px; }
+  .banner { margin-top: 8px; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+  .banner.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .banner.bad { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
+  .banner.info { background: var(--elevated); color: var(--muted); }
+  .tools { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .tabs { display: flex; gap: 2px; background: var(--elevated); border-radius: 7px; padding: 2px; }
+  .tab { border: 0; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 5px; cursor: pointer; font: inherit; }
+  .tab[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
+  select, input { background: var(--elevated); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font: inherit; }
+  input { flex: 1; min-width: 140px; }
+  main { flex: 1; overflow-y: auto; padding: 6px 10px 16px; }
+  .row { display: flex; gap: 10px; padding: 9px 8px; border-radius: 7px; cursor: pointer; align-items: flex-start; }
+  .row:hover { background: var(--hover); }
+  .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .kind { flex: none; width: 34px; text-align: center; font-size: 10.5px; font-weight: 700; padding: 2px 0; border-radius: 4px; margin-top: 2px; letter-spacing: .02em; }
+  .kind.pr { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .kind.issue { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .body { min-width: 0; flex: 1; }
+  .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 2px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+  .badge { border-radius: 10px; padding: 0 7px; font-size: 11px; border: 1px solid var(--border); color: var(--muted); }
+  .badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+  .badge.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+  .badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+  .badge.new { color: #fff; background: var(--new); border-color: var(--new); font-weight: 700; }
+  .start { flex: none; align-self: center; opacity: 0; border: 1px solid var(--border); background: var(--elevated); color: var(--text); border-radius: 6px; padding: 3px 10px; font: inherit; cursor: pointer; }
+  .row:hover .start, .row:focus-within .start, .start:focus-visible { opacity: 1; }
+  .start:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
+</style>
+</head>
+<body>
+<aside>
+  <div class="side-head">서버</div>
+  <div id="sources"></div>
+  <button class="add" id="add">+ 서버 추가</button>
+</aside>
+<div class="content">
+<section id="editor" hidden>
+  <h2 id="ed-title">서버 추가</h2>
+  <label>종류</label>
+  <div class="seg" role="group" aria-label="종류">
+    <button type="button" data-ed-kind="github" aria-pressed="true">GitHub</button>
+    <button type="button" data-ed-kind="gitlab" aria-pressed="false">GitLab</button>
+  </div>
+  <label for="ed-host">서버 주소</label>
+  <input id="ed-host" type="text" autocomplete="off" spellcheck="false" placeholder="github.com">
+  <div class="hint" id="ed-host-hint">비워 두면 github.com 입니다. GitHub Enterprise나 셀프 호스팅 GitLab이면 주소를 적습니다 (예: git.example.com).</div>
+  <label for="ed-repos">감시할 레포</label>
+  <textarea id="ed-repos" rows="7" spellcheck="false" placeholder="owner/repo"></textarea>
+  <div class="hint">한 줄에 하나씩 (GitLab은 group/subgroup/project).</div>
+  <div class="row-actions" style="margin-top:10px">
+    <button class="btn" type="button" id="ed-pick">목록에서 고르기</button>
+    <span class="msg" id="ed-pick-msg"></span>
+  </div>
+  <div id="picker" hidden>
+    <input id="pick-q" type="search" placeholder="검색" aria-label="레포 검색" style="width:100%">
+    <div class="row-actions" style="margin-top:8px">
+      <button class="btn" type="button" id="pick-all">전체 선택</button>
+      <button class="btn" type="button" id="pick-none">전체 해제</button>
+      <span class="msg" id="pick-count"></span>
+      <span class="spacer"></span>
+      <button class="btn primary" type="button" id="pick-apply">적용</button>
+      <button class="btn" type="button" id="pick-close">닫기</button>
+    </div>
+    <div id="pick-list"></div>
+  </div>
+  <div class="msg bad" id="ed-error"></div>
+  <div class="row-actions">
+    <button class="btn primary" type="button" id="ed-save">저장</button>
+    <button class="btn" type="button" id="ed-cancel">취소</button>
+    <span class="spacer"></span>
+    <button class="btn danger" type="button" id="ed-delete" hidden>서버 삭제</button>
+  </div>
+</section>
+<section id="listview" style="display:flex;flex-direction:column;flex:1;min-height:0">
+<header>
+  <div class="top"><span class="stamp" id="stamp"></span></div>
+  <div id="banners"></div>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <div class="tools">
+    <div class="tabs" role="group" aria-label="종류">
+      <button class="tab" data-kind="all" aria-pressed="true">전체 <span id="c-all"></span></button>
+      <button class="tab" data-kind="pr" aria-pressed="false">PR·MR <span id="c-pr"></span></button>
+      <button class="tab" data-kind="issue" aria-pressed="false">이슈 <span id="c-issue"></span></button>
+    </div>
+    <select id="repo" aria-label="레포"><option value="">모든 레포</option></select>
+    <input id="q" type="search" placeholder="제목·작성자·라벨 검색" aria-label="검색">
+  </div>
+</header>
+<main id="list" tabindex="-1"></main>
+</section>
+</div>
+
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark';
+
+  var state = { data: null, kind: 'all', repo: '', q: '', sources: null, src: -1, editing: -1 };
+  var NEW_WINDOW_MS = 24 * 3600 * 1000;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function ago(iso) {
+    var t = Date.parse(iso);
+    if (isNaN(t)) return '';
+    var s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 90) return '방금';
+    if (s < 3600) return Math.round(s / 60) + '분 전';
+    if (s < 86400) return Math.round(s / 3600) + '시간 전';
+    return Math.round(s / 86400) + '일 전';
+  }
+
+  function banner(kind, text) { $('banners').appendChild(el('div', 'banner ' + kind, text)); }
+
+  function render() {
+    var d = state.data;
+    $('banners').textContent = '';
+    renderSources();
+    if (state.sources && state.sources.length === 0) { showWelcome(); return; }
+    if (!d) { $('list').textContent = ''; $('list').appendChild(el('div', 'empty', '데이터를 기다리는 중입니다. 플러그인이 켜져 있는지 확인해 주세요.')); return; }
+
+    $('stamp').textContent = d.updatedAt ? ago(d.updatedAt) + ' 갱신 · ' + Math.round((d.intervalSec || 0) / 60) + '분 간격' : '';
+    if (d.message) banner(d.status === 'waiting' ? 'info' : 'warn', d.message);
+    (d.repos || []).filter(function (r) { return !r.ok; }).forEach(function (r) {
+      banner(d.status === 'error' ? 'bad' : 'warn', r.repo + ': ' + (r.error || '오류') + (r.stale ? ' (이전 결과를 표시 중)' : ''));
+    });
+
+    var items = d.items || [];
+    var count = function (k) { return items.filter(function (i) { return k === 'all' || i.kind === k; }).length; };
+    $('c-all').textContent = count('all'); $('c-pr').textContent = count('pr'); $('c-issue').textContent = count('issue');
+
+    var repoSel = $('repo'), current = state.repo;
+    var repos = Array.from(new Set((d.repos || []).map(function (r) { return r.repo; })));
+    if (repoSel.options.length - 1 !== repos.length) {
+      repoSel.textContent = '';
+      repoSel.appendChild(new Option('모든 레포', ''));
+      repos.forEach(function (r) { repoSel.appendChild(new Option(r, r)); });
+      repoSel.value = repos.indexOf(current) >= 0 ? current : '';
+    }
+
+    var q = state.q.trim().toLowerCase();
+    var shown = items.filter(function (i) {
+      if (state.kind !== 'all' && i.kind !== state.kind) return false;
+      if (state.repo && (i.repoKey || i.repo) !== state.repo) return false;
+      if (state.src >= 0 && !inSource(i, state.sources[state.src])) return false;
+      if (!q) return true;
+      return (i.title + ' ' + i.author + ' ' + (i.labels || []).join(' ') + ' ' + i.id).toLowerCase().indexOf(q) >= 0;
+    });
+
+    var list = $('list');
+    list.textContent = '';
+    if (!shown.length) {
+      list.appendChild(el('div', 'empty', items.length ? '조건에 맞는 항목이 없습니다.' : (d.status === 'waiting' ? '' : '열려 있는 이슈나 PR이 없습니다.')));
+      return;
+    }
+
+    var now = Date.now();
+    shown.forEach(function (i) {
+      var row = el('div', 'row'); row.tabIndex = 0; row.setAttribute('role', 'link');
+      row.appendChild(el('div', 'kind ' + i.kind, i.kind === 'pr' ? ((i.host || d.host) === 'gitlab' ? 'MR' : 'PR') : '이슈'));
+      var body = el('div', 'body');
+      body.appendChild(el('div', 'title', i.title));
+      var meta = el('div', 'meta');
+      meta.appendChild(el('span', null, i.id));
+      if (i.author) meta.appendChild(el('span', null, i.author));
+      meta.appendChild(el('span', null, ago(i.updatedAt)));
+      if (i.firstSeenAt && now - Date.parse(i.firstSeenAt) < NEW_WINDOW_MS) meta.appendChild(el('span', 'badge new', 'NEW'));
+      if (i.draft) meta.appendChild(el('span', 'badge', '초안'));
+      if (i.fromFork) meta.appendChild(el('span', 'badge warn', '포크'));
+      if (i.ci === 'success') meta.appendChild(el('span', 'badge ok', 'CI 통과'));
+      if (i.ci === 'failure') meta.appendChild(el('span', 'badge bad', 'CI 실패'));
+      if (i.ci === 'pending') meta.appendChild(el('span', 'badge warn', 'CI 진행 중'));
+      if (i.review === 'approved') meta.appendChild(el('span', 'badge ok', '승인됨'));
+      if (i.review === 'changes') meta.appendChild(el('span', 'badge bad', '변경 요청'));
+      (i.labels || []).slice(0, 3).forEach(function (l) { meta.appendChild(el('span', 'badge', l)); });
+      body.appendChild(meta);
+      row.appendChild(body);
+      var start = el('button', 'start', '에이전트로 시작');
+      start.title = '워크트리를 만들고 이 항목의 내용을 에이전트에게 전달합니다 (미리보기 후 시작)';
+      start.addEventListener('click', function (e) { e.stopPropagation(); if (window.pylon) window.pylon.send({ type: 'start-agent', id: i.id }); });
+      start.addEventListener('keydown', function (e) { e.stopPropagation(); });
+      row.appendChild(start);
+      var open = function () { if (window.pylon) window.pylon.open(i.url); };
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+      list.appendChild(row);
+    });
+  }
+
+  // ---- servers (sub-items): list on the left, editor on the right ----
+  function hostOf(src) { return (src.host || '').trim().toLowerCase() || (src.kind === 'gitlab' ? 'gitlab.com' : 'github.com'); }
+  function inSource(item, src) { return item.host === src.kind && item.hostName === hostOf(src); }
+  function repoCount(src) { return (src.repos || []).length; }
+
+  function onConfig(cfg) {
+    var list = Array.isArray(cfg.sources) ? cfg.sources : [];
+    state.sources = list.map(function (x) {
+      return { kind: x && x.kind === 'gitlab' ? 'gitlab' : 'github', host: String((x && x.host) || ''), repos: Array.isArray(x && x.repos) ? x.repos.map(String) : [] };
+    });
+    if (state.src >= state.sources.length) state.src = -1;
+    render();
+  }
+
+  function renderSources() {
+    var box = $('sources');
+    box.textContent = '';
+    var items = (state.data && state.data.items) || [];
+    var all = el('button', 'src'); all.type = 'button';
+    all.setAttribute('aria-current', String(state.src < 0 && !editorOpen()));
+    all.appendChild(el('span', 'logo all', '전체'));
+    var allName = el('span', 'name'); allName.appendChild(el('b', null, '모든 서버')); allName.appendChild(el('small', null, items.length + '개 항목'));
+    all.appendChild(allName);
+    all.addEventListener('click', function () { state.src = -1; closeEditor(); render(); });
+    box.appendChild(all);
+    (state.sources || []).forEach(function (src, idx) {
+      var b = el('div', 'src'); b.tabIndex = 0; b.setAttribute('role', 'button');
+      b.setAttribute('aria-current', String(state.src === idx && !editorOpen()));
+      b.appendChild(el('span', 'logo ' + src.kind, src.kind === 'gitlab' ? 'GL' : 'GH'));
+      var name = el('span', 'name');
+      name.appendChild(el('b', null, hostOf(src)));
+      var count = items.filter(function (i) { return inSource(i, src); }).length;
+      name.appendChild(el('small', null, (src.kind === 'gitlab' ? 'GitLab' : 'GitHub') + ' · 레포 ' + repoCount(src) + '개 · 항목 ' + count));
+      b.appendChild(name);
+      var edit = el('button', 'edit', '편집'); edit.type = 'button';
+      edit.addEventListener('click', function (e) { e.stopPropagation(); openEditor(idx); });
+      b.appendChild(edit);
+      var select = function () { state.src = idx; closeEditor(); render(); };
+      b.addEventListener('click', select);
+      b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
+      box.appendChild(b);
+    });
+  }
+
+  function showWelcome() {
+    $('banners').textContent = '';
+    $('stamp').textContent = '';
+    var list = $('list'); list.textContent = '';
+    var w = el('div', 'welcome');
+    w.appendChild(el('h2', null, '감시할 서버를 추가해 주세요'));
+    w.appendChild(el('p', null, 'GitHub, GitLab(셀프 호스팅 포함)을 서버별로 따로 등록하고, 서버마다 감시할 레포를 고릅니다.'));
+    var btn = el('button', 'btn primary', '+ 서버 추가'); btn.type = 'button';
+    btn.addEventListener('click', function () { openEditor(-1); });
+    w.appendChild(btn);
+    list.appendChild(w);
+    ['c-all', 'c-pr', 'c-issue'].forEach(function (id) { $(id).textContent = ''; });
+  }
+
+  function editorOpen() { return !$('editor').hidden; }
+  function closeEditor() { $('editor').hidden = true; $('listview').style.display = 'flex'; $('picker').hidden = true; }
+
+  function setKind(kind) {
+    document.querySelectorAll('[data-ed-kind]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.edKind === kind)); });
+    $('ed-host').placeholder = kind === 'gitlab' ? 'gitlab.com' : 'github.com';
+    $('ed-host-hint').textContent = (kind === 'gitlab'
+      ? '비워 두면 gitlab.com 입니다. 셀프 호스팅 GitLab이면 주소를 적습니다 (예: git.example.com).'
+      : '비워 두면 github.com 입니다. GitHub Enterprise면 주소를 적습니다 (예: ghe.example.com).');
+  }
+  function editorKind() { var b = document.querySelector('[data-ed-kind][aria-pressed="true"]'); return b ? b.dataset.edKind : 'github'; }
+
+  function openEditor(idx) {
+    state.editing = idx;
+    var src = idx >= 0 ? state.sources[idx] : { kind: 'github', host: '', repos: [] };
+    $('ed-title').textContent = idx >= 0 ? '서버 편집 · ' + hostOf(src) : '서버 추가';
+    setKind(src.kind);
+    $('ed-host').value = src.host;
+    $('ed-repos').value = src.repos.join('\n');
+    $('ed-error').textContent = '';
+    $('ed-pick-msg').textContent = '';
+    $('picker').hidden = true;
+    var del = $('ed-delete'); del.hidden = idx < 0; del.textContent = '서버 삭제'; del.dataset.armed = '';
+    $('ed-save').disabled = false;
+    $('listview').style.display = 'none';
+    $('editor').hidden = false;
+    renderSources();
+    $('ed-repos').focus();
+  }
+
+  function editorSource() {
+    return {
+      kind: editorKind(),
+      host: $('ed-host').value.trim(),
+      repos: $('ed-repos').value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean)
+    };
+  }
+
+  var pendingSave = false;
+  function saveSources(list) {
+    if (!window.pylon) return;
+    pendingSave = true;
+    $('ed-save').disabled = true;
+    window.pylon.send({ type: 'config-save', key: 'sources', value: list });
+  }
+
+  function onSaved(m) {
+    pendingSave = false;
+    $('ed-save').disabled = false;
+    if (m.ok) { closeEditor(); render(); return; }
+    var text = m.message || '저장하지 못했습니다.';
+    if (m.errors) { var first = Object.keys(m.errors)[0]; if (first) text = m.errors[first]; }
+    if (editorOpen()) $('ed-error').textContent = text;
+    else if (window.pylon) { /* deleted from the list: show it as a banner */ banner('bad', text); }
+  }
+
+  $('add').addEventListener('click', function () { openEditor(-1); });
+  document.querySelectorAll('[data-ed-kind]').forEach(function (b) { b.addEventListener('click', function () { setKind(b.dataset.edKind); }); });
+  $('ed-cancel').addEventListener('click', function () { closeEditor(); render(); });
+  $('ed-save').addEventListener('click', function () {
+    var src = editorSource();
+    if (src.repos.length === 0) { $('ed-error').textContent = '감시할 레포를 한 줄 이상 입력해 주세요.'; return; }
+    var list = (state.sources || []).slice();
+    if (state.editing >= 0) list[state.editing] = src; else list.push(src);
+    $('ed-error').textContent = '';
+    saveSources(list);
+  });
+  $('ed-delete').addEventListener('click', function () {
+    var btn = $('ed-delete');
+    if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = '정말 삭제'; setTimeout(function () { btn.dataset.armed = ''; btn.textContent = '서버 삭제'; }, 4000); return; }
+    var list = (state.sources || []).slice();
+    list.splice(state.editing, 1);
+    state.src = -1;
+    saveSources(list);
+  });
+
+  // ---- "목록에서 고르기": the plugin lists what the signed-in gh / glab account can reach on this server ----
+  var pick = { options: [], checked: {}, req: 0 };
+  $('ed-pick').addEventListener('click', function () {
+    if (!window.pylon) return;
+    pick.req += 1;
+    $('ed-pick-msg').textContent = '목록을 가져오는 중…';
+    $('ed-pick').disabled = true;
+    var src = editorSource();
+    window.pylon.send({ type: 'discover', id: String(pick.req), values: { kind: src.kind, host: src.host } });
+  });
+  function onDiscovered(m) {
+    if (String(m.id) !== String(pick.req)) return;
+    $('ed-pick').disabled = false;
+    if (!m.ok) { $('ed-pick-msg').textContent = m.message || '목록을 가져오지 못했습니다.'; return; }
+    pick.options = Array.isArray(m.options) ? m.options : [];
+    var current = {};
+    $('ed-repos').value.split(/\r?\n/).forEach(function (l) { l = l.trim(); if (l) current[l] = true; });
+    pick.checked = {};
+    pick.options.forEach(function (o) { pick.checked[o.value] = !!current[o.value]; });
+    $('ed-pick-msg').textContent = pick.options.length ? '' : (m.message || '가져올 수 있는 레포가 없습니다.');
+    $('pick-q').value = '';
+    $('picker').hidden = pick.options.length === 0;
+    renderPick();
+  }
+  function renderPick() {
+    var q = $('pick-q').value.trim().toLowerCase();
+    var box = $('pick-list'); box.textContent = '';
+    pick.options.forEach(function (o) {
+      if (q && String(o.label).toLowerCase().indexOf(q) < 0) return;
+      var row = el('label'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!pick.checked[o.value];
+      cb.addEventListener('change', function () { pick.checked[o.value] = cb.checked; updatePickCount(); });
+      row.appendChild(cb); row.appendChild(el('span', null, o.label));
+      box.appendChild(row);
+    });
+    updatePickCount();
+  }
+  function updatePickCount() {
+    var n = pick.options.filter(function (o) { return pick.checked[o.value]; }).length;
+    $('pick-count').textContent = n + ' / ' + pick.options.length + '개 선택';
+  }
+  function setVisible(on) {
+    var q = $('pick-q').value.trim().toLowerCase();
+    pick.options.forEach(function (o) { if (!q || String(o.label).toLowerCase().indexOf(q) >= 0) pick.checked[o.value] = on; });
+    renderPick();
+  }
+  $('pick-q').addEventListener('input', renderPick);
+  $('pick-all').addEventListener('click', function () { setVisible(true); });
+  $('pick-none').addEventListener('click', function () { setVisible(false); });
+  $('pick-close').addEventListener('click', function () { $('picker').hidden = true; });
+  $('pick-apply').addEventListener('click', function () {
+    // Lines the list does not know (typed by hand) stay; unchecked ones from the list go; checked ones are added.
+    var known = {}; pick.options.forEach(function (o) { known[o.value] = true; });
+    var lines = []; var seen = {};
+    $('ed-repos').value.split(/\r?\n/).forEach(function (l) {
+      l = l.trim();
+      if (!l || seen[l]) return;
+      if (known[l] && !pick.checked[l]) return;
+      seen[l] = true; lines.push(l);
+    });
+    pick.options.forEach(function (o) { if (pick.checked[o.value] && !seen[o.value]) { seen[o.value] = true; lines.push(o.value); } });
+    $('ed-repos').value = lines.join('\n');
+    $('picker').hidden = true;
+  });
+
+  document.querySelectorAll('.tab').forEach(function (b) {
+    b.addEventListener('click', function () {
+      state.kind = b.dataset.kind;
+      document.querySelectorAll('.tab').forEach(function (t) { t.setAttribute('aria-pressed', String(t === b)); });
+      render();
+    });
+  });
+  $('repo').addEventListener('change', function (e) { state.repo = e.target.value; render(); });
+  $('q').addEventListener('input', function (e) { state.q = e.target.value; render(); });
+
+  // Pylon injects window.pylon: onData(cb) delivers items.json, open(url) opens an http(s) link in the browser.
+  if (window.pylon) {
+    window.pylon.onData(function (data) { state.data = data; render(); });
+    // Pylon answers a start request with a notice (started / refused / failed).
+    window.pylon.onMessage(function (m) {
+      if (!m) return;
+      if (m.type === 'config') { onConfig(m.config || {}); return; }
+      if (m.type === 'config-saved') { onSaved(m); return; }
+      if (m.type === 'discover-result') { onDiscovered(m); return; }
+      if (m.type !== 'notice') return;
+      var box = $('notice');
+      box.textContent = '';
+      box.appendChild(el('div', 'banner ' + (m.level === 'error' ? 'bad' : m.level === 'warn' ? 'warn' : 'info'), String(m.text || '')));
+      setTimeout(function () { box.textContent = ''; }, 12000);
+    });
+  }
+  setInterval(function () { if (state.data) render(); }, 60000); // keep "n분 전" fresh
+  render();
+  if (window.pylon) window.pylon.send({ type: 'config-get' });
+})();
+</script>
+</body>
+</html>
