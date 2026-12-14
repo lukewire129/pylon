@@ -132,6 +132,7 @@ public sealed class PluginService : IPluginService
     private readonly IPluginCatalog? _catalog;
     private readonly string _dataDirectory;
     private readonly string _stateFilePath;
+    private readonly string? _devPluginsDirectory;
     private readonly TimeSpan[] _backoff;
     private readonly IPluginToolChecker _toolChecker;
     private readonly IPluginDiscoverRunner _discoverRunner;
@@ -158,7 +159,8 @@ public sealed class PluginService : IPluginService
         TimeSpan[]? restartBackoff = null,
         IPluginToolChecker? toolChecker = null,
         TimeSpan? badgePollInterval = null,
-        IPluginDiscoverRunner? discoverRunner = null)
+        IPluginDiscoverRunner? discoverRunner = null,
+        string? devPluginsDirectory = null)
     {
         _discoverRunner = discoverRunner ?? new NodePluginDiscoverRunner();
         _toolChecker = toolChecker ?? new PluginToolChecker();
@@ -166,6 +168,7 @@ public sealed class PluginService : IPluginService
         _launcher = launcher;
         _nodeProbe = nodeProbe;
         PluginsDirectory = pluginsDirectory ?? Path.Combine(PylonPaths.UserRootDirectory, "plugins");
+        _devPluginsDirectory = string.IsNullOrWhiteSpace(devPluginsDirectory) ? null : devPluginsDirectory;
         _catalog = catalog;
         if (_catalog is not null)
         {
@@ -186,6 +189,7 @@ public sealed class PluginService : IPluginService
     public void Refresh()
     {
         var node = _nodeProbe.Probe();
+        SyncNewerDevPlugins();
         List<Slot> removed = [];
         List<(string Name, string? Host)> needed;
 
@@ -1238,6 +1242,177 @@ public sealed class PluginService : IPluginService
         => Version.TryParse(candidate, out var a) && Version.TryParse(current, out var b)
             ? a > b
             : !string.Equals(candidate, current, StringComparison.Ordinal);
+
+    /// <summary>
+    /// In Debug builds, when a plugin that is already installed in <see cref="PluginsDirectory"/> also exists
+    /// in the workspace's <c>plugins/</c> folder and the workspace copy has a newer file modification timestamp
+    /// (regardless of version), copies the workspace files into the installed folder while preserving the
+    /// catalog install marker (<c>.pylon-source.json</c>).
+    /// </summary>
+    private void SyncNewerDevPlugins()
+    {
+        if (_devPluginsDirectory is null
+            || !Directory.Exists(_devPluginsDirectory)
+            || !Directory.Exists(PluginsDirectory)
+            || string.Equals(Path.GetFullPath(_devPluginsDirectory), Path.GetFullPath(PluginsDirectory), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        foreach (var devDir in Directory.GetDirectories(_devPluginsDirectory))
+        {
+            var id = Path.GetFileName(devDir);
+            if (id.StartsWith('.'))
+            {
+                continue;
+            }
+
+            var installedDir = Path.Combine(PluginsDirectory, id);
+            if (!Directory.Exists(installedDir))
+            {
+                continue;
+            }
+
+            var devParsed = PluginManifestParser.ParseFile(devDir);
+            var installedParsed = PluginManifestParser.ParseFile(installedDir);
+            if (!IsDevNewer(devDir, devParsed, installedDir, installedParsed))
+            {
+                continue;
+            }
+
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                if (_slots.TryGetValue(id, out var running) && running.Process is not null)
+                {
+                    StopLocked(running);
+                }
+            }
+
+            DrainGraveyard();
+            TryMirrorDevPlugin(devDir, installedDir);
+        }
+    }
+
+    private static bool IsDevNewer(string devDir, PluginManifestParseResult devParsed, string installedDir, PluginManifestParseResult installedParsed)
+    {
+        if (devParsed.Manifest is null)
+        {
+            return false;
+        }
+
+        if (installedParsed.Manifest is null)
+        {
+            return true;
+        }
+
+        return LatestWriteTimeUtc(devDir) > LatestWriteTimeUtc(installedDir);
+    }
+
+    private static void TryMirrorDevPlugin(string sourceDir, string targetDir)
+    {
+        try
+        {
+            // Remove existing non-hidden files/subfolders in targetDir so deleted dev files don't linger,
+            // while preserving .pylon-source.json and other dot-prefixed metadata.
+            foreach (var file in Directory.GetFiles(targetDir))
+            {
+                if (!Path.GetFileName(file).StartsWith('.'))
+                {
+                    File.Delete(file);
+                }
+            }
+
+            foreach (var sub in Directory.GetDirectories(targetDir))
+            {
+                if (!Path.GetFileName(sub).StartsWith('.'))
+                {
+                    Directory.Delete(sub, recursive: true);
+                }
+            }
+
+            CopyDirectoryContents(sourceDir, targetDir);
+        }
+        catch
+        {
+            // Best-effort dev sync: ignore transient file locks.
+        }
+    }
+
+    private static void CopyDirectoryContents(string sourceDir, string targetDir)
+    {
+        Directory.CreateDirectory(targetDir);
+        foreach (var file in Directory.GetFiles(sourceDir))
+        {
+            var name = Path.GetFileName(file);
+            if (name.StartsWith('.'))
+            {
+                continue;
+            }
+
+            var dest = Path.Combine(targetDir, name);
+            File.Copy(file, dest, overwrite: true);
+            File.SetLastWriteTimeUtc(dest, File.GetLastWriteTimeUtc(file));
+        }
+
+        foreach (var sub in Directory.GetDirectories(sourceDir))
+        {
+            var name = Path.GetFileName(sub);
+            if (name.StartsWith('.'))
+            {
+                continue;
+            }
+
+            CopyDirectoryContents(sub, Path.Combine(targetDir, name));
+        }
+    }
+
+    private static DateTime LatestWriteTimeUtc(string directory)
+    {
+        var latest = DateTime.MinValue;
+        try
+        {
+            var stack = new Stack<string>();
+            stack.Push(directory);
+            while (stack.Count > 0)
+            {
+                var current = stack.Pop();
+                foreach (var file in Directory.EnumerateFiles(current))
+                {
+                    if (Path.GetFileName(file).StartsWith('.'))
+                    {
+                        continue;
+                    }
+
+                    var t = File.GetLastWriteTimeUtc(file);
+                    if (t > latest)
+                    {
+                        latest = t;
+                    }
+                }
+
+                foreach (var sub in Directory.EnumerateDirectories(current))
+                {
+                    if (Path.GetFileName(sub).StartsWith('.'))
+                    {
+                        continue;
+                    }
+
+                    stack.Push(sub);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore transient I/O errors; fall back to whatever timestamp was seen.
+        }
+
+        return latest;
+    }
 
     private void LoadEnabledState()
     {

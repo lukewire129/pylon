@@ -14,12 +14,12 @@ public sealed partial class MainShellViewModel
                 var worktree = _workspaceState.GetWorktree(place.WorktreeId);
                 if (worktree is null)
                 {
-                    StatusMessage = "아침 브리핑: 그 세션의 워크트리를 찾지 못했습니다.";
+                    StatusMessage = "세션 브리핑: 그 세션의 워크트리를 찾지 못했습니다.";
                     return;
                 }
 
                 Sidebar.SelectWorktreeCommand.Execute(worktree);
-                StatusMessage = $"아침 브리핑: {worktree.Name}";
+                StatusMessage = $"세션 브리핑: {worktree.Name}";
                 return;
             }
 
@@ -28,12 +28,12 @@ public sealed partial class MainShellViewModel
                 var project = _workspaceState.GetProject(place.ProjectId);
                 if (project is null)
                 {
-                    StatusMessage = "아침 브리핑: 그 세션의 작업공간을 찾지 못했습니다.";
+                    StatusMessage = "세션 브리핑: 그 세션의 작업공간을 찾지 못했습니다.";
                     return;
                 }
 
                 Sidebar.SelectProjectCommand.Execute(project);
-                StatusMessage = $"아침 브리핑: {project.Name}";
+                StatusMessage = $"세션 브리핑: {project.Name}";
             }
         });
     }

@@ -253,8 +253,13 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private string? _addGroupValidationError;
 
     // Add Project Dialog state
+    private static readonly ProjectGroupModel NoGroupOption = new(DefaultProjectGroupIds.Uncategorized, "그룹 없음", IsDefault: true);
+
     [ObservableProperty]
     private bool _isAddProjectDialogOpen;
+
+    [ObservableProperty]
+    private bool _hasCustomProjectGroups;
 
     [ObservableProperty]
     private ProjectGroupModel? _selectedProjectGroupForAdd;
@@ -482,8 +487,11 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
         HasNoBots = Bots.Count == 0;
 
+        var groups = _workspaceState.GetProjectGroups();
+        HasCustomProjectGroups = groups.Count > 0;
         AvailableProjectGroups.Clear();
-        foreach (var group in _workspaceState.GetProjectGroups())
+        AvailableProjectGroups.Add(NoGroupOption);
+        foreach (var group in groups)
         {
             AvailableProjectGroups.Add(group);
         }
@@ -1093,13 +1101,16 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     [RelayCommand]
     private void OpenAddProjectDialog()
     {
+        var groups = _workspaceState.GetProjectGroups();
+        HasCustomProjectGroups = groups.Count > 0;
         AvailableProjectGroups.Clear();
-        foreach (var group in _workspaceState.GetProjectGroups())
+        AvailableProjectGroups.Add(NoGroupOption);
+        foreach (var group in groups)
         {
             AvailableProjectGroups.Add(group);
         }
 
-        SelectedProjectGroupForAdd = AvailableProjectGroups.FirstOrDefault();
+        SelectedProjectGroupForAdd = NoGroupOption;
         NewProjectFolderPath = string.Empty;
         AddProjectValidationError = null;
         IsAddProjectDialogOpen = true;

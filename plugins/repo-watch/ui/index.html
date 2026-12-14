@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
-<title>레포 감시</title>
+<title>레포지토리 알림</title>
 <style>
   :root {
     --bg: #11141a; --surface: #181c24; --elevated: #1f2430; --hover: #262c3a; --border: #2a3040;
@@ -43,18 +43,33 @@
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .btn.danger { color: var(--bad); }
   .btn[disabled] { opacity: .55; cursor: default; }
-  #editor { flex: 1; overflow-y: auto; padding: 24px 28px; max-width: 640px; }
+  #editor { flex: 1; overflow-y: auto; padding: 24px 28px; max-width: 720px; }
   #editor h2 { margin: 0 0 18px; font-size: 18px; }
   #editor label { display: block; margin: 16px 0 6px; font-weight: 600; font-size: 13px; }
   #editor .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
   #editor input[type=text], #editor textarea { width: 100%; }
+  .repo-add-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .repo-add-row input[type=text] { flex: 1; min-width: 180px; width: auto; font: 13px/1.4 "Cascadia Mono", Consolas, monospace; }
+  .repo-rows { margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
+  .repo-rows-empty { padding: 14px 12px; color: var(--muted); font-size: 12.5px; text-align: center; }
+  .repo-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-top: 1px solid var(--border); }
+  .repo-row:first-child { border-top: 0; }
+  .repo-row .repo-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px/1.4 "Cascadia Mono", Consolas, monospace; }
+  .repo-row select { flex: none; font-size: 12.5px; padding: 3px 6px; }
+  .repo-row .int-wrap { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--muted); font-size: 12px; }
+  .repo-row input[type=number] { flex: none; min-width: 0; width: 72px; text-align: right; font-size: 12.5px; padding: 3px 6px; }
+  .repo-row .repo-del { flex: none; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 3px 6px; border-radius: 5px; }
+  .repo-row .repo-del:hover { background: var(--hover); color: var(--bad); }
   textarea { background: var(--elevated); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font: 13px/1.5 "Cascadia Mono", Consolas, monospace; resize: vertical; }
   .seg { display: inline-flex; background: var(--elevated); border-radius: 8px; padding: 2px; gap: 2px; }
   .seg button { border: 0; background: transparent; color: var(--muted); padding: 6px 16px; border-radius: 6px; cursor: pointer; font: inherit; }
   .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
   #picker { margin-top: 10px; padding: 10px; background: var(--elevated); border: 1px solid var(--border); border-radius: 8px; }
   #pick-list { max-height: 240px; overflow-y: auto; margin-top: 8px; }
-  #pick-list label { display: flex; gap: 8px; align-items: center; margin: 0; padding: 3px 2px; font-weight: 400; cursor: pointer; }
+  #pick-list label { display: flex; justify-content: flex-start; gap: 8px; align-items: center; margin: 0; padding: 4px 6px; border-radius: 5px; font-weight: 400; cursor: pointer; text-align: left; }
+  #pick-list label:hover { background: var(--hover); }
+  #pick-list input[type="checkbox"] { flex: none; width: 15px; height: 15px; min-width: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  #pick-list label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row-actions { display: flex; gap: 8px; margin-top: 22px; align-items: center; }
   .row-actions .spacer { flex: 1; }
   .msg { margin-top: 8px; font-size: 12px; color: var(--muted); }
@@ -73,8 +88,8 @@
   .tabs { display: flex; gap: 2px; background: var(--elevated); border-radius: 7px; padding: 2px; }
   .tab { border: 0; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 5px; cursor: pointer; font: inherit; }
   .tab[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
-  select, input { background: var(--elevated); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font: inherit; }
-  input { flex: 1; min-width: 140px; }
+  select, input:not([type="checkbox"]) { background: var(--elevated); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font: inherit; }
+  input:not([type="checkbox"]) { flex: 1; min-width: 140px; }
   main { flex: 1; overflow-y: auto; padding: 6px 10px 16px; }
   .row { display: flex; gap: 10px; padding: 9px 8px; border-radius: 7px; cursor: pointer; align-items: flex-start; }
   .row:hover { background: var(--hover); }
@@ -113,13 +128,13 @@
   <label for="ed-host">서버 주소</label>
   <input id="ed-host" type="text" autocomplete="off" spellcheck="false" placeholder="github.com">
   <div class="hint" id="ed-host-hint">비워 두면 github.com 입니다. GitHub Enterprise나 셀프 호스팅 GitLab이면 주소를 적습니다 (예: git.example.com).</div>
-  <label for="ed-repos">감시할 레포</label>
-  <textarea id="ed-repos" rows="7" spellcheck="false" placeholder="owner/repo"></textarea>
-  <div class="hint">한 줄에 하나씩 (GitLab은 group/subgroup/project).</div>
-  <div class="row-actions" style="margin-top:10px">
+  <label for="ed-repo-input">감시할 레포</label>
+  <div class="repo-add-row">
+    <input id="ed-repo-input" type="text" autocomplete="off" spellcheck="false" placeholder="owner/repo (GitLab은 group/subgroup/project)">
+    <button class="btn" type="button" id="ed-repo-add">추가</button>
     <button class="btn" type="button" id="ed-pick">목록에서 고르기</button>
-    <span class="msg" id="ed-pick-msg"></span>
   </div>
+  <div class="msg" id="ed-pick-msg"></div>
   <div id="picker" hidden>
     <input id="pick-q" type="search" placeholder="검색" aria-label="레포 검색" style="width:100%">
     <div class="row-actions" style="margin-top:8px">
@@ -132,6 +147,8 @@
     </div>
     <div id="pick-list"></div>
   </div>
+  <div class="repo-rows" id="ed-repo-rows"></div>
+  <div class="hint">레포마다 가져올 종류와 확인 간격(기본 240초, API 한도를 위해 최소 60초)을 따로 설정할 수 있습니다.</div>
   <div class="msg bad" id="ed-error"></div>
   <div class="row-actions">
     <button class="btn primary" type="button" id="ed-save">저장</button>
@@ -164,9 +181,26 @@
   var params = new URLSearchParams(location.search);
   document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark';
 
-  var state = { data: null, kind: 'all', repo: '', q: '', sources: null, src: -1, editing: -1 };
+  var DEFAULT_KINDS = 'all';
+  var DEFAULT_INTERVAL = 240;
+  var MIN_INTERVAL = 60;
+  var state = { data: null, kind: 'all', repo: '', q: '', sources: null, src: -1, editing: -1, edRepos: [], fetching: false, ackComments: {} };
   var NEW_WINDOW_MS = 24 * 3600 * 1000;
   var $ = function (id) { return document.getElementById(id); };
+
+  function fmtInterval(sec) {
+    var n = Math.round(Number(sec) || 0);
+    if (n <= 0) return '';
+    return n % 60 === 0 ? (n / 60) + '분' : n + '초';
+  }
+  function kindsBadge(k) { return k === 'pr' ? 'PR·MR만' : k === 'issue' ? '이슈만' : ''; }
+  function parseRepoSettings(raw) {
+    if (!raw) return {};
+    if (typeof raw === 'string') { try { var p = JSON.parse(raw); return p && typeof p === 'object' && !Array.isArray(p) ? p : {}; } catch (e) { return {}; } }
+    return typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  }
+  function normKinds(k) { return k === 'pr' || k === 'issue' ? k : DEFAULT_KINDS; }
+  function normInterval(v) { var n = Number(v); return isFinite(n) && n > 0 ? Math.max(MIN_INTERVAL, Math.round(n)) : DEFAULT_INTERVAL; }
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -192,10 +226,35 @@
     $('banners').textContent = '';
     renderSources();
     if (state.sources && state.sources.length === 0) { showWelcome(); return; }
-    if (!d) { $('list').textContent = ''; $('list').appendChild(el('div', 'empty', '데이터를 기다리는 중입니다. 플러그인이 켜져 있는지 확인해 주세요.')); return; }
+    if (!d) {
+      $('list').textContent = '';
+      $('list').appendChild(el('div', 'empty', state.fetching ? '이슈와 PR/MR을 가져오는 중입니다…' : '데이터를 기다리는 중입니다. 플러그인이 켜져 있는지 확인해 주세요.'));
+      return;
+    }
 
-    $('stamp').textContent = d.updatedAt ? ago(d.updatedAt) + ' 갱신 · ' + Math.round((d.intervalSec || 0) / 60) + '분 간격' : '';
-    if (d.message) banner(d.status === 'waiting' ? 'info' : 'warn', d.message);
+    var isFetching = state.fetching || Boolean(d.fetching);
+    var stampText = '';
+    if (d.updatedAt) {
+      var repoMeta = state.repo ? (d.repos || []).find(function (r) { return r.repo === state.repo; }) : null;
+      if (repoMeta) {
+        var parts = [ago(repoMeta.checkedAt || d.updatedAt) + ' 갱신'];
+        var iv = fmtInterval(repoMeta.intervalSec || d.intervalSec);
+        if (iv) parts.push(iv + ' 간격');
+        var kb = kindsBadge(repoMeta.kinds);
+        if (kb) parts.push(kb);
+        stampText = parts.join(' · ');
+      } else {
+        var intervals = Array.from(new Set((d.repos || []).map(function (r) { return r.intervalSec; }).filter(Boolean)));
+        var ivLabel = intervals.length > 1 ? '레포별 간격' : (fmtInterval(intervals[0] || d.intervalSec) ? fmtInterval(intervals[0] || d.intervalSec) + ' 간격' : '');
+        stampText = ago(d.updatedAt) + ' 갱신' + (ivLabel ? ' · ' + ivLabel : '');
+      }
+    }
+    $('stamp').textContent = isFetching ? (stampText ? stampText + ' · 가져오는 중…' : '가져오는 중…') : stampText;
+    if (isFetching) {
+      banner('info', '레포의 이슈와 PR/MR을 가져오는 중입니다…');
+    } else if (d.message) {
+      banner(d.status === 'waiting' ? 'info' : 'warn', d.message);
+    }
     (d.repos || []).filter(function (r) { return !r.ok; }).forEach(function (r) {
       banner(d.status === 'error' ? 'bad' : 'warn', r.repo + ': ' + (r.error || '오류') + (r.stale ? ' (이전 결과를 표시 중)' : ''));
     });
@@ -225,7 +284,10 @@
     var list = $('list');
     list.textContent = '';
     if (!shown.length) {
-      list.appendChild(el('div', 'empty', items.length ? '조건에 맞는 항목이 없습니다.' : (d.status === 'waiting' ? '' : '열려 있는 이슈나 PR이 없습니다.')));
+      var emptyMsg = isFetching
+        ? '이슈와 PR/MR을 가져오는 중입니다…'
+        : (items.length ? '조건에 맞는 항목이 없습니다.' : (d.status === 'waiting' ? '' : '열려 있는 이슈나 PR이 없습니다.'));
+      list.appendChild(el('div', 'empty', emptyMsg));
       return;
     }
 
@@ -240,6 +302,9 @@
       if (i.author) meta.appendChild(el('span', null, i.author));
       meta.appendChild(el('span', null, ago(i.updatedAt)));
       if (i.firstSeenAt && now - Date.parse(i.firstSeenAt) < NEW_WINDOW_MS) meta.appendChild(el('span', 'badge new', 'NEW'));
+      var hasNewComment = (i.newComments || 0) > 0 && i.newCommentAt && (now - Date.parse(i.newCommentAt) < NEW_WINDOW_MS) && state.ackComments[i.id] !== (i.commentCount || 0);
+      if (hasNewComment) meta.appendChild(el('span', 'badge new', '새 댓글 +' + i.newComments));
+      if ((i.commentCount || 0) > 0) meta.appendChild(el('span', null, '댓글 ' + i.commentCount));
       if (i.draft) meta.appendChild(el('span', 'badge', '초안'));
       if (i.fromFork) meta.appendChild(el('span', 'badge warn', '포크'));
       if (i.ci === 'success') meta.appendChild(el('span', 'badge ok', 'CI 통과'));
@@ -255,7 +320,10 @@
       start.addEventListener('click', function (e) { e.stopPropagation(); if (window.pylon) window.pylon.send({ type: 'start-agent', id: i.id }); });
       start.addEventListener('keydown', function (e) { e.stopPropagation(); });
       row.appendChild(start);
-      var open = function () { if (window.pylon) window.pylon.open(i.url); };
+      var open = function () {
+        if ((i.newComments || 0) > 0) { state.ackComments[i.id] = i.commentCount || 0; render(); }
+        if (window.pylon) window.pylon.open(i.url);
+      };
       row.addEventListener('click', open);
       row.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
       list.appendChild(row);
@@ -270,7 +338,12 @@
   function onConfig(cfg) {
     var list = Array.isArray(cfg.sources) ? cfg.sources : [];
     state.sources = list.map(function (x) {
-      return { kind: x && x.kind === 'gitlab' ? 'gitlab' : 'github', host: String((x && x.host) || ''), repos: Array.isArray(x && x.repos) ? x.repos.map(String) : [] };
+      return {
+        kind: x && x.kind === 'gitlab' ? 'gitlab' : 'github',
+        host: String((x && x.host) || ''),
+        repos: Array.isArray(x && x.repos) ? x.repos.map(String) : [],
+        repoSettings: parseRepoSettings(x && x.repoSettings)
+      };
     });
     if (state.src >= state.sources.length) state.src = -1;
     render();
@@ -332,13 +405,80 @@
   }
   function editorKind() { var b = document.querySelector('[data-ed-kind][aria-pressed="true"]'); return b ? b.dataset.edKind : 'github'; }
 
+  function renderEdRepos() {
+    var box = $('ed-repo-rows');
+    box.textContent = '';
+    if (!state.edRepos.length) {
+      box.appendChild(el('div', 'repo-rows-empty', '추가된 레포가 없습니다. 위에서 직접 입력하거나 "목록에서 고르기"로 추가해 주세요.'));
+      return;
+    }
+    state.edRepos.forEach(function (entry, idx) {
+      var row = el('div', 'repo-row');
+      var pathEl = el('span', 'repo-path', entry.repo);
+      pathEl.title = entry.repo;
+      row.appendChild(pathEl);
+
+      var sel = document.createElement('select');
+      sel.setAttribute('aria-label', entry.repo + ' 가져올 종류');
+      sel.appendChild(new Option('전체', 'all'));
+      sel.appendChild(new Option('PR·MR', 'pr'));
+      sel.appendChild(new Option('이슈', 'issue'));
+      sel.value = normKinds(entry.kinds);
+      sel.addEventListener('change', function () { entry.kinds = sel.value; });
+      row.appendChild(sel);
+
+      var intWrap = el('span', 'int-wrap');
+      var num = document.createElement('input');
+      num.type = 'number';
+      num.min = String(MIN_INTERVAL);
+      num.step = '30';
+      num.value = String(entry.interval);
+      num.setAttribute('aria-label', entry.repo + ' 확인 간격(초)');
+      num.addEventListener('input', function () { entry.interval = num.value; });
+      intWrap.appendChild(num);
+      intWrap.appendChild(el('span', null, '초'));
+      row.appendChild(intWrap);
+
+      var del = el('button', 'repo-del', '×');
+      del.type = 'button';
+      del.title = '제거';
+      del.setAttribute('aria-label', entry.repo + ' 제거');
+      del.addEventListener('click', function () { state.edRepos.splice(idx, 1); renderEdRepos(); });
+      row.appendChild(del);
+
+      box.appendChild(row);
+    });
+  }
+
+  function addEdReposFromText(raw) {
+    var parts = String(raw || '').split(/[\r\n,]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    var existing = {};
+    state.edRepos.forEach(function (e) { existing[e.repo] = true; });
+    var added = false;
+    parts.forEach(function (repo) {
+      if (!existing[repo]) {
+        existing[repo] = true;
+        state.edRepos.push({ repo: repo, kinds: DEFAULT_KINDS, interval: DEFAULT_INTERVAL });
+        added = true;
+      }
+    });
+    if (added) renderEdRepos();
+    return parts.length > 0;
+  }
+
   function openEditor(idx) {
     state.editing = idx;
-    var src = idx >= 0 ? state.sources[idx] : { kind: 'github', host: '', repos: [] };
+    var src = idx >= 0 ? state.sources[idx] : { kind: 'github', host: '', repos: [], repoSettings: {} };
     $('ed-title').textContent = idx >= 0 ? '서버 편집 · ' + hostOf(src) : '서버 추가';
     setKind(src.kind);
     $('ed-host').value = src.host;
-    $('ed-repos').value = src.repos.join('\n');
+    $('ed-repo-input').value = '';
+    var settings = src.repoSettings || {};
+    state.edRepos = (src.repos || []).map(function (repo) {
+      var opt = settings[repo] && typeof settings[repo] === 'object' ? settings[repo] : {};
+      return { repo: repo, kinds: normKinds(opt.kinds), interval: normInterval(opt.interval) };
+    });
+    renderEdRepos();
     $('ed-error').textContent = '';
     $('ed-pick-msg').textContent = '';
     $('picker').hidden = true;
@@ -347,15 +487,33 @@
     $('listview').style.display = 'none';
     $('editor').hidden = false;
     renderSources();
-    $('ed-repos').focus();
+    $('ed-repo-input').focus();
   }
 
   function editorSource() {
+    var settingsObj = {};
+    var repos = [];
+    state.edRepos.forEach(function (e) {
+      repos.push(e.repo);
+      settingsObj[e.repo] = { kinds: normKinds(e.kinds), interval: normInterval(e.interval) };
+    });
     return {
       kind: editorKind(),
       host: $('ed-host').value.trim(),
-      repos: $('ed-repos').value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean)
+      repos: repos,
+      repoSettings: JSON.stringify(settingsObj)
     };
+  }
+
+  function serializeSources(list) {
+    return list.map(function (s) {
+      return {
+        kind: s.kind,
+        host: s.host,
+        repos: s.repos,
+        repoSettings: typeof s.repoSettings === 'string' ? s.repoSettings : JSON.stringify(s.repoSettings || {})
+      };
+    });
   }
 
   var pendingSave = false;
@@ -363,13 +521,18 @@
     if (!window.pylon) return;
     pendingSave = true;
     $('ed-save').disabled = true;
-    window.pylon.send({ type: 'config-save', key: 'sources', value: list });
+    window.pylon.send({ type: 'config-save', key: 'sources', value: serializeSources(list) });
   }
 
   function onSaved(m) {
     pendingSave = false;
     $('ed-save').disabled = false;
-    if (m.ok) { closeEditor(); render(); return; }
+    if (m.ok) {
+      state.fetching = true;
+      closeEditor();
+      render();
+      return;
+    }
     var text = m.message || '저장하지 못했습니다.';
     if (m.errors) { var first = Object.keys(m.errors)[0]; if (first) text = m.errors[first]; }
     if (editorOpen()) $('ed-error').textContent = text;
@@ -378,10 +541,32 @@
 
   $('add').addEventListener('click', function () { openEditor(-1); });
   document.querySelectorAll('[data-ed-kind]').forEach(function (b) { b.addEventListener('click', function () { setKind(b.dataset.edKind); }); });
+  $('ed-repo-add').addEventListener('click', function () {
+    if (addEdReposFromText($('ed-repo-input').value)) { $('ed-repo-input').value = ''; $('ed-error').textContent = ''; }
+    $('ed-repo-input').focus();
+  });
+  $('ed-repo-input').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (addEdReposFromText($('ed-repo-input').value)) { $('ed-repo-input').value = ''; $('ed-error').textContent = ''; }
+    }
+  });
   $('ed-cancel').addEventListener('click', function () { closeEditor(); render(); });
   $('ed-save').addEventListener('click', function () {
+    if ($('ed-repo-input').value.trim()) {
+      addEdReposFromText($('ed-repo-input').value);
+      $('ed-repo-input').value = '';
+    }
+    if (state.edRepos.length === 0) { $('ed-error').textContent = '감시할 레포를 하나 이상 추가해 주세요.'; return; }
+    for (var i = 0; i < state.edRepos.length; i++) {
+      var entry = state.edRepos[i];
+      var iv = Number(entry.interval);
+      if (!isFinite(iv) || iv < MIN_INTERVAL) {
+        $('ed-error').textContent = entry.repo + ': 확인 간격은 ' + MIN_INTERVAL + '초 이상이어야 합니다.';
+        return;
+      }
+    }
     var src = editorSource();
-    if (src.repos.length === 0) { $('ed-error').textContent = '감시할 레포를 한 줄 이상 입력해 주세요.'; return; }
     var list = (state.sources || []).slice();
     if (state.editing >= 0) list[state.editing] = src; else list.push(src);
     $('ed-error').textContent = '';
@@ -412,7 +597,7 @@
     if (!m.ok) { $('ed-pick-msg').textContent = m.message || '목록을 가져오지 못했습니다.'; return; }
     pick.options = Array.isArray(m.options) ? m.options : [];
     var current = {};
-    $('ed-repos').value.split(/\r?\n/).forEach(function (l) { l = l.trim(); if (l) current[l] = true; });
+    state.edRepos.forEach(function (e) { current[e.repo] = true; });
     pick.checked = {};
     pick.options.forEach(function (o) { pick.checked[o.value] = !!current[o.value]; });
     $('ed-pick-msg').textContent = pick.options.length ? '' : (m.message || '가져올 수 있는 레포가 없습니다.');
@@ -446,17 +631,22 @@
   $('pick-none').addEventListener('click', function () { setVisible(false); });
   $('pick-close').addEventListener('click', function () { $('picker').hidden = true; });
   $('pick-apply').addEventListener('click', function () {
-    // Lines the list does not know (typed by hand) stay; unchecked ones from the list go; checked ones are added.
+    // Entries the list does not know (added by hand) stay; unchecked ones from the list go; checked ones are added with defaults, keeping existing per-repo settings.
     var known = {}; pick.options.forEach(function (o) { known[o.value] = true; });
-    var lines = []; var seen = {};
-    $('ed-repos').value.split(/\r?\n/).forEach(function (l) {
-      l = l.trim();
-      if (!l || seen[l]) return;
-      if (known[l] && !pick.checked[l]) return;
-      seen[l] = true; lines.push(l);
+    var next = []; var seen = {};
+    state.edRepos.forEach(function (entry) {
+      if (seen[entry.repo]) return;
+      if (known[entry.repo] && !pick.checked[entry.repo]) return;
+      seen[entry.repo] = true; next.push(entry);
     });
-    pick.options.forEach(function (o) { if (pick.checked[o.value] && !seen[o.value]) { seen[o.value] = true; lines.push(o.value); } });
-    $('ed-repos').value = lines.join('\n');
+    pick.options.forEach(function (o) {
+      if (pick.checked[o.value] && !seen[o.value]) {
+        seen[o.value] = true;
+        next.push({ repo: o.value, kinds: DEFAULT_KINDS, interval: DEFAULT_INTERVAL });
+      }
+    });
+    state.edRepos = next;
+    renderEdRepos();
     $('picker').hidden = true;
   });
 
@@ -472,7 +662,11 @@
 
   // Pylon injects window.pylon: onData(cb) delivers items.json, open(url) opens an http(s) link in the browser.
   if (window.pylon) {
-    window.pylon.onData(function (data) { state.data = data; render(); });
+    window.pylon.onData(function (data) {
+      state.data = data;
+      state.fetching = Boolean(data && data.fetching);
+      render();
+    });
     // Pylon answers a start request with a notice (started / refused / failed).
     window.pylon.onMessage(function (m) {
       if (!m) return;

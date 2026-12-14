@@ -4,6 +4,33 @@
 const REPO_RE = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/;
 const MAX_ITEMS_PER_KIND = 100;
 const MAX_BODY_CHARS = 6000;
+const DEFAULT_KINDS = 'all';
+const DEFAULT_INTERVAL_SEC = 240;
+const MIN_INTERVAL_SEC = 60;
+const VALID_KINDS = new Set(['all', 'pr', 'issue']);
+
+function normalizeKinds(value, fallback = DEFAULT_KINDS) {
+  const s = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return VALID_KINDS.has(s) ? s : fallback;
+}
+
+function normalizeInterval(value, fallback = DEFAULT_INTERVAL_SEC) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.max(MIN_INTERVAL_SEC, Math.round(n)) : fallback;
+}
+
+function parseRepoSettings(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
 
 /** Newest issues and PRs written to items.json across every repo. One repo's full fetch (100 + 100) still fits. */
 const MAX_ITEMS_TOTAL = 200;
@@ -76,13 +103,21 @@ function parseSources(input, defaults = {}) {
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
 
 /**
- * Sources of the settings: config.sources = [{ kind: "github"|"gitlab", host: "" | "ghe.example.com", repos: ["a/b"] }].
+ * Sources of the settings: config.sources = [{ kind: "github"|"gitlab", host: "" | "ghe.example.com", repos: ["a/b"], repoSettings: '{"a/b":{"kinds":"pr","interval":120}}' }].
  * A config from before sources existed ({ host, gitlabHost, repos }) still works through parseSources.
- * Returns { repos: [{ host, hostName, repo, key }], invalid }; `key` is the path, or `hostName:path` when two sources share a path.
+ * Returns { repos: [{ host, hostName, repo, key, kinds, intervalSec }], invalid }; `key` is the path, or `hostName:path` when two sources share a path.
  */
 function sourcesFromConfig(config) {
   const cfg = config || {};
-  if (!Array.isArray(cfg.sources)) return parseSources(cfg.repos, cfg);
+  const fallbackKinds = normalizeKinds(cfg.kinds, DEFAULT_KINDS);
+  const fallbackInterval = normalizeInterval(cfg.interval, DEFAULT_INTERVAL_SEC);
+  if (!Array.isArray(cfg.sources)) {
+    const legacy = parseSources(cfg.repos, cfg);
+    return {
+      repos: legacy.repos.map((s) => ({ ...s, kinds: fallbackKinds, intervalSec: fallbackInterval })),
+      invalid: legacy.invalid,
+    };
+  }
 
   const found = [];
   const invalid = [];
@@ -97,10 +132,48 @@ function sourcesFromConfig(config) {
     const hostName = typed || (host === 'gitlab' ? 'gitlab.com' : 'github.com');
     const lines = Array.isArray(item.repos) ? item.repos : String(item.repos ?? '').split(/\r?\n/);
     const { repos, invalid: bad } = parseRepos(lines);
+    const settingsMap = parseRepoSettings(item.repoSettings);
     invalid.push(...bad);
-    for (const repo of repos) found.push({ host, hostName, repo, key: repo });
+    for (const repo of repos) {
+      const opts = settingsMap[repo] && typeof settingsMap[repo] === 'object' ? settingsMap[repo] : {};
+      const kinds = normalizeKinds(opts.kinds, fallbackKinds);
+      const intervalSec = normalizeInterval(opts.interval, fallbackInterval);
+      found.push({ host, hostName, repo, key: repo, kinds, intervalSec });
+    }
   }
   return { repos: finalizeSources(found), invalid };
+}
+
+/**
+ * Decides which repos are due to be polled at `nowMs` and how long to wait after polling them.
+ * `schedule` maps `source.key` -> `{ nextCheckAt, kinds, intervalSec }`.
+ */
+function planPoll(repos, schedule, nowMs) {
+  const activeKeys = new Set(repos.map((r) => r.key));
+  for (const key of schedule.keys()) {
+    if (!activeKeys.has(key)) schedule.delete(key);
+  }
+  const due = [];
+  for (const source of repos) {
+    const entry = schedule.get(source.key);
+    const configChanged = !entry || entry.kinds !== source.kinds || entry.intervalSec !== source.intervalSec;
+    if (configChanged || entry.nextCheckAt <= nowMs) {
+      due.push(source);
+    }
+  }
+  return due;
+}
+
+function nextWaitMs(repos, schedule, nowMs) {
+  if (repos.length === 0) return DEFAULT_INTERVAL_SEC * 1000;
+  let earliest = Infinity;
+  for (const source of repos) {
+    const entry = schedule.get(source.key);
+    const dueAt = entry ? entry.nextCheckAt : nowMs;
+    if (dueAt < earliest) earliest = dueAt;
+  }
+  if (!Number.isFinite(earliest)) return DEFAULT_INTERVAL_SEC * 1000;
+  return Math.max(1000, earliest - nowMs);
 }
 
 /** Drops duplicates (same kind, server and path) and gives colliding paths a host-qualified key. */
@@ -137,10 +210,10 @@ function kindsToFetch(kinds) {
 function ghArgs(kind, repo) {
   if (kind === 'pr') {
     return ['pr', 'list', '-R', repo, '--state', 'open', '--limit', String(MAX_ITEMS_PER_KIND), '--json',
-      'number,title,body,author,labels,url,updatedAt,createdAt,headRefName,isDraft,isCrossRepository,reviewDecision,statusCheckRollup'];
+      'number,title,body,author,labels,url,updatedAt,createdAt,headRefName,isDraft,isCrossRepository,reviewDecision,statusCheckRollup,comments'];
   }
   return ['issue', 'list', '-R', repo, '--state', 'open', '--limit', String(MAX_ITEMS_PER_KIND), '--json',
-    'number,title,body,author,labels,url,updatedAt,createdAt'];
+    'number,title,body,author,labels,url,updatedAt,createdAt,comments'];
 }
 
 // glab spells the JSON switch differently: `mr list -F json` but `issue list -O json`.
@@ -186,6 +259,12 @@ const clip = (text) => {
 
 const labelNames = (labels) => (Array.isArray(labels) ? labels : []).map((l) => (typeof l === 'string' ? l : l && l.name)).filter(Boolean);
 
+const countComments = (raw) => {
+  if (Array.isArray(raw)) return raw.length;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+};
+
 function normalize(host, kind, repo, raw, key = repo, hostName = hostNameFor(host, '')) {
   const where = { host, hostName, repoKey: key };
   if (host === 'gitlab') {
@@ -200,6 +279,7 @@ function normalize(host, kind, repo, raw, key = repo, hostName = hostNameFor(hos
       url: raw.web_url || '',
       createdAt: raw.created_at || '',
       updatedAt: raw.updated_at || raw.created_at || '',
+      commentCount: countComments(raw.user_notes_count),
       draft: kind === 'pr' ? Boolean(raw.draft || raw.work_in_progress) : false,
       branch: kind === 'pr' ? raw.source_branch || '' : '',
       fromFork: kind === 'pr' ? Boolean(raw.source_project_id && raw.target_project_id && raw.source_project_id !== raw.target_project_id) : false,
@@ -218,6 +298,7 @@ function normalize(host, kind, repo, raw, key = repo, hostName = hostNameFor(hos
     url: raw.url || '',
     createdAt: raw.createdAt || '',
     updatedAt: raw.updatedAt || raw.createdAt || '',
+    commentCount: countComments(raw.comments),
     draft: isPr ? Boolean(raw.isDraft) : false,
     branch: isPr ? raw.headRefName || '' : '',
     fromFork: isPr ? Boolean(raw.isCrossRepository) : false,
@@ -226,17 +307,49 @@ function normalize(host, kind, repo, raw, key = repo, hostName = hostNameFor(hos
   };
 }
 
-/** Marks which items appeared since the previous run. The first run only records a baseline (nothing is "new"). */
+const NEW_COMMENT_WINDOW_MS = 24 * 3600 * 1000;
+
+/** Marks which items or comments appeared since the previous run. The first run only records a baseline (nothing is "new"). */
 function applySeen(items, seen, nowIso) {
   const initialized = Boolean(seen && seen.initialized);
   const known = (seen && seen.items) || {};
+  const knownComments = (seen && seen.comments) || {};
+  const nowMs = Date.parse(nowIso);
   const next = {};
+  const nextComments = {};
   for (const item of items) {
     const prior = known[item.id];
     next[item.id] = prior || (initialized ? nowIso : 'baseline');
     item.firstSeenAt = next[item.id] === 'baseline' ? null : next[item.id];
+
+    const currentCount = countComments(item.commentCount);
+    const prevComment = knownComments[item.id];
+    if (!initialized || !prior || !prevComment || typeof prevComment !== 'object') {
+      nextComments[item.id] = { count: currentCount, newCount: 0, lastNewAt: null };
+      item.newComments = 0;
+      item.newCommentAt = null;
+      continue;
+    }
+
+    const prevCount = countComments(prevComment.count);
+    const delta = currentCount - prevCount;
+    let newCount = 0;
+    let lastNewAt = null;
+    if (delta > 0) {
+      newCount = countComments(prevComment.newCount) + delta;
+      lastNewAt = nowIso;
+    } else if (delta === 0 && countComments(prevComment.newCount) > 0 && prevComment.lastNewAt) {
+      const prevMs = Date.parse(prevComment.lastNewAt);
+      if (Number.isFinite(nowMs) && Number.isFinite(prevMs) && nowMs - prevMs < NEW_COMMENT_WINDOW_MS) {
+        newCount = countComments(prevComment.newCount);
+        lastNewAt = prevComment.lastNewAt;
+      }
+    }
+    nextComments[item.id] = { count: currentCount, newCount, lastNewAt };
+    item.newComments = newCount;
+    item.newCommentAt = lastNewAt;
   }
-  return { initialized: true, items: next };
+  return { initialized: true, items: next, comments: nextComments };
 }
 
 function sortItems(items) {
@@ -275,7 +388,7 @@ function assembleSnapshot(meta, items) {
     updatedAt: meta.nowIso,
     status: repoResults.length === 0 ? 'waiting' : failed.length === repoResults.length ? 'error' : failed.length ? 'partial' : 'ok',
     message: meta.message,
-    badgeCount: items.filter((i) => Boolean(i.firstSeenAt)).length,
+    badgeCount: items.filter((i) => Boolean(i.firstSeenAt) || (i.newComments || 0) > 0).length,
     host: meta.host,
     hostName: meta.hostName || hostNameFor(meta.host, ''),
     intervalSec: meta.intervalSec,
@@ -285,6 +398,9 @@ function assembleSnapshot(meta, items) {
       error: r.error || null,
       stale: Boolean(r.stale),
       count: r.items.reduce((n, item) => n + (kept.has(item) ? 1 : 0), 0),
+      ...(r.kinds ? { kinds: r.kinds } : {}),
+      ...(r.intervalSec ? { intervalSec: r.intervalSec } : {}),
+      ...(r.checkedAt ? { checkedAt: r.checkedAt } : {}),
     })),
     items,
   };
@@ -326,5 +442,7 @@ function buildSnapshot({ host, hostName, intervalSec, repoResults, nowIso, messa
 module.exports = {
   parseRepos, parseSources, sourcesFromConfig, cleanPaths, kindsToFetch, ghArgs, glabArgs, summarizeChecks, summarizePipeline,
   reviewFromGh, normalize, applySeen, sortItems, buildSnapshot, hostNameFor, serializeSnapshot,
+  normalizeKinds, normalizeInterval, parseRepoSettings, planPoll, nextWaitMs,
   MAX_ITEMS_PER_KIND, MAX_BODY_CHARS, MAX_ITEMS_TOTAL, MAX_SNAPSHOT_BYTES,
+  DEFAULT_KINDS, DEFAULT_INTERVAL_SEC, MIN_INTERVAL_SEC,
 };

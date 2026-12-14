@@ -281,6 +281,11 @@ public partial class App : Application
         var pluginRoot = !string.IsNullOrWhiteSpace(statePathOverride)
             ? System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(statePathOverride.Trim()))
             : null;
+#if DEBUG
+        var devPluginsDir = pluginRoot is null ? FindWorkspacePluginsDirectory() : null;
+#else
+        string? devPluginsDir = null;
+#endif
         services.AddSingleton<IPluginProcessLauncher, JobObjectPluginProcessLauncher>();
         services.AddSingleton<INodeRuntimeProbe>(_ => new NodeRuntimeProbe());
         services.AddSingleton<IPluginService>(sp => new PluginService(
@@ -289,7 +294,8 @@ public partial class App : Application
             pluginsDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins"),
             catalog: new PluginCatalog(pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-catalog")),
             dataDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-data"),
-            stateFilePath: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins.json")));
+            stateFilePath: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins.json"),
+            devPluginsDirectory: devPluginsDir));
         services.AddSingleton<PluginSidebarViewModel>();
         services.AddSingleton<IAgentStartService>(sp => new AgentStartService(
             sp.GetRequiredService<IWorkspaceStateService>(),
@@ -329,6 +335,32 @@ public partial class App : Application
             }
         };
     }
+
+#if DEBUG
+    private static string? FindWorkspacePluginsDirectory()
+    {
+        try
+        {
+            var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+            for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+            {
+                var candidate = System.IO.Path.Combine(dir.FullName, "plugins");
+                if (System.IO.Directory.Exists(candidate)
+                    && System.IO.Directory.EnumerateDirectories(candidate)
+                        .Any(sub => System.IO.File.Exists(System.IO.Path.Combine(sub, PluginManifestParser.FileName))))
+                {
+                    return candidate;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore probe errors; fall back to ~/.pylon/plugins only.
+        }
+
+        return null;
+    }
+#endif
 
     private static string? ParseCliOption(string[] args, string optionName)
     {

@@ -990,6 +990,67 @@ public sealed class PluginServiceTests : IDisposable
         Assert.False(watch.HasBadge);
     }
 
+    [Fact]
+    public void DevPluginsDirectory_CopiesNewerWorkspaceFilesIntoInstalledFolder_PreservingMarker()
+    {
+        var devRoot = Path.Combine(_root, "dev-plugins");
+        static string WriteAt(string root, string id, string version, string body, DateTime? timestampUtc = null)
+        {
+            var dir = Path.Combine(root, id);
+            Directory.CreateDirectory(dir);
+            var manifestPath = Path.Combine(dir, "plugin.json");
+            var mainPath = Path.Combine(dir, "main.js");
+            File.WriteAllText(manifestPath, $$"""{ "id": "{{id}}", "name": "{{id}}", "version": "{{version}}", "run": { "command": "node", "args": ["main.js"] } }""");
+            File.WriteAllText(mainPath, body);
+            if (timestampUtc is { } ts)
+            {
+                File.SetLastWriteTimeUtc(manifestPath, ts);
+                File.SetLastWriteTimeUtc(mainPath, ts);
+            }
+
+            return dir;
+        }
+
+        var older = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var newer = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        // 1. Workspace has a newer timestamp even with a lower version -> copied into installed folder, .pylon-source.json kept.
+        var instDowngraded = WriteAt(PluginsDir, "dev-newer", "1.3.0", "// old", older);
+        var markerPath = Path.Combine(instDowngraded, ".pylon-source.json");
+        File.WriteAllText(markerPath, """{ "sourceId": "s", "url": "https://example.com/o/r", "stamp": "abc" }""");
+        WriteAt(devRoot, "dev-newer", "0.0.1", "// from-dev", newer);
+
+        // 2. Installed has a newer timestamp -> untouched even if workspace version is higher.
+        var instNewer = WriteAt(PluginsDir, "inst-newer", "1.0.0", "// keep-inst", newer);
+        WriteAt(devRoot, "inst-newer", "2.0.0", "// old-in-dev", older);
+
+        // 3. Exists only in workspace (not installed) -> not auto-installed.
+        WriteAt(devRoot, "dev-only", "0.1.0", "// dev-only");
+
+        using var service = new PluginService(
+            new FakeLauncher(),
+            new FakeNodeProbe(Node(22)),
+            PluginsDir,
+            catalog: null,
+            Path.Combine(_root, "data"),
+            Path.Combine(_root, "plugins.json"),
+            toolChecker: new FakeToolChecker(),
+            badgePollInterval: Timeout.InfiniteTimeSpan,
+            devPluginsDirectory: devRoot);
+        service.Refresh();
+
+        var byId = service.Plugins.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        Assert.Equal(instDowngraded, byId["dev-newer"].Directory);
+        Assert.Equal("0.0.1", byId["dev-newer"].Version);
+        Assert.Equal("// from-dev", File.ReadAllText(Path.Combine(instDowngraded, "main.js")));
+        Assert.True(File.Exists(markerPath));
+        Assert.True(byId["dev-newer"].CanUninstall);
+
+        Assert.Equal("1.0.0", byId["inst-newer"].Version);
+        Assert.Equal("// keep-inst", File.ReadAllText(Path.Combine(instNewer, "main.js")));
+        Assert.False(byId.ContainsKey("dev-only"));
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;

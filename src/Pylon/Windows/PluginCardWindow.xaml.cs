@@ -36,6 +36,12 @@ public partial class PluginCardWindow : FluentWindow
             if (m && m.type === 'data') { last = m.payload; listeners.forEach(function (cb) { try { cb(last); } catch (x) {} }); }
             else if (m) { messageListeners.forEach(function (cb) { try { cb(m); } catch (x) {} }); }
           });
+          window.addEventListener('keydown', function (e) {
+            if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R'))) {
+              e.preventDefault();
+              window.chrome.webview.postMessage({ type: 'reload' });
+            }
+          });
           window.chrome.webview.postMessage({ type: 'ready' });
         })();
         """;
@@ -86,6 +92,18 @@ public partial class PluginCardWindow : FluentWindow
 
         Loaded += async (_, _) => await InitializeAsync();
         Closed += OnWindowClosed;
+    }
+
+    private void ReloadCard()
+    {
+        if (_closed || CardWebView.CoreWebView2 is not { } core)
+        {
+            return;
+        }
+
+        _hasPostedData = false;
+        _lastLength = -1;
+        core.Reload();
     }
 
     private async Task InitializeAsync()
@@ -153,6 +171,9 @@ public partial class PluginCardWindow : FluentWindow
             {
                 case "ready":
                     PushData();
+                    break;
+                case "reload":
+                    ReloadCard();
                     break;
                 case "open" when root.TryGetProperty("url", out var url):
                     OpenExternal(url.GetString());
@@ -492,6 +513,13 @@ public partial class PluginCardWindow : FluentWindow
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F5 || (e.Key == Key.R && (Keyboard.Modifiers & ModifierKeys.Control) != 0))
+        {
+            e.Handled = true;
+            ReloadCard();
+            return;
+        }
+
         if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
         {
             // Esc belongs to the page (e.g. clearing a search box); only close when focus is not inside it.
