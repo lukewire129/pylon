@@ -573,28 +573,33 @@ public class WorktreeHygieneTests
 
             try
             {
-                if (Directory.Exists(Root))
-                {
-                    Directory.Delete(Root, recursive: true);
-                }
-
-                if (Directory.Exists(Root + ".git-remote"))
-                {
-                    Directory.Delete(Root + ".git-remote", recursive: true);
-                }
-
+                DeleteTree(Root);
+                DeleteTree(Root + ".git-remote");
                 foreach (var path in _worktrees)
                 {
-                    if (Directory.Exists(path))
-                    {
-                        Directory.Delete(path, recursive: true);
-                    }
+                    DeleteTree(path);
                 }
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // A git process can still be letting go of the temp folder.
             }
+        }
+
+        // Git writes its objects read-only. On Windows Directory.Delete refuses them until the flag is cleared.
+        private static void DeleteTree(string path)
+        {
+            if (!Directory.Exists(path))
+            {
+                return;
+            }
+
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(path, recursive: true);
         }
 
         private static void GitAt(string cwd, params string[] args)

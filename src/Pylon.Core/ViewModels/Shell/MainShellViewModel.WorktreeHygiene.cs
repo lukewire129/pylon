@@ -63,7 +63,7 @@ public sealed partial class MainShellViewModel
         }
 
         var result = await WorktreeHygieneRemoval.TryRemoveAsync(
-            new WorktreeHygieneCatalog(LoadWorktreeHygieneAsync),
+            new WorktreeHygieneCatalog(ct => LoadWorktreeHygieneAsync(ct)),
             worktreeId,
             AskWorktreeHygiene);
         if (result.Succeeded && !string.IsNullOrWhiteSpace(result.RegisteredWorktreeId))
@@ -115,7 +115,7 @@ public sealed partial class MainShellViewModel
             ? new WorktreeHygieneSizeCache()
             : WorktreeHygieneSizeCache.Load(cachePath);
         var snapshots = await WorktreeHygieneScanner.ScanAsync(
-            scanProjects, links, usage, cache, DateTimeOffset.Now, cancellationToken).ConfigureAwait(false);
+            scanProjects, links, usage, cache, DateTimeOffset.Now, cancellationToken, measure: false).ConfigureAwait(false);
         return snapshots ?? [];
     }
 

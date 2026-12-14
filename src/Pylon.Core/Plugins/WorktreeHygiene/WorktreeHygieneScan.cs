@@ -331,7 +331,8 @@ public static class WorktreeHygieneScanner
         WorktreeHygieneUsage usage,
         WorktreeHygieneSizeCache cache,
         DateTimeOffset now,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool measure = true)
     {
         var rows = new List<WorktreeHygieneSnapshot>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -356,7 +357,7 @@ public static class WorktreeHygieneScanner
             var mainPath = records.Count > 0 ? records[0].Path : project.RootPath;
             foreach (var record in records)
             {
-                var snapshot = await ReadAsync(project, record, mainPath, baseBranch, registered, usage, cache, now, measure: true, cancellationToken).ConfigureAwait(false);
+                var snapshot = await ReadAsync(project, record, mainPath, baseBranch, registered, usage, cache, now, measure, cancellationToken).ConfigureAwait(false);
                 if (snapshot is not null && seen.Add(snapshot.Id))
                 {
                     rows.Add(snapshot);
