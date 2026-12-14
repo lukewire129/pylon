@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>워크트리 정리</title>
+<style>
+  :root {
+    --bg: #11141a; --surface: #181c24; --elevated: #1f2430; --hover: #262c3a; --border: #2a3040;
+    --text: #e6e9ef; --muted: #8b93a7; --accent: #5b9dff;
+    --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f7f9; --surface: #ffffff; --elevated: #f0f2f5; --hover: #e8ecf2; --border: #d8dde6;
+    --text: #1d2330; --muted: #667085; --accent: #1f6feb;
+    --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.45 "Segoe UI", "Malgun Gothic", sans-serif; display: flex; flex-direction: column; }
+  header { padding: 14px 16px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  h1 { margin: 0; font-size: 16px; font-weight: 650; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .banner { margin-top: 8px; padding: 6px 10px; border-radius: 6px; font-size: 12px; background: var(--elevated); color: var(--muted); }
+  .banner.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .banner.info { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+  .banner.error { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
+  main { flex: 1; overflow-y: auto; padding: 8px 12px 20px; }
+  .row { display: flex; gap: 10px; padding: 10px 8px; border-radius: 7px; align-items: flex-start; }
+  .row + .row { border-top: 1px solid var(--border); }
+  .mark { flex: none; min-width: 52px; text-align: center; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; margin-top: 2px; }
+  .mark.safe { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .mark.caution { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .mark.blocked { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+  .body { min-width: 0; flex: 1; }
+  .title { font-weight: 600; word-break: break-all; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .warn { color: var(--warn); font-size: 12px; margin-top: 3px; }
+  button { flex: none; margin-top: 2px; border: 1px solid var(--border); background: var(--elevated); color: var(--text); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  button:hover { background: var(--hover); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.safe { border-color: color-mix(in srgb, var(--ok) 50%, var(--border)); }
+  .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>워크트리 정리</h1>
+  <div class="sub" id="sub">요약을 기다리는 중</div>
+  <div id="banner"></div>
+</header>
+<main id="list"></main>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark';
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function showNotice(level, text) {
+    var banner = document.getElementById('banner');
+    banner.textContent = '';
+    if (!text) return;
+    var cls = level === 'error' ? 'error' : level === 'info' ? 'info' : 'warn';
+    banner.appendChild(el('div', 'banner ' + cls, text));
+  }
+
+  function render(data) {
+    var sub = document.getElementById('sub');
+    var list = document.getElementById('list');
+    list.textContent = '';
+    if (!data || !data.items) {
+      sub.textContent = '요약을 기다리는 중';
+      list.appendChild(el('div', 'empty', (data && data.message) || '워크트리 요약을 기다리는 중입니다.'));
+      return;
+    }
+
+    var totals = data.totals || {};
+    var size = totals.reclaimableBytes == null ? '크기 미측정' : formatBytes(totals.reclaimableBytes);
+    sub.textContent = '워크트리 ' + (totals.worktreeCount || 0) + '개 · 정리 후보 ' + (totals.candidateCount || 0) + '개 · 회수 가능 ' + size;
+    if (data.message) showNotice(data.status === 'ok' ? '' : 'warn', data.message);
+    if (!data.items.length) {
+      list.appendChild(el('div', 'empty', data.message || '표시할 워크트리가 없습니다.'));
+      return;
+    }
+
+    data.items.forEach(function (item) {
+      var row = el('div', 'row');
+      row.appendChild(el('div', 'mark ' + item.grade, item.gradeLabel || item.grade));
+      var body = el('div', 'body');
+      var title = (item.projectName || '프로젝트') + ' / ' + (item.branch || 'HEAD');
+      body.appendChild(el('div', 'title', title));
+      body.appendChild(el('div', 'meta', (item.sizeLabel || '') + ' · ' + (item.ageLabel || '')));
+      if (item.reasonText) body.appendChild(el('div', 'warn', item.reasonText));
+      row.appendChild(body);
+      if (item.canPropose) {
+        var button = el('button', item.grade, item.actionLabel || '정리 제안');
+        button.type = 'button';
+        button.addEventListener('click', function () {
+          if (window.pylon) window.pylon.send({ type: 'remove-worktree', id: item.id });
+        });
+        row.appendChild(button);
+      }
+      list.appendChild(row);
+    });
+  }
+
+  function formatBytes(bytes) {
+    if (typeof bytes !== 'number' || bytes < 0) return '크기 미측정';
+    if (bytes < 1024) return Math.round(bytes) + ' B';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + ' KB';
+    if (bytes < 1073741824) return (bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0) + ' MB';
+    return (bytes / 1073741824).toFixed(2) + ' GB';
+  }
+
+  if (window.pylon && window.pylon.onMessage) {
+    window.pylon.onMessage(function (message) {
+      if (message && message.type === 'notice') showNotice(message.level, message.text);
+    });
+  }
+  if (window.pylon) window.pylon.onData(render);
+  render(null);
+})();
+</script>
+</body>
+</html>

@@ -29,7 +29,12 @@
 | --- | --- |
 | `repo-watch` | GitHub/GitLab 열린 이슈·PR/MR 감시 |
 | `session-journal` | 어제 세션 아침 브리핑 (읽기 전용) |
+| `worktree-hygiene` | 정리해도 되는 워크트리와 디스크 사용량 (읽기 전용) |
 
 ### 아침 브리핑
 
 코어가 훅 기록으로 요약(`version` 1)을 만들어 `plugin-data/session-journal/summary.json`에 넣습니다. 플러그인은 그 파일만 읽고, 세션을 여는 일은 코어가 합니다. 활동 기록과 토큰은 플러그인 폴더에 복사하지 않습니다.
+
+### 워크트리 정리
+
+코어가 등록된 저장소의 `git worktree list`로 요약(`version` 1)을 만들어 `plugin-data/worktree-hygiene/summary.json`에 넣습니다. 경로, 토큰, 변경 본문은 넣지 않습니다. 플러그인은 그 파일만 읽고 `items.json`으로 카드를 그립니다. 네트워크 호출은 없습니다. 행의 정리 제안은 id만 보내고, 확인(기본 버튼은 아니오)과 삭제는 코어가 합니다. 메인 워크트리와 열려 있거나 실행 중인 에이전트의 워크트리는 목록을 만들 때와 삭제 직전에 모두 거부합니다.

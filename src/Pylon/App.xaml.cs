@@ -6,6 +6,7 @@ using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Plugins.WorktreeHygiene;
 using Pylon.Core.Services;
 using Pylon.Core.Workers;
 using Pylon.Core.ViewModels.Features.Inspector;
@@ -76,9 +77,11 @@ public partial class App : Application
         try
         {
             var statePathOverride = ParseCliOption(e.Args, "--state-path");
-            SessionJournalStore.UseStateFile(string.IsNullOrWhiteSpace(statePathOverride)
+            var stateFile = string.IsNullOrWhiteSpace(statePathOverride)
                 ? PylonPaths.DefaultStateFilePath
-                : statePathOverride);
+                : statePathOverride;
+            SessionJournalStore.UseStateFile(stateFile);
+            WorktreeHygieneStore.UseStateFile(stateFile);
             var disableDaemon = isSmokeTest || e.Args.Any(a => string.Equals(a, "--no-daemon", StringComparison.OrdinalIgnoreCase));
 
             var builder = Host.CreateApplicationBuilder(e.Args);
@@ -157,6 +160,8 @@ public partial class App : Application
             var shell = _host.Services.GetRequiredService<MainShellViewModel>();
             AgentStart.TerminalOpener = shell;
             SessionJournalNavigation.Open = shell.OpenSessionJournalPlace;
+            WorktreeHygieneNavigation.Remove = shell.RemoveWorktreeFromHygieneCardAsync;
+            WorktreeHygieneNavigation.Refresh = () => { _ = shell.PublishWorktreeHygieneAsync(); };
             _host.Services.GetRequiredService<PylonHookPipeService>().CardOpener = shell.OpenCardFromAgent;
             mainWindow.Show();
 

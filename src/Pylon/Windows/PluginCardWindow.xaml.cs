@@ -9,6 +9,7 @@ using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Plugins.WorktreeHygiene;
 using Microsoft.Web.WebView2.Core;
 using Wpf.Ui.Controls;
 
@@ -16,8 +17,9 @@ namespace Pylon.Windows;
 
 /// <summary>
 /// Shows a plugin's card page in its own window. The page is sandboxed: it is served from a virtual host that maps
-/// only the plugin folder, it cannot navigate away, and it talks to Pylon through three messages only
-/// (data in, "open this link" out). Pylon API tokens never reach the page.
+/// only the plugin folder, it cannot navigate away, and it talks to Pylon through a few messages
+/// (data in, open a link, start an agent, open a briefing row, propose a worktree cleanup).
+/// Pylon API tokens never reach the page. A cleanup message carries only an item id.
 /// </summary>
 public partial class PluginCardWindow : FluentWindow
 {
@@ -110,6 +112,10 @@ public partial class PluginCardWindow : FluentWindow
             core.NavigationStarting += OnNavigationStarting;
             core.NewWindowRequested += OnNewWindowRequested;
             core.WebMessageReceived += OnWebMessageReceived;
+            if (string.Equals(_info.PluginId, WorktreeHygienePaths.PluginId, StringComparison.Ordinal))
+            {
+                WorktreeHygieneNavigation.RequestRefresh();
+            }
 
             var theme = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";
             core.Navigate($"https://{_hostName}/{entry}?theme={theme}");
@@ -165,6 +171,11 @@ public partial class PluginCardWindow : FluentWindow
                     // Only the item id is taken from the page; its data is re-read from the plugin's own items.json.
                     _ = StartAgentAsync(idEl.GetString());
                     break;
+                case "remove-worktree" when string.Equals(_info.PluginId, WorktreeHygienePaths.PluginId, StringComparison.Ordinal)
+                    && root.TryGetProperty("id", out var removeId):
+                    // Only the id is taken from the page. The core reads git again and asks before deleting.
+                    _ = RemoveWorktreeAsync(removeId.GetString());
+                    break;
             }
         }
         catch
@@ -185,6 +196,36 @@ public partial class PluginCardWindow : FluentWindow
     }
 
     private bool _startBusy;
+    private bool _removeBusy;
+
+    private async Task RemoveWorktreeAsync(string? itemId)
+    {
+        if (_removeBusy || _closed)
+        {
+            return;
+        }
+
+        _removeBusy = true;
+        try
+        {
+            var result = await WorktreeHygieneNavigation.RemoveAsync(itemId);
+            var level = result.Kind switch
+            {
+                WorktreeHygieneRemovalKind.Removed => "info",
+                WorktreeHygieneRemovalKind.Failed => "error",
+                _ => "warn"
+            };
+            PostNotice(level, result.Message);
+        }
+        catch (Exception ex)
+        {
+            PostNotice("error", "워크트리를 정리하지 못했습니다: " + ex.Message);
+        }
+        finally
+        {
+            _removeBusy = false;
+        }
+    }
 
     private async Task StartAgentAsync(string? itemId)
     {

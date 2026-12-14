@@ -1437,6 +1437,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _ = SyncScratchAsync();
         _gitHeadWatcher.SyncWatchedTargets(_workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees());
         _ = RefreshAllProjectsRemoteSyncAsync();
+        _ = PublishWorktreeHygieneAsync();
         if (_autoRefreshQuotasOnInit)
         {
             _ = Task.Run(() => _agentQuotaService.RefreshAllAsync(includeCliCommands: true));

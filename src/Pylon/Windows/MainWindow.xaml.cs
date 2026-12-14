@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Pylon.Core.Domain;
+using Pylon.Core.Plugins.WorktreeHygiene;
 using Pylon.Core.Services;
 using Pylon.Core.ViewModels.Features.Sidebar;
 using Pylon.Core.ViewModels.Features.Workspace;
@@ -62,6 +63,12 @@ public partial class MainWindow : FluentWindow
         _viewModel.Workspace.ActivatePoppedOutTile = ActivatePopoutWindow;
         _viewModel.ConfirmForceRemoveWorktree = OnConfirmForceRemoveWorktree;
         _viewModel.ConfirmWorktreeSetupScript = OnConfirmWorktreeSetupScript;
+        _viewModel.ConfirmWorktreeHygiene = prompt =>
+            System.Windows.MessageBox.Show(this, prompt.Message, prompt.Title,
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Warning,
+                prompt.DefaultIsYes ? System.Windows.MessageBoxResult.Yes : System.Windows.MessageBoxResult.No)
+            == System.Windows.MessageBoxResult.Yes;
         _viewModel.ConfirmWorkspaceCleanup = (title, message) =>
             System.Windows.MessageBox.Show(this, message, title,
                 System.Windows.MessageBoxButton.YesNo,
