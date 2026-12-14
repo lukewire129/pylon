@@ -8,6 +8,7 @@ using Pylon.Adapters;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AgentStart;
+using Pylon.Core.Plugins.PrTraffic;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Microsoft.Web.WebView2.Core;
@@ -18,8 +19,8 @@ namespace Pylon.Windows;
 /// <summary>
 /// Shows a plugin's card page in its own window. The page is sandboxed: it is served from a virtual host that maps
 /// only the plugin folder, it cannot navigate away, and it talks to Pylon through a few messages
-/// (data in, open a link, start an agent, open a briefing row, propose a worktree cleanup).
-/// Pylon API tokens never reach the page. A cleanup message carries only an item id.
+/// (data in, open a link, start an agent, open a briefing row, propose a worktree cleanup, open a pull request).
+/// Pylon API tokens never reach the page. A cleanup or pull-request message carries only an item id.
 /// </summary>
 public partial class PluginCardWindow : FluentWindow
 {
@@ -105,6 +106,11 @@ public partial class PluginCardWindow : FluentWindow
 
         _hasPostedData = false;
         _lastLength = -1;
+        if (string.Equals(_info.PluginId, PrTrafficPaths.PluginId, StringComparison.Ordinal))
+        {
+            PrTrafficNavigation.RequestRefresh();
+        }
+
         core.Reload();
     }
 
@@ -133,6 +139,11 @@ public partial class PluginCardWindow : FluentWindow
             if (string.Equals(_info.PluginId, WorktreeHygienePaths.PluginId, StringComparison.Ordinal))
             {
                 WorktreeHygieneNavigation.RequestRefresh();
+            }
+
+            if (string.Equals(_info.PluginId, PrTrafficPaths.PluginId, StringComparison.Ordinal))
+            {
+                PrTrafficNavigation.RequestRefresh();
             }
 
             var theme = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";
@@ -198,8 +209,21 @@ public partial class PluginCardWindow : FluentWindow
                     _ = DiscoverForPageAsync(root);
                     break;
                 case "start-agent" when root.TryGetProperty("id", out var idEl):
-                    // Only the item id is taken from the page; its data is re-read from the plugin's own items.json.
-                    _ = StartAgentAsync(idEl.GetString());
+                    // Only the item id is taken from the page. repo-watch re-reads items.json.
+                    // The traffic card re-reads the summary the core wrote, then asks before starting.
+                    if (string.Equals(_info.PluginId, PrTrafficPaths.PluginId, StringComparison.Ordinal))
+                    {
+                        _ = StartPrTrafficAsync(idEl.GetString());
+                    }
+                    else
+                    {
+                        _ = StartAgentAsync(idEl.GetString());
+                    }
+
+                    break;
+                case "open-pr" when string.Equals(_info.PluginId, PrTrafficPaths.PluginId, StringComparison.Ordinal)
+                    && root.TryGetProperty("id", out var openPrId):
+                    OpenPrTraffic(openPrId.GetString());
                     break;
                 case "remove-worktree" when string.Equals(_info.PluginId, WorktreeHygienePaths.PluginId, StringComparison.Ordinal)
                     && root.TryGetProperty("id", out var removeId):
@@ -227,6 +251,110 @@ public partial class PluginCardWindow : FluentWindow
 
     private bool _startBusy;
     private bool _removeBusy;
+
+    private void OpenPrTraffic(string? itemId)
+    {
+        var url = PrTrafficNavigation.TryOpenUrl(itemId);
+        if (url is null)
+        {
+            PostNotice("warn", "이 PR을 열 주소를 찾지 못했습니다.");
+            return;
+        }
+
+        OpenExternal(url);
+    }
+
+    private async Task StartPrTrafficAsync(string? itemId)
+    {
+        if (_startBusy || _closed)
+        {
+            return;
+        }
+
+        _startBusy = true;
+        try
+        {
+            var row = PrTrafficNavigation.TryRow(itemId);
+            if (!PrTrafficStart.MayOffer(row))
+            {
+                PostNotice("warn", "이 PR은 CI 수정 대상으로 표시되어 있지 않습니다.");
+                return;
+            }
+
+            if (App.AgentStart is not { } service)
+            {
+                PostNotice("error", "에이전트 시작 기능을 사용할 수 없습니다.");
+                return;
+            }
+
+            var item = PrTrafficNavigation.TryItem(itemId);
+            if (item is null)
+            {
+                PostNotice("warn", "항목 정보를 찾을 수 없습니다. 목록이 갱신되었을 수 있으니 다시 시도해 주세요.");
+                return;
+            }
+
+            AgentStartPlan plan;
+            Mouse.OverrideCursor = Cursors.Wait;
+            try
+            {
+                plan = await service.PrepareAsync(item);
+            }
+            finally
+            {
+                Mouse.OverrideCursor = null;
+            }
+
+            if (!plan.CanStart)
+            {
+                PostNotice("warn", plan.BlockReason ?? "시작할 수 없습니다.");
+                return;
+            }
+
+            // The dialog's default button is cancel, so Enter does not start the agent.
+            Keyboard.ClearFocus();
+            var dialog = new AgentStartDialogWindow(this, plan);
+            if (dialog.ShowDialog() != true || !PrTrafficStart.MayRun(row, true))
+            {
+                return;
+            }
+
+            var again = PrTrafficNavigation.TryRow(itemId);
+            if (!PrTrafficStart.MayRun(again, true)
+                || again!.Number != row!.Number
+                || !string.Equals(again.Repo, row.Repo, StringComparison.Ordinal)
+                || !string.Equals(again.HostName, row.HostName, StringComparison.OrdinalIgnoreCase))
+            {
+                PostNotice("warn", "확인하는 동안 PR 상태가 바뀌어 시작하지 않았습니다.");
+                return;
+            }
+
+            AgentStartResult result;
+            Mouse.OverrideCursor = Cursors.Wait;
+            try
+            {
+                result = await service.StartAsync(plan, dialog.SelectedAgent, dialog.ContextText, dialog.SelectedWork);
+            }
+            finally
+            {
+                Mouse.OverrideCursor = null;
+            }
+
+            PostNotice(result.Succeeded ? "info" : "error", result.Message);
+            if (result.Succeeded)
+            {
+                Application.Current.MainWindow?.Activate();
+            }
+        }
+        catch (Exception ex)
+        {
+            PostNotice("error", "에이전트를 시작하지 못했습니다: " + ex.Message);
+        }
+        finally
+        {
+            _startBusy = false;
+        }
+    }
 
     private async Task RemoveWorktreeAsync(string? itemId)
     {

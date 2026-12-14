@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>PR 신호등</title>
+<style>
+  :root {
+    --bg: #11141a; --surface: #181c24; --elevated: #1f2430; --hover: #262c3a; --border: #2a3040;
+    --text: #e6e9ef; --muted: #8b93a7; --accent: #5b9dff;
+    --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f7f9; --surface: #ffffff; --elevated: #f0f2f5; --hover: #e8ecf2; --border: #d8dde6;
+    --text: #1d2330; --muted: #667085; --accent: #1f6feb;
+    --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.45 "Segoe UI", "Malgun Gothic", sans-serif; display: flex; flex-direction: column; }
+  header { padding: 14px 16px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  h1 { margin: 0; font-size: 16px; font-weight: 650; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .banner { margin-top: 8px; padding: 6px 10px; border-radius: 6px; font-size: 12px; background: var(--elevated); color: var(--muted); }
+  .banner.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .banner.info { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+  .banner.error { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
+  main { flex: 1; overflow-y: auto; padding: 8px 12px 20px; }
+  .row { display: flex; gap: 10px; padding: 10px 8px; border-radius: 7px; align-items: flex-start; }
+  .row + .row { border-top: 1px solid var(--border); }
+  .row.fresh { background: color-mix(in srgb, var(--bad) 8%, transparent); }
+  .mark { flex: none; min-width: 44px; text-align: center; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; margin-top: 2px; }
+  .mark.red { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+  .mark.yellow { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .mark.green { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .body { min-width: 0; flex: 1; }
+  .title { font-weight: 600; word-break: break-word; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .warn { color: var(--warn); font-size: 12px; margin-top: 3px; }
+  .fresh-label { color: var(--bad); font-size: 11px; font-weight: 700; margin-left: 6px; }
+  .actions { flex: none; display: flex; flex-direction: column; gap: 6px; }
+  button { border: 1px solid var(--border); background: var(--elevated); color: var(--text); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  button:hover { background: var(--hover); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.fix { border-color: color-mix(in srgb, var(--bad) 50%, var(--border)); }
+  .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PR 신호등</h1>
+  <div class="sub" id="sub">요약을 기다리는 중</div>
+  <div id="banner"></div>
+</header>
+<main id="list"></main>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark';
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function showNotice(level, text) {
+    var banner = document.getElementById('banner');
+    banner.textContent = '';
+    if (!text) return;
+    var cls = level === 'error' ? 'error' : level === 'info' ? 'info' : 'warn';
+    banner.appendChild(el('div', 'banner ' + cls, text));
+  }
+
+  function sendId(type, id) {
+    if (window.pylon) window.pylon.send({ type: type, id: id });
+  }
+
+  function render(data) {
+    var sub = document.getElementById('sub');
+    var list = document.getElementById('list');
+    list.textContent = '';
+    if (!data || !data.items) {
+      sub.textContent = '요약을 기다리는 중';
+      list.appendChild(el('div', 'empty', (data && data.message) || 'PR 요약을 기다리는 중입니다.'));
+      return;
+    }
+
+    var totals = data.totals || {};
+    sub.textContent = 'PR ' + (totals.prCount || 0) + '개 · 빨강 ' + (totals.redCount || 0)
+      + ' · 노랑 ' + (totals.yellowCount || 0) + ' · 초록 ' + (totals.greenCount || 0);
+    if (data.message) showNotice(data.status === 'error' ? 'error' : data.status === 'ok' ? '' : 'warn', data.message);
+    else showNotice('', '');
+    if (!data.items.length) {
+      list.appendChild(el('div', 'empty', data.message || '열린 PR이 없습니다.'));
+      return;
+    }
+
+    data.items.forEach(function (item) {
+      var row = el('div', item.newlyRed ? 'row fresh' : 'row');
+      row.appendChild(el('div', 'mark ' + item.light, item.lightLabel || item.light));
+      var body = el('div', 'body');
+      var title = el('div', 'title', (item.line || '') + '  ' + (item.title || ''));
+      if (item.newlyRed) title.appendChild(el('span', 'fresh-label', '새로 실패'));
+      body.appendChild(title);
+      var meta = (item.hostLabel || '') + ' · ' + (item.checkText || '') + ' · ' + (item.reviewLabel || '')
+        + ' · ' + (item.conflictLabel || '') + ' · ' + (item.ageLabel || '');
+      if (item.draft) meta += ' · 초안';
+      if (item.fromFork) meta += ' · 포크';
+      if (item.worktreeLinked) meta += ' · 워크트리 연결됨';
+      body.appendChild(el('div', 'meta', meta));
+      if (item.reasonText) body.appendChild(el('div', 'warn', item.reasonText));
+      row.appendChild(body);
+      var actions = el('div', 'actions');
+      var open = el('button', '', 'PR 열기');
+      open.type = 'button';
+      open.addEventListener('click', function () { sendId('open-pr', item.id); });
+      actions.appendChild(open);
+      if (item.canPropose) {
+        var fix = el('button', 'fix', item.actionLabel || 'CI 수정 시작');
+        fix.type = 'button';
+        fix.addEventListener('click', function () { sendId('start-agent', item.id); });
+        actions.appendChild(fix);
+      }
+      row.appendChild(actions);
+      list.appendChild(row);
+    });
+  }
+
+  if (window.pylon && window.pylon.onMessage) {
+    window.pylon.onMessage(function (message) {
+      if (message && message.type === 'notice') showNotice(message.level, message.text);
+    });
+  }
+  if (window.pylon) window.pylon.onData(render);
+  render(null);
+})();
+</script>
+</body>
+</html>
