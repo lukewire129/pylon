@@ -157,7 +157,7 @@ public static class WorktreeHygieneRemoval
         var branchDeleted = false;
         if (WorktreeHygieneRules.MayDeleteBranch(live))
         {
-            var deleted = await WorktreeHygieneGit.DeleteMergedBranchAsync(live.RepositoryPath, live.Branch, cancellationToken).ConfigureAwait(false);
+            var deleted = await WorktreeHygieneGit.DeleteMergedBranchAsync(live.RepositoryPath, live.Branch, live.HeadSha, cancellationToken).ConfigureAwait(false);
             branchDeleted = deleted.Ok;
         }
 

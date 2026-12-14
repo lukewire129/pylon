@@ -172,10 +172,43 @@ internal static partial class WorktreeHygieneGit
 
         if (result.ExitCode == 1)
         {
-            return false;
+            // A squash or rebase merge (the usual PR merge) leaves the branch's own commits out of the
+            // default branch's history even though their content is in. Count that as merged too.
+            return await ContentAlreadyInBaseAsync(repositoryPath, sha, baseBranch, cancellationToken).ConfigureAwait(false);
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// True when merging <paramref name="sha"/> into the default branch would change nothing:
+    /// the merge result tree equals the default branch's tree. Read-only (<c>merge-tree --write-tree</c>
+    /// only writes loose objects). A conflict, an old git, or any failure is false, so the worktree stays kept.
+    /// </summary>
+    private static async Task<bool> ContentAlreadyInBaseAsync(string repositoryPath, string sha, string baseBranch, CancellationToken cancellationToken)
+    {
+        var merged = await RunAsync(
+            repositoryPath,
+            ["merge-tree", "--write-tree", baseBranch, sha],
+            ReadTimeoutMs,
+            cancellationToken).ConfigureAwait(false);
+        if (!merged.Ok)
+        {
+            return false;
+        }
+
+        var resultTree = merged.StdOut.Split('\n')[0].Trim();
+        if (!IsSha(resultTree))
+        {
+            return false;
+        }
+
+        var baseTree = await RunAsync(
+            repositoryPath,
+            ["rev-parse", "--verify", "--quiet", baseBranch + "^{tree}"],
+            ReadTimeoutMs,
+            cancellationToken).ConfigureAwait(false);
+        return baseTree.Ok && string.Equals(baseTree.StdOut.Trim(), resultTree, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -277,15 +310,25 @@ internal static partial class WorktreeHygieneGit
         return await RunAsync(repositoryPath, ["worktree", "remove", "--", worktreePath], WriteTimeoutMs, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary><c>git branch -d</c> only. Git refuses a branch that is not merged into HEAD.</summary>
-    public static async Task<GitCommandResult> DeleteMergedBranchAsync(string repositoryPath, string branchName, CancellationToken cancellationToken)
+    /// <summary>
+    /// <c>git branch -d</c> first. A squash or rebase merge makes git refuse that ("not fully merged") even though
+    /// the scan proved the content is in the default branch, so then the ref is deleted only if it still points at
+    /// <paramref name="expectedSha"/> (compare-and-delete). <c>branch -D</c> is never issued.
+    /// </summary>
+    public static async Task<GitCommandResult> DeleteMergedBranchAsync(string repositoryPath, string branchName, string? expectedSha, CancellationToken cancellationToken)
     {
         if (!await IsSafeBranchNameAsync(repositoryPath, branchName, cancellationToken).ConfigureAwait(false))
         {
             return new GitCommandResult(1, "", "branch name was refused");
         }
 
-        return await RunAsync(repositoryPath, ["branch", "-d", "--", branchName], WriteTimeoutMs, cancellationToken).ConfigureAwait(false);
+        var soft = await RunAsync(repositoryPath, ["branch", "-d", "--", branchName], WriteTimeoutMs, cancellationToken).ConfigureAwait(false);
+        if (soft.Ok || !IsSha(expectedSha))
+        {
+            return soft;
+        }
+
+        return await RunAsync(repositoryPath, ["update-ref", "-d", "refs/heads/" + branchName, expectedSha!], WriteTimeoutMs, cancellationToken).ConfigureAwait(false);
     }
 
     public static bool IsSha(string? sha) => sha is not null && ShaPattern().IsMatch(sha);
