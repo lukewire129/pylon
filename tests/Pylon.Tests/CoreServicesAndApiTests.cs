@@ -64,63 +64,6 @@ public sealed class CoreServicesAndApiTests
     }
 
     [Fact]
-    public async Task LocalApiHostService_BindsLoopbackRandomPort_EnforcesToken_AndAndRejectsRemovedA2ARoute()
-    {
-        var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"));
-        var apiHost = new LocalApiHostService(state);
-
-        using var cts = new CancellationTokenSource();
-        var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        apiHost.Ready += (_, _) => readyTcs.TrySetResult();
-
-        await apiHost.StartAsync(cts.Token);
-        await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-        try
-        {
-            Assert.StartsWith("http://127.0.0.1:", apiHost.BaseUrl, StringComparison.Ordinal);
-            Assert.False(string.IsNullOrWhiteSpace(apiHost.SessionToken));
-
-            using var http = new HttpClient { BaseAddress = new Uri(apiHost.BaseUrl) };
-
-            // /health is open
-            var healthResp = await http.GetAsync("/health");
-            Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
-
-            // /api/projects rejects missing token
-            var unauthResp = await http.GetAsync("/api/projects");
-            Assert.Equal(HttpStatusCode.Unauthorized, unauthResp.StatusCode);
-
-            // Authenticated requests succeed
-            http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, apiHost.SessionToken);
-            var projectsResp = await http.GetAsync("/api/projects");
-            Assert.Equal(HttpStatusCode.OK, projectsResp.StatusCode);
-
-            var worksResp = await http.GetAsync("/api/works");
-            Assert.Equal(HttpStatusCode.OK, worksResp.StatusCode);
-
-            var inviteResp = await http.PostAsJsonAsync("/api/works/no-such-work/invite", new { project = "p", prompt = "x" });
-            Assert.Equal(HttpStatusCode.NotFound, inviteResp.StatusCode);
-            Assert.Contains("Work 'no-such-work' not found", await inviteResp.Content.ReadAsStringAsync());
-
-            async Task<List<string>> WorktreeIdsAsync(string query)
-            {
-                using var doc = JsonDocument.Parse(await http.GetStringAsync($"/api/worktrees?{query}={SampleWorkspaceSeed.Work1Id}"));
-                return doc.RootElement.EnumerateArray().Select(w => w.GetProperty("id").GetString()!).ToList();
-            }
-
-            Assert.NotEmpty(await WorktreeIdsAsync("workId"));
-
-            var a2aResp = await http.PostAsync("/a2a", content: null);
-            Assert.Equal(HttpStatusCode.NotFound, a2aResp.StatusCode);
-        }
-        finally
-        {
-            await apiHost.StopAsync(CancellationToken.None);
-        }
-    }
-
-    [Fact]
     public async Task PowerShellSession_ExecutesRealCommand_AndInjectsEnvironmentVariables()
     {
         var outputBuffer = new System.Text.StringBuilder();

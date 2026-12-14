@@ -1545,8 +1545,14 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         bool autoOpenDefaultTerminal = true)
     {
         _suppressScopeChange = true;
-        SelectedScope = scope;
-        _suppressScopeChange = false;
+        try
+        {
+            SelectedScope = scope;
+        }
+        finally
+        {
+            _suppressScopeChange = false;
+        }
 
         lock (_stateChangeUiSync)
         {
@@ -1766,9 +1772,15 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         }
 
         _suppressScopeChange = true;
-        SelectedScope = ScopeOptions.FirstOrDefault(s => s.WorkId == currentWorkId)
-            ?? ScopeOptions.FirstOrDefault();
-        _suppressScopeChange = false;
+        try
+        {
+            SelectedScope = ScopeOptions.FirstOrDefault(s => s.WorkId == currentWorkId)
+                ?? ScopeOptions.FirstOrDefault();
+        }
+        finally
+        {
+            _suppressScopeChange = false;
+        }
     }
 
     private void OnBotClicked(object? sender, BotModel bot)
@@ -3492,7 +3504,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 Inspector.RefreshWorksList();
                 Inspector.RefreshActiveState();
                 Workspace.RefreshOpenWorkGraphs(id => _workspaceState.BuildWorkGraph(id));
-                Workspace.RefreshOpenWorkflowTabs();
                 Workspace.RefreshOpenGroupChats();
                 _gitHeadWatcher.SyncWatchedTargets(_workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees());
                 PersistAppState();

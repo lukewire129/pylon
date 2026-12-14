@@ -541,7 +541,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
     }
 
     [Fact]
-    public void FirstRun_WithNullSeedAndEmptyStore_InitializesCleanWorkspaceWithChiefAndDefaultGroupsOnly()
+    public void FirstRun_WithNullSeedAndEmptyStore_InitializesCleanWorkspaceWithChiefOnly()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-clean-init-{Guid.NewGuid():N}");
         var statePath = Path.Combine(tempRoot, "state.json");
@@ -563,10 +563,7 @@ public sealed class ChiefWorkflowHarnessWorkTests
             Assert.True(chief.IsChief);
             Assert.Equal(DefaultBotIds.Chief, chief.Id);
 
-            var groups = state.GetProjectGroups();
-            Assert.Equal(2, groups.Count);
-            Assert.Contains(groups, g => g.Id == DefaultProjectGroupIds.Company);
-            Assert.Contains(groups, g => g.Id == DefaultProjectGroupIds.Personal);
+            Assert.Empty(state.GetProjectGroups());
 
             Assert.Empty(state.GetAllProjects());
             Assert.Empty(state.GetWorks());

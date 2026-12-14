@@ -1104,9 +1104,9 @@ public sealed class VtScreenBuffer
     }
 
     private static bool IsZeroWidth(char c) =>
-        c is '​' or '‌' or '‍' or '⁠' or '﻿'
-        || (c >= '︀' && c <= '️')   // variation selectors
-        || (c >= '̀' && c <= 'ͯ');  // combining diacritics
+        c is '\u200B' or '\u200C' or '\u200D' or '\u2060' or '\uFEFF'
+        || (c >= '\uFE00' && c <= '\uFE0F')   // variation selectors
+        || (c >= '\u0300' && c <= '\u036F');  // combining diacritics
 
     private static bool IsWideCodePoint(int cp)
     {

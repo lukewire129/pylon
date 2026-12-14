@@ -1479,22 +1479,40 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private void SetHarnessPathProgrammatically(string path)
     {
         _isUpdatingHarnessProgrammatically = true;
-        NewBotHarnessPath = path;
-        _isUpdatingHarnessProgrammatically = false;
+        try
+        {
+            NewBotHarnessPath = path;
+        }
+        finally
+        {
+            _isUpdatingHarnessProgrammatically = false;
+        }
     }
 
     private void SetWorktreeBranchProgrammatically(string branch)
     {
         _isUpdatingWorktreeBranchProgrammatically = true;
-        NewWorktreeBranch = branch;
-        _isUpdatingWorktreeBranchProgrammatically = false;
+        try
+        {
+            NewWorktreeBranch = branch;
+        }
+        finally
+        {
+            _isUpdatingWorktreeBranchProgrammatically = false;
+        }
     }
 
     private void SetWorktreePathProgrammatically(string path)
     {
         _isUpdatingWorktreePathProgrammatically = true;
-        NewWorktreePath = path;
-        _isUpdatingWorktreePathProgrammatically = false;
+        try
+        {
+            NewWorktreePath = path;
+        }
+        finally
+        {
+            _isUpdatingWorktreePathProgrammatically = false;
+        }
     }
 
     private string BuildSuggestedWorktreePath(ProjectModel? project, string worktreeName)

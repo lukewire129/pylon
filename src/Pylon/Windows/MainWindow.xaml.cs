@@ -22,8 +22,6 @@ public partial class MainWindow : FluentWindow
     private bool _isModalDialogActive;
     private GridLength _savedLeftSidebarWidth = new(272);
     private GridLength _savedRightInspectorWidth = new(320);
-    private Point _tabDragStartPoint;
-    private WorkspaceTabViewModel? _pendingDragTab;
     internal const string TabDragFormat = "Pylon.WorkspaceTab";
     private readonly Dictionary<WorkspaceTabViewModel, Window> _popoutWindows = [];
     private ActiveTileDragSession? _activeTileDrag;
@@ -127,23 +125,6 @@ public partial class MainWindow : FluentWindow
                 }
             });
         }
-
-        if (e.PropertyName is nameof(WorkspaceTabsViewModel.HasSplitTab) or nameof(WorkspaceTabsViewModel.SplitOrientation))
-        {
-            UpdateSplitPaneLayout();
-        }
-    }
-
-    private void UpdateSplitPaneLayout()
-    {
-        // Legacy split host is superseded by UnifiedTileHost (WorkspaceTileNodeView).
-        // Keep legacy splitters collapsed so no stray 4px border line appears between tiles.
-        PrimaryPaneColumn.Width = new GridLength(1, GridUnitType.Star);
-        SplitPaneColumn.Width = new GridLength(0);
-        PrimaryPaneRow.Height = new GridLength(1, GridUnitType.Star);
-        SplitPaneRow.Height = new GridLength(0);
-        VerticalSplitSplitter.Visibility = Visibility.Collapsed;
-        HorizontalSplitSplitter.Visibility = Visibility.Collapsed;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -725,139 +706,6 @@ public partial class MainWindow : FluentWindow
         _viewModel.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
         _viewModel.Shutdown();
         base.OnClosing(e);
-    }
-
-    private void OnTabStripPreviewMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        WorkspaceTabScrollViewer.ScrollToHorizontalOffset(WorkspaceTabScrollViewer.HorizontalOffset - e.Delta);
-        e.Handled = true;
-    }
-
-    private void OnSplitTabStripPreviewMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        SplitTabScrollViewer.ScrollToHorizontalOffset(SplitTabScrollViewer.HorizontalOffset - e.Delta);
-        e.Handled = true;
-    }
-
-    private void OnTabStripPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        _tabDragStartPoint = e.GetPosition(null);
-        _pendingDragTab = FindTabFromSource(e.OriginalSource as DependencyObject);
-    }
-
-    private void OnTabStripPreviewMouseMove(object sender, MouseEventArgs e)
-    {
-        if (e.LeftButton != MouseButtonState.Pressed)
-        {
-            _pendingDragTab = null;
-            return;
-        }
-
-        if (_pendingDragTab is null)
-        {
-            return;
-        }
-
-        var current = e.GetPosition(null);
-        if (Math.Abs(current.X - _tabDragStartPoint.X) < 6 &&
-            Math.Abs(current.Y - _tabDragStartPoint.Y) < 6)
-        {
-            return;
-        }
-
-        var tab = _pendingDragTab;
-        _pendingDragTab = null;
-
-        var dragSource = sender as DependencyObject ?? WorkspaceTabStrip;
-        var data = new DataObject(TabDragFormat, tab);
-        // Temporarily hide WebView2 HwndHosts during drag so WPF receives DragOver/Drop events over terminal tabs too
-        PrimaryTabContentHost.Visibility = Visibility.Hidden;
-        SplitTabContentHost.Visibility = Visibility.Hidden;
-        try
-        {
-            DragDrop.DoDragDrop(dragSource, data, DragDropEffects.Move);
-        }
-        finally
-        {
-            PrimaryTabContentHost.Visibility = Visibility.Visible;
-            SplitTabContentHost.Visibility = Visibility.Visible;
-            HideDropPreview();
-        }
-    }
-
-    private void OnTabStripMouseDoubleClick(object sender, MouseButtonEventArgs e)
-    {
-        var tab = FindTabFromSource(e.OriginalSource as DependencyObject);
-        if (tab is not null)
-        {
-            _viewModel.Workspace.PinTab(tab);
-        }
-    }
-
-    private void OnTabStripDragOver(object sender, DragEventArgs e)
-    {
-        if (!e.Data.GetDataPresent(TabDragFormat))
-        {
-            e.Effects = DragDropEffects.None;
-            return;
-        }
-
-        e.Effects = DragDropEffects.Move;
-        e.Handled = true;
-        HideDropPreview();
-
-        var hoveredTab = FindTabFromSource(e.OriginalSource as DependencyObject);
-        if (hoveredTab is not null && !ReferenceEquals(_viewModel.Workspace.ActiveTab, hoveredTab))
-        {
-            _viewModel.Workspace.ActiveTab = hoveredTab;
-        }
-    }
-
-    private void OnTabStripDrop(object sender, DragEventArgs e)
-    {
-        HideDropPreview();
-        if (!e.Data.GetDataPresent(TabDragFormat) ||
-            e.Data.GetData(TabDragFormat) is not WorkspaceTabViewModel draggedTab)
-        {
-            return;
-        }
-
-        var targetTab = FindTabFromSource(e.OriginalSource as DependencyObject);
-        _viewModel.Workspace.MoveTabToPane(draggedTab, toSplitPane: false, insertBefore: targetTab);
-        e.Handled = true;
-    }
-
-    private void OnSplitTabStripDragOver(object sender, DragEventArgs e)
-    {
-        if (!e.Data.GetDataPresent(TabDragFormat))
-        {
-            e.Effects = DragDropEffects.None;
-            return;
-        }
-
-        e.Effects = DragDropEffects.Move;
-        e.Handled = true;
-        HideDropPreview();
-
-        var hoveredTab = FindTabFromSource(e.OriginalSource as DependencyObject);
-        if (hoveredTab is not null && !ReferenceEquals(_viewModel.Workspace.SplitTab, hoveredTab))
-        {
-            _viewModel.Workspace.SplitTab = hoveredTab;
-        }
-    }
-
-    private void OnSplitTabStripDrop(object sender, DragEventArgs e)
-    {
-        HideDropPreview();
-        if (!e.Data.GetDataPresent(TabDragFormat) ||
-            e.Data.GetData(TabDragFormat) is not WorkspaceTabViewModel draggedTab)
-        {
-            return;
-        }
-
-        var targetTab = FindTabFromSource(e.OriginalSource as DependencyObject);
-        _viewModel.Workspace.MoveTabToPane(draggedTab, toSplitPane: true, insertBefore: targetTab);
-        e.Handled = true;
     }
 
     private enum DropZone
@@ -1529,21 +1377,5 @@ public partial class MainWindow : FluentWindow
     private void HideDropPreview()
     {
         TabDropPreviewOverlay.Visibility = Visibility.Collapsed;
-    }
-
-    private static WorkspaceTabViewModel? FindTabFromSource(DependencyObject? source)
-    {
-        var current = source;
-        while (current is not null)
-        {
-            if (current is ListBoxItem item && item.DataContext is WorkspaceTabViewModel tab)
-            {
-                return tab;
-            }
-
-            current = VisualTreeHelper.GetParent(current);
-        }
-
-        return null;
     }
 }

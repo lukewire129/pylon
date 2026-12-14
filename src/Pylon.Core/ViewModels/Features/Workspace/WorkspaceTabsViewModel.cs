@@ -521,10 +521,6 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return container;
     }
 
-    public void RefreshOpenWorkflowTabs()
-    {
-    }
-
     public void RefreshOpenWorkGraphs(Func<string, WorkGraphSnapshot?> snapshotLookup)
     {
         foreach (var tab in Tabs.ToList().OfType<WorkGraphTabViewModel>())

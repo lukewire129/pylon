@@ -68,7 +68,10 @@ public sealed class JsonAppStateStore : IAppStateStore
         return $"Local\\PylonStateStore_{hash}";
     }
 
-    private T WithCrossProcessLock<T>(Func<T> action)
+    // requireLock: a read-modify-write must not run unlocked — another process could write between
+    // our read and our write and lose its change. On timeout it returns onTimeout instead of running.
+    // Plain reads and whole-snapshot saves still run (the write itself is an atomic replace).
+    private T WithCrossProcessLock<T>(Func<T> action, bool requireLock = false, T onTimeout = default!)
     {
         lock (_sync)
         {
@@ -83,6 +86,11 @@ public sealed class JsonAppStateStore : IAppStateStore
                 catch (AbandonedMutexException)
                 {
                     acquired = true;
+                }
+
+                if (!acquired && requireLock)
+                {
+                    return onTimeout;
                 }
 
                 return action();
@@ -116,7 +124,7 @@ public sealed class JsonAppStateStore : IAppStateStore
 
             SaveUnlocked(updated);
             return true;
-        });
+        }, requireLock: true, onTimeout: false);
     }
 
     public AppPersistedState? Load()
@@ -152,11 +160,52 @@ public sealed class JsonAppStateStore : IAppStateStore
             }
             catch
             {
+                // Callers treat null as "no state yet" and write a fresh one over this file.
+                // Keep a copy first so an unreadable state.json is never lost to that overwrite.
+                QuarantineUnreadableState(sourcePath);
                 return null;
             }
         }
 
         return null;
+    }
+
+    /// <summary>Path of the last copy kept of a state file that could not be read, if any.</summary>
+    public string? LastQuarantinedStatePath { get; private set; }
+
+    private void QuarantineUnreadableState(string sourcePath)
+    {
+        try
+        {
+            var source = new FileInfo(sourcePath);
+            if (!source.Exists || source.Length == 0)
+            {
+                return;
+            }
+
+            var directory = source.DirectoryName ?? ".";
+            var baseName = Path.GetFileNameWithoutExtension(source.Name);
+            var extension = source.Extension;
+
+            // File.Copy keeps the write time, so an earlier copy of this same file is recognizable:
+            // repeated failed loads (this process or the CLI) don't pile up duplicates.
+            foreach (var existing in new DirectoryInfo(directory).EnumerateFiles($"{baseName}.corrupt.*{extension}"))
+            {
+                if (existing.Length == source.Length && existing.LastWriteTimeUtc == source.LastWriteTimeUtc)
+                {
+                    LastQuarantinedStatePath = existing.FullName;
+                    return;
+                }
+            }
+
+            var target = Path.Combine(directory, $"{baseName}.corrupt.{DateTime.UtcNow:yyyyMMdd-HHmmssfff}{extension}");
+            File.Copy(sourcePath, target, overwrite: false);
+            LastQuarantinedStatePath = target;
+        }
+        catch
+        {
+            // Best effort: failing to keep a copy must not block startup.
+        }
     }
 
     // Automatically migrates pre-Work state.json payloads in memory; subsequent Save writes the new Work schema.

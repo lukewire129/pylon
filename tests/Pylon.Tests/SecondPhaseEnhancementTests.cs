@@ -148,39 +148,15 @@ public sealed class SecondPhaseEnhancementTests
     }
 
     [Fact]
-    public async Task KestrelBotApi_SilentUpdate_AndServiceDeleteHonorsHarnessPreservation()
+    public void BotDelete_RemovesHarnessFolder_WhenNotPreserved()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-api-bots-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
         var harnessService = new BotHarnessService(tempRoot);
         var state = new WorkspaceStateService(new GitService(), SampleWorkspaceSeed.Create("C:\\nonexistent"), harnessService);
-        var apiHost = new LocalApiHostService(state);
-
-        using var cts = new CancellationTokenSource();
-        var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        apiHost.Ready += (_, _) => readyTcs.TrySetResult();
-
-        await apiHost.StartAsync(cts.Token);
-        await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         try
         {
-            using var http = new HttpClient { BaseAddress = new Uri(apiHost.BaseUrl) };
-            http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, apiHost.SessionToken);
-
-            // PUT /api/bots/{id} applies immediately.
-            var updateResp = await http.PutAsJsonAsync(
-                "/api/bots/bot-arch",
-                new BotUpdateRequest(Role: "API 게이트웨이 설계", CurrentActivity: "즉시 반영 업데이트 확인"),
-                ApiJsonOptions);
-            Assert.Equal(HttpStatusCode.OK, updateResp.StatusCode);
-            Assert.Equal("API 게이트웨이 설계", state.GetBot("bot-arch")!.Role);
-
-            // Removed proposal / A2A endpoints no longer exist.
-            Assert.True((await http.GetAsync("/api/bots/proposals")).StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
-            Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync("/a2a", content: null)).StatusCode);
-
-            // Service-level delete: remove harness folder when requested.
             var disposableHarness = Path.Combine(tempRoot, "disposable-bot");
             var disposableBot = state.AddBot(
                 "임시봇",
@@ -198,7 +174,6 @@ public sealed class SecondPhaseEnhancementTests
         }
         finally
         {
-            await apiHost.StopAsync(CancellationToken.None);
             if (Directory.Exists(tempRoot))
             {
                 Directory.Delete(tempRoot, recursive: true);

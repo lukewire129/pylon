@@ -136,7 +136,7 @@ public sealed class PylonWorkAndPluginTests
     }
 
     [Fact]
-    public async Task AgentHooksApi_TracksStatusSessionAndSharesContextAcrossDifferentAgentsOnSameWorktree()
+    public void AgentHooks_TracksStatusSessionAndSharesContextAcrossDifferentAgentsOnSameWorktree()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-ctx-{Guid.NewGuid():N}");
         var contextsDir = Path.Combine(tempRoot, "contexts");
@@ -164,90 +164,73 @@ public sealed class PylonWorkAndPluginTests
             ], Encoding.UTF8);
 
             var contextService = new WorktreeContextService(contextsDir);
-            using var host = new LocalApiHostService(state, contextService);
-            await host.StartAsync(CancellationToken.None);
+            var hooks = new AgentHookProcessor(state, contextService);
 
-            try
-            {
-                using var http = new HttpClient { BaseAddress = new Uri(host.BaseUrl) };
-                http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, host.SessionToken);
+            // 1. Claude prompt_submit -> Running
+            var r1 = hooks.Handle(new AgentHookEventRequest(
+                Event: "prompt_submit",
+                AgentType: "claude",
+                WorktreeId: wt.Id,
+                SessionId: "claude-sess-001",
+                TranscriptPath: transcriptPath));
+            Assert.Equal(WorktreeRunStatus.Running, state.GetWorktree(wt.Id)!.RunStatus);
 
-                // 1. Claude prompt_submit -> Running
-                var r1 = await http.PostAsJsonAsync("/api/hooks/agent", new AgentHookEventRequest(
-                    Event: "prompt_submit",
-                    AgentType: "claude",
-                    WorktreeId: wt.Id,
-                    SessionId: "claude-sess-001",
-                    TranscriptPath: transcriptPath));
-                Assert.Equal(HttpStatusCode.OK, r1.StatusCode);
-                Assert.Equal(WorktreeRunStatus.Running, state.GetWorktree(wt.Id)!.RunStatus);
+            // 2. Claude notification -> Waiting
+            var r2 = hooks.Handle(new AgentHookEventRequest(
+                Event: "notification",
+                AgentType: "claude",
+                WorktreeId: wt.Id,
+                SessionId: "claude-sess-001"));
+            Assert.Equal(WorktreeRunStatus.Waiting, state.GetWorktree(wt.Id)!.RunStatus);
 
-                // 2. Claude notification -> Waiting
-                var r2 = await http.PostAsJsonAsync("/api/hooks/agent", new AgentHookEventRequest(
-                    Event: "notification",
-                    AgentType: "claude",
-                    WorktreeId: wt.Id,
-                    SessionId: "claude-sess-001"));
-                Assert.Equal(HttpStatusCode.OK, r2.StatusCode);
-                Assert.Equal(WorktreeRunStatus.Waiting, state.GetWorktree(wt.Id)!.RunStatus);
+            // 3. Claude stop -> Completed + context file saved under ~/.pylon/contexts/
+            var stopBody = hooks.Handle(new AgentHookEventRequest(
+                Event: "stop",
+                AgentType: "claude",
+                WorktreeId: wt.Id,
+                SessionId: "claude-sess-001",
+                TranscriptPath: transcriptPath));
+            Assert.NotNull(stopBody);
+            Assert.True(stopBody!.Matched);
+            Assert.Equal(WorktreeRunStatus.Completed, stopBody.Status);
+            Assert.True(File.Exists(stopBody.ContextFilePath));
 
-                // 3. Claude stop -> Completed + context file saved under ~/.pylon/contexts/
-                var r3 = await http.PostAsJsonAsync("/api/hooks/agent", new AgentHookEventRequest(
-                    Event: "stop",
-                    AgentType: "claude",
-                    WorktreeId: wt.Id,
-                    SessionId: "claude-sess-001",
-                    TranscriptPath: transcriptPath));
-                var stopBody = await r3.Content.ReadFromJsonAsync<AgentHookEventResponse>(ApiJsonOptions);
-                Assert.NotNull(stopBody);
-                Assert.True(stopBody!.Matched);
-                Assert.Equal(WorktreeRunStatus.Completed, stopBody.Status);
-                Assert.True(File.Exists(stopBody.ContextFilePath));
+            // 4. Resume same Claude session -> 0 injected context
+            var resumeBody = hooks.Handle(new AgentHookEventRequest(
+                Event: "session_start",
+                AgentType: "claude",
+                WorktreeId: wt.Id,
+                SessionId: "claude-sess-001",
+                IsResume: true));
+            Assert.Null(resumeBody!.AdditionalContext);
 
-                // 4. Resume same Claude session -> 0 injected context
-                var rResume = await http.PostAsJsonAsync("/api/hooks/agent", new AgentHookEventRequest(
-                    Event: "session_start",
-                    AgentType: "claude",
-                    WorktreeId: wt.Id,
-                    SessionId: "claude-sess-001",
-                    IsResume: true));
-                var resumeBody = await rResume.Content.ReadFromJsonAsync<AgentHookEventResponse>(ApiJsonOptions);
-                Assert.Null(resumeBody!.AdditionalContext);
+            // 5. Switch to Codex (new session on same worktree) -> receives Claude's handoff context!
+            var switchBody = hooks.Handle(new AgentHookEventRequest(
+                Event: "session_start",
+                AgentType: "codex",
+                WorktreeId: wt.Id,
+                SessionId: "codex-thread-999",
+                IsResume: false));
+            Assert.NotNull(switchBody!.AdditionalContext);
+            // The injection is pointers, not an excerpt: the file it names holds the previous work,
+            // and the agent's own conversation log is offered for the full history.
+            Assert.Contains(stopBody.ContextFilePath!, switchBody.AdditionalContext);
+            Assert.Contains(transcriptPath, switchBody.AdditionalContext);
+            Assert.DoesNotContain("RefreshTokenService", switchBody.AdditionalContext);
+            var handoffFile = File.ReadAllText(stopBody.ContextFilePath!);
+            Assert.Contains("JWT 토큰 만료", handoffFile);
+            Assert.Contains("RefreshTokenService", handoffFile);
+            // Codex has no conversation yet: Claude's stays the resume target until Codex is prompted.
+            Assert.Equal("claude-sess-001", state.GetWorktree(wt.Id)!.RunSessionId);
+            Assert.Equal(AgentType.Claude, state.GetWorktree(wt.Id)!.RunAgentType);
 
-                // 5. Switch to Codex (new session on same worktree) -> receives Claude's handoff context!
-                var rSwitch = await http.PostAsJsonAsync("/api/hooks/agent", new AgentHookEventRequest(
-                    Event: "session_start",
-                    AgentType: "codex",
-                    WorktreeId: wt.Id,
-                    SessionId: "codex-thread-999",
-                    IsResume: false));
-                var switchBody = await rSwitch.Content.ReadFromJsonAsync<AgentHookEventResponse>(ApiJsonOptions);
-                Assert.NotNull(switchBody!.AdditionalContext);
-                // The injection is pointers, not an excerpt: the file it names holds the previous work,
-                // and the agent's own conversation log is offered for the full history.
-                Assert.Contains(stopBody.ContextFilePath!, switchBody.AdditionalContext);
-                Assert.Contains(transcriptPath, switchBody.AdditionalContext);
-                Assert.DoesNotContain("RefreshTokenService", switchBody.AdditionalContext);
-                var handoffFile = File.ReadAllText(stopBody.ContextFilePath!);
-                Assert.Contains("JWT 토큰 만료", handoffFile);
-                Assert.Contains("RefreshTokenService", handoffFile);
-                // Codex has no conversation yet: Claude's stays the resume target until Codex is prompted.
-                Assert.Equal("claude-sess-001", state.GetWorktree(wt.Id)!.RunSessionId);
-                Assert.Equal(AgentType.Claude, state.GetWorktree(wt.Id)!.RunAgentType);
-
-                var rCodexPrompt = await http.PostAsJsonAsync("/api/hooks/agent", new AgentHookEventRequest(
-                    Event: "prompt_submit",
-                    AgentType: "codex",
-                    WorktreeId: wt.Id,
-                    SessionId: "codex-thread-999"));
-                Assert.Equal(HttpStatusCode.OK, rCodexPrompt.StatusCode);
-                Assert.Equal("codex-thread-999", state.GetWorktree(wt.Id)!.RunSessionId);
-                Assert.Equal(AgentType.Codex, state.GetWorktree(wt.Id)!.RunAgentType);
-            }
-            finally
-            {
-                await host.StopAsync(CancellationToken.None);
-            }
+            var rCodexPrompt = hooks.Handle(new AgentHookEventRequest(
+                Event: "prompt_submit",
+                AgentType: "codex",
+                WorktreeId: wt.Id,
+                SessionId: "codex-thread-999"));
+            Assert.Equal("codex-thread-999", state.GetWorktree(wt.Id)!.RunSessionId);
+            Assert.Equal(AgentType.Codex, state.GetWorktree(wt.Id)!.RunAgentType);
         }
         finally
         {
@@ -259,7 +242,7 @@ public sealed class PylonWorkAndPluginTests
     }
 
     [Fact]
-    public async Task AgentHooksApi_MatchesRawProjectRootCwd_AndTogglesSidebarStatusIndicator()
+    public async Task AgentHooks_MatchesRawProjectRootCwd_AndTogglesSidebarStatusIndicator()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-proj-hook-{Guid.NewGuid():N}");
         var projDir = Path.Combine(tempRoot, "MyApi");
@@ -273,52 +256,40 @@ public sealed class PylonWorkAndPluginTests
             Assert.Equal(WorktreeRunStatus.Idle, proj.RunStatus);
             Assert.False(proj.ShowAgentStatusIndicator);
 
-            using var host = new LocalApiHostService(state, new WorktreeContextService(contextsDir));
-            await host.StartAsync(CancellationToken.None);
+            var hooks = new AgentHookProcessor(state, new WorktreeContextService(contextsDir));
 
-            try
-            {
-                using var http = new HttpClient { BaseAddress = new Uri(host.BaseUrl) };
-                http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, host.SessionToken);
+            // Prompt submit from a subdirectory of the raw project -> Running (indicator visible)
+            var subDir = Path.Combine(projDir, "src");
+            Directory.CreateDirectory(subDir);
+            var runBody = hooks.Handle(new AgentHookEventRequest(
+                Event: "prompt_submit",
+                AgentType: "claude",
+                Cwd: subDir,
+                SessionId: "proj-sess-1"));
+            Assert.True(runBody!.Matched);
+            Assert.Equal(proj.Id, runBody.ProjectId);
 
-                // Prompt submit from a subdirectory of the raw project -> Running (indicator visible)
-                var subDir = Path.Combine(projDir, "src");
-                Directory.CreateDirectory(subDir);
-                var rRun = await http.PostAsJsonAsync("/api/hooks/agent", new AgentHookEventRequest(
-                    Event: "prompt_submit",
-                    AgentType: "claude",
-                    Cwd: subDir,
-                    SessionId: "proj-sess-1"));
-                var runBody = await rRun.Content.ReadFromJsonAsync<AgentHookEventResponse>(ApiJsonOptions);
-                Assert.True(runBody!.Matched);
-                Assert.Equal(proj.Id, runBody.ProjectId);
+            var runningProj = state.GetProject(proj.Id)!;
+            Assert.Equal(WorktreeRunStatus.Running, runningProj.RunStatus);
+            Assert.True(runningProj.ShowAgentStatusIndicator);
+            Assert.Contains("claude", runningProj.AgentStatusTooltip, StringComparison.OrdinalIgnoreCase);
 
-                var runningProj = state.GetProject(proj.Id)!;
-                Assert.Equal(WorktreeRunStatus.Running, runningProj.RunStatus);
-                Assert.True(runningProj.ShowAgentStatusIndicator);
-                Assert.Contains("claude", runningProj.AgentStatusTooltip, StringComparison.OrdinalIgnoreCase);
+            // Notification -> Waiting
+            hooks.Handle(new AgentHookEventRequest(
+                Event: "notification",
+                AgentType: "claude",
+                Cwd: projDir,
+                SessionId: "proj-sess-1"));
+            Assert.Equal(WorktreeRunStatus.Waiting, state.GetProject(proj.Id)!.RunStatus);
 
-                // Notification -> Waiting
-                await http.PostAsJsonAsync("/api/hooks/agent", new AgentHookEventRequest(
-                    Event: "notification",
-                    AgentType: "claude",
-                    Cwd: projDir,
-                    SessionId: "proj-sess-1"));
-                Assert.Equal(WorktreeRunStatus.Waiting, state.GetProject(proj.Id)!.RunStatus);
-
-                // Stop -> Completed
-                await http.PostAsJsonAsync("/api/hooks/agent", new AgentHookEventRequest(
-                    Event: "stop",
-                    AgentType: "claude",
-                    Cwd: projDir,
-                    SessionId: "proj-sess-1",
-                    Summary: "API 엔드포인트 정리 완료"));
-                Assert.Equal(WorktreeRunStatus.Completed, state.GetProject(proj.Id)!.RunStatus);
-            }
-            finally
-            {
-                await host.StopAsync(CancellationToken.None);
-            }
+            // Stop -> Completed
+            hooks.Handle(new AgentHookEventRequest(
+                Event: "stop",
+                AgentType: "claude",
+                Cwd: projDir,
+                SessionId: "proj-sess-1",
+                Summary: "API 엔드포인트 정리 완료"));
+            Assert.Equal(WorktreeRunStatus.Completed, state.GetProject(proj.Id)!.RunStatus);
         }
         finally
         {
