@@ -1,0 +1,413 @@
+namespace Pylon.Core.Plugins.SafetyScan;
+
+public sealed record SafetyScanInput(
+    string? UserProfile,
+    string? HooksDirectory,
+    string? ProjectRoot,
+    string? ProjectName);
+
+public sealed record SafetyScanTarget(
+    string Scope,
+    string ScopeName,
+    string Label,
+    string Path,
+    bool IsDirectory,
+    string Boundary);
+
+/// <summary>
+/// Walks only the allow-listed skill, MCP, and hook paths. It never starts a process,
+/// never follows a link that leaves the directory being scanned, and never reads past the size cap.
+/// </summary>
+public static class SafetyScanRunner
+{
+    public static SafetyScanSummary Scan(SafetyScanInput input, DateTimeOffset now)
+    {
+        var projectIncluded = !string.IsNullOrWhiteSpace(input.ProjectRoot) && Directory.Exists(input.ProjectRoot);
+        var findings = new List<SafetyScanDraft>();
+        var seenFiles = new HashSet<string>(StringComparer.Ordinal);
+        var seenDirs = new HashSet<string>(StringComparer.Ordinal);
+        var fileCount = 0;
+        var truncated = false;
+
+        foreach (var target in ListTargets(input))
+        {
+            if (fileCount >= SafetyScanFiles.MaxFiles || findings.Count >= SafetyScanSchema.MaxFindings * 2)
+            {
+                truncated = true;
+                break;
+            }
+
+            if (target.IsDirectory)
+            {
+                ScanDirectory(target, findings, seenFiles, seenDirs, ref fileCount, ref truncated);
+            }
+            else
+            {
+                ConsiderFile(target.Boundary, target.Path, "", target, findings, seenFiles, ref fileCount);
+            }
+        }
+
+        return SafetyScanSchema.Build(
+            findings,
+            fileCount,
+            truncated,
+            projectIncluded,
+            projectIncluded ? input.ProjectName : null,
+            now);
+    }
+
+    public static IReadOnlyList<SafetyScanTarget> ListTargets(SafetyScanInput input)
+    {
+        var list = new List<SafetyScanTarget>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        if (!string.IsNullOrWhiteSpace(input.ProjectRoot) && Directory.Exists(input.ProjectRoot))
+        {
+            var root = input.ProjectRoot;
+            var name = SafetyScanSchema.DisplayName(input.ProjectName);
+            AddFile(list, seen, root, ".mcp.json", SafetyScanRules.ScopeProject, name, ".mcp.json");
+            AddFile(list, seen, root, Path.Combine(".cursor", "mcp.json"), SafetyScanRules.ScopeProject, name, ".cursor/mcp.json");
+            AddFile(list, seen, root, Path.Combine(".claude", "settings.json"), SafetyScanRules.ScopeProject, name, ".claude/settings.json");
+            AddFile(list, seen, root, Path.Combine(".claude", "settings.local.json"), SafetyScanRules.ScopeProject, name, ".claude/settings.local.json");
+            AddDirectory(list, seen, root, Path.Combine(".agents", "skills"), SafetyScanRules.ScopeProject, name, ".agents/skills");
+            AddDirectory(list, seen, root, Path.Combine(".claude", "skills"), SafetyScanRules.ScopeProject, name, ".claude/skills");
+            AddDirectory(list, seen, root, Path.Combine(".cursor", "skills"), SafetyScanRules.ScopeProject, name, ".cursor/skills");
+            AddDirectory(list, seen, root, Path.Combine(".codex", "skills"), SafetyScanRules.ScopeProject, name, ".codex/skills");
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.UserProfile) && Directory.Exists(input.UserProfile))
+        {
+            var profile = input.UserProfile;
+            AddDirectory(list, seen, profile, Path.Combine(".agents", "skills"), SafetyScanRules.ScopeSkill, "공용", "shared/skills");
+            AddDirectory(list, seen, profile, Path.Combine(".claude", "skills"), SafetyScanRules.ScopeSkill, "Claude", "claude/skills");
+            AddDirectory(list, seen, profile, Path.Combine(".codex", "skills"), SafetyScanRules.ScopeSkill, "Codex", "codex/skills");
+            AddDirectory(list, seen, profile, Path.Combine(".cursor", "skills"), SafetyScanRules.ScopeSkill, "Cursor", "cursor/skills");
+            AddDirectory(list, seen, profile, Path.Combine(".gemini", "antigravity", "skills"), SafetyScanRules.ScopeSkill, "Antigravity", "agy/skills");
+            AddDirectory(list, seen, profile, Path.Combine(".gemini", "antigravity-cli", "skills"), SafetyScanRules.ScopeSkill, "Antigravity", "agy-cli/skills");
+            AddDirectory(list, seen, profile, Path.Combine(".config", "opencode", "skills"), SafetyScanRules.ScopeSkill, "OpenCode", "opencode/skills");
+
+            AddFile(list, seen, profile, ".claude.json", SafetyScanRules.ScopeMcp, "Claude", "claude.json");
+            AddFile(list, seen, profile, Path.Combine(".claude", "settings.json"), SafetyScanRules.ScopeHook, "Claude", "claude/settings.json");
+            AddFile(list, seen, profile, Path.Combine(".claude", "settings.local.json"), SafetyScanRules.ScopeHook, "Claude", "claude/settings.local.json");
+            AddFile(list, seen, profile, Path.Combine(".codex", "config.toml"), SafetyScanRules.ScopeHook, "Codex", "codex/config.toml");
+            AddFile(list, seen, profile, Path.Combine(".cursor", "mcp.json"), SafetyScanRules.ScopeMcp, "Cursor", "cursor/mcp.json");
+            AddFile(list, seen, profile, Path.Combine(".gemini", "antigravity", "mcp_config.json"), SafetyScanRules.ScopeMcp, "Antigravity", "agy/mcp_config.json");
+            AddFile(list, seen, profile, Path.Combine(".gemini", "settings.json"), SafetyScanRules.ScopeMcp, "Antigravity", "agy/settings.json");
+            AddFile(list, seen, profile, Path.Combine(".gemini", "config", "hooks.json"), SafetyScanRules.ScopeHook, "Antigravity", "agy/hooks.json");
+            AddFile(list, seen, profile, Path.Combine(".gemini", "antigravity-cli", "hooks", "pylon.json"), SafetyScanRules.ScopeHook, "Antigravity", "agy/pylon.json");
+            AddFile(list, seen, profile, Path.Combine(".config", "opencode", "opencode.json"), SafetyScanRules.ScopeMcp, "OpenCode", "opencode/opencode.json");
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.HooksDirectory) && Directory.Exists(input.HooksDirectory))
+        {
+            var script = Path.GetFullPath(Path.Combine(input.HooksDirectory, "pylon-hook.ps1"));
+            if (SafetyScanFiles.IsContained(input.HooksDirectory, script) && (File.Exists(script) || SafetyScanFiles.IsLink(script)))
+            {
+                AddReady(list, seen, script, isDirectory: false, SafetyScanRules.ScopeHook, "Pylon", "pylon/hooks/pylon-hook.ps1", input.HooksDirectory);
+            }
+        }
+
+        return list;
+    }
+
+    private static void ScanDirectory(
+        SafetyScanTarget target,
+        List<SafetyScanDraft> findings,
+        HashSet<string> seenFiles,
+        HashSet<string> seenDirs,
+        ref int fileCount,
+        ref bool truncated)
+    {
+        var lexical = Path.GetFullPath(target.Path);
+        var boundary = lexical;
+        if (SafetyScanFiles.IsLink(lexical))
+        {
+            var destination = SafetyScanFiles.LinkDestination(lexical);
+            var parent = Path.GetDirectoryName(lexical);
+            if (destination is null || parent is null || !SafetyScanFiles.IsContained(parent, destination))
+            {
+                Add(findings, lexical, "escape", SafetyScanRules.SymlinkEscape, SafetyScanRules.Medium, 1, target, "");
+                return;
+            }
+
+            boundary = destination;
+        }
+        else if (!Directory.Exists(lexical))
+        {
+            return;
+        }
+
+        Walk(boundary, boundary, "", 0, target, findings, seenFiles, seenDirs, ref fileCount, ref truncated);
+    }
+
+    private static void Walk(
+        string boundary,
+        string directory,
+        string relative,
+        int depth,
+        SafetyScanTarget target,
+        List<SafetyScanDraft> findings,
+        HashSet<string> seenFiles,
+        HashSet<string> seenDirs,
+        ref int fileCount,
+        ref bool truncated)
+    {
+        if (!seenDirs.Add(SafetyScanFiles.Normalize(directory)))
+        {
+            return;
+        }
+
+        if (depth > SafetyScanFiles.MaxDepth)
+        {
+            truncated = true;
+            return;
+        }
+
+        IReadOnlyList<string> children;
+        try
+        {
+            children = Directory.EnumerateFileSystemEntries(directory)
+                .OrderBy(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        foreach (var child in children)
+        {
+            if (fileCount >= SafetyScanFiles.MaxFiles || findings.Count >= SafetyScanSchema.MaxFindings * 2)
+            {
+                truncated = true;
+                return;
+            }
+
+            var name = Path.GetFileName(child);
+            if (name is "." or "..")
+            {
+                continue;
+            }
+
+            var rel = string.IsNullOrEmpty(relative) ? name : relative + "/" + name;
+            if (SafetyScanFiles.IsLink(child))
+            {
+                var destination = SafetyScanFiles.LinkDestination(child);
+                if (destination is null || !SafetyScanFiles.IsContained(boundary, destination))
+                {
+                    Add(findings, child, "escape", SafetyScanRules.SymlinkEscape, SafetyScanRules.Medium, 1, target, rel);
+                    continue;
+                }
+
+                if (IsDirectory(destination))
+                {
+                    if (SafetyScanFiles.IsSkippedDirectory(name))
+                    {
+                        continue;
+                    }
+
+                    if (depth + 1 > SafetyScanFiles.MaxDepth)
+                    {
+                        truncated = true;
+                        continue;
+                    }
+
+                    Walk(boundary, destination, rel, depth + 1, target, findings, seenFiles, seenDirs, ref fileCount, ref truncated);
+                    continue;
+                }
+
+                ConsiderFile(boundary, child, rel, target, findings, seenFiles, ref fileCount);
+                continue;
+            }
+
+            if (IsDirectory(child))
+            {
+                if (SafetyScanFiles.IsSkippedDirectory(name))
+                {
+                    continue;
+                }
+
+                if (depth + 1 > SafetyScanFiles.MaxDepth)
+                {
+                    truncated = true;
+                    continue;
+                }
+
+                Walk(boundary, child, rel, depth + 1, target, findings, seenFiles, seenDirs, ref fileCount, ref truncated);
+                continue;
+            }
+
+            ConsiderFile(boundary, child, rel, target, findings, seenFiles, ref fileCount);
+        }
+    }
+
+    private static void ConsiderFile(
+        string boundary,
+        string lexicalPath,
+        string relative,
+        SafetyScanTarget target,
+        List<SafetyScanDraft> findings,
+        HashSet<string> seenFiles,
+        ref int fileCount)
+    {
+        var name = Path.GetFileName(lexicalPath);
+        if (!SafetyScanFiles.IsScanTextName(name) && !SafetyScanRules.IsSecretFileName(name))
+        {
+            return;
+        }
+
+        var opened = SafetyScanFiles.OpenInside(boundary, lexicalPath);
+        switch (opened.Kind)
+        {
+            case SafetyScanOpenKind.Escape:
+                Add(findings, lexicalPath, "escape", SafetyScanRules.SymlinkEscape, SafetyScanRules.Medium, 1, target, relative);
+                return;
+            case SafetyScanOpenKind.TooLarge:
+                Add(findings, lexicalPath, "large", SafetyScanRules.FileTooLarge, SafetyScanRules.Low, 1, target, relative);
+                return;
+            case SafetyScanOpenKind.SecretName:
+                Add(findings, lexicalPath, "name", SafetyScanRules.CredentialFile, SafetyScanRules.High, 1, target, relative);
+                return;
+            case SafetyScanOpenKind.Read:
+                if (string.IsNullOrEmpty(opened.RealPath) || !seenFiles.Add(SafetyScanFiles.Normalize(opened.RealPath)))
+                {
+                    return;
+                }
+
+                fileCount++;
+                var text = opened.Text ?? "";
+                var hits = SafetyScanRules.Inspect(text, LooksLikeMcp(lexicalPath, text))
+                    .OrderBy(hit => SafetyScanRules.SeverityRank(hit.Severity))
+                    .Take(30);
+                foreach (var hit in hits)
+                {
+                    Add(findings, opened.RealPath, opened.ContentStamp, hit.Rule, hit.Severity, hit.Line, target, relative, hit.KeyName);
+                }
+
+                return;
+            default:
+                return;
+        }
+    }
+
+    private static void Add(
+        List<SafetyScanDraft> findings,
+        string realPath,
+        string stamp,
+        string rule,
+        string severity,
+        int line,
+        SafetyScanTarget target,
+        string relative,
+        string? keyName = null)
+    {
+        findings.Add(new SafetyScanDraft(
+            realPath,
+            stamp,
+            rule,
+            severity,
+            line,
+            target.Scope,
+            target.ScopeName,
+            target.Label,
+            relative,
+            keyName));
+    }
+
+    private static bool LooksLikeMcp(string path, string text)
+    {
+        var name = Path.GetFileName(path);
+        if (name.Contains("mcp", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return text.Contains("mcpServers", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("mcp_servers", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("[mcp_servers]", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("\"mcp\"", StringComparison.Ordinal);
+    }
+
+    private static bool IsDirectory(string path)
+    {
+        try
+        {
+            return Directory.Exists(path) && !File.Exists(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static void AddFile(
+        List<SafetyScanTarget> list,
+        HashSet<string> seen,
+        string root,
+        string relative,
+        string scope,
+        string scopeName,
+        string label)
+    {
+        var path = Path.GetFullPath(Path.Combine(root, relative));
+        if (!SafetyScanFiles.IsContained(root, path))
+        {
+            return;
+        }
+
+        if (!File.Exists(path) && !SafetyScanFiles.IsLink(path))
+        {
+            return;
+        }
+
+        var parent = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(parent))
+        {
+            return;
+        }
+
+        AddReady(list, seen, path, isDirectory: false, scope, scopeName, label, parent);
+    }
+
+    private static void AddDirectory(
+        List<SafetyScanTarget> list,
+        HashSet<string> seen,
+        string root,
+        string relative,
+        string scope,
+        string scopeName,
+        string label)
+    {
+        var path = Path.GetFullPath(Path.Combine(root, relative));
+        if (!SafetyScanFiles.IsContained(root, path))
+        {
+            return;
+        }
+
+        if (!Directory.Exists(path) && !SafetyScanFiles.IsLink(path))
+        {
+            return;
+        }
+
+        AddReady(list, seen, path, isDirectory: true, scope, scopeName, label, path);
+    }
+
+    private static void AddReady(
+        List<SafetyScanTarget> list,
+        HashSet<string> seen,
+        string path,
+        bool isDirectory,
+        string scope,
+        string scopeName,
+        string label,
+        string boundary)
+    {
+        var full = SafetyScanFiles.Normalize(path);
+        if (!seen.Add(full))
+        {
+            return;
+        }
+
+        list.Add(new SafetyScanTarget(scope, scopeName, label, full, isDirectory, SafetyScanFiles.Normalize(boundary)));
+    }
+}
