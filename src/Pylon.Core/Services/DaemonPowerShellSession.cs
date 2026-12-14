@@ -4,7 +4,15 @@ using System.Text.Json;
 
 namespace Pylon.Core.Services;
 
-public sealed record DaemonReadResult(bool Ok, string? Text, bool IsRunning, string? ActiveAgent, string? Error, long IdleMs = 0);
+public sealed record DaemonReadResult(
+    bool Ok,
+    string? Text,
+    bool IsRunning,
+    string? ActiveAgent,
+    string? Error,
+    long IdleMs = 0,
+    string? AgentStatus = null,
+    long OutputSeq = 0);
 
 public sealed record DaemonSendResult(bool Ok, string? Error);
 
@@ -99,7 +107,15 @@ public static class PylonTerminalDaemonClient
             return new DaemonReadResult(false, null, false, null, DescribeFailure(resp));
         }
 
-        return new DaemonReadResult(true, resp.Data ?? string.Empty, resp.IsRunning ?? false, resp.ActiveAgent, null, resp.IdleMs ?? 0);
+        return new DaemonReadResult(
+            true,
+            resp.Data ?? string.Empty,
+            resp.IsRunning ?? false,
+            resp.ActiveAgent,
+            null,
+            resp.IdleMs ?? 0,
+            resp.AgentStatus,
+            resp.OutputSeq ?? 0);
     }
 
     /// <summary>Types text into a session without attaching; <paramref name="submit"/> appends Enter in the same write.</summary>

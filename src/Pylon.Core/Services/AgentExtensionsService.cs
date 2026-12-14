@@ -14,8 +14,7 @@ public sealed record AgentSkillItem(
     string SkillDirectoryPath,
     string SkillFilePath,
     bool IsEnabled,
-    bool IsSymlink,
-    bool IsPylonManaged)
+    bool IsSymlink)
 {
     public string StatusText => IsEnabled ? "활성" : "비활성";
     public string ToggleButtonText => IsEnabled ? "비활성화" : "활성화";
@@ -130,7 +129,7 @@ public sealed class AgentExtensionsService : IAgentExtensionsService
                 var isEnabled = hasEnabled;
                 var activeFilePath = hasEnabled ? enabledPath : disabledPath;
                 var folderName = Path.GetFileName(fullDir);
-                var (name, description, isPylonManaged) = ParseSkillFile(activeFilePath, folderName);
+                var (name, description) = ParseSkillFile(activeFilePath, folderName);
 
                 results.Add(new AgentSkillItem(
                     Id: fullDir,
@@ -141,8 +140,7 @@ public sealed class AgentExtensionsService : IAgentExtensionsService
                     SkillDirectoryPath: fullDir,
                     SkillFilePath: activeFilePath,
                     IsEnabled: isEnabled,
-                    IsSymlink: IsReparsePoint(fullDir),
-                    IsPylonManaged: isPylonManaged));
+                    IsSymlink: IsReparsePoint(fullDir)));
             }
         }
 
@@ -366,7 +364,7 @@ public sealed class AgentExtensionsService : IAgentExtensionsService
         }
     }
 
-    private static (string Name, string Description, bool IsPylonManaged) ParseSkillFile(string filePath, string fallbackName)
+    private static (string Name, string Description) ParseSkillFile(string filePath, string fallbackName)
     {
         string text;
         try
@@ -375,10 +373,9 @@ public sealed class AgentExtensionsService : IAgentExtensionsService
         }
         catch
         {
-            return (fallbackName, string.Empty, false);
+            return (fallbackName, string.Empty);
         }
 
-        var isPylonManaged = text.Contains(PylonSkillContent.ManagedMarker, StringComparison.Ordinal);
         var normalized = text.Replace("\r\n", "\n");
         var lines = normalized.Split('\n');
 
@@ -426,8 +423,7 @@ public sealed class AgentExtensionsService : IAgentExtensionsService
 
         return (
             string.IsNullOrWhiteSpace(name) ? fallbackName : name.Trim(),
-            description?.Trim() ?? string.Empty,
-            isPylonManaged);
+            description?.Trim() ?? string.Empty);
     }
 
     private static bool TryParseYamlScalar(string line, string key, out string value)

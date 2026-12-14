@@ -141,23 +141,10 @@ public partial class App : Application
 #if DEBUG
             if (string.IsNullOrWhiteSpace(statePathOverride))
             {
-                // A Debug build has no setup program: put the agent hooks and the skill in place on start.
+                // A Debug build has no setup program: put the agent hooks in place on start.
                 PylonDevSetup.EnsureAgentIntegration();
             }
 #endif
-
-            try
-            {
-                // Keep skills the user already installed (pylon skill install) in step with this build.
-                if (string.IsNullOrWhiteSpace(statePathOverride))
-                {
-                    new PylonSkillInstallerService().RefreshInstalled();
-                }
-            }
-            catch
-            {
-                // Non-fatal: a read-only agent folder just keeps the older skill text.
-            }
 
             var mainWindow = _host.Services.GetRequiredService<MainWindow>();
             MainWindow = mainWindow;

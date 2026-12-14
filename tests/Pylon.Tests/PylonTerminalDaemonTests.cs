@@ -998,6 +998,8 @@ public sealed class PylonTerminalDaemonTests
         Assert.True(typed.Ok, typed.Error);
         var raw2 = await PylonTerminalDaemonClient.ReadSessionAsync(key, raw: true, pipeName: pipeName);
         Assert.Contains("ECHO:plain\r", raw2.Text);
+        Assert.True(raw2.OutputSeq > raw.OutputSeq);
+        Assert.Equal(AgentPromptRules.Unknown, raw2.AgentStatus);
 
         client.Dispose();
         Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
