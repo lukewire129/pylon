@@ -95,6 +95,29 @@ test('buildCard sorts red and newly failed first and drops urls notes and creden
   assert.ok(lib.MAX_SNAPSHOT_BYTES < 5 * 1024 * 1024);
 });
 
+test('the badge counts rows that are still newly failed, not every red row', () => {
+  const fresh = 'pr_' + 'a'.repeat(20);
+  const dealtWith = 'pr_' + 'b'.repeat(20);
+  const card = lib.buildCard(summary([
+    row(dealtWith, { number: 8, newlyRed: false }),
+    row(fresh, { number: 9 }),
+  ]), { nowMs: NOW });
+  assert.equal(card.totals.redCount, 2);
+  assert.equal(card.totals.newlyRedCount, 1);
+  assert.equal(card.badgeCount, 1);
+  assert.deepEqual(card.items.map((item) => item.number), [9, 8]);
+
+  // The core cleared the mark (the row was opened, or the card was closed). It is still red, and no longer counted.
+  const later = lib.buildCard(summary([
+    row(dealtWith, { number: 8, newlyRed: false }),
+    row(fresh, { number: 9, newlyRed: false }),
+  ]), { nowMs: NOW });
+  assert.equal(later.totals.redCount, 2);
+  assert.equal(later.badgeCount, 0);
+  assert.equal(later.items.some((item) => item.newlyRed), false);
+  assert.equal(later.items.every((item) => item.canPropose), true);
+});
+
 test('a byte budget drops the tail and stays under the cap', () => {
   const pullRequests = [];
   for (let i = 0; i < 30; i += 1) {

@@ -65,6 +65,13 @@ public partial class PluginCardView : UserControl
     private bool _initializeStarted;
     private string? _pendingFocusItemId;
 
+    // PR traffic card only. The write time of the last items.json posted to the page, and of the last one
+    // that was on screen. They differ while a card in the fixed panel is hidden: its page still gets new lists.
+    private DateTime? _prTrafficPostedUtc;
+    private DateTime? _prTrafficShownUtc;
+
+    private bool IsPrTrafficCard => string.Equals(_info.PluginId, PrTrafficPaths.PluginId, StringComparison.Ordinal);
+
     public PluginCardView(PluginCardInfo info, string? focusItemId = null)
     {
         InitializeComponent();
@@ -78,6 +85,7 @@ public partial class PluginCardView : UserControl
         // WebView2 needs a shown host to start, and the fixed panel can hold cards nobody has looked at yet.
         Loaded += (_, _) => InitializeWhenShown();
         IsVisibleChanged += (_, _) => InitializeWhenShown();
+        IsVisibleChanged += (_, _) => OnPrTrafficVisibilityChanged();
         if (App.ThemeService is { } theme)
         {
             theme.ThemeChanged += OnThemeChanged;
@@ -124,6 +132,7 @@ public partial class PluginCardView : UserControl
 
         _closed = true;
         _watchTimer.Stop();
+        AcknowledgePrTrafficShown();
         if (App.ThemeService is { } theme)
         {
             theme.ThemeChanged -= OnThemeChanged;
@@ -155,6 +164,55 @@ public partial class PluginCardView : UserControl
 
         _initializeStarted = true;
         _ = InitializeAsync();
+    }
+
+    /// <summary>
+    /// A card in the fixed panel is put away without being closed: another card is picked, the right column
+    /// goes back to the inspector, or the column is hidden. That is this card's "the window was closed".
+    /// When it comes back, the list its page already holds is on screen again.
+    /// </summary>
+    private void OnPrTrafficVisibilityChanged()
+    {
+        if (!IsPrTrafficCard || _closed)
+        {
+            return;
+        }
+
+        if (IsVisible)
+        {
+            _prTrafficShownUtc = _prTrafficPostedUtc;
+        }
+        else
+        {
+            AcknowledgePrTrafficShown();
+        }
+    }
+
+    /// <summary>
+    /// This view stops showing its rows (closed, or hidden in the fixed panel). The core clears "newly red"
+    /// for the rows it had published before the last list shown here was written. The page is not asked, and
+    /// a row that turned red after that list (or while the card was hidden) keeps its mark.
+    /// </summary>
+    private void AcknowledgePrTrafficShown()
+    {
+        if (_prTrafficShownUtc is not { } shownUtc)
+        {
+            return;
+        }
+
+        _prTrafficShownUtc = null;
+        var shownUpTo = new DateTimeOffset(DateTime.SpecifyKind(shownUtc, DateTimeKind.Utc));
+        // A small file write behind a lock: keep it off the UI thread.
+        _ = Task.Run(() => PrTrafficNavigation.AcknowledgeShown(shownUpTo));
+    }
+
+    /// <summary>
+    /// The user opened this row or started an agent from it, so the core stops calling it "newly red".
+    /// Only the id goes to the core. It rewrites its own summary, and the card follows through items.json.
+    /// </summary>
+    private static void AcknowledgePrTraffic(string? itemId)
+    {
+        _ = Task.Run(() => PrTrafficNavigation.Acknowledge(itemId));
     }
 
     // The page reads the theme from its address, so a card that stays open in the panel is opened again.
@@ -441,6 +499,7 @@ public partial class PluginCardView : UserControl
         }
 
         OpenExternal(url);
+        AcknowledgePrTraffic(itemId);
     }
 
     private async Task StartPrTrafficAsync(string? itemId)
@@ -522,6 +581,7 @@ public partial class PluginCardView : UserControl
             PostNotice(result.Succeeded ? "info" : "error", result.Message);
             if (result.Succeeded)
             {
+                AcknowledgePrTraffic(itemId);
                 Application.Current.MainWindow?.Activate();
             }
         }
@@ -841,6 +901,8 @@ public partial class PluginCardView : UserControl
         try
         {
             var info = new FileInfo(_info.ItemsFilePath);
+            // Read before the file itself, so it is never later than the list that gets posted below.
+            DateTime? writtenUtc = IsPrTrafficCard ? File.GetLastWriteTimeUtc(info.FullName) : null;
             var load = PluginItemsFile.LoadForCard(info.FullName);
             switch (load.Status)
             {
@@ -858,6 +920,15 @@ public partial class PluginCardView : UserControl
                     ClearOversize();
                     _hasPostedData = true;
                     core.PostWebMessageAsJson(new JsonObject { ["type"] = "data", ["payload"] = payload }.ToJsonString());
+                    if (writtenUtc is not null)
+                    {
+                        _prTrafficPostedUtc = writtenUtc;
+                        if (IsVisible)
+                        {
+                            _prTrafficShownUtc = writtenUtc;
+                        }
+                    }
+
                     if (_pendingFocusItemId is { Length: > 0 } pendingId)
                     {
                         _pendingFocusItemId = null;

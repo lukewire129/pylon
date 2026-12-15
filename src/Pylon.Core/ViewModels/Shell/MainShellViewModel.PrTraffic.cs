@@ -1,3 +1,4 @@
+using Pylon.Core.Domain;
 using Pylon.Core.Plugins.Catalog;
 using Pylon.Core.Plugins.PrTraffic;
 using Pylon.Core.Services;
@@ -118,4 +119,25 @@ public sealed partial class MainShellViewModel
     }
 
     private void StopPrTrafficRefresh() => _prTrafficCts.Cancel();
+
+    /// <summary>
+    /// "CI 수정 시작" found the PR's branch checked out in the project's own folder, which has no worktree record.
+    /// The agent command runs in that folder's terminal. The caller asked <see cref="IsFolderBusyAsync"/> first.
+    /// </summary>
+    public void StartAgentInProject(string projectId, AgentType agentType, string launchCommand)
+    {
+        var project = _workspaceState.GetProject(projectId)
+            ?? throw new InvalidOperationException("프로젝트를 찾을 수 없습니다.");
+        if (!project.IsRealPath || !Directory.Exists(project.RootPath))
+        {
+            throw new InvalidOperationException("프로젝트 폴더를 찾을 수 없습니다.");
+        }
+
+        OpenPowerShellForPath(project.RootPath, project.Name, launchCommand, null, project.Id);
+        StatusMessage = $"에이전트 시작: {project.Name} ({AgentTypeMetadata.ToBadgeText(agentType)})";
+    }
+
+    /// <summary>A terminal open in this window for the folder, or one still running in the terminal daemon.</summary>
+    public Task<bool> IsFolderBusyAsync(string folderPath, CancellationToken cancellationToken = default) =>
+        DirectoryBusyAsync(folderPath, cancellationToken);
 }
