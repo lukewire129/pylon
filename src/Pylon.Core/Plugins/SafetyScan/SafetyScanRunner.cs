@@ -122,8 +122,8 @@ public static class SafetyScanRunner
         var boundary = lexical;
         if (SafetyScanFiles.IsLink(lexical))
         {
-            var destination = SafetyScanFiles.LinkDestination(lexical);
             var parent = Path.GetDirectoryName(lexical);
+            var destination = parent is null ? null : SafetyScanFiles.LinkDestination(parent, lexical);
             if (destination is null || parent is null || !SafetyScanFiles.IsContained(parent, destination))
             {
                 Add(findings, lexical, "escape", SafetyScanRules.SymlinkEscape, SafetyScanRules.Medium, 1, target, "");
@@ -192,7 +192,7 @@ public static class SafetyScanRunner
             var rel = string.IsNullOrEmpty(relative) ? name : relative + "/" + name;
             if (SafetyScanFiles.IsLink(child))
             {
-                var destination = SafetyScanFiles.LinkDestination(child);
+                var destination = SafetyScanFiles.LinkDestination(boundary, child);
                 if (destination is null || !SafetyScanFiles.IsContained(boundary, destination))
                 {
                     Add(findings, child, "escape", SafetyScanRules.SymlinkEscape, SafetyScanRules.Medium, 1, target, rel);

@@ -12,6 +12,7 @@ public static class SafetyScanFiles
     public const int MaxFileBytes = 256 * 1024;
     public const int MaxFiles = 400;
     public const int MaxDepth = 6;
+    public const int MaxLinkHops = 8;
 
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -77,33 +78,73 @@ public static class SafetyScanFiles
     }
 
     /// <summary>
-    /// Final target of a link, or null when it cannot be resolved.
-    /// The caller decides whether that target is still inside the scan root.
+    /// Final target of a link, or null when it cannot be resolved or does not stay inside
+    /// <paramref name="boundary"/>. Every folder on the way is checked, not only the last name:
+    /// "b -> a/docs" reads as a path inside the boundary, but leaves it when "a" is a link to the outside.
     /// </summary>
-    public static string? LinkDestination(string linkPath)
+    public static string? LinkDestination(string boundary, string linkPath)
     {
         try
         {
-            var current = Path.GetFullPath(linkPath);
-            for (var hop = 0; hop < 8; hop++)
-            {
-                var raw = LinkTarget(current);
-                if (string.IsNullOrWhiteSpace(raw))
-                {
-                    return hop == 0 ? null : current;
-                }
-
-                current = Path.IsPathRooted(raw)
-                    ? Path.GetFullPath(raw)
-                    : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(current) ?? current, raw));
-            }
-
-            return null;
+            var hops = 0;
+            return ResolveInside(Path.GetFullPath(boundary), Path.GetFullPath(linkPath), ref hops);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
+    }
+
+    private static string? ResolveInside(string root, string path, ref int hops)
+    {
+        if (!IsContained(root, path))
+        {
+            return null;
+        }
+
+        var current = root;
+        var relative = Path.GetRelativePath(root, path);
+        if (relative == ".")
+        {
+            return current;
+        }
+
+        foreach (var segment in relative.Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = Path.Combine(current, segment);
+            var raw = LinkTarget(next);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                if (IsLink(next))
+                {
+                    // A reparse point with no readable target. Where it leads is unknown.
+                    return null;
+                }
+
+                current = next;
+                continue;
+            }
+
+            if (++hops > MaxLinkHops)
+            {
+                return null;
+            }
+
+            var target = Path.IsPathRooted(raw)
+                ? Path.GetFullPath(raw)
+                : Path.GetFullPath(Path.Combine(current, raw));
+            var resolved = ResolveInside(root, target, ref hops);
+            if (resolved is null)
+            {
+                return null;
+            }
+
+            current = resolved;
+        }
+
+        return current;
     }
 
     /// <summary>
@@ -115,7 +156,7 @@ public static class SafetyScanFiles
         string realPath;
         if (IsLink(lexicalPath))
         {
-            var destination = LinkDestination(lexicalPath);
+            var destination = LinkDestination(boundary, lexicalPath);
             if (destination is null || !IsContained(boundary, destination))
             {
                 return SafetyScanOpen.Escape();
