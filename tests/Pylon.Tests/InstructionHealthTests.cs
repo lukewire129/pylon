@@ -354,6 +354,8 @@ public class InstructionHealthTests
         var pluginDir = Path.Combine(dir!.FullName, "plugins", "instruction-health");
         var parsed = PluginManifestParser.ParseFile(pluginDir);
         Assert.True(parsed.IsValid, parsed.Error);
+        // Without the signature the catalog does not list the plugin.
+        Assert.Equal(PluginManifestParser.CurrentSignature, parsed.Manifest!.Signature);
         Assert.Equal(InstructionHealthPaths.PluginId, parsed.Manifest!.Id);
         Assert.NotNull(parsed.Manifest.Card);
         Assert.Equal("ui/index.html", parsed.Manifest.Card!.Entry);

@@ -1,4 +1,5 @@
 {
+  "pylon": 1,
   "id": "instruction-health",
   "name": "지침 파일 점검",
   "version": "1.0.0",
