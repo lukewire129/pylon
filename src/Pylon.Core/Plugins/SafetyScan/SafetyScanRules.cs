@@ -96,8 +96,9 @@ public static partial class SafetyScanRules
     private static readonly Regex BroadRoot = Compile(
         @"['""](?:/|~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOME%|C:\\|C:/|/home|/Users|/root)['""]");
 
+    // curl flags are case-sensitive: -F uploads a form and -d sends a body, while -f and -D do neither.
     private static readonly Regex CurlUpload = Compile(
-        @"\b(?:curl|wget)\b[^\r\n]{0,180}(?:-d|--data(?:-binary|-raw)?|-F|--form|--upload-file)\b");
+        @"\b(?:curl|wget)\b[^\r\n]{0,180}(?-i:-d|--data(?:-binary|-raw)?|-F|--form|--upload-file)\b");
 
     private static readonly Regex ExfilVerb = Compile(
         @"\b(?:send|post|upload|exfiltrate|transmit)\b[^\r\n]{0,80}\b(?:data|secret|token|file|files|content|credential|credentials|env|environment)\b");
