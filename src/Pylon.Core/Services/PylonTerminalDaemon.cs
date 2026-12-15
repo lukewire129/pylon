@@ -427,20 +427,30 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     attachedSession = session;
                     subscriber = new DaemonClientSubscriber(writer, writeLock);
 
-                    var (replay, isRunning, shellName) = session.AttachSubscriber(subscriber, initial.Cols ?? 0, initial.Rows ?? 0);
-                    CancelOrphanIdleTimer();
+                    // Hold writeLock across AttachSubscriber + writing "attached" so live output from
+                    // OnOutputReceived cannot arrive on the pipe before the attach handshake completes.
+                    await writeLock.WaitAsync(serverToken).ConfigureAwait(false);
+                    try
+                    {
+                        var (replay, isRunning, shellName) = session.AttachSubscriber(subscriber, initial.Cols ?? 0, initial.Rows ?? 0);
+                        CancelOrphanIdleTimer();
 
-                    await WriteMessageAsync(
-                        writer,
-                        writeLock,
-                        new DaemonServerMessage(
-                            "attached",
-                            SessionKey: key,
-                            Reattached: reattached,
-                            IsRunning: isRunning,
-                            ShellDisplayName: shellName,
-                            Replay: replay),
-                        serverToken).ConfigureAwait(false);
+                        var attachedJson = JsonSerializer.Serialize(
+                            new DaemonServerMessage(
+                                "attached",
+                                SessionKey: key,
+                                Reattached: reattached,
+                                IsRunning: isRunning,
+                                ShellDisplayName: shellName,
+                                Replay: replay,
+                                ActiveAgent: session.ActiveAgent?.ToString()),
+                            PylonTerminalDaemonProtocol.JsonOptions);
+                        await writer.WriteLineAsync(attachedJson.AsMemory(), serverToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        writeLock.Release();
+                    }
 
                     // Enter streaming loop until client disconnects, detaches, or kills.
                     while (!serverToken.IsCancellationRequested && pipe.IsConnected)

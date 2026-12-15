@@ -438,6 +438,7 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
     public bool IsRunning => _fallbackSession is not null ? _fallbackSession.IsRunning : _isRunning;
     public string ShellDisplayName { get; private set; } = "PowerShell";
     public bool WasReattached { get; private set; }
+    public string? InitialActiveAgent { get; private set; }
     public string SessionKey { get; }
 
     public DaemonPowerShellSession(
@@ -544,6 +545,7 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 readToken = _readCts.Token;
                 _isRunning = response.IsRunning ?? true;
                 WasReattached = response.Reattached ?? false;
+                InitialActiveAgent = response.ActiveAgent;
                 if (!string.IsNullOrWhiteSpace(response.ShellDisplayName))
                 {
                     ShellDisplayName = response.ShellDisplayName;

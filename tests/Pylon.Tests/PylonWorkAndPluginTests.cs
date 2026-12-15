@@ -963,14 +963,16 @@ public sealed class PylonWorkAndPluginTests
             Assert.Equal("Terminal", root.Title);
             Assert.Equal(AgentType.Claude, root.TabAgentType);
 
-            // Exit Claude back to PowerShell -> tab logo clears and triggers auto-clear
-            var clearCount = 0;
-            root.ClearTerminalRequested += (_, _) => clearCount++;
+            // Exit Claude back to PowerShell -> tab logo clears without injecting Ctrl+L (\x0c)
+            // or forcing a renderer-only clear (which would desync xterm.js from ConPTY).
+            root.AttachRendererAndTakeInitialOutput();
+            var injectedChunks = new List<string>();
+            root.OutputChunkReceived += (_, chunk) => injectedChunks.Add(chunk);
             root.UpdateDetectedAgent(null);
             Assert.Equal("Terminal", root.Title);
             Assert.Null(root.TabAgentType);
             Assert.False(root.HasTabAgentLogo);
-            Assert.Equal(1, clearCount);
+            Assert.DoesNotContain("\x0c", injectedChunks);
         }
         finally
         {
