@@ -370,9 +370,10 @@ public static partial class PrTrafficRules
 
         var mapped = value switch
         {
-            "clean" or "mergeable" or "can_be_merged" => "clean",
+            // GitHub HAS_HOOKS means "mergeable, and pre-receive hooks will run" (GitHub Enterprise). It is not a block.
+            "clean" or "mergeable" or "can_be_merged" or "has_hooks" => "clean",
             "dirty" or "conflict" or "conflicts" => "dirty",
-            "blocked" or "has_hooks" or "cannot_be_merged" or "discussions_not_resolved" or "not_open" or "ci_must_pass" => "blocked",
+            "blocked" or "cannot_be_merged" or "discussions_not_resolved" or "not_open" or "ci_must_pass" => "blocked",
             "behind" or "need_rebase" => "behind",
             "unstable" => "unstable",
             "draft" or "draft_status" => "draft",

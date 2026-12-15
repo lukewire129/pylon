@@ -63,6 +63,26 @@ public class PrTrafficTests
     }
 
     [Fact]
+    public void A_github_pull_request_that_only_has_pre_receive_hooks_is_green()
+    {
+        Assert.Equal("clean", PrTrafficRules.NormalizeMergeState("HAS_HOOKS"));
+        var json = """
+            [{
+              "number": 9, "title": "ok",
+              "url": "https://github.example.com/acme/app/pull/9",
+              "author": { "login": "me" }, "updatedAt": "2026-12-14T11:00:00Z",
+              "headRefName": "feature", "isDraft": false, "isCrossRepository": false,
+              "reviewDecision": "APPROVED", "mergeable": "MERGEABLE", "mergeStateStatus": "HAS_HOOKS",
+              "statusCheckRollup": [{ "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS" }]
+            }]
+            """;
+        Assert.True(PrTrafficFetch.TryParseGitHub(json, out var items, out var error), error);
+        var row = Assert.Single(SummaryOf(Assert.Single(items), hostName: "github.example.com").PullRequests);
+        Assert.Equal(PrTrafficLights.Green, row.Light);
+        Assert.Empty(row.Reasons);
+    }
+
+    [Fact]
     public void An_id_is_a_hash_and_a_path_is_not_an_id()
     {
         var id = PrTrafficRules.IdFor("GitHub.com", "acme/app", 9);
