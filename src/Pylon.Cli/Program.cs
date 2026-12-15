@@ -376,7 +376,11 @@ static async Task<int> HandleDaemonCommandAsync(string[] subArgs)
                             continue;
                         }
 
-                        var seq = MapConsoleKeyToVt(key);
+                        // The mirror does not know whether an agent runs in the session; ESC+CR is the
+                        // form agents take as "new line", and a plain shell ignores it instead of running the line.
+                        var seq = key.Key == ConsoleKey.Enter && key.Modifiers == ConsoleModifiers.Shift
+                            ? Pylon.Core.Terminal.TerminalKeys.EscEnter
+                            : MapConsoleKeyToVt(key);
                         if (!string.IsNullOrEmpty(seq))
                         {
                             await session.SendInputAsync(seq);
@@ -490,6 +494,11 @@ static string? ResolveDesktopUiExecutable()
 // The installer runs it after setup and opens the report when the code is not 0.
 static async Task<int> RunDoctorAsync(string[] subArgs)
 {
+    if (subArgs.Any(a => string.Equals(a, "--keys", StringComparison.OrdinalIgnoreCase)))
+    {
+        return RunDoctorKeys();
+    }
+
     var findings = PylonDoctor.Check(await PylonDoctor.GatherAsync()).ToList();
     var clean = subArgs.Any(a => string.Equals(a, "--clean", StringComparison.OrdinalIgnoreCase));
     var cleanable = FindCleanable();
@@ -535,6 +544,64 @@ static async Task<int> RunDoctorAsync(string[] subArgs)
     }
 
     return PylonDoctor.ExitCode(findings);
+}
+
+// pylon doctor --keys: shows, for every key pressed, what this terminal handed to Pylon and what Pylon
+// would send on to a pane. Terminals differ in which modifiers they pass on (Shift+Enter is the usual one).
+static int RunDoctorKeys()
+{
+    Console.OutputEncoding = Encoding.UTF8;
+    if (Console.IsInputRedirected)
+    {
+        Console.Error.WriteLine("키 점검은 터미널에서 직접 실행해야 합니다 (입력이 파일이나 파이프로 연결되어 있습니다).");
+        return 2;
+    }
+
+    Console.WriteLine("Pylon 키 점검 · 키를 누르면 이 터미널이 Pylon에 넘긴 값과, Pylon이 패인으로 보낼 값을 보여 줍니다.");
+    Console.WriteLine("끝내려면 Esc를 두 번 누르세요.");
+    Console.WriteLine();
+    Console.WriteLine("  Shift+Enter를 눌렀는데 '누른 키'가 Enter로만 나오면, 이 터미널이 Shift를 넘기지 않는 것입니다.");
+    Console.WriteLine("  한글은 글자가 완성된 뒤에 한 줄로 나옵니다.");
+    Console.WriteLine();
+    Console.WriteLine($"  {PadCells("누른 키", 22)}{PadCells("셸로 보냄", 34)}에이전트로 보냄");
+
+    var prevTreatCtrlC = Console.TreatControlCAsInput;
+    Console.TreatControlCAsInput = true;
+    try
+    {
+        var lastWasEscape = false;
+        while (true)
+        {
+            var key = Console.ReadKey(intercept: true);
+            var ctrl = key.Modifiers.HasFlag(ConsoleModifiers.Control);
+            var shift = key.Modifiers.HasFlag(ConsoleModifiers.Shift);
+            var alt = key.Modifiers.HasFlag(ConsoleModifiers.Alt);
+            var plainEscape = key.Key == ConsoleKey.Escape && key.Modifiers == 0;
+            if (plainEscape && lastWasEscape)
+            {
+                return 0;
+            }
+
+            lastWasEscape = plainEscape;
+
+            var name = (ctrl ? "Ctrl+" : "") + (alt ? "Alt+" : "") + (shift ? "Shift+" : "") +
+                (key.Key == 0 ? $"'{key.KeyChar}'" : key.Key.ToString());
+            var toShell = Pylon.Core.Terminal.TerminalKeys.FromKey((ushort)key.Key, key.KeyChar, ctrl, shift, alt, agentActive: false);
+            var toAgent = Pylon.Core.Terminal.TerminalKeys.FromKey((ushort)key.Key, key.KeyChar, ctrl, shift, alt, agentActive: true);
+            Console.WriteLine($"  {PadCells(name, 22)}{PadCells(Pylon.Core.Terminal.TerminalKeys.Describe(toShell), 34)}{Pylon.Core.Terminal.TerminalKeys.Describe(toAgent)}");
+        }
+    }
+    finally
+    {
+        Console.TreatControlCAsInput = prevTreatCtrlC;
+    }
+
+    // Pads to a screen width: Hangul takes two cells.
+    static string PadCells(string text, int width)
+    {
+        var cells = text.Sum(c => c >= 0x1100 ? 2 : 1);
+        return text + new string(' ', Math.Max(1, width - cells));
+    }
 }
 
 static IReadOnlyList<CleanupItem> FindCleanable()
@@ -1147,6 +1214,7 @@ static void PrintUsage()
     Console.WriteLine("  pylon card open --dir left|right|up|down [--agent A | --shell] [--handoff F] [--json]  Open a card beside this one (reuses one already there)");
     Console.WriteLine("  pylon card open --branch <name> [--agent A] [--handoff F]          Make a new worktree and start the agent there");
     Console.WriteLine("  pylon doctor [--report <file>]             Check state file, running Pylon builds, hooks, PATH");
+    Console.WriteLine("  pylon doctor --keys                        Show what each key press sends to a pane (Shift+Enter, Ctrl keys, ...)");
     Console.WriteLine("  pylon doctor --clean [--yes]               Also delete old backups, stale logs and orphaned context snapshots");
     Console.WriteLine("  pylon --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");
     Console.WriteLine("  pylon --daemon attach [index|query]        Mirror a running Pylon terminal session");

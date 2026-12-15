@@ -470,7 +470,39 @@
         }
       }, true);
 
+      // Shift+Enter is "\r" in VT like Enter, so xterm would submit the line. Send what the pane reads
+      // as "new line" instead (same sequences as TerminalKeys.cs): ESC+CR for an agent TUI, a real
+      // Shift+Enter key event (win32-input-mode, Windows 11 ConPTY) for the shell.
+      const ESC_ENTER = '\x1b\r';
+      const WIN32_SHIFT_ENTER = '\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_';
+
+      function isShiftEnter(ev) {
+        return ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey &&
+          (ev.key === 'Enter' || ev.code === 'Enter' || ev.code === 'NumpadEnter');
+      }
+
+      function sendShiftEnter(afterComposition) {
+        const send = function () {
+          postToHost({ type: 'input', data: agentActive || osBuildNumber < 22000 ? ESC_ENTER : WIN32_SHIFT_ENTER });
+        };
+        // A Hangul syllable still being composed is flushed by xterm on a timer; go after it.
+        if (afterComposition) {
+          setTimeout(send, 30);
+        } else {
+          send();
+        }
+      }
+
       term.attachCustomKeyEventHandler(function (ev) {
+        if (isShiftEnter(ev) && ev.keyCode !== 229) {
+          if (ev.type === 'keydown' && !prefixActive && Date.now() >= suppressInputUntil) {
+            sendShiftEnter(ev.isComposing);
+          }
+          // Also swallow the keypress, or xterm sends "\r" from it.
+          ev.preventDefault();
+          return false;
+        }
+
         if (ev.type !== 'keydown') {
           return true;
         }

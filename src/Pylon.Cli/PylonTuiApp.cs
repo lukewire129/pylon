@@ -2634,7 +2634,10 @@ internal static class PylonTuiApp
                             }
                         }
 
-                        var seq = MapKeyEventToVt(vk, ch, isCtrl);
+                        var seq = TerminalKeys.FromKey(vk, ch, isCtrl,
+                            shift: (ke.dwControlKeyState & Win32Console.SHIFT_PRESSED) != 0,
+                            alt: (ke.dwControlKeyState & (Win32Console.LEFT_ALT_PRESSED | Win32Console.RIGHT_ALT_PRESSED)) != 0,
+                            agentActive: focusedPane.ActiveAgent.HasValue);
                         if (!string.IsNullOrEmpty(seq))
                         {
                             var agentBefore = focusedPane.ActiveAgent;
@@ -2671,25 +2674,6 @@ internal static class PylonTuiApp
     private static bool IsModifierOnlyVirtualKey(ushort vk) => vk is
         0x10 or 0x11 or 0x12 or 0x14 or 0x15 or 0x17 or 0x18 or 0x19 or
         0x5B or 0x5C or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5;
-
-    private static string MapKeyEventToVt(ushort vk, char ch, bool isCtrl) => vk switch
-    {
-        Win32Console.VK_RETURN => "\r",
-        Win32Console.VK_BACK => "\x7f",
-        Win32Console.VK_TAB => "\t",
-        Win32Console.VK_ESCAPE => "\x1b",
-        Win32Console.VK_UP => "\x1b[A",
-        Win32Console.VK_DOWN => "\x1b[B",
-        Win32Console.VK_RIGHT => "\x1b[C",
-        Win32Console.VK_LEFT => "\x1b[D",
-        Win32Console.VK_HOME => "\x1b[H",
-        Win32Console.VK_END => "\x1b[F",
-        Win32Console.VK_DELETE => "\x1b[3~",
-        Win32Console.VK_PRIOR => "\x1b[5~",
-        Win32Console.VK_NEXT => "\x1b[6~",
-        _ when isCtrl && vk >= 0x41 && vk <= 0x5A => ((char)(vk - 0x40)).ToString(),
-        _ => ch != '\0' ? ch.ToString() : string.Empty
-    };
 
     private static int MoveSelection(List<SidebarEntry> entries, int current, int delta)
     {
@@ -2850,6 +2834,9 @@ internal static class PylonTuiApp
 
         public const uint RIGHT_CTRL_PRESSED = 0x0004;
         public const uint LEFT_CTRL_PRESSED = 0x0008;
+        public const uint RIGHT_ALT_PRESSED = 0x0001;
+        public const uint LEFT_ALT_PRESSED = 0x0002;
+        public const uint SHIFT_PRESSED = 0x0010;
 
         public const ushort VK_BACK = 0x08;
         public const ushort VK_TAB = 0x09;
