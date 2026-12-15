@@ -132,9 +132,11 @@ public sealed class PluginNotificationTests : IDisposable
             ["quietHoursEnd"] = "08:00"
         });
         Assert.True(overnight.IsQuietHours(new DateTimeOffset(2026, 12, 15, 23, 30, 0, TimeSpan.FromHours(9))));
+        Assert.True(overnight.IsQuietHours(new DateTimeOffset(2026, 12, 15, 23, 30, 0, TimeSpan.Zero)));
         Assert.True(overnight.IsQuietHours(new DateTimeOffset(2026, 12, 15, 7, 59, 0, TimeSpan.FromHours(9))));
         Assert.False(overnight.IsQuietHours(new DateTimeOffset(2026, 12, 15, 8, 0, 0, TimeSpan.FromHours(9))));
         Assert.False(overnight.IsQuietHours(new DateTimeOffset(2026, 12, 15, 14, 0, 0, TimeSpan.FromHours(9))));
+        Assert.False(overnight.IsQuietHours(new DateTimeOffset(2026, 12, 15, 14, 0, 0, TimeSpan.Zero)));
 
         var daytime = PluginNotificationSettings.FromConfig(new Dictionary<string, string>
         {
