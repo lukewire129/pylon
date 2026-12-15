@@ -176,6 +176,201 @@
                             </ui:SymbolIcon>
                         </ui:Button>
 
+                        <Grid x:Name="NotificationHost"
+                              Margin="0,0,2,0"
+                              shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                            <ui:Button x:Name="NotificationBellButton"
+                                       Command="{Binding TogglePopupCommand}"
+                                       Appearance="Transparent"
+                                       MinHeight="26"
+                                       Padding="6,3"
+                                       shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                       ToolTip="{Binding ToolTipText}"
+                                       AutomationProperties.AutomationId="TitleBarNotificationButton"
+                                       AutomationProperties.Name="알림">
+                                <Grid>
+                                    <ui:SymbolIcon Symbol="Alert20"
+                                                   FontSize="15"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <Border Visibility="{Binding HasUnread, Converter={StaticResource BoolToVisibility}}"
+                                            Background="{DynamicResource StatusInfoBrush}"
+                                            CornerRadius="7"
+                                            MinWidth="14"
+                                            Height="14"
+                                            Padding="3,0"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Margin="0,-4,-5,0"
+                                            IsHitTestVisible="False">
+                                        <TextBlock Text="{Binding UnreadBadgeText}"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                   FontSize="9.5"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextOnAccentBrush}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                </Grid>
+                            </ui:Button>
+
+                            <Popup x:Name="NotificationPopup"
+                                   IsOpen="{Binding IsPopupOpen, Mode=TwoWay}"
+                                   PlacementTarget="{Binding ElementName=NotificationBellButton}"
+                                   Placement="Bottom"
+                                   HorizontalOffset="-300"
+                                   VerticalOffset="6"
+                                   StaysOpen="False"
+                                   AllowsTransparency="True"
+                                   PopupAnimation="Fade">
+                                <Border x:Name="NotificationPopupRoot"
+                                        Width="360"
+                                        MaxHeight="460"
+                                        CornerRadius="10"
+                                        Background="{DynamicResource AppSurfaceBrush}"
+                                        BorderBrush="{DynamicResource AppBorderBrush}"
+                                        BorderThickness="1"
+                                        Padding="0">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.32" Color="Black" />
+                                    </Border.Effect>
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+
+                                        <Border Grid.Row="0"
+                                                Padding="14,10"
+                                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                                BorderThickness="0,0,0,1">
+                                            <DockPanel>
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <ui:Button Content="모두 읽음"
+                                                               Appearance="Transparent"
+                                                               FontSize="11.5"
+                                                               Padding="6,2"
+                                                               Margin="0,0,4,0"
+                                                               Visibility="{Binding HasUnread, Converter={StaticResource BoolToVisibility}}"
+                                                               Command="{Binding MarkAllReadCommand}" />
+                                                    <ui:Button Content="비우기"
+                                                               Appearance="Transparent"
+                                                               FontSize="11.5"
+                                                               Padding="6,2"
+                                                               Visibility="{Binding HasItems, Converter={StaticResource BoolToVisibility}}"
+                                                               Command="{Binding ClearAllCommand}" />
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="알림"
+                                                               FontSize="13.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    <Border Visibility="{Binding HasUnread, Converter={StaticResource BoolToVisibility}}"
+                                                            Background="{DynamicResource StatusInfoBrush}"
+                                                            CornerRadius="8"
+                                                            Padding="5,1"
+                                                            Margin="6,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding UnreadBadgeText}"
+                                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                                   FontSize="10.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextOnAccentBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+
+                                        <TextBlock Grid.Row="1"
+                                                   Text="새 알림이 없습니다."
+                                                   Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   FontSize="12.5"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   Margin="16,32" />
+
+                                        <ScrollViewer Grid.Row="1"
+                                                      Visibility="{Binding HasItems, Converter={StaticResource BoolToVisibility}}"
+                                                      VerticalScrollBarVisibility="Auto"
+                                                      MaxHeight="400">
+                                            <ItemsControl ItemsSource="{Binding Items}" Margin="6">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border CornerRadius="7"
+                                                                Margin="0,0,0,4"
+                                                                Background="{DynamicResource AppElevatedBrush}"
+                                                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                                                BorderThickness="1">
+                                                            <DockPanel>
+                                                                <ui:Button DockPanel.Dock="Right"
+                                                                           Appearance="Transparent"
+                                                                           Padding="5,4"
+                                                                           VerticalAlignment="Top"
+                                                                           Margin="0,4,4,0"
+                                                                           ToolTip="닫기"
+                                                                           Command="{Binding DataContext.DismissNotificationCommand, ElementName=NotificationPopupRoot}"
+                                                                           CommandParameter="{Binding}">
+                                                                    <ui:SymbolIcon Symbol="Dismiss12" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                                                </ui:Button>
+                                                                <Button Style="{StaticResource SidebarItemButtonStyle}"
+                                                                        Padding="10,8"
+                                                                        HorizontalContentAlignment="Stretch"
+                                                                        Command="{Binding DataContext.OpenNotificationCommand, ElementName=NotificationPopupRoot}"
+                                                                        CommandParameter="{Binding}">
+                                                                    <StackPanel>
+                                                                        <DockPanel Margin="0,0,0,3">
+                                                                            <TextBlock DockPanel.Dock="Right"
+                                                                                       Text="{Binding TimeText}"
+                                                                                       FontSize="11"
+                                                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                                                       VerticalAlignment="Center" />
+                                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                                <Ellipse Width="7"
+                                                                                         Height="7"
+                                                                                         Margin="0,0,6,0"
+                                                                                         Fill="{DynamicResource StatusInfoBrush}"
+                                                                                         Visibility="{Binding IsUnread, Converter={StaticResource BoolToVisibility}}" />
+                                                                                <Border Background="{DynamicResource AppSurfaceBrush}"
+                                                                                        BorderBrush="{DynamicResource AppBorderBrush}"
+                                                                                        BorderThickness="1"
+                                                                                        CornerRadius="4"
+                                                                                        Padding="5,1"
+                                                                                        Margin="0,0,6,0">
+                                                                                    <TextBlock Text="{Binding KindLabel}"
+                                                                                               FontSize="10.5"
+                                                                                               FontWeight="SemiBold"
+                                                                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                                                </Border>
+                                                                                <TextBlock Text="{Binding PluginName}"
+                                                                                           FontSize="11"
+                                                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                                                           VerticalAlignment="Center" />
+                                                                            </StackPanel>
+                                                                        </DockPanel>
+                                                                        <TextBlock Text="{Binding Title}"
+                                                                                   FontSize="12.5"
+                                                                                   FontWeight="SemiBold"
+                                                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                                   TextTrimming="CharacterEllipsis" />
+                                                                        <TextBlock Text="{Binding Subtitle}"
+                                                                                   Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVisibility}}"
+                                                                                   FontSize="11.5"
+                                                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                                   TextTrimming="CharacterEllipsis"
+                                                                                   Margin="0,2,0,0" />
+                                                                    </StackPanel>
+                                                                </Button>
+                                                            </DockPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Border>
+                            </Popup>
+                        </Grid>
+
                         <ui:Button x:Name="ThemeToggleButton"
                                    Command="{Binding ToggleThemeCommand}"
                                    Appearance="Transparent"

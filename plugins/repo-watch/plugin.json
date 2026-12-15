@@ -25,6 +25,30 @@
         { "key": "repos", "label": "감시할 레포", "type": "lines", "picker": true, "required": true, "description": "한 줄에 하나씩: owner/repo (GitLab은 group/subgroup/project). 목록에서 고르면 이 서버에서 접근할 수 있는 레포를 가져옵니다." },
         { "key": "repoSettings", "label": "레포별 설정", "type": "string", "description": "레포별 가져올 종류(all/pr/issue)와 확인 간격(초, 최소 60초) JSON" }
       ]
+    },
+    {
+      "key": "notifyPr", "label": "새 PR·MR 알림", "type": "boolean", "default": true,
+      "description": "새로운 PR 또는 MR이 발견되면 알림을 보냅니다."
+    },
+    {
+      "key": "notifyIssue", "label": "새 이슈 알림", "type": "boolean", "default": true,
+      "description": "새로운 이슈가 발견되면 알림을 보냅니다."
+    },
+    {
+      "key": "notifyComment", "label": "새 댓글 알림", "type": "boolean", "default": true,
+      "description": "감시 중인 이슈·PR/MR에 새 댓글이 달리면 알림을 보냅니다."
+    },
+    {
+      "key": "notifyToast", "label": "Windows 토스트 알림", "type": "boolean", "default": true,
+      "description": "앱이 뒤에 있을 때도 Windows 알림 배너를 표시합니다. 클릭하면 해당 항목으로 이동합니다."
+    },
+    {
+      "key": "quietHoursStart", "label": "방해 금지 시작 (HH:mm)", "type": "string", "default": "",
+      "description": "예: 22:00. 비워 두면 방해 금지 시간을 사용하지 않습니다. 방해 금지 시간에는 Windows 토스트를 띄우지 않습니다."
+    },
+    {
+      "key": "quietHoursEnd", "label": "방해 금지 종료 (HH:mm)", "type": "string", "default": "",
+      "description": "예: 08:00. 시작이 종료보다 늦으면 자정을 넘어 다음 날까지 적용됩니다."
     }
   ]
 }
