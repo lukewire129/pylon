@@ -120,8 +120,35 @@ test('missing, unreadable, and a newer version each get their own message', () =
   assert.match(lib.buildCard({ unreadable: true }).message, /읽지 못했습니다/);
   assert.match(lib.buildCard({ version: 2, findings: [] }).message, /읽지 못하는 요약/);
   assert.equal(lib.buildCard({ version: 2, findings: [] }).badgeCount, 0);
-  assert.match(lib.buildCard(summary([])).message, /안전하다는 뜻이 아닙니다/);
+  assert.match(lib.buildCard(summary([])).message, /안전하다는 뜻은 아닙니다/);
   assert.match(lib.buildCard(summary([], { projectIncluded: false, projectName: null })).message, /프로젝트 폴더는 보지 않았습니다/);
+});
+
+test('the message of an empty card does not say that patterns were found', () => {
+  const empty = lib.buildCard(summary([]));
+  assert.equal(empty.message, '이 규칙들로는 수상한 패턴을 찾지 못했습니다. 파일이 안전하다는 뜻은 아닙니다.');
+  assert.equal(empty.message.includes('찾은 것이며'), false);
+  assert.equal(empty.status, 'empty');
+
+  // With rows on the card, the sentence about found patterns is the right one.
+  const found = lib.buildCard(summary([finding('ss_' + '3'.repeat(20))]));
+  assert.equal(found.message, lib.DISCLAIMER);
+  assert.equal(found.message.includes('찾지 못했습니다'), false);
+});
+
+test('an empty card does not say nothing was found when the scan was cut short or a row could not be read', () => {
+  const partial = lib.buildCard(summary([], { truncated: true }));
+  assert.match(partial.message, /^범위가 넓어 일부만 점검했습니다\. /);
+  assert.match(partial.message, /찾지 못했습니다/);
+  assert.equal(partial.status, 'truncated');
+
+  // A rule from a newer core: the row cannot be drawn, and the card says so instead of "nothing found".
+  const newer = lib.buildCard(summary([finding('ss_' + '4'.repeat(20), { rule: 'rule-added-later' })]));
+  assert.equal(newer.items.length, 0);
+  assert.equal(newer.message.includes('찾지 못했습니다'), false);
+  assert.match(newer.message, /읽지 못한 항목 1개는 표시하지 않았습니다/);
+  assert.equal(newer.status, 'truncated');
+  assert.equal(JSON.stringify(newer).includes('rule-added-later'), false);
 });
 
 test('an unknown rule and a bad id are not shown', () => {

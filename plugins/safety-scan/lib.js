@@ -52,6 +52,9 @@ const SCOPE_LABELS = { project: '프로젝트', skill: '스킬', mcp: 'MCP', hoo
 
 const DISCLAIMER = '수상한 패턴을 찾은 것이며 안전하다는 뜻이 아닙니다.';
 
+// For a card with no rows. The sentence above says patterns were found, which is not true here.
+const NOTHING_FOUND = '이 규칙들로는 수상한 패턴을 찾지 못했습니다. 파일이 안전하다는 뜻은 아닙니다.';
+
 const SECRET_VALUE = [
   /\bAKIA[0-9A-Z]{16}\b/,
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/,
@@ -159,11 +162,14 @@ function buildCard(summary, options = {}) {
     return emptyCard('이 플러그인이 읽지 못하는 요약 형식입니다.');
   }
 
-  const items = summary.findings.map(pickItem).filter(Boolean).sort((a, b) => {
+  const picked = summary.findings.map(pickItem);
+  const items = picked.filter(Boolean).sort((a, b) => {
     const bySeverity = SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity];
     if (bySeverity !== 0) return bySeverity;
     return a.location < b.location ? -1 : a.location > b.location ? 1 : 0;
   });
+  // Rows this version cannot show, such as a rule added to the core after it.
+  const unread = picked.length - items.length;
   const totals = summary.totals && typeof summary.totals === 'object' ? summary.totals : {};
   const fileCount = Number.isInteger(totals.fileCount) && totals.fileCount >= 0 ? totals.fileCount : 0;
   const highCount = items.filter((item) => item.severity === 'high').length;
@@ -173,16 +179,20 @@ function buildCard(summary, options = {}) {
   const projectName = projectIncluded && typeof summary.projectName === 'string' && !looksLikePath(summary.projectName)
     ? scrub(summary.projectName).slice(0, 80)
     : '';
-  let message = DISCLAIMER;
-  if (items.length === 0) message = `이번 범위에서 수상한 패턴은 보이지 않았습니다. ${DISCLAIMER}`;
-  else if (summary.truncated) message = `항목이 많아 일부만 표시합니다. ${DISCLAIMER}`;
+  // "Nothing found" is only said when that is what happened: no row was left out by this plugin,
+  // and when the scan stopped at a limit the message says that first.
+  const partial = summary.truncated === true;
+  let message;
+  if (items.length === 0 && unread === 0) message = partial ? `범위가 넓어 일부만 점검했습니다. ${NOTHING_FOUND}` : NOTHING_FOUND;
+  else message = partial ? `항목이 많아 일부만 표시합니다. ${DISCLAIMER}` : DISCLAIMER;
+  if (unread > 0) message = `${message} 이 플러그인이 읽지 못한 항목 ${unread}개는 표시하지 않았습니다.`;
   if (!projectIncluded) message = `${message} 선택한 프로젝트 폴더는 보지 않았습니다.`;
 
   const card = {
     version: SUPPORTED_VERSION,
     badgeCount: highCount + mediumCount,
     updatedAt: typeof summary.generatedAt === 'string' ? summary.generatedAt : null,
-    status: items.length === 0 ? 'empty' : summary.truncated ? 'truncated' : 'ok',
+    status: partial || unread > 0 ? 'truncated' : items.length === 0 ? 'empty' : 'ok',
     message,
     disclaimer: DISCLAIMER,
     projectIncluded,
