@@ -177,6 +177,33 @@ public class InstructionHealthTests
     }
 
     [Fact]
+    public async Task A_junction_is_not_followed_and_a_root_that_is_a_junction_is_not_read()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var dir = Temp();
+        var root = Path.Combine(dir.Path, "repo");
+        var outside = Path.Combine(dir.Path, "outside");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(Path.Combine(outside, "inner"));
+        File.WriteAllText(Path.Combine(outside, "AGENTS.md"), "JUNCTION_SECRET\n");
+        File.WriteAllText(Path.Combine(outside, "inner", "File.cs"), "class C {}\n");
+        Junction(Path.Combine(root, "linked"), outside);
+        File.WriteAllText(Path.Combine(root, "AGENTS.md"), "See `linked/inner/File.cs` before you start.\n");
+        Assert.True(File.Exists(Path.Combine(root, "linked", "AGENTS.md")));
+
+        var tree = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-junction", "pylon", root, null)]));
+        Assert.Equal("AGENTS.md", Assert.Single(tree.Files).RelativePath);
+        Assert.Contains(tree.Findings, finding => finding.Rule == InstructionHealthRulesCodes.Symlink && finding.Evidence.Contains("linked/inner/File.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(tree.Findings, finding => finding.Rule == InstructionHealthRulesCodes.MissingPath);
+
+        Assert.Empty(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-junction", "pylon", Path.Combine(root, "linked"), null)]));
+    }
+
+    [Fact]
     public async Task A_stale_instruction_file_is_a_warning_and_a_recent_one_is_not()
     {
         using var oldRepo = Temp();
@@ -448,6 +475,32 @@ public class InstructionHealthTests
     }
 
     private static TempDir Temp() => new();
+
+    /// <summary>A directory junction. Unlike a symbolic link, Windows lets any user create one.</summary>
+    private static void Junction(string link, string target)
+    {
+        var start = new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[] { "/c", "mklink", "/J", link, target })
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("cmd did not start");
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(stderr + stdout);
+        }
+    }
 
     private static void Git(string cwd, string? when, params string[] args)
     {

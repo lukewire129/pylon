@@ -12,12 +12,12 @@ public static class InstructionHealthFiles
 {
     public static bool IsLink(FileSystemInfo info)
     {
+        // Every link (symbolic link, junction) carries the reparse-point attribute, and a directory listing
+        // already holds it. LinkTarget opens a handle for each entry, which made the walk about ten times slower
+        // and never changed the answer: an entry with a link target always has the attribute.
         try
         {
-            if (!string.IsNullOrEmpty(info.LinkTarget))
-            {
-                return true;
-            }
+            return (info.Attributes & FileAttributes.ReparsePoint) != 0;
         }
         catch (IOException)
         {
@@ -27,8 +27,6 @@ public static class InstructionHealthFiles
         {
             return true;
         }
-
-        return (info.Attributes & FileAttributes.ReparsePoint) != 0;
     }
 
     /// <summary>
