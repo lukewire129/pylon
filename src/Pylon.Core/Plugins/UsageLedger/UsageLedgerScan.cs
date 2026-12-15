@@ -106,12 +106,14 @@ public static class UsageLedgerScan
         }
 
         var sessions = new List<UsageLedgerObserved>();
+        // Responses already counted in this scan. A resumed session repeats them in its new file.
+        var counted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in candidates)
         {
             UsageLedgerObserved? session;
             try
             {
-                session = ReadSession(file, places, now, zone, out var filePartial);
+                session = ReadSession(file, places, now, zone, counted, out var filePartial);
                 truncated |= filePartial;
             }
             catch (IOException)
@@ -253,6 +255,7 @@ public static class UsageLedgerScan
         IReadOnlyList<UsageLedgerPlace> places,
         DateTimeOffset now,
         TimeZoneInfo zone,
+        HashSet<string> counted,
         out bool partial)
     {
         partial = false;
@@ -261,6 +264,7 @@ public static class UsageLedgerScan
         string? cwd = null;
         var deltas = new List<UsageLedgerLine>();
         var snapshots = new List<UsageLedgerLine>();
+        var responses = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var line in lines)
         {
             if (!UsageLedgerRead.TryParse(line, out var parsed))
@@ -286,13 +290,34 @@ public static class UsageLedgerScan
             if (parsed.Snapshot)
             {
                 snapshots.Add(parsed);
+                continue;
             }
-            else
+
+            if (parsed.ResponseKey is { } key)
             {
-                deltas.Add(parsed);
+                if (counted.Contains(key))
+                {
+                    continue;
+                }
+
+                if (responses.TryGetValue(key, out var index))
+                {
+                    // The same response again. Keep the larger report: a line written mid-stream is smaller.
+                    if (parsed.Input + parsed.Output > deltas[index].Input + deltas[index].Output)
+                    {
+                        deltas[index] = parsed;
+                    }
+
+                    continue;
+                }
+
+                responses[key] = deltas.Count;
             }
+
+            deltas.Add(parsed);
         }
 
+        counted.UnionWith(responses.Keys);
         var place = file.Agent == "claude"
             ? MatchEncoded(FirstSegment(file.RelativePath), places)
             : MatchCwd(cwd, places);

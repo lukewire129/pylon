@@ -276,6 +276,54 @@ public class UsageLedgerTests
         }
     }
 
+    [Fact]
+    public void A_response_written_on_several_lines_or_copied_into_a_resumed_session_is_counted_once()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-repeat-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dir = Path.Combine(home, ".claude", "projects", "C--repo");
+            Directory.CreateDirectory(dir);
+
+            // One response with three content blocks: each line repeats the same usage.
+            // The second response has a line written mid-stream, with a smaller output count.
+            var first = Path.Combine(dir, "first.jsonl");
+            File.WriteAllText(first, string.Join('\n',
+            [
+                Response("2026-12-14T10:00:00Z", "msg_1", "req_1", 100, 50),
+                Response("2026-12-14T10:00:01Z", "msg_1", "req_1", 100, 50),
+                Response("2026-12-14T10:00:02Z", "msg_1", "req_1", 100, 50),
+                Response("2026-12-14T10:05:00Z", "msg_2", "req_2", 10, 1),
+                Response("2026-12-14T10:05:01Z", "msg_2", "req_2", 10, 5)
+            ]));
+            File.SetLastWriteTimeUtc(first, new DateTime(2026, 12, 14, 11, 0, 0, DateTimeKind.Utc));
+
+            // A resumed session starts with a copy of the first response, then adds its own.
+            var resumed = Path.Combine(dir, "resumed.jsonl");
+            File.WriteAllText(resumed, string.Join('\n',
+            [
+                Response("2026-12-14T10:00:00Z", "msg_1", "req_1", 100, 50),
+                Response("2026-12-15T09:00:00Z", "msg_3", "req_3", 1, 1)
+            ]));
+            Touch(resumed);
+
+            var facts = UsageLedgerScan.Collect(home, [], Now, Zone);
+            Assert.True(facts.UsageAvailable);
+            Assert.Equal(2, facts.Sessions.Count);
+            Assert.Equal(111, facts.Sessions.Sum(session => session.InputCount));
+            Assert.Equal(56, facts.Sessions.Sum(session => session.OutputCount));
+            Assert.Equal(3, facts.Sessions.Sum(session => session.TurnCount));
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+        }
+    }
+
+    private static string Response(string timestamp, string messageId, string requestId, long input, long output) =>
+        "{\"timestamp\":\"" + timestamp + "\",\"requestId\":\"" + requestId + "\",\"message\":{\"id\":\"" + messageId +
+        "\",\"usage\":{\"input_tokens\":" + input + ",\"output_tokens\":" + output + "}}}";
+
     private static UsageLedgerObserved Observed(string id, long input, long output, long? cacheRead, string place = "pylon")
     {
         var days = new long[7];

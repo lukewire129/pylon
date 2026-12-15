@@ -6,7 +6,8 @@ namespace Pylon.Core.Plugins.UsageLedger;
 /// <summary>
 /// One JSONL line reduced to usage numbers. Cumulative provider counters are marked
 /// <see cref="UsageLedgerLine.Snapshot"/> so the caller can subtract them instead of summing.
-/// The line's prompt text, ids, and any credential field are not kept.
+/// The line's prompt text and any credential field are not kept. <see cref="UsageLedgerLine.ResponseKey"/>
+/// lives only while one scan runs, so a response written on several lines is counted once.
 /// </summary>
 public readonly record struct UsageLedgerLine(
     DateTimeOffset? At,
@@ -16,11 +17,13 @@ public readonly record struct UsageLedgerLine(
     long Output,
     long? CacheRead,
     long? CacheCreate,
-    string? Cwd);
+    string? Cwd,
+    string? ResponseKey = null);
 
 public static class UsageLedgerRead
 {
     public const int MaxLineChars = 512 * 1024;
+    private const int MaxResponseIdChars = 200;
 
     public static bool TryParse(string? line, out UsageLedgerLine parsed)
     {
@@ -129,7 +132,38 @@ public static class UsageLedgerRead
             output,
             readKnown ? cacheRead : null,
             createKnown ? cacheCreate : null,
-            cwd);
+            cwd,
+            ReadResponseKey(root));
+    }
+
+    /// <summary>
+    /// Claude writes one API response as several lines, one per content block, and each line repeats
+    /// the same usage. A resumed session copies those lines into its new file as well. The message id
+    /// and the request id say which lines are the same response. Null when the line has no message id.
+    /// </summary>
+    private static string? ReadResponseKey(JsonElement root)
+    {
+        if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object ||
+            !message.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var messageId = id.GetString();
+        if (string.IsNullOrWhiteSpace(messageId) || messageId.Length > MaxResponseIdChars)
+        {
+            return null;
+        }
+
+        var requestId = root.TryGetProperty("requestId", out var request) && request.ValueKind == JsonValueKind.String
+            ? request.GetString()
+            : null;
+        if (requestId is { Length: > MaxResponseIdChars })
+        {
+            return null;
+        }
+
+        return messageId + "\n" + requestId;
     }
 
     private readonly record struct UsageNumbers(long Input, long Output, long? CacheRead, long? CacheCreate);
