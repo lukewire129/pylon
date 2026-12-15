@@ -146,6 +146,31 @@ public class AttentionQueueTests
             out _));
     }
 
+    [Theory]
+    [InlineData("run GH_TOKEN=supersecret1 gh pr create", "supersecret1")]
+    [InlineData("export DB_PASSWORD=hunter2 before the migration", "hunter2")]
+    [InlineData("the client_secret: abc123 is in the config", "abc123")]
+    [InlineData("set accessToken=abc123 first", "abc123")]
+    [InlineData("SECRET_KEY = 'django-insecure-1' was committed", "django-insecure")]
+    [InlineData("login with password=\"correct horse\" works", "horse")]
+    [InlineData("sent Authorization: Basic dXNlcjpwYXNz to the API", "dXNlcjpwYXNz")]
+    [InlineData("clone https://bot:hunter2@example.com/repo.git failed", "hunter2")]
+    [InlineData("the app token ghs_abcdefghijklmnopqrstuvwxyz0123456789 expired", "ghs_abcdef")]
+    [InlineData("키 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef를 넣었습니다", "0123456789abcdef")]
+    [InlineData("토큰ghp_abcdefghijklmnopqrstuvwxyz을 지웠습니다", "ghp_abcdef")]
+    public void Summary_masks_a_secret_inside_a_longer_name_or_next_to_Korean_text(string raw, string secret)
+    {
+        var line = AttentionQueueText.MaskSummary(raw, AttentionQueueKinds.Input, failed: false);
+        Assert.DoesNotContain(secret, line, StringComparison.Ordinal);
+        Assert.Contains("[redacted]", line, StringComparison.Ordinal);
+        Assert.False(AttentionQueueText.LooksSensitive(line), line);
+
+        // The words alone, with no value attached, still read as written.
+        Assert.Equal(
+            "rotate the API tokens and the password policy",
+            AttentionQueueText.MaskSummary("rotate the API tokens and the password policy", AttentionQueueKinds.Input, failed: false));
+    }
+
     [Fact]
     public void A_path_shaped_id_is_left_out_and_rows_sort_oldest_first()
     {

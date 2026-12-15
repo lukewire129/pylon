@@ -758,6 +758,7 @@ public static partial class AttentionQueueText
             line = HomePath().Replace(line, "[path]");
             line = TildePath().Replace(line, "[path]");
             line = Jwt().Replace(line, "[redacted]");
+            line = UrlCredential().Replace(line, "[redacted]@");
             line = PrefixedSecret().Replace(line, "[redacted]");
             line = Bearer().Replace(line, "[redacted]");
             line = Assignment().Replace(line, "[redacted]");
@@ -788,6 +789,7 @@ public static partial class AttentionQueueText
         return HomePath().IsMatch(text)
             || TildePath().IsMatch(text)
             || Jwt().IsMatch(text)
+            || UrlCredential().IsMatch(text)
             || PrefixedSecret().IsMatch(text)
             || Bearer().IsMatch(text)
             || Assignment().IsMatch(text)
@@ -830,16 +832,27 @@ public static partial class AttentionQueueText
     [GeneratedRegex(@"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", RegexOptions.CultureInvariant)]
     private static partial Regex Jwt();
 
-    [GeneratedRegex(@"\b(?:ghp_|gho_|github_pat_|glpat-|sk-|xox[baprs]-|AKIA)[A-Za-z0-9_\-]{6,}", RegexOptions.CultureInvariant)]
+    // user:password@ in a URL, as in a git remote.
+    [GeneratedRegex(@"(?<=://)[^\s/:@]+:[^\s/@]+@", RegexOptions.CultureInvariant)]
+    private static partial Regex UrlCredential();
+
+    // The lookbehind is ASCII on purpose. \b treats Hangul as a word character, so a token glued to
+    // Korean text ("토큰ghp_…") would have no boundary.
+    [GeneratedRegex(@"(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[baprs]-|AKIA)[A-Za-z0-9_\-]{6,}", RegexOptions.CultureInvariant)]
     private static partial Regex PrefixedSecret();
 
     [GeneratedRegex(@"(?i)\bbearer\s+\S+", RegexOptions.CultureInvariant)]
     private static partial Regex Bearer();
 
-    [GeneratedRegex(@"(?i)\b(?:token|secret|password|passwd|api[_-]?key|authorization|credential)\b\s*[:=]\s*\S+", RegexOptions.CultureInvariant)]
+    // The keyword may sit inside a longer name (GH_TOKEN, client_secret, accessToken, SECRET_KEY).
+    // The value may be quoted, or carry an auth scheme ("Authorization: Basic …").
+    [GeneratedRegex(
+        @"(?i)[A-Za-z0-9_.-]{0,64}(?:token|secret|password|passwd|api[_-]?key|authorization|credential)[A-Za-z0-9_.-]{0,64}[""']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:""[^""]*""|'[^']*'|\S+)",
+        RegexOptions.CultureInvariant)]
     private static partial Regex Assignment();
 
-    [GeneratedRegex(@"\b[A-Za-z0-9+/_-]{48,}={0,2}\b", RegexOptions.CultureInvariant)]
+    // ASCII boundaries, for the same reason as above: "…<64 hex>를" must still end the token.
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])(?=[A-Za-z0-9_])[A-Za-z0-9+/_-]{48,}(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])={0,2}", RegexOptions.CultureInvariant)]
     private static partial Regex LongToken();
 }
 
