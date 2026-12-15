@@ -214,6 +214,15 @@ public static partial class InstructionHealthRules
     [GeneratedRegex(@"^(?:My|Your)[A-Z]", RegexOptions.CultureInvariant)]
     private static partial Regex PlaceholderTypePattern();
 
+    // A drive path anywhere in the text: "C:\Users" or "D:/Work".
+    [GeneratedRegex(@"(?<![A-Za-z0-9])[A-Za-z]:[\\/]", RegexOptions.CultureInvariant)]
+    private static partial Regex DrivePathPattern();
+
+    // A path that starts at a root: "/opt/acme", "//server/share". The slash has to start the word. A slash after
+    // a name character is the inside of a relative path ("src/Users/UserService.cs", "and/or") or a closing tag.
+    [GeneratedRegex(@"(?<![\p{L}\p{N}_.\-/<)\]}*%$@+~])/{1,2}[\p{L}\p{N}_.~-]", RegexOptions.CultureInvariant)]
+    private static partial Regex RootedPathPattern();
+
     // The name may go on after the word, as in AWS_SECRET_ACCESS_KEY= or GITHUB_TOKEN_VALUE:.
     [GeneratedRegex(@"(token|secret|password|passwd|credential|authorization|api[-_]?key)[A-Za-z0-9_-]*\s*[:=]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SecretAssignmentPattern();
@@ -356,7 +365,8 @@ public static partial class InstructionHealthRules
             if (lineCount > 1 && heaviestShare >= HeavySharePercent && heaviestTokens >= HeavyMinTokens && heaviestLine > 0)
             {
                 Add(findings, source, InstructionHealthRulesCodes.HeavyLine, InstructionHealthSeverities.Warning, heaviestLine, heaviestShare,
-                    HeavyEvidence(heaviestShare, heaviestText), "heavy");
+                    "이 줄이 확인한 내용의 " + heaviestShare.ToString(CultureInfo.InvariantCulture) + "%입니다.", "heavy",
+                    HeavyQuote(heaviestText));
             }
 
             AddStale(findings, source);
@@ -531,9 +541,9 @@ public static partial class InstructionHealthRules
                 var other = places.First(row => !string.Equals(row.RelativePath, place.RelativePath, StringComparison.Ordinal));
                 var source = files.First(file => string.Equals(file.RelativePath, place.RelativePath, StringComparison.Ordinal));
                 var evidence = "같은 문장이 다른 지침 파일에도 있습니다 (" + other.RelativePath + ":" +
-                               other.Line.ToString(CultureInfo.InvariantCulture) + ")." + ExcerptSuffix(place.Excerpt);
+                               other.Line.ToString(CultureInfo.InvariantCulture) + ").";
                 Add(findings, source, InstructionHealthRulesCodes.Duplicate, InstructionHealthSeverities.Warning, place.Line, null,
-                    evidence, "dup:" + Hash20(group.Key));
+                    evidence, "dup:" + Hash20(group.Key), ExcerptSuffix(place.Excerpt));
                 added++;
             }
 
@@ -605,9 +615,14 @@ public static partial class InstructionHealthRules
         int line,
         int? sharePercent,
         string evidence,
-        string detailKey)
+        string detailKey,
+        string quote = "")
     {
-        var safe = SafeEvidence(evidence) ?? FallbackEvidence(rule, sharePercent);
+        // Three tries, so a finding is never lost over its wording: the sentence with the quoted line, the
+        // sentence alone, then a fixed sentence with nothing from the file in it.
+        var safe = (quote.Length > 0 ? SafeEvidence(evidence + quote) : null)
+                   ?? SafeEvidence(evidence)
+                   ?? FallbackEvidence(rule, sharePercent);
         if (safe is null || line < 1)
         {
             return;
@@ -631,15 +646,21 @@ public static partial class InstructionHealthRules
             return SafeEvidence("이 줄이 확인한 내용의 " + share.ToString(CultureInfo.InvariantCulture) + "%입니다.");
         }
 
-        if (rule == InstructionHealthRulesCodes.Duplicate)
+        return rule switch
         {
-            return SafeEvidence("같은 문장이 다른 지침 파일에도 있습니다.");
-        }
-
-        return null;
+            InstructionHealthRulesCodes.Duplicate => "같은 문장이 다른 지침 파일에도 있습니다.",
+            InstructionHealthRulesCodes.MissingPath => "이 줄의 경로가 워크트리 안에 없습니다.",
+            InstructionHealthRulesCodes.Symlink => "이 줄의 경로는 심볼릭 링크라 따라가지 않았습니다.",
+            InstructionHealthRulesCodes.UnknownScript => "이 줄에서 안내하는 npm 스크립트가 package.json에 없습니다.",
+            _ => null
+        };
     }
 
-    /// <summary>Evidence the plugin may show. Absolute paths and secret-shaped text are refused.</summary>
+    /// <summary>
+    /// Evidence the plugin may show. Text with an absolute path in it is refused, whatever the drive or the root:
+    /// "C:\Users\name", "D:/Work/Acme", "/opt/acme", "//server/share", "~/notes", a URL. So is a path that climbs
+    /// with "..". A path written from the worktree root ("src/Users/UserService.cs") is fine to show.
+    /// </summary>
     public static string? SafeEvidence(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -655,10 +676,10 @@ public static partial class InstructionHealthRules
 
         if (clean.Contains("://", StringComparison.Ordinal) ||
             clean.Contains('\\') ||
-            clean.Contains("/home/", StringComparison.OrdinalIgnoreCase) ||
-            clean.Contains("/Users/", StringComparison.OrdinalIgnoreCase) ||
             clean.Contains("~/", StringComparison.Ordinal) ||
-            clean.Contains("..", StringComparison.Ordinal))
+            clean.Contains("..", StringComparison.Ordinal) ||
+            DrivePathPattern().IsMatch(clean) ||
+            RootedPathPattern().IsMatch(clean))
         {
             return null;
         }
@@ -680,22 +701,8 @@ public static partial class InstructionHealthRules
                ", " + lineCount.ToString(CultureInfo.InvariantCulture) + "줄.";
     }
 
-    private static string HeavyEvidence(int share, string lineText)
-    {
-        var head = "이 줄이 확인한 내용의 " + share.ToString(CultureInfo.InvariantCulture) + "%입니다.";
-        if (LooksSecret(lineText))
-        {
-            return head;
-        }
-
-        var excerpt = Excerpt(lineText);
-        if (excerpt.Length == 0 || LooksSecret(excerpt))
-        {
-            return head;
-        }
-
-        return head + " \"" + excerpt + "\"";
-    }
+    /// <summary>The start of the heavy line in quotes, or nothing when any part of the line looks like a credential.</summary>
+    private static string HeavyQuote(string lineText) => LooksSecret(lineText) ? "" : ExcerptSuffix(Excerpt(lineText));
 
     private static string ExcerptSuffix(string excerpt)
     {

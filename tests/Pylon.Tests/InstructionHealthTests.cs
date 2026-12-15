@@ -283,6 +283,92 @@ public class InstructionHealthTests
         Assert.InRange(heavy.Evidence.Length, 1, InstructionHealthRules.MaxEvidenceChars);
     }
 
+    [Theory]
+    [InlineData("see D:/Work/AcmeCorp/tools for the scripts")]
+    [InlineData("see \"E:/builds/out\" for the scripts")]
+    [InlineData(@"see C:\Users\someone\notes.txt")]
+    [InlineData("install under /opt/acme/tools first")]
+    [InlineData("/opt/acme/tools is where the tools live")]
+    [InlineData("the log is at `/var/log/acme/app.log`")]
+    [InlineData("set HOME=/home/someone before you run it")]
+    [InlineData("copy it from //fileserver/share/acme")]
+    [InlineData("the notes are in ~/acme/notes.md")]
+    [InlineData("fetch https://example.com/acme first")]
+    [InlineData("it sits in ../../acme/private")]
+    public void Evidence_with_an_absolute_path_of_any_drive_or_root_is_refused(string text)
+    {
+        Assert.Null(InstructionHealthRules.SafeEvidence(text));
+    }
+
+    [Theory]
+    [InlineData("`src/Users/UserService.cs` 경로가 워크트리 안에 없습니다.")]
+    [InlineData("`app/home/page.tsx` 경로가 워크트리 안에 없습니다.")]
+    [InlineData("`app/(shop)/[id]/page.tsx` 경로가 워크트리 안에 없습니다.")]
+    [InlineData("같은 문장이 다른 지침 파일에도 있습니다 (docs/home/CLAUDE.md:12).")]
+    [InlineData("Read and/or write the I/O notes, 1/2 of them, then close the </div> tag.")]
+    [InlineData("dotnet test/build/run을 안내하지만 프로젝트를 찾지 못했습니다.")]
+    public void Evidence_with_a_path_from_the_worktree_root_is_kept(string text)
+    {
+        Assert.Equal(text, InstructionHealthRules.SafeEvidence(text));
+    }
+
+    [Fact]
+    public void A_quoted_line_with_an_absolute_path_keeps_the_finding_and_drops_the_quote()
+    {
+        var heavyLine = "Build output goes to D:/Work/AcmeCorp/out and " + new string('x', 400);
+        var shared = "Install the helper tools under /opt/acme/tools before you run any script here.";
+        var analysis = InstructionHealthRules.Analyze(
+            [
+                Source("AGENTS.md", "short\n" + heavyLine + "\n" + shared + "\n"),
+                Source("CLAUDE.md", shared + "\n")
+            ],
+            hasSolution: true,
+            _ => InstructionPathState.Found);
+
+        var heavy = Assert.Single(analysis.Findings, finding => finding.Rule == InstructionHealthRulesCodes.HeavyLine);
+        Assert.StartsWith("이 줄이 확인한 내용의 ", heavy.Evidence, StringComparison.Ordinal);
+        var duplicates = analysis.Findings.Where(finding => finding.Rule == InstructionHealthRulesCodes.Duplicate).ToList();
+        Assert.Equal(2, duplicates.Count);
+        // The place in the other file is still shown. Only the quoted line is left out.
+        Assert.Contains(duplicates, finding => finding.Evidence.Contains("(CLAUDE.md:1)", StringComparison.Ordinal));
+        Assert.Contains(duplicates, finding => finding.Evidence.Contains("(AGENTS.md:3)", StringComparison.Ordinal));
+        Assert.All(analysis.Findings, finding =>
+        {
+            Assert.DoesNotContain("Acme", finding.Evidence, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("D:/", finding.Evidence, StringComparison.Ordinal);
+            Assert.DoesNotContain("/opt", finding.Evidence, StringComparison.Ordinal);
+        });
+
+        var tree = new InstructionHealthTree("proj-test", "pylon", Path.Combine(Path.GetTempPath(), "pylon-none"), null, false, analysis.Files, analysis.Findings);
+        var json = InstructionHealthSchema.Serialize(InstructionHealthSchema.Build([tree], DateTimeOffset.Parse("2026-12-14T00:00:00Z")));
+        Assert.True(InstructionHealthSchema.TryValidate(json, out var error), error);
+        Assert.DoesNotContain("Acme", json, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"rule\": \"heavy-line\"", json, StringComparison.Ordinal);
+
+        // A summary that carries such a path anyway is not published.
+        var tampered = json.Replace("이 줄이 확인한 내용의 ", "D:/Work/AcmeCorp/out 이 줄이 확인한 내용의 ", StringComparison.Ordinal);
+        Assert.NotEqual(json, tampered);
+        Assert.False(InstructionHealthSchema.TryValidate(tampered, out _));
+        var rooted = json.Replace("이 줄이 확인한 내용의 ", "/opt/acme/tools 이 줄이 확인한 내용의 ", StringComparison.Ordinal);
+        Assert.False(InstructionHealthSchema.TryValidate(rooted, out _));
+    }
+
+    [Fact]
+    public void A_missing_path_under_a_folder_named_users_or_home_is_still_reported()
+    {
+        var analysis = InstructionHealthRules.Analyze(
+            [Source("AGENTS.md", "The service is `src/Users/UserService.cs`.\nThe page is `app/home/page.tsx`.\n")],
+            hasSolution: true,
+            Tree("src/Users/", "app/home/"));
+        var missing = analysis.Findings.Where(finding => finding.Rule == InstructionHealthRulesCodes.MissingPath).ToList();
+        Assert.Equal(2, missing.Count);
+        Assert.Contains(missing, finding => finding.Line == 1 && finding.Evidence.Contains("`src/Users/UserService.cs`", StringComparison.Ordinal));
+        Assert.Contains(missing, finding => finding.Line == 2 && finding.Evidence.Contains("`app/home/page.tsx`", StringComparison.Ordinal));
+
+        var tree = new InstructionHealthTree("proj-test", "pylon", Path.Combine(Path.GetTempPath(), "pylon-none"), null, false, analysis.Files, analysis.Findings);
+        Assert.Equal(2, InstructionHealthSchema.Identify(tree).Findings.Count);
+    }
+
     [Fact]
     public void A_line_with_a_github_token_or_a_longer_secret_name_is_not_quoted()
     {
