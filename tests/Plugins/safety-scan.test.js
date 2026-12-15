@@ -85,6 +85,19 @@ test('a poisoned location or reason is not shown', () => {
   assert.equal(JSON.stringify(card).includes('you are safe'), false);
 });
 
+test('scrub replaces every secret-looking value, not only the first', () => {
+  const first = 'sk-AbcdEf1234567890EXTRAEXTRA';
+  const second = 'sk-ZyxwVu0987654321EXTRAEXTRA';
+  const scrubbed = lib.scrub(`claude/skills/${first}/${second}.md:1`);
+  assert.equal(scrubbed, 'claude/skills/[redacted]/[redacted].md:1');
+
+  const card = lib.buildCard(summary([
+    finding('ss_' + '9'.repeat(20), { location: `claude/skills/${first}/${second}.md:1` }),
+  ]));
+  assert.equal(card.items.length, 1);
+  assert.equal(JSON.stringify(card).includes('sk-'), false);
+});
+
 test('a byte budget drops the tail and stays under the cap', () => {
   const findings = [];
   for (let i = 0; i < 30; i += 1) {

@@ -72,7 +72,9 @@ function isInsideDataDir(dataDir, file) {
 function scrub(value) {
   let text = String(value || '');
   for (const pattern of SECRET_VALUE) {
-    text = text.replace(pattern, '[redacted]');
+    // The shared patterns have no g flag, because test() on a g pattern remembers where it stopped.
+    // Without g, replace() would stop after the first value.
+    text = text.replace(new RegExp(pattern.source, 'g'), '[redacted]');
   }
   return text;
 }
