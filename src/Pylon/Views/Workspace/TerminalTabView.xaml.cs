@@ -338,6 +338,11 @@ public partial class TerminalTabView : UserControl
                 PushPaneState();
                 FlushInitialOutput();
             }
+
+            if (_boundVm.ConsumePendingFocusRequest())
+            {
+                OnFocusTerminalRequested(_boundVm, EventArgs.Empty);
+            }
         }
     }
 
@@ -361,14 +366,14 @@ public partial class TerminalTabView : UserControl
 
     private void OnFocusTerminalRequested(object? sender, EventArgs e)
     {
-        if (_isDisposed)
+        if (_isDisposed || HoldAutoFocus)
         {
             return;
         }
 
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
         {
-            if (_isDisposed || !IsVisible)
+            if (_isDisposed || !IsVisible || HoldAutoFocus)
             {
                 return;
             }

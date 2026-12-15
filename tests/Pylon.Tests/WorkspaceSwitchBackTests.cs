@@ -66,6 +66,24 @@ public sealed class WorkspaceSwitchBackTests
             Click(a); Assert.Same(aTab, Shown());
             Click(w); Assert.Same(wTab, Shown());
             Assert.Equal(3, sessions.CreatedSessions.Count);
+
+            // Switching back to a previously opened workspace must restore terminal keyboard focus.
+            var aFocused = 0;
+            var bFocused = 0;
+            aTab.FocusTerminalRequested += (_, _) => aFocused++;
+            bTab.FocusTerminalRequested += (_, _) => bFocused++;
+
+            Click(a);
+            Assert.True(aFocused > 0, "Expected terminal focus request when switching back to project A.");
+            Click(b);
+            Assert.True(bFocused > 0, "Expected terminal focus request when switching back to project B.");
+
+            // If a view is not attached yet when the switch happens, the pending focus request is kept until attach.
+            var pendingBefore = wTab.ConsumePendingFocusRequest();
+            _ = pendingBefore;
+            Click(w);
+            Assert.True(wTab.ConsumePendingFocusRequest(), "Expected pending terminal focus request for unattached terminal view.");
+
             shell.Shutdown();
         }
         finally
