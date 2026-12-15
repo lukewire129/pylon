@@ -20,6 +20,8 @@ public sealed record SafetyScanTarget(
 /// </summary>
 public static class SafetyScanRunner
 {
+    private const int MaxHitsPerFile = 30;
+
     public static SafetyScanSummary Scan(SafetyScanInput input, DateTimeOffset now)
     {
         var projectIncluded = !string.IsNullOrWhiteSpace(input.ProjectRoot) && Directory.Exists(input.ProjectRoot);
@@ -43,7 +45,7 @@ public static class SafetyScanRunner
             }
             else
             {
-                ConsiderFile(target.Boundary, target.Path, "", target, findings, seenFiles, ref fileCount);
+                ConsiderFile(target.Boundary, target.Path, "", target, findings, seenFiles, ref fileCount, ref truncated);
             }
         }
 
@@ -216,7 +218,7 @@ public static class SafetyScanRunner
                     continue;
                 }
 
-                ConsiderFile(boundary, child, rel, target, findings, seenFiles, ref fileCount);
+                ConsiderFile(boundary, child, rel, target, findings, seenFiles, ref fileCount, ref truncated);
                 continue;
             }
 
@@ -237,7 +239,7 @@ public static class SafetyScanRunner
                 continue;
             }
 
-            ConsiderFile(boundary, child, rel, target, findings, seenFiles, ref fileCount);
+            ConsiderFile(boundary, child, rel, target, findings, seenFiles, ref fileCount, ref truncated);
         }
     }
 
@@ -248,7 +250,8 @@ public static class SafetyScanRunner
         SafetyScanTarget target,
         List<SafetyScanDraft> findings,
         HashSet<string> seenFiles,
-        ref int fileCount)
+        ref int fileCount,
+        ref bool truncated)
     {
         var name = Path.GetFileName(lexicalPath);
         if (!SafetyScanFiles.IsScanTextName(name) && !SafetyScanRules.IsSecretFileName(name))
@@ -276,9 +279,16 @@ public static class SafetyScanRunner
 
                 fileCount++;
                 var text = opened.Text ?? "";
-                var hits = SafetyScanRules.Inspect(text, LooksLikeMcp(lexicalPath, text))
+                var found = SafetyScanRules.Inspect(text, LooksLikeMcp(lexicalPath, text));
+                if (found.Count > MaxHitsPerFile)
+                {
+                    // Some of this file's hits are left out below, so the card must not read as complete.
+                    truncated = true;
+                }
+
+                var hits = found
                     .OrderBy(hit => SafetyScanRules.SeverityRank(hit.Severity))
-                    .Take(30);
+                    .Take(MaxHitsPerFile);
                 foreach (var hit in hits)
                 {
                     Add(findings, opened.RealPath, opened.ContentStamp, hit.Rule, hit.Severity, hit.Line, target, relative, hit.KeyName);

@@ -362,6 +362,31 @@ public class SafetyScanTests
     }
 
     [Fact]
+    public void A_file_with_more_hits_than_are_kept_marks_the_summary_as_truncated()
+    {
+        using var profile = new TempDir();
+        var skill = Path.Combine(profile.Path, ".claude", "skills", "demo");
+        Directory.CreateDirectory(skill);
+        File.WriteAllText(Path.Combine(skill, "few.ps1"), "$a = $env:FIRST_TOKEN\n$b = $env:SECOND_TOKEN\n");
+        var input = new SafetyScanInput(profile.Path, null, null, null);
+        var few = SafetyScanRunner.Scan(input, Noon);
+        Assert.Equal(2, few.Findings.Count);
+        Assert.False(few.Truncated);
+
+        var many = new StringBuilder();
+        for (var i = 0; i < 35; i++)
+        {
+            many.Append("$v").Append(i).Append(" = $env:SERVICE_").Append(i).Append("_TOKEN\n");
+        }
+
+        File.WriteAllText(Path.Combine(skill, "many.ps1"), many.ToString());
+        var summary = SafetyScanRunner.Scan(input, Noon);
+        Assert.Equal(30, summary.Findings.Count(finding => finding.Location.Contains("many.ps1:", StringComparison.Ordinal)));
+        Assert.True(summary.Truncated);
+        Assert.True(SafetyScanSchema.TryValidate(SafetyScanSchema.Serialize(summary), out var error), error);
+    }
+
+    [Fact]
     public void Publish_writes_the_same_validated_summary_for_the_core_and_the_plugin()
     {
         using var stateDir = new TempDir();
