@@ -26,11 +26,14 @@ public sealed record PipeHookEnvelope(
     string? BranchName = null,
     string? Direction = null,
     string? OriginKey = null,
-    string? HandoffFile = null)
+    string? HandoffFile = null,
+    // The Pylon terminal the hook ran in (the hook script sends PYLON_TERMINAL_KEY). Without it the app could
+    // not tell two agents in one folder apart by terminal and fell back to their session ids.
+    string? TerminalKey = null)
 {
     public AgentHookEventRequest ToRequest() => new(
         Event, AgentType, WorktreeId, Cwd, SessionId, TranscriptPath, SessionTitle, Summary, IsResume, ProjectId, BranchName,
-        Direction, OriginKey, HandoffFile);
+        Direction, OriginKey, HandoffFile, TerminalKey);
 }
 
 /// <summary>

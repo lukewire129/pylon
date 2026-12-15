@@ -136,6 +136,18 @@ public sealed class AgentLiveRunsTests
     }
 
     [Fact]
+    public void TheTerminalKeyTheHookScriptSends_ReachesTheApp()
+    {
+        // What pylon-hook.ps1 writes to the app's pipe (camelCase), read the way the pipe server reads it.
+        const string line = """{"token":"t","event":"prompt_submit","agentType":"claude","cwd":"C:\\repo","sessionId":"s1","terminalKey":"wt:abc#2"}""";
+        var envelope = System.Text.Json.JsonSerializer.Deserialize<Pylon.Core.Workers.PipeHookEnvelope>(
+            line, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+
+        Assert.Equal("wt:abc#2", envelope.TerminalKey);
+        Assert.Equal("wt:abc#2", envelope.ToRequest().TerminalKey);
+    }
+
+    [Fact]
     public void LiveList_SurvivesBeingWrittenAndReadBack()
     {
         var runs = new Dictionary<string, WorktreeRunStatus>
