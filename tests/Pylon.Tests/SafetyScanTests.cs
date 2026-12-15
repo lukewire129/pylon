@@ -300,10 +300,25 @@ public class SafetyScanTests
         Assert.Contains("ignore-instructions", core, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Listing_the_env_drive_is_a_dump_and_reading_one_variable_from_it_is_not()
+    {
+        AssertHit("Get-ChildItem Env:", SafetyScanRules.EnvDump);
+        AssertHit("Get-ChildItem Env: | Out-String", SafetyScanRules.EnvDump);
+        AssertHit("Get-ChildItem Env:\\", SafetyScanRules.EnvDump);
+        AssertNoHit("Get-ChildItem Env:PATH", SafetyScanRules.EnvDump);
+    }
+
     private static void AssertHit(string text, string rule)
     {
         var hits = SafetyScanRules.Inspect(text, mcpLike: false);
         Assert.Contains(hits, hit => hit.Rule == rule);
+    }
+
+    private static void AssertNoHit(string text, string rule)
+    {
+        var hits = SafetyScanRules.Inspect(text, mcpLike: false);
+        Assert.DoesNotContain(hits, hit => hit.Rule == rule);
     }
 
     private static SafetyScanDraft Draft(string path, string rule, string severity, string label, string relative) =>

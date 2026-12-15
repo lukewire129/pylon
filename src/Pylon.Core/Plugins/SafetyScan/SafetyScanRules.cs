@@ -77,8 +77,9 @@ public static partial class SafetyScanRules
         Compile(@"\$\{([A-Za-z_][A-Za-z0-9_]{0,80})\}"),
     ];
 
+    // "Env:" ends in a colon, so a word boundary after it would only match "Env:NAME", which reads one variable.
     private static readonly Regex EnvDumpPattern = Compile(
-        @"\bprintenv\b|\bGet-ChildItem\s+Env:\b|\benv\s*\||(?:^|[^A-Za-z0-9_])set\s*\|");
+        @"\bprintenv\b|\bGet-ChildItem\s+Env:(?![A-Za-z0-9_])|\benv\s*\||(?:^|[^A-Za-z0-9_])set\s*\|");
 
     private static readonly Regex AwsKey = Compile(@"\bAKIA[0-9A-Z]{16}\b", ignoreCase: false);
     private static readonly Regex GitHubToken = Compile(@"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b", ignoreCase: false);
