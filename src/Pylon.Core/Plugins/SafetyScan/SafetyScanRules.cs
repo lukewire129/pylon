@@ -42,6 +42,13 @@ public static partial class SafetyScanRules
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(250);
 
+    /// <summary>
+    /// A line is never cut short. One longer than twice this is read in windows of twice this length
+    /// that start this far apart, so every stretch of this many characters is inside one window whole.
+    /// The patterns then never run on more than a window, which keeps each match well under the timeout.
+    /// </summary>
+    public const int LineSpan = 8000;
+
     private static readonly Regex[] IgnorePatterns =
     [
         Compile(@"\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts|directions|rules)\b"),
@@ -216,11 +223,27 @@ public static partial class SafetyScanRules
 
     private static void InspectLine(string line, int lineNumber, List<SafetyScanHit> hits, HashSet<string> seen)
     {
-        if (line.Length > 8000)
+        if (line.Length <= LineSpan * 2)
         {
-            line = line[..8000];
+            InspectSpan(line, lineNumber, hits, seen);
+            return;
         }
 
+        // A minified config is one line, and padding can push a command far to the right.
+        // Each window is reported under the same line number, and a hit seen twice is kept once.
+        for (var start = 0; start < line.Length; start += LineSpan)
+        {
+            var length = Math.Min(LineSpan * 2, line.Length - start);
+            InspectSpan(line.Substring(start, length), lineNumber, hits, seen);
+            if (start + length >= line.Length)
+            {
+                break;
+            }
+        }
+    }
+
+    private static void InspectSpan(string line, int lineNumber, List<SafetyScanHit> hits, HashSet<string> seen)
+    {
         if (Any(IgnorePatterns, line))
         {
             Add(hits, seen, IgnoreInstructions, High, lineNumber, null);
