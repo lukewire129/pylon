@@ -72,6 +72,11 @@ public sealed class AgentHookProcessor
             return CreateWorktree(_workspaceState, payload);
         }
 
+        if (string.Equals(payload.Event?.Trim(), AgentReviewRules.AddWorkspaceEvent, StringComparison.OrdinalIgnoreCase))
+        {
+            return AddWorkspace(_workspaceState, payload);
+        }
+
         if (string.Equals(payload.Event?.Trim(), AgentReviewRules.ForgetWorktreeEvent, StringComparison.OrdinalIgnoreCase))
         {
             var removed = !string.IsNullOrWhiteSpace(payload.WorktreeId) && _workspaceState.DeleteWorktree(payload.WorktreeId);
@@ -227,6 +232,57 @@ public sealed class AgentHookProcessor
             ContextFilePath: contextFilePath,
             Message: $"Hook '{eventName}' applied to project '{updated.Name}'.",
             ProjectId: updated.Id);
+    }
+
+    /// <summary>
+    /// Registers the folder in <see cref="AgentHookEventRequest.Cwd"/> as a workspace, the way the desktop's
+    /// "작업공간 추가" does (shared with the TUI's offline path). The folder must be an absolute path that exists:
+    /// the sender resolves it, because a relative path would mean something else in this process.
+    /// A folder that is already a workspace or a worktree is answered with that one, so the caller can open it.
+    /// </summary>
+    public static AgentHookEventResponse AddWorkspace(IWorkspaceStateService state, AgentHookEventRequest payload)
+    {
+        static AgentHookEventResponse Fail(string message) => new(false, null, WorktreeRunStatus.Idle, Message: message);
+
+        var folder = payload.Cwd?.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder))
+        {
+            return Fail("작업공간으로 추가할 폴더의 전체 경로가 필요합니다.");
+        }
+
+        string full;
+        try
+        {
+            full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return Fail($"폴더 경로가 올바르지 않습니다: {folder}");
+        }
+
+        if (!Directory.Exists(full))
+        {
+            return Fail($"폴더가 없습니다: {full}");
+        }
+
+        if (state.GetAllWorktrees().FirstOrDefault(w => WorkspacePath.IsSame(w.Path, full)) is { } worktree)
+        {
+            return new AgentHookEventResponse(true, worktree.Id, WorktreeRunStatus.Idle,
+                Message: $"'{worktree.Name}'은(는) 이미 등록된 워크트리입니다.", ProjectId: worktree.ProjectId);
+        }
+
+        var known = state.GetAllProjects().Any(p => WorkspacePath.IsSame(p.RootPath, full));
+        try
+        {
+            var project = state.RegisterLocalProjectAsync(full, activeWorkId: null).GetAwaiter().GetResult();
+            return new AgentHookEventResponse(true, null, WorktreeRunStatus.Idle,
+                Message: known ? $"'{project.Name}'은(는) 이미 작업공간입니다." : $"작업공간 '{project.Name}'을(를) 추가했습니다.",
+                ProjectId: project.Id);
+        }
+        catch (Exception ex)
+        {
+            return Fail($"작업공간을 추가하지 못했습니다: {ex.Message}");
+        }
     }
 
     /// <summary>

@@ -863,6 +863,7 @@
                             <RowDefinition Height="26" />
                             <RowDefinition Height="26" />
                             <RowDefinition Height="26" />
+                            <RowDefinition Height="26" />
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Grid.Column="0" Text="세로 분할 (좌/우)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
@@ -895,11 +896,14 @@
                         <TextBlock Grid.Row="9" Grid.Column="0" Text="Prefix 모드 해제" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
                         <TextBlock Grid.Row="9" Grid.Column="1" Text="Esc / Ctrl+B" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="10" Grid.Column="0" Text="작업공간 이동 (↑↓, Enter/Esc 끝)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="10" Grid.Column="0" Text="작업공간 이동 (↑↓ 고르기, Enter 전환, Esc 취소)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
                         <TextBlock Grid.Row="10" Grid.Column="1" Text="Ctrl+B → W" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="11" Grid.Column="0" Text="에이전트 이동 (↑↓, Enter/Esc 끝)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="11" Grid.Column="0" Text="에이전트 이동 (↑↓ 고르기, Enter 전환, Esc 취소)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
                         <TextBlock Grid.Row="11" Grid.Column="1" Text="Ctrl+B → A" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+
+                        <TextBlock Grid.Row="12" Grid.Column="0" Text="작업공간 추가 (폴더 지정)" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="12" Grid.Column="1" Text="Ctrl+B → Shift+N" FontFamily="{DynamicResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                     </Grid>
                 </StackPanel>
             </Border>

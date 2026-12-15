@@ -122,6 +122,18 @@
                                                     </DataTrigger.Binding>
                                                     <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
                                                 </DataTrigger>
+                                                <DataTrigger Value="True">
+                                                    <DataTrigger.Binding>
+                                                        <MultiBinding Converter="{StaticResource StringEquals}">
+                                                            <Binding Path="Project.Id" />
+                                                            <Binding Path="DataContext.NavCursorProjectId" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                                        </MultiBinding>
+                                                    </DataTrigger.Binding>
+                                                    <!-- Ctrl+B w mark (same outline as the workspace rows). -->
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                    <Setter Property="BorderThickness" Value="1" />
+                                                    <Setter Property="Margin" Value="-1" />
+                                                </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Button.Style>
@@ -339,6 +351,18 @@
                                                                             </DataTrigger.Binding>
                                                                             <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
                                                                         </DataTrigger>
+                                                                        <DataTrigger Value="True">
+                                                                            <DataTrigger.Binding>
+                                                                                <MultiBinding Converter="{StaticResource StringEquals}">
+                                                                                    <Binding Path="Project.Id" />
+                                                                                    <Binding Path="DataContext.NavCursorProjectId" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                                                                </MultiBinding>
+                                                                            </DataTrigger.Binding>
+                                                                            <!-- Ctrl+B w / a mark: an outline, so it reads differently from the selected row. The margin keeps the row where it was. -->
+                                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                                            <Setter Property="BorderThickness" Value="1" />
+                                                                            <Setter Property="Margin" Value="-1" />
+                                                                        </DataTrigger>
                                                                     </Style.Triggers>
                                                                 </Style>
                                                             </Button.Style>
@@ -452,6 +476,18 @@
                                                                                             </MultiBinding>
                                                                                         </DataTrigger.Binding>
                                                                                         <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                                                    </DataTrigger>
+                                                                                    <DataTrigger Value="True">
+                                                                                        <DataTrigger.Binding>
+                                                                                            <MultiBinding Converter="{StaticResource StringEquals}">
+                                                                                                <Binding Path="Id" />
+                                                                                                <Binding Path="DataContext.NavCursorWorktreeId" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                                                                            </MultiBinding>
+                                                                                        </DataTrigger.Binding>
+                                                                                        <!-- Ctrl+B w / a mark: an outline, so it reads differently from the selected row. The margin keeps the row where it was. -->
+                                                                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                                                        <Setter Property="BorderThickness" Value="1" />
+                                                                                        <Setter Property="Margin" Value="-1" />
                                                                                     </DataTrigger>
                                                                                 </Style.Triggers>
                                                                             </Style>
@@ -650,14 +686,31 @@
                                         <ItemsControl ItemsSource="{Binding Items}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Button Style="{StaticResource SidebarItemButtonStyle}"
-                                                            Command="{Binding DataContext.SelectAgentActivityCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    <Button Command="{Binding DataContext.SelectAgentActivityCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                             CommandParameter="{Binding}"
                                                             Padding="7,4"
-                                                            Margin="0,1"
                                                             MinHeight="26"
                                                             HorizontalContentAlignment="Stretch"
                                                             ToolTip="{Binding DisplayText}">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">
+                                                                <Setter Property="Margin" Value="0,1" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Value="True">
+                                                                        <DataTrigger.Binding>
+                                                                            <MultiBinding Converter="{StaticResource StringEquals}">
+                                                                                <Binding Path="Key" />
+                                                                                <Binding Path="DataContext.NavCursorAgentKey" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                                                            </MultiBinding>
+                                                                        </DataTrigger.Binding>
+                                                                        <!-- Ctrl+B w / a mark: an outline, so it reads differently from the selected row. The margin keeps the row where it was. -->
+                                                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                                                        <Setter Property="BorderThickness" Value="1" />
+                                                                        <Setter Property="Margin" Value="-1,0" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
                                                         <DockPanel VerticalAlignment="Center">
                                                             <!-- Kill Background Agent Button -->
                                                             <Button DockPanel.Dock="Right"

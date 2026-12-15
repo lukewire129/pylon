@@ -320,7 +320,7 @@ public partial class MainWindow : FluentWindow
     /// <summary>Ctrl+B prefix mode, workspace/agent walking and the shortcut help. Keys come from this window's key handler or, for web views that hold the focus, forwarded by the page.</summary>
     private void HandleShortcutKey(Key key, ModifierKeys mods, Action markHandled)
     {
-        // Ctrl+B w / a: arrows step through workspaces / agents; Enter, Esc or any other key ends it.
+        // Ctrl+B w / a: arrows move the mark through workspaces / agents; Enter switches, anything else cancels.
         if (_viewModel.IsKeyboardNavActive)
         {
             if (key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt)
@@ -336,6 +336,9 @@ public partial class MainWindow : FluentWindow
                     break;
                 case Key.Down or Key.Right:
                     _viewModel.StepKeyboardNav(1);
+                    break;
+                case Key.Enter:
+                    _viewModel.EndKeyboardNav(commit: true);
                     break;
                 default:
                     _viewModel.EndKeyboardNav();
@@ -390,6 +393,9 @@ public partial class MainWindow : FluentWindow
                     return;
                 case Key.P:
                     _viewModel.ExecutePrefixCommand("prevTab");
+                    return;
+                case Key.N when mods.HasFlag(ModifierKeys.Shift):
+                    _viewModel.ExecutePrefixCommand("addWorkspace");
                     return;
                 case Key.N:
                     _viewModel.ExecutePrefixCommand("nextTab");

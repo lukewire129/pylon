@@ -326,6 +326,23 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     [ObservableProperty]
     private string? _selectedProjectId;
 
+    // Ctrl+B w / a: the row the arrow keys are on. Only a mark: nothing is selected or opened until Enter.
+    [ObservableProperty]
+    private string? _navCursorProjectId;
+
+    [ObservableProperty]
+    private string? _navCursorWorktreeId;
+
+    [ObservableProperty]
+    private string? _navCursorAgentKey;
+
+    public void SetNavCursor(string? projectId = null, string? worktreeId = null, string? agentKey = null)
+    {
+        NavCursorProjectId = projectId;
+        NavCursorWorktreeId = worktreeId;
+        NavCursorAgentKey = agentKey;
+    }
+
     [ObservableProperty]
     private string? _selectedWorktreeId;
 

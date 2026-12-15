@@ -18,6 +18,7 @@ namespace Pylon.Cli;
 /// - Win32 console mouse clicks & scroll wheel
 /// - Ctrl+B → v (vertical split left|right), - (horizontal split top/bottom), x (close pane)
 /// - Ctrl+B → ↑/↓/←/→ (2D spatial focus across panes and sidebar)
+/// - Ctrl+B → w / a (pick a workspace / agent with the arrows, Enter switches), Shift+N (add a folder as a workspace)
 /// - Ctrl+B → L / Shift+L (toggle sidebar), Q (detach & exit)
 /// - True 2D VT screen buffer per pane with ANSI colors, accurate cursor, and card title bars.
 /// </summary>
@@ -254,11 +255,14 @@ internal static class PylonTuiApp
         var prefixActive = false;
         ImeModeSwitcher.Saved? prefixImeRestore = null; // IME mode to restore when the Ctrl+B prefix ends
 
-        // Ctrl+B w / a: the arrow keys walk the sidebar's workspaces ("ws") or agents ("agent") until Enter / Esc.
-        // The order is taken when the walk starts: opening a finished agent marks it reviewed and re-sorts the list.
+        // Ctrl+B w / a: the arrow keys move the sidebar selection through workspaces ("ws") or agents ("agent");
+        // Enter switches to the selected one, Esc (or any other key) leaves everything as it was. Nothing is opened
+        // on the way: passing over a workspace must not start its terminal, resume its agent or mark it seen.
         string? navSection = null;
         List<string> navKeys = [];
         var navIndex = -1;
+        var navStartIndex = -1;       // selection to put back when the walk is cancelled
+        var navHidSidebar = false;    // the sidebar was hidden and is shown only for the walk
 
         // Bottom-line question/notice (e.g. "clean up this worktree?"). OnYes null = notice, any key dismisses.
         (string Title, string Message, Func<Task>? OnYes)? pendingPrompt = null;
@@ -716,8 +720,12 @@ internal static class PylonTuiApp
             dirty = true;
             if (!response.Matched || string.IsNullOrWhiteSpace(response.WorktreeId)) return;
 
-            // The app persists asynchronously; wait until the new worktree shows up in state.json, then open it.
-            var key = AgentActivityBoard.WorktreeKey(response.WorktreeId);
+            await OpenWhenListedAsync(AgentActivityBoard.WorktreeKey(response.WorktreeId));
+        }
+
+        // The app persists asynchronously; wait until the new workspace shows up in state.json, then open it.
+        async Task OpenWhenListedAsync(string key)
+        {
             for (var attempt = 0; attempt < 20; attempt++)
             {
                 await ReloadEntriesAsync();
@@ -736,6 +744,86 @@ internal static class PylonTuiApp
 
                 await Task.Delay(250);
             }
+        }
+
+        // Where "add a workspace" points when nothing is typed: the folder the focused shell stands in (read from
+        // its prompt, so a cd counts), else the focused card's folder, else where pylon was started.
+        string DefaultWorkspaceFolder()
+        {
+            if (focusedPane is { } pane)
+            {
+                string? atPrompt;
+                lock (renderLock)
+                {
+                    atPrompt = pane.Buffer.ShellPromptFolder();
+                }
+
+                if (atPrompt is not null && Directory.Exists(atPrompt)) return atPrompt;
+                if (Directory.Exists(pane.WorkingDirectory)) return pane.WorkingDirectory;
+            }
+
+            return Environment.CurrentDirectory;
+        }
+
+        // The last two folders of a path: the prompt line is one row, and the typed text has to fit beside it.
+        static string ShortFolder(string folder)
+        {
+            var parts = folder.TrimEnd('\\', '/').Split('\\', '/');
+            return parts.Length <= 3 ? folder : $"…\\{parts[^2]}\\{parts[^1]}";
+        }
+
+        // Ctrl+B Shift+N: registers a folder as a workspace (what the desktop's "작업공간 추가" does) and opens it.
+        // The running app owns state.json, so it registers the folder when it's up; otherwise this process does.
+        async Task AddWorkspaceAsync(string typed, string baseFolder)
+        {
+            string folder;
+            try
+            {
+                var text = typed.Trim().Trim('"');
+                if (text == "~" || text.StartsWith("~\\", StringComparison.Ordinal) || text.StartsWith("~/", StringComparison.Ordinal))
+                {
+                    text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + text[1..];
+                }
+
+                folder = Path.GetFullPath(text.Length == 0 ? baseFolder : text, baseFolder); // a relative path is relative to the shell
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                pendingPrompt = ("작업공간 추가", $"폴더 경로가 올바르지 않습니다: {typed}", null);
+                dirty = true;
+                return;
+            }
+
+            pendingPrompt = ("작업공간 추가", $"'{folder}' 추가하는 중…", null);
+            dirty = true;
+
+            AgentHookEventResponse response;
+            try
+            {
+                var request = new AgentHookEventRequest(AgentReviewRules.AddWorkspaceEvent, Cwd: folder);
+                var fromApp = await AgentReviewNotifier.SendRequestToAppAsync(request);
+                if (fromApp is null)
+                {
+                    var localState = new WorkspaceStateService(new GitService(), seedData: null, new BotHarnessService(), new JsonAppStateStore());
+                    fromApp = AgentHookProcessor.AddWorkspace(localState, request);
+                    if (fromApp.Matched) localState.PersistNow(); // no app to save it for us
+                }
+
+                response = fromApp;
+            }
+            catch (Exception ex)
+            {
+                response = new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: $"작업공간을 추가하지 못했습니다: {ex.Message}");
+            }
+
+            pendingPrompt = ("작업공간 추가", response.Message ?? string.Empty, null);
+            dirty = true;
+            if (!response.Matched) return;
+
+            var key = !string.IsNullOrWhiteSpace(response.WorktreeId) ? AgentActivityBoard.WorktreeKey(response.WorktreeId)
+                : !string.IsNullOrWhiteSpace(response.ProjectId) ? AgentActivityBoard.ProjectKey(response.ProjectId)
+                : null;
+            if (key is not null) await OpenWhenListedAsync(key);
         }
 
         void DetachAllPanes(TuiTileNode? node)
@@ -2026,7 +2114,12 @@ internal static class PylonTuiApp
             if (textInput is { } input)
             {
                 sb.Append($"\x1b[{height};{wsX + 1}H\x1b[46;30m");
-                sb.Append(PadOrTruncatePlain($" {input.Title}: {input.Text}▏  [Enter] 확인  [Esc] 취소", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
+                var barWidth = Math.Max(1, Math.Min(wsW, width - wsX) - 1);
+                var head = $" {input.Title}: ";
+                const string InputKeys = "▏  [Enter] 확인  [Esc] 취소";
+                // A long text (a folder path) keeps its end in view: that is where the typing happens.
+                var typedText = TailThatFits(input.Text.ToString(), barWidth - DisplayCols(head) - DisplayCols(InputKeys));
+                sb.Append(PadOrTruncatePlain(head + typedText + InputKeys, barWidth));
                 sb.Append("\x1b[0m");
             }
             else if (pendingPrompt is { } prompt)
@@ -2043,14 +2136,14 @@ internal static class PylonTuiApp
             {
                 // Only across the workspace area, never over the sidebar.
                 sb.Append($"\x1b[{height};{wsX + 1}H\x1b[44;97m");
-                sb.Append(PadOrTruncatePlain(" [Ctrl+B]  v 세로분할 · - 가로분할 · x 닫기 · ↑↓←→ 포커스 · w 작업공간 · a 에이전트 · L 사이드바 · Q 종료 · Esc 취소", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
+                sb.Append(PadOrTruncatePlain(" [Ctrl+B]  v 세로분할 · - 가로분할 · x 닫기 · ↑↓←→ 포커스 · w 작업공간 · a 에이전트 · Shift+N 작업공간 추가 · L 사이드바 · Q 종료 · Esc 취소", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
                 sb.Append("\x1b[0m");
             }
             else if (navSection is not null)
             {
                 sb.Append($"\x1b[{height};{wsX + 1}H\x1b[44;97m");
                 var walkLabel = navSection == "ws" ? " [작업공간 이동]" : " [에이전트 이동]";
-                sb.Append(PadOrTruncatePlain(walkLabel + "  ↑↓ 다음 · Enter / Esc 끝", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
+                sb.Append(PadOrTruncatePlain(walkLabel + "  ↑↓ 고르기 · Enter 전환 · Esc 취소", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
                 sb.Append("\x1b[0m");
             }
 
@@ -2421,7 +2514,7 @@ internal static class PylonTuiApp
                         {
                             if (typing.Text.Length > 0) typing.Text.Length--;
                         }
-                        else if (!char.IsControl(rec.KeyEvent.UnicodeChar) && typing.Text.Length < 120)
+                        else if (!char.IsControl(rec.KeyEvent.UnicodeChar) && typing.Text.Length < 260)
                         {
                             typing.Text.Append(rec.KeyEvent.UnicodeChar);
                         }
@@ -2474,21 +2567,41 @@ internal static class PylonTuiApp
                         var delta = vk is Win32Console.VK_UP or Win32Console.VK_LEFT || scan is Win32Console.SCAN_UP or Win32Console.SCAN_LEFT ? -1
                             : vk is Win32Console.VK_DOWN or Win32Console.VK_RIGHT || scan is Win32Console.SCAN_DOWN or Win32Console.SCAN_RIGHT ? 1
                             : 0;
+                        // The list can be reloaded during the walk, so the row is looked up by key each time.
+                        int RowOf(int index) => index < 0 || index >= navKeys.Count ? -1 : entries.FindIndex(en =>
+                            en.Section == navSection && !en.IsHeader && string.Equals(en.BoardKey, navKeys[index], StringComparison.OrdinalIgnoreCase));
+
                         if (delta == 0)
                         {
-                            navSection = null; // Enter, Esc or any other key ends the walk
+                            var chosen = vk == Win32Console.VK_RETURN ? RowOf(navIndex) : -1;
+                            navSection = null;
+                            if (navHidSidebar)
+                            {
+                                showSidebar = false;
+                                navHidSidebar = false;
+                                SyncAllPaneSizes();
+                            }
+
+                            if (chosen >= 0)
+                            {
+                                selectedIndex = chosen;
+                                AttachEntry(entries[chosen]); // Enter: switch to it
+                            }
+                            else if (navStartIndex >= 0 && navStartIndex < entries.Count)
+                            {
+                                selectedIndex = navStartIndex; // Esc or any other key: nothing changes
+                            }
+
                             if (focusedPane is not null) focus = FocusRegion.Terminal;
                             dirty = true;
                             continue;
                         }
 
                         navIndex = KeyboardNavOrder.Step(navKeys.Count, navIndex, delta);
-                        var target = navIndex < 0 ? -1 : entries.FindIndex(en =>
-                            en.Section == navSection && !en.IsHeader && string.Equals(en.BoardKey, navKeys[navIndex], StringComparison.OrdinalIgnoreCase));
+                        var target = RowOf(navIndex);
                         if (target >= 0)
                         {
-                            selectedIndex = target;
-                            AttachEntry(entries[target]);
+                            selectedIndex = target; // only the highlight moves
                         }
 
                         dirty = true;
@@ -2544,6 +2657,28 @@ internal static class PylonTuiApp
                                 .ToList();
                             var current = selectedIndex >= 0 && selectedIndex < entries.Count ? entries[selectedIndex].BoardKey : focusedPane?.BoardKey;
                             navIndex = navKeys.FindIndex(k => string.Equals(k, current, StringComparison.OrdinalIgnoreCase));
+                            navStartIndex = selectedIndex;
+                            if (!showSidebar)
+                            {
+                                // The walk happens in the sidebar: show it until the walk ends.
+                                showSidebar = true;
+                                navHidSidebar = true;
+                                SyncAllPaneSizes();
+                            }
+
+                            dirty = true;
+                            continue;
+                        }
+
+                        // Shift+N: add a workspace. There is no folder picker here, so the folder is typed on one line;
+                        // left empty it is where the focused shell stands (the user cd'd there), else that card's folder.
+                        // The desktop app does the same with its dialog (ExecutePrefixCommand "addWorkspace").
+                        if ((vk == Win32Console.VK_N || scan == Win32Console.SCAN_N) &&
+                            (ke.dwControlKeyState & Win32Console.SHIFT_PRESSED) != 0)
+                        {
+                            var baseFolder = DefaultWorkspaceFolder();
+                            textInput = ($"추가할 작업공간 폴더 (비우면 {ShortFolder(baseFolder)})", new StringBuilder(),
+                                typed => AddWorkspaceAsync(typed, baseFolder));
                             dirty = true;
                             continue;
                         }
@@ -2711,6 +2846,27 @@ internal static class PylonTuiApp
     private static string NormalizePath(string path) =>
         WorkspacePath.Normalize(path) is { Length: > 0 } normalized ? normalized : Environment.CurrentDirectory;
 
+    private static int DisplayCols(string text) => text.Sum(ch => IsWideChar(ch) ? 2 : 1);
+
+    /// <summary>The end of <paramref name="text"/> that fits in <paramref name="cols"/> screen columns ("…" marks a cut start).</summary>
+    private static string TailThatFits(string text, int cols)
+    {
+        if (DisplayCols(text) <= cols)
+        {
+            return text;
+        }
+
+        var used = 1; // the "…"
+        var start = text.Length;
+        while (start > 0 && used + (IsWideChar(text[start - 1]) ? 2 : 1) <= cols)
+        {
+            start--;
+            used += IsWideChar(text[start]) ? 2 : 1;
+        }
+
+        return cols < 1 ? string.Empty : "…" + text[start..];
+    }
+
     private static string TruncatePlain(string text, int maxWidth, out int usedCols)
     {
         usedCols = 0;
@@ -2865,6 +3021,7 @@ internal static class PylonTuiApp
         public const ushort VK_R = 0x52;
         public const ushort VK_V = 0x56;
         public const ushort VK_W = 0x57;
+        public const ushort VK_N = 0x4E;
         public const ushort VK_A = 0x41;
         public const ushort VK_X = 0x58;
         public const ushort VK_SUBTRACT = 0x6D;
@@ -2879,6 +3036,7 @@ internal static class PylonTuiApp
         public const ushort SCAN_L = 0x26;
         public const ushort SCAN_X = 0x2D;
         public const ushort SCAN_V = 0x2F;
+        public const ushort SCAN_N = 0x31;
         public const ushort SCAN_B = 0x30;
         public const ushort SCAN_UP = 0x48;
         public const ushort SCAN_NUM_MINUS = 0x4A;

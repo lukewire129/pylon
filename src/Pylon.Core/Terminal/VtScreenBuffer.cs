@@ -253,6 +253,29 @@ public sealed class VtScreenBuffer
         return line.StartsWith("PS ", StringComparison.Ordinal) && line.EndsWith('>');
     }
 
+    /// <summary>
+    /// The folder the PowerShell prompt on the cursor line names ("PS C:\path> git st" gives C:\path), so a
+    /// shell the user moved with cd reports where it stands now. Null when the line is not such a prompt
+    /// (an agent or another program owns the screen, a custom prompt, a path too long for one line).
+    /// </summary>
+    public string? ShellPromptFolder()
+    {
+        if (IsAlternateScreen)
+        {
+            return null;
+        }
+
+        var line = GetRowText(CursorRow);
+        var end = line.IndexOf('>'); // never part of a Windows path
+        if (!line.StartsWith("PS ", StringComparison.Ordinal) || end < 0)
+        {
+            return null;
+        }
+
+        var folder = line[3..end].Trim();
+        return Path.IsPathFullyQualified(folder) ? folder : null;
+    }
+
     public void Feed(string chunk)
     {
         if (string.IsNullOrEmpty(chunk))

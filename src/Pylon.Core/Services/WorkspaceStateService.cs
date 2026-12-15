@@ -1726,6 +1726,12 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         _appStateStore.Save(snapshot);
     }
 
+    /// <summary>
+    /// Writes the current state to disk now. For a process with no shell around the service (the TUI while the
+    /// desktop app is closed): there nobody listens to <see cref="StateChanged"/> and saves on its behalf.
+    /// </summary>
+    public void PersistNow() => PersistIfStoreConfigured();
+
     private void PersistIfStoreConfigured()
     {
         if (_appStateStore is null)

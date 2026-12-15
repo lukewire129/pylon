@@ -20,7 +20,7 @@ public class KeyboardNavTests
         Assert.Equal(expected, KeyboardNavOrder.Step(count, current, delta));
 
     [Fact]
-    public async Task Walking_workspaces_opens_them_in_sidebar_order_and_ends_back_in_the_terminal()
+    public async Task Walking_workspaces_only_moves_the_mark_and_Enter_switches()
     {
         var root = Directory.CreateTempSubdirectory("pylon-nav-");
         try
@@ -46,20 +46,49 @@ public class KeyboardNavTests
             string? Selected() => string.IsNullOrEmpty(shell.Sidebar.SelectedWorktreeId) ? shell.Sidebar.SelectedProjectId : shell.Sidebar.SelectedWorktreeId;
             string Id(int i) => order[i].Worktree?.Id ?? order[i].Project.Id;
 
+            string? Marked() => shell.Sidebar.NavCursorWorktreeId ?? shell.Sidebar.NavCursorProjectId;
+            var selectedBefore = Selected();
+            var tabsBefore = shell.Workspace.Tabs.Count;
+
             shell.ExecutePrefixCommand("navWorkspaces");
             Assert.True(shell.IsKeyboardNavActive);
 
+            // The arrows walk the sidebar order and wrap around, but open nothing and select nothing.
             foreach (var (delta, expected) in new[] { (1, 0), (1, 1), (1, 2), (1, 0), (-1, 2) })
             {
                 shell.StepKeyboardNav(delta);
                 await Task.Delay(50);
-                Assert.Equal(Id(expected), Selected());
-                var terminal = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
-                Assert.True(WorkspacePath.IsSame(terminal.InitialWorkingDirectory, order[expected].Worktree?.Path ?? order[expected].Project.RootPath));
+                Assert.Equal(Id(expected), Marked());
+                Assert.Equal(selectedBefore, Selected());
+                Assert.Equal(tabsBefore, shell.Workspace.Tabs.Count);
             }
 
+            // Esc (or any other key): the mark goes away and nothing changed.
             shell.EndKeyboardNav();
+            await Task.Delay(50);
             Assert.False(shell.IsKeyboardNavActive);
+            Assert.Null(Marked());
+            Assert.Equal(selectedBefore, Selected());
+            Assert.Equal(tabsBefore, shell.Workspace.Tabs.Count);
+
+            // Enter: the marked workspace is opened.
+            shell.ExecutePrefixCommand("navWorkspaces");
+            shell.StepKeyboardNav(1);
+            shell.StepKeyboardNav(1);
+            var target = Marked();
+            Assert.NotNull(target);
+            Assert.NotEqual(selectedBefore, target);
+            var targetIndex = Enumerable.Range(0, order.Count).Single(i => Id(i) == target);
+
+            shell.EndKeyboardNav(commit: true);
+            await Task.Delay(50);
+            Assert.False(shell.IsKeyboardNavActive);
+            Assert.Null(Marked());
+            Assert.Equal(target, Selected());
+            var terminal = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            Assert.True(WorkspacePath.IsSame(terminal.InitialWorkingDirectory,
+                order[targetIndex].Worktree?.Path ?? order[targetIndex].Project.RootPath));
+
             shell.Shutdown(); // releases the folder watchers before the temp folder is deleted
         }
         finally

@@ -593,23 +593,28 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _dispatcher.Invoke(() => IsPrefixModeActive = active);
     }
 
-    /// <summary>Ctrl+B w / a: the arrow keys now walk workspaces / agents (the window takes the keyboard meanwhile).</summary>
+    /// <summary>
+    /// Ctrl+B w / a: the arrow keys move a mark through the sidebar's workspaces / agents (the window takes the
+    /// keyboard meanwhile). Enter switches to the marked one; Esc or any other key leaves everything as it was.
+    /// Nothing is opened on the way: passing over a workspace must not start its terminal, resume its agent or
+    /// mark a finished run as seen. The `pylon` TUI works the same way.
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsKeyboardNavActive))]
     [NotifyPropertyChangedFor(nameof(KeyboardNavHint))]
     private KeyboardNavMode _keyboardNav;
 
-    // The walk goes through the list as it was when the mode started: opening a worktree of another work
-    // switches the scope (the sidebar shrinks), and opening a finished agent re-sorts the agent groups.
+    // The list as it was when the mode started, so a refresh in between cannot move the mark.
     private IReadOnlyList<(ProjectModel Project, WorktreeModel? Worktree)> _workspaceNavOrder = [];
     private List<string> _agentNavKeys = [];
     private int _navIndex = -1;
+    private bool _navShowedSidebar; // the sidebar was hidden and is shown only for the walk
 
     public bool IsKeyboardNavActive => KeyboardNav != KeyboardNavMode.None;
 
     public string KeyboardNavHint => KeyboardNav == KeyboardNavMode.Agents
-        ? "에이전트 이동  ↑ ↓  ·  Enter / Esc 끝"
-        : "작업공간 이동  ↑ ↓  ·  Enter / Esc 끝";
+        ? "에이전트 이동  ↑ ↓ 고르기  ·  Enter 전환  ·  Esc 취소"
+        : "작업공간 이동  ↑ ↓ 고르기  ·  Enter 전환  ·  Esc 취소";
 
     public void StartKeyboardNav(KeyboardNavMode mode)
     {
@@ -620,7 +625,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         if (mode == KeyboardNavMode.Workspaces)
         {
-            _workspaceNavOrder = KeyboardNavOrder.Workspaces(Sidebar.GroupedProjects);
+            // A collapsed section is skipped, like a collapsed group: its rows are not on screen to be marked.
+            _workspaceNavOrder = KeyboardNavOrder.Workspaces(
+                Sidebar.IsScratchExpanded ? Sidebar.ScratchPads : [], Sidebar.GroupedProjects);
             _navIndex = _workspaceNavOrder.ToList().FindIndex(w => IsSelected(w.Project.Id, w.Worktree?.Id));
         }
         else if (mode == KeyboardNavMode.Agents)
@@ -629,6 +636,15 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             _agentNavKeys = agents.Select(a => a.Key).ToList();
             _navIndex = agents.FindIndex(a => IsSelected(a.ProjectId, a.WorktreeId));
         }
+
+        if (mode != KeyboardNavMode.None && !IsLeftSidebarVisible)
+        {
+            // The walk happens in the sidebar: show it until the walk ends.
+            IsLeftSidebarVisible = true;
+            _navShowedSidebar = true;
+        }
+
+        ShowNavCursor();
     }
 
     public void StepKeyboardNav(int delta)
@@ -636,41 +652,72 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         if (KeyboardNav == KeyboardNavMode.Workspaces)
         {
             _navIndex = KeyboardNavOrder.Step(_workspaceNavOrder.Count, _navIndex, delta);
-            if (_navIndex < 0)
-            {
-                return;
-            }
-
-            if (_workspaceNavOrder[_navIndex].Worktree is { } worktree)
-            {
-                Sidebar.SelectWorktreeCommand.Execute(worktree);
-            }
-            else
-            {
-                Sidebar.SelectProjectCommand.Execute(_workspaceNavOrder[_navIndex].Project);
-            }
         }
         else if (KeyboardNav == KeyboardNavMode.Agents)
         {
             _navIndex = KeyboardNavOrder.Step(_agentNavKeys.Count, _navIndex, delta);
-            var key = _navIndex < 0 ? null : _agentNavKeys[_navIndex];
-            var agent = Sidebar.AgentActivityGroups.SelectMany(g => g.Items)
-                .FirstOrDefault(a => string.Equals(a.Key, key, StringComparison.OrdinalIgnoreCase));
-            if (agent is not null)
-            {
-                Sidebar.SelectAgentActivityCommand.Execute(agent);
-            }
+        }
+
+        ShowNavCursor(); // only the mark moves
+    }
+
+    private void ShowNavCursor()
+    {
+        if (KeyboardNav == KeyboardNavMode.Workspaces && _navIndex >= 0 && _navIndex < _workspaceNavOrder.Count)
+        {
+            var (project, worktree) = _workspaceNavOrder[_navIndex];
+            Sidebar.SetNavCursor(projectId: worktree is null ? project.Id : null, worktreeId: worktree?.Id);
+        }
+        else if (KeyboardNav == KeyboardNavMode.Agents && _navIndex >= 0 && _navIndex < _agentNavKeys.Count)
+        {
+            Sidebar.SetNavCursor(agentKey: _agentNavKeys[_navIndex]);
+        }
+        else
+        {
+            Sidebar.SetNavCursor();
         }
     }
 
-    public void EndKeyboardNav()
+    /// <param name="commit">True for Enter: switch to the marked workspace / agent. False: change nothing.</param>
+    public void EndKeyboardNav(bool commit = false)
     {
         if (!IsKeyboardNavActive)
         {
             return;
         }
 
+        var mode = KeyboardNav;
+        var index = _navIndex;
+        Sidebar.SetNavCursor();
+        // Leave the mode first: while it is on, a newly shown terminal is kept from taking the keyboard.
         KeyboardNav = KeyboardNavMode.None;
+        if (_navShowedSidebar)
+        {
+            _navShowedSidebar = false;
+            IsLeftSidebarVisible = false;
+        }
+
+        if (commit && mode == KeyboardNavMode.Workspaces && index >= 0 && index < _workspaceNavOrder.Count)
+        {
+            if (_workspaceNavOrder[index].Worktree is { } worktree)
+            {
+                Sidebar.SelectWorktreeCommand.Execute(worktree);
+            }
+            else
+            {
+                Sidebar.SelectProjectCommand.Execute(_workspaceNavOrder[index].Project);
+            }
+        }
+        else if (commit && mode == KeyboardNavMode.Agents && index >= 0 && index < _agentNavKeys.Count)
+        {
+            var agent = Sidebar.AgentActivityGroups.SelectMany(g => g.Items)
+                .FirstOrDefault(a => string.Equals(a.Key, _agentNavKeys[index], StringComparison.OrdinalIgnoreCase));
+            if (agent is not null)
+            {
+                Sidebar.SelectAgentActivityCommand.Execute(agent);
+            }
+        }
+
         var terminal = Workspace.ActiveTab as TerminalTabViewModel;
         (terminal?.FocusedPane ?? terminal)?.RequestTerminalFocus();
     }
@@ -729,6 +776,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             case "newWork":
                 OpenQuickNewWork();
                 break;
+            case "addWorkspace":
+                Sidebar.OpenAddProjectDialogCommand.Execute(null);
+                break;
             case "prevWork":
                 SelectAdjacentScope(-1);
                 break;
@@ -758,6 +808,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 break;
             case "navEnd":
                 EndKeyboardNav();
+                break;
+            case "navCommit":
+                EndKeyboardNav(commit: true);
                 break;
         }
     }

@@ -401,6 +401,11 @@
             return;
           }
 
+          if (code === 'KeyN' && ev.shiftKey) {
+            postToHost({ type: 'shellAction', action: 'addWorkspace' });
+            return;
+          }
+
           if (code === 'KeyN') {
             postToHost({ type: 'navigateTab', direction: 'next' });
             return;
@@ -426,7 +431,7 @@
             return;
           }
 
-          // Arrow-key walk through workspaces / agents; the window takes the keyboard until Enter / Esc.
+          // Pick a workspace / agent with the arrow keys; the window takes the keyboard until Enter (switch) or Esc (cancel).
           if (code === 'KeyW') {
             postToHost({ type: 'shellAction', action: 'navWorkspaces' });
             return;
