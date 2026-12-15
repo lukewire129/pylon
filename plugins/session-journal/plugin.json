@@ -1,4 +1,5 @@
 {
+  "pylon": 1,
   "id": "session-journal",
   "name": "세션 브리핑",
   "version": "0.0.1",

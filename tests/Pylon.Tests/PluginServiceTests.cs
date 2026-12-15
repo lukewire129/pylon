@@ -22,7 +22,7 @@ public sealed class PluginServiceTests : IDisposable
         Directory.CreateDirectory(folder);
         File.WriteAllText(
             Path.Combine(folder, "plugin.json"),
-            json ?? $$"""{ "id": "{{id}}", "name": "Plugin {{id}}", "version": "1.0.0", "run": { "command": "node", "args": ["main.js"] } }""");
+            json ?? $$"""{ "pylon": 1, "id": "{{id}}", "name": "Plugin {{id}}", "version": "1.0.0", "run": { "command": "node", "args": ["main.js"] } }""");
         File.WriteAllText(Path.Combine(folder, "main.js"), "// plugin");
         return folder;
     }
@@ -307,7 +307,7 @@ public sealed class PluginServiceTests : IDisposable
         Assert.False(service.Plugins.Single().HasUpdate);
 
         // The catalog publishes a new version: flagged, but still not applied.
-        WriteRemotePlugin("sample", """{ "id": "sample", "version": "1.1.0", "run": { "command": "node", "args": ["main.js"] } }""");
+        WriteRemotePlugin("sample", """{ "pylon": 1, "id": "sample", "version": "1.1.0", "run": { "command": "node", "args": ["main.js"] } }""");
         catalog.Refresh();
         service.Refresh();
         Assert.True(service.Plugins.Single().HasUpdate);
@@ -387,13 +387,86 @@ public sealed class PluginServiceTests : IDisposable
     [InlineData("https://github.com/lukewire129/pylon", RepoHostKind.GitHub, "github.com", "lukewire129/pylon", null)]
     [InlineData("https://github.com/lukewire129/pylon.git#dev", RepoHostKind.GitHub, "github.com", "lukewire129/pylon", "dev")]
     [InlineData("lukewire129/pylon", RepoHostKind.GitHub, "github.com", "lukewire129/pylon", null)]
-    [InlineData("https://github.com/o/r/tree/main/plugins", RepoHostKind.GitHub, "github.com", "o/r", null)]
+    [InlineData("https://github.com/o/r/tree/main/plugins", RepoHostKind.GitHub, "github.com", "o/r", "main")]
     [InlineData("https://git.example.com/group/sub/proj", RepoHostKind.GitLab, "git.example.com", "group/sub/proj", null)]
-    [InlineData("https://gitlab.com/g/p/-/tree/main", RepoHostKind.GitLab, "gitlab.com", "g/p", null)]
+    [InlineData("https://gitlab.com/g/p/-/tree/main", RepoHostKind.GitLab, "gitlab.com", "g/p", "main")]
     public void RepoLocation_ParsesGitHubAndGitLabAddresses(string input, RepoHostKind kind, string host, string path, string? gitRef)
     {
         Assert.True(RepoLocation.TryParse(input, out var location, out var error), error);
         Assert.Equal((kind, host, path, gitRef), (location!.Kind, location.Host, location.Path, location.Ref));
+        Assert.Equal("", location.Folder);
+        Assert.Equal("plugins", location.PluginsDirectory);
+    }
+
+    [Theory]
+    [InlineData("https://github.com/o/r/tree/dev/tools/pylon", "o/r", "dev", "tools/pylon")]
+    [InlineData("https://github.com/o/r/tree/dev/tools/pylon/plugins", "o/r", "dev", "tools/pylon")]
+    [InlineData("https://github.com/o/r/tree/dev/tools/pylon#v2", "o/r", "v2", "tools/pylon")]
+    [InlineData("o/r/tree/main/sub", "o/r", "main", "sub")]
+    [InlineData("https://gitlab.com/g/s/p/-/tree/main/tools/pylon", "g/s/p", "main", "tools/pylon")]
+    [InlineData("https://gitlab.com/g/p/-/tree/main/plugins", "g/p", "main", "")]
+    [InlineData("https://github.com/o/r?dir=tools/pylon#feature/x", "o/r", "feature/x", "tools/pylon")]
+    [InlineData("https://github.com/o/r/blob/main/README.md", "o/r", null, "")]
+    public void RepoLocation_ReadsBranchAndFolderFromTreeLinks(string input, string path, string? gitRef, string folder)
+    {
+        Assert.True(RepoLocation.TryParse(input, out var location, out var error), error);
+        Assert.Equal((path, gitRef, folder), (location!.Path, location.Ref, location.Folder));
+        Assert.Equal(folder.Length == 0 ? "plugins" : folder + "/plugins", location.PluginsDirectory);
+
+        // sources.json stores Url: it must read back as the same place.
+        Assert.True(RepoLocation.TryParse(location.Url, out var again, out error), error);
+        Assert.Equal(location, again);
+    }
+
+    [Theory]
+    [InlineData("o/r/tree/main/../secret")]
+    [InlineData("https://github.com/o/r/tree/--evil/sub")]
+    [InlineData("https://github.com/o/r?dir=a/../../b")]
+    [InlineData("https://github.com/o/r?dir=-x")]
+    public void RepoLocation_RejectsUnsafeTreeLinks(string input)
+        => Assert.False(RepoLocation.TryParse(input, out _, out _));
+
+    [Fact]
+    public void Catalog_ReadsPluginsFromTheFolderOfATreeLink()
+    {
+        WritePlugin("nested", dir: Path.Combine(RemoteRoot, "tools", "pylon", "plugins"));
+        WriteRemotePlugin("rootone");
+        var catalog = new PluginCatalog(Path.Combine(_root, "catalog"), runner: null,
+            repoFactory: (_, _) => new DirectoryRepo(RemoteRoot),
+            defaultSourceUrl: "https://github.com/test/plugins/tree/main/tools/pylon");
+        catalog.Refresh();
+        using var service = CreateService(new FakeLauncher(), catalog: catalog);
+        service.Refresh();
+
+        Assert.Equal("nested", service.Plugins.Single().Id);
+        Assert.True(service.Install("nested").Succeeded);
+        Assert.True(File.Exists(Path.Combine(PluginsDir, "nested", "main.js")));
+        Assert.True(File.Exists(Path.Combine(PluginsDir, "nested", "plugin.json")));
+    }
+
+    [Fact]
+    public void Catalog_OffersOnlyManifestsWithThePylonSignature()
+    {
+        WriteRemotePlugin("ours");
+        WriteRemotePlugin("other-tool", """{ "id": "other-tool", "version": "1.0.0", "run": { "command": "node", "args": ["main.js"] } }""");
+        var catalog = CreateCatalog();
+        catalog.Refresh();
+
+        Assert.Equal("ours", catalog.Plugins.Single().Id);
+    }
+
+    [Fact]
+    public void Manifest_Signature_IsReadAndChecked()
+    {
+        PluginManifestParseResult Parse(string signature) => PluginManifestParser.Parse(
+            $$"""{ {{signature}} "id": "hello", "run": { "command": "node", "args": ["main.js"] } }""", Path.Combine(_root, "hello"));
+
+        Assert.Equal(1, Parse("\"pylon\": 1,").Manifest!.Signature);
+        // Installed plugins from before the signature keep working: only the catalog asks for it.
+        Assert.Equal(0, Parse("").Manifest!.Signature);
+        Assert.Null(Parse("\"pylon\": \"yes\",").Manifest);
+        Assert.Null(Parse("\"pylon\": 0,").Manifest);
+        Assert.Contains("더 새 Pylon", Parse("\"pylon\": 99,").Error);
     }
 
     [Theory]

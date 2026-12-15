@@ -61,7 +61,9 @@ public sealed record PluginManifest(
     IReadOnlyList<PluginConfigField>? Config = null,
     IReadOnlyList<PluginToolRequirement>? Tools = null,
     string? Image = null,
-    string? Discover = null)
+    string? Discover = null,
+    /// <summary>The "pylon" number of plugin.json: says the file is a Pylon plugin and which manifest format it follows. 0 = not given.</summary>
+    int Signature = 0)
 {
     public IReadOnlyList<PluginConfigField> ConfigFields => Config ?? [];
     public IReadOnlyList<PluginToolRequirement> ToolRequirements => Tools ?? [];
@@ -76,6 +78,12 @@ public static partial class PluginManifestParser
 {
     public const string FileName = "plugin.json";
     public const int DefaultMinNodeMajor = 22;
+
+    /// <summary>The key that marks a plugin.json as a Pylon plugin, e.g. <c>"pylon": 1</c>.</summary>
+    public const string SignatureKey = "pylon";
+
+    /// <summary>The newest manifest format this build reads.</summary>
+    public const int CurrentSignature = 1;
 
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,39}$", RegexOptions.Compiled)]
     private static partial Regex IdRegex();
@@ -126,6 +134,21 @@ public static partial class PluginManifestParser
             if (root.ValueKind != JsonValueKind.Object)
             {
                 return new(null, $"{FileName}의 최상위는 객체여야 합니다.");
+            }
+
+            // Other tools use a plugin.json too; "pylon": <format> is what says this one is ours.
+            var signature = 0;
+            if (root.TryGetProperty(SignatureKey, out var sig))
+            {
+                if (sig.ValueKind != JsonValueKind.Number || !sig.TryGetInt32(out signature) || signature < 1)
+                {
+                    return new(null, $"\"{SignatureKey}\" 값은 1 이상의 정수여야 합니다.");
+                }
+
+                if (signature > CurrentSignature)
+                {
+                    return new(null, $"이 플러그인은 더 새 Pylon이 필요합니다. (\"{SignatureKey}\": {signature})");
+                }
             }
 
             var id = GetString(root, "id");
@@ -270,7 +293,8 @@ public static partial class PluginManifestParser
                     configFields,
                     tools,
                     ImageRelativePath(root, pluginDir),
-                    discover),
+                    discover,
+                    signature),
                 null);
         }
     }

@@ -1,4 +1,5 @@
 {
+  "pylon": 1,
   "id": "repo-watch",
   "name": "레포지토리 알림",
   "version": "0.0.1",

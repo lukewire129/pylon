@@ -301,8 +301,8 @@ public sealed class PluginCatalog : IPluginCatalog
     {
         var repo = _repoFactory(_runner, location);
         var gitRef = repo.ResolveRef();
-        var files = repo.ListFiles(RemoteDirectory, gitRef);
-        var prefix = RemoteDirectory + "/";
+        var files = repo.ListFiles(location.PluginsDirectory, gitRef);
+        var prefix = location.PluginsDirectory + "/";
         var plugins = new List<CatalogPlugin>();
 
         foreach (var group in files.GroupBy(f => f.Path[prefix.Length..].Split('/')[0], StringComparer.Ordinal).Take(MaxPluginsPerSource))
@@ -322,6 +322,11 @@ public sealed class PluginCatalog : IPluginCatalog
                 if (parsed.Manifest is not { } manifest)
                 {
                     continue;
+                }
+
+                if (manifest.Signature == 0)
+                {
+                    continue; // no "pylon" key: a plugin.json of some other tool, not ours to offer
                 }
 
                 var stamp = Stamp(group);
@@ -366,7 +371,7 @@ public sealed class PluginCatalog : IPluginCatalog
             return null;
         }
 
-        var remote = files.FirstOrDefault(f => string.Equals(f.Path, $"{RemoteDirectory}/{manifest.Id}/{manifest.Image.Replace('\\', '/')}", StringComparison.Ordinal));
+        var remote = files.FirstOrDefault(f => string.Equals(f.Path, $"{location.PluginsDirectory}/{manifest.Id}/{manifest.Image.Replace('\\', '/')}", StringComparison.Ordinal));
         if (remote is null || (remote.Size > MaxImageBytes && remote.Size != 0))
         {
             return null;
@@ -412,7 +417,7 @@ public sealed class PluginCatalog : IPluginCatalog
             return new CatalogOperationResult(false, "등록되지 않은 소스입니다.");
         }
 
-        var prefix = $"{RemoteDirectory}/{plugin.Id}/";
+        var prefix = $"{location.PluginsDirectory}/{plugin.Id}/";
         var files = plugin.Files.Where(f => f.Path.StartsWith(prefix, StringComparison.Ordinal)).ToList();
         if (files.Count == 0 || files.Count > MaxFilesPerPlugin)
         {
