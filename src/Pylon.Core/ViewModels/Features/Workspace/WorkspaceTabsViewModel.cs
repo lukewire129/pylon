@@ -205,6 +205,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                 {
                     _tileTree.DetachLeaf(AreaKeyOf(item), item);
                     _splitAssignedTabs.Remove(item);
+                    RemoveFromLastActiveTabByProject(item);
                     PrimaryTabs.Remove(item);
                     SplitTabs.Remove(item);
                 }
@@ -225,6 +226,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                         {
                             _splitAssignedTabs.Add(newTab);
                         }
+
+                        ReplaceInLastActiveTabByProject(oldTab, newTab);
 
                         var primaryIdx = PrimaryTabs.IndexOf(oldTab);
                         if (primaryIdx >= 0)
@@ -248,6 +251,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             case NotifyCollectionChangedAction.Reset:
                 _tileTree.ClearAll();
                 _splitAssignedTabs.Clear();
+                _lastActiveTabByProject.Clear();
                 PrimaryTabs.Clear();
                 SplitTabs.Clear();
                 SplitTab = null;
@@ -256,6 +260,48 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
         RefreshActiveTileRoot();
         OnPropertyChanged(nameof(HasSplitTab));
+    }
+
+    private void RemoveFromLastActiveTabByProject(WorkspaceTabViewModel tab)
+    {
+        List<string>? keysToRemove = null;
+        foreach (var pair in _lastActiveTabByProject)
+        {
+            if (ReferenceEquals(pair.Value, tab))
+            {
+                keysToRemove ??= new List<string>();
+                keysToRemove.Add(pair.Key);
+            }
+        }
+
+        if (keysToRemove is not null)
+        {
+            foreach (var key in keysToRemove)
+            {
+                _lastActiveTabByProject.Remove(key);
+            }
+        }
+    }
+
+    private void ReplaceInLastActiveTabByProject(WorkspaceTabViewModel oldTab, WorkspaceTabViewModel newTab)
+    {
+        List<string>? keysToUpdate = null;
+        foreach (var pair in _lastActiveTabByProject)
+        {
+            if (ReferenceEquals(pair.Value, oldTab))
+            {
+                keysToUpdate ??= new List<string>();
+                keysToUpdate.Add(pair.Key);
+            }
+        }
+
+        if (keysToUpdate is not null)
+        {
+            foreach (var key in keysToUpdate)
+            {
+                _lastActiveTabByProject[key] = newTab;
+            }
+        }
     }
 
     public void RefreshActiveTileRoot()

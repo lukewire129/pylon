@@ -15,9 +15,11 @@ public partial class MarkdownViewerTabView : UserControl
 {
     private readonly DispatcherTimer _previewDebounceTimer;
     private MarkdownViewerTabViewModel? _boundVm;
+    private bool _isInitializing;
     private bool _isWebViewInitialized;
     private bool _isDocumentLoaded;
     private bool _isSyncingEditorText;
+    private bool _isDisposed;
 
     public MarkdownViewerTabView()
     {
@@ -37,6 +39,11 @@ public partial class MarkdownViewerTabView : UserControl
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         AttachViewModel(DataContext as MarkdownViewerTabViewModel);
         if (App.ThemeService is not null)
         {
@@ -50,9 +57,20 @@ public partial class MarkdownViewerTabView : UserControl
 
         if (!_isWebViewInitialized)
         {
+            if (_isInitializing)
+            {
+                return;
+            }
+
+            _isInitializing = true;
             try
             {
                 await App.WebViewEnvironment.InitializeWebViewAsync(MarkdownWebView, GetCurrentCanvasColor());
+                if (_isDisposed || MarkdownWebView.CoreWebView2 is null)
+                {
+                    return;
+                }
+
                 MarkdownWebView.NavigationCompleted += OnNavigationCompleted;
                 _isWebViewInitialized = true;
             }
@@ -60,6 +78,15 @@ public partial class MarkdownViewerTabView : UserControl
             {
                 return;
             }
+            finally
+            {
+                _isInitializing = false;
+            }
+        }
+
+        if (_isDisposed)
+        {
+            return;
         }
 
         NavigateFullMarkdown();
@@ -67,16 +94,34 @@ public partial class MarkdownViewerTabView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _isDisposed = true;
+        _isDocumentLoaded = false;
         _previewDebounceTimer.Stop();
+        _previewDebounceTimer.Tick -= OnPreviewDebounceTick;
         DetachViewModel();
         if (App.ThemeService is not null)
         {
             App.ThemeService.ThemeChanged -= OnThemeChanged;
         }
+
+        try
+        {
+            MarkdownWebView.NavigationCompleted -= OnNavigationCompleted;
+            MarkdownWebView.Dispose();
+        }
+        catch
+        {
+            // Ignore shutdown disposal races.
+        }
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         AttachViewModel(e.NewValue as MarkdownViewerTabViewModel);
         SyncEditorFromViewModel();
         ApplyViewModeLayout();
@@ -142,6 +187,11 @@ public partial class MarkdownViewerTabView : UserControl
 
     private void OnPreviewContentUpdated(object? sender, EventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         if (_boundVm?.ShowPreview == true)
         {
             _previewDebounceTimer.Stop();
@@ -152,6 +202,11 @@ public partial class MarkdownViewerTabView : UserControl
     private async void OnPreviewDebounceTick(object? sender, EventArgs e)
     {
         _previewDebounceTimer.Stop();
+        if (_isDisposed)
+        {
+            return;
+        }
+
         await PushBodyHtmlOrNavigateAsync();
     }
 
@@ -182,8 +237,18 @@ public partial class MarkdownViewerTabView : UserControl
 
     private void OnThemeChanged(object? sender, AppThemeMode mode)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         Dispatcher.InvokeAsync(async () =>
         {
+            if (_isDisposed)
+            {
+                return;
+            }
+
             ApplyEditorTheme();
             MarkdownWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
             await PushWebViewThemeAsync(mode);
@@ -192,6 +257,11 @@ public partial class MarkdownViewerTabView : UserControl
 
     private async void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         _isDocumentLoaded = e.IsSuccess;
         if (_isDocumentLoaded)
         {
@@ -255,7 +325,7 @@ public partial class MarkdownViewerTabView : UserControl
 
     private void NavigateFullMarkdown()
     {
-        if (_boundVm is null || MarkdownWebView.CoreWebView2 is null)
+        if (_isDisposed || _boundVm is null || MarkdownWebView.CoreWebView2 is null)
         {
             return;
         }
@@ -266,7 +336,7 @@ public partial class MarkdownViewerTabView : UserControl
 
     private async Task PushBodyHtmlOrNavigateAsync()
     {
-        if (_boundVm is null || MarkdownWebView.CoreWebView2 is null)
+        if (_isDisposed || _boundVm is null || MarkdownWebView.CoreWebView2 is null)
         {
             return;
         }
@@ -284,13 +354,16 @@ public partial class MarkdownViewerTabView : UserControl
         }
         catch
         {
-            NavigateFullMarkdown();
+            if (!_isDisposed)
+            {
+                NavigateFullMarkdown();
+            }
         }
     }
 
     private async Task PushWebViewThemeAsync(AppThemeMode mode)
     {
-        if (!_isDocumentLoaded || MarkdownWebView.CoreWebView2 is null)
+        if (_isDisposed || !_isDocumentLoaded || MarkdownWebView.CoreWebView2 is null)
         {
             return;
         }
