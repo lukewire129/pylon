@@ -33,11 +33,13 @@ public static class SafetyScanRunner
 
         foreach (var target in ListTargets(input))
         {
-            if (fileCount >= SafetyScanFiles.MaxFiles || findings.Count >= SafetyScanSchema.MaxFindings * 2)
+            if (fileCount >= SafetyScanFiles.MaxFiles)
             {
                 truncated = true;
                 break;
             }
+
+            KeepMostSevere(findings, ref truncated);
 
             if (target.IsDirectory)
             {
@@ -179,11 +181,13 @@ public static class SafetyScanRunner
 
         foreach (var child in children)
         {
-            if (fileCount >= SafetyScanFiles.MaxFiles || findings.Count >= SafetyScanSchema.MaxFindings * 2)
+            if (fileCount >= SafetyScanFiles.MaxFiles)
             {
                 truncated = true;
                 return;
             }
+
+            KeepMostSevere(findings, ref truncated);
 
             var name = Path.GetFileName(child);
             if (name is "." or "..")
@@ -288,10 +292,10 @@ public static class SafetyScanRunner
 
                 fileCount++;
                 var text = opened.Text ?? "";
-                var found = SafetyScanRules.Inspect(text, LooksLikeMcp(lexicalPath, text));
-                if (found.Count > MaxHitsPerFile)
+                var found = SafetyScanRules.Inspect(text, LooksLikeMcp(lexicalPath, text), out var cut);
+                if (cut || found.Count > MaxHitsPerFile)
                 {
-                    // Some of this file's hits are left out below, so the card must not read as complete.
+                    // Some of this file's hits are left out, here or by the rules, so the card must not read as complete.
                     truncated = true;
                 }
 
@@ -307,6 +311,28 @@ public static class SafetyScanRunner
             default:
                 return;
         }
+    }
+
+    /// <summary>
+    /// A full list does not end the walk, because a file further on can hold something worse.
+    /// The least severe drafts are let go instead. The number of files read still ends the walk.
+    /// The list is cut back a block at a time, so it is not sorted again for every draft.
+    /// </summary>
+    private static void KeepMostSevere(List<SafetyScanDraft> findings, ref bool truncated)
+    {
+        var keep = SafetyScanSchema.MaxFindings * 2;
+        if (findings.Count <= keep + SafetyScanSchema.MaxFindings)
+        {
+            return;
+        }
+
+        var kept = findings
+            .OrderBy(draft => SafetyScanRules.SeverityRank(draft.Severity))
+            .Take(keep)
+            .ToList();
+        findings.Clear();
+        findings.AddRange(kept);
+        truncated = true;
     }
 
     private static void Add(
