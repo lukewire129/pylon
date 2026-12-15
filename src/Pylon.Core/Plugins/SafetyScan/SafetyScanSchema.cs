@@ -74,6 +74,14 @@ public static class SafetyScanSchema
         }
 
         trimmed = new string(trimmed.Where(ch => !char.IsControl(ch)).ToArray()).Trim();
+
+        // TryValidate reads ".." in a name as a path and rejects the whole summary.
+        // A project called "notes..." keeps one dot here so its card still updates.
+        while (trimmed.Contains("..", StringComparison.Ordinal))
+        {
+            trimmed = trimmed.Replace("..", ".", StringComparison.Ordinal);
+        }
+
         if (trimmed.Length == 0)
         {
             trimmed = "project";
