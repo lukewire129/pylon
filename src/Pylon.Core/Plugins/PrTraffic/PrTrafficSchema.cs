@@ -881,6 +881,9 @@ public sealed class PrTrafficSeen
 
     public bool Initialized { get; }
 
+    /// <summary>The light each pull request had at the last pass that could see it.</summary>
+    public IReadOnlyDictionary<string, string> Lights => _lights;
+
     public bool IsNewlyRed(string id, string light)
     {
         if (!Initialized || light != PrTrafficLights.Red)

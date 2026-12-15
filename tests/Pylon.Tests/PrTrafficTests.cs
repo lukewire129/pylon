@@ -373,6 +373,108 @@ public class PrTrafficTests
     }
 
     [Fact]
+    public void A_pass_that_read_nothing_is_not_the_baseline_and_does_not_forget_old_red_rows()
+    {
+        var state = Path.Combine(Path.GetTempPath(), "pylon-pr-baseline-" + Guid.NewGuid().ToString("N"), "state.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(state)!);
+        var mode = "missing";
+        var cli = new ScriptedCli(call =>
+        {
+            if (mode == "missing")
+            {
+                return new CliResult(-1, [], "gh을(를) 실행할 수 없습니다.");
+            }
+
+            if (call.Args.Contains("user"))
+            {
+                return new CliResult(0, """{"login":"me"}"""u8.ToArray(), "");
+            }
+
+            return mode == "timeout"
+                ? new CliResult(-1, [], "gh 응답이 30초 안에 오지 않았습니다.")
+                : new CliResult(0, System.Text.Encoding.UTF8.GetBytes(RedPullJson()), "");
+        });
+        var targets = new[] { new PrTrafficRepoTarget("proj-abcd1234", "pylon", PrTrafficHosts.GitHub, "github.com", "acme/app") };
+        try
+        {
+            // gh is not installed yet. Nothing was read, so this pass must not count as the baseline.
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon));
+            Assert.Equal("error", Read(state).Status);
+            Assert.False(PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).Initialized);
+
+            // The first pass that reads the repository is the baseline: a row that was already red is not new.
+            mode = "ok";
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(4)));
+            var baseline = Assert.Single(Read(state).PullRequests);
+            Assert.Equal(PrTrafficLights.Red, baseline.Light);
+            Assert.False(baseline.NewlyRed);
+
+            // One timeout empties the summary for that pass, but the red row is remembered.
+            mode = "timeout";
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(8)));
+            Assert.Empty(Read(state).PullRequests);
+
+            mode = "ok";
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(12)));
+            Assert.False(Assert.Single(Read(state).PullRequests).NewlyRed);
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(state)!, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
+    public void A_repository_that_fails_for_one_pass_keeps_its_last_lights()
+    {
+        var state = Path.Combine(Path.GetTempPath(), "pylon-pr-partial-" + Guid.NewGuid().ToString("N"), "state.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(state)!);
+        var appDown = false;
+        var cli = new ScriptedCli(call =>
+        {
+            if (call.Args.Contains("user"))
+            {
+                return new CliResult(0, """{"login":"me"}"""u8.ToArray(), "");
+            }
+
+            if (call.Args.Contains("acme/app"))
+            {
+                return appDown
+                    ? new CliResult(-1, [], "gh 응답이 30초 안에 오지 않았습니다.")
+                    : new CliResult(0, System.Text.Encoding.UTF8.GetBytes(RedPullJson()), "");
+            }
+
+            return new CliResult(0, System.Text.Encoding.UTF8.GetBytes(GreenPullJson()), "");
+        });
+        var targets = new[]
+        {
+            new PrTrafficRepoTarget("proj-abcd1234", "pylon", PrTrafficHosts.GitHub, "github.com", "acme/app"),
+            new PrTrafficRepoTarget("proj-cccc3333", "notes", PrTrafficHosts.GitHub, "github.com", "acme/notes")
+        };
+        try
+        {
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon));
+            Assert.Equal(2, Read(state).PullRequests.Count);
+
+            appDown = true;
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(4)));
+            var partial = Read(state);
+            Assert.Equal("partial", partial.Status);
+            Assert.Equal("acme/notes", Assert.Single(partial.PullRequests).Repo);
+
+            appDown = false;
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(8)));
+            var back = Assert.Single(Read(state).PullRequests, row => row.Repo == "acme/app");
+            Assert.Equal(PrTrafficLights.Red, back.Light);
+            Assert.False(back.NewlyRed);
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(state)!, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
     public void Summary_rejects_credential_fields_and_a_tampered_id()
     {
         var summary = SummaryOf(ParsedGreen(), author: "me");

@@ -35,6 +35,9 @@ public static class PrTrafficPaths
 
 public static class PrTrafficStore
 {
+    /// <summary>Upper bound for remembered lights while a repository keeps failing and old ids cannot be dropped.</summary>
+    internal const int MaxSeenLights = 2000;
+
     public static string? ConfiguredStateFile { get; private set; }
 
     public static void UseStateFile(string? stateFilePath)
@@ -70,7 +73,7 @@ public static class PrTrafficStore
         {
             WriteAtomic(PrTrafficPaths.AuthoritativeSummary(stateFilePath), json);
             WriteAtomic(PrTrafficPaths.PluginSummary(stateFilePath), json);
-            SaveSeen(PrTrafficPaths.SeenFile(stateFilePath), summary.PullRequests);
+            SaveSeen(PrTrafficPaths.SeenFile(stateFilePath), seen, summary);
             return true;
         });
     }
@@ -111,10 +114,34 @@ public static class PrTrafficStore
         }
     }
 
-    private static void SaveSeen(string path, IReadOnlyList<PrTrafficRow> rows)
+    /// <summary>
+    /// Remembers the lights of this pass for the next comparison.
+    /// A pass that read no repository (CLI missing, logged out, timed out, nothing registered) says nothing about
+    /// any pull request, so it is not a baseline and it does not erase what was known.
+    /// A pass that missed some rows (a repository failed, or the list was cut) keeps their last light,
+    /// so a red row is not called newly red again when it comes back.
+    /// </summary>
+    private static void SaveSeen(string path, PrTrafficSeen previous, PrTrafficSummary summary)
     {
-        var seen = new PrTrafficSeen(true, null);
-        var lights = seen.LightsFor(rows);
+        if (!summary.Repos.Any(repo => repo.Ok))
+        {
+            return;
+        }
+
+        var lights = new Dictionary<string, string>(previous.LightsFor(summary.PullRequests), StringComparer.Ordinal);
+        if (summary.Truncated || summary.Repos.Any(repo => !repo.Ok))
+        {
+            foreach (var pair in previous.Lights)
+            {
+                if (lights.Count >= MaxSeenLights)
+                {
+                    break;
+                }
+
+                lights.TryAdd(pair.Key, pair.Value);
+            }
+        }
+
         var payload = new Dictionary<string, object?>
         {
             ["version"] = PrTrafficSchema.Version,
