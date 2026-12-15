@@ -38,8 +38,11 @@ public interface IPylonPluginInstallerService
 public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
 {
     private const string PylonMarker = "pylon-hook.ps1";
+    private const string LegacyGroveMarker = "grove-hook.ps1";
     private const string CodexManagedBegin = "# >>> pylon-managed hook >>>";
     private const string CodexManagedEnd = "# <<< pylon-managed hook <<<";
+    private const string LegacyCodexManagedBegin = "# >>> grove-managed hook >>>";
+    private const string LegacyCodexManagedEnd = "# <<< grove-managed hook <<<";
 
     private readonly string _userProfileDir;
     private readonly string _hooksDir;
@@ -270,7 +273,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             var existing = File.Exists(CodexConfigPath)
                 ? File.ReadAllText(CodexConfigPath, Encoding.UTF8)
                 : string.Empty;
-            var cleaned = StripManagedBlock(existing, CodexManagedBegin, CodexManagedEnd);
+            var cleaned = StripAllManagedBlocks(existing);
 
             if (HasRootNotifyKey(cleaned))
             {
@@ -309,7 +312,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             }
 
             var existing = File.ReadAllText(CodexConfigPath, Encoding.UTF8);
-            var cleaned = StripManagedBlock(existing, CodexManagedBegin, CodexManagedEnd).TrimEnd();
+            var cleaned = StripAllManagedBlocks(existing).TrimEnd();
             File.WriteAllText(
                 CodexConfigPath,
                 string.IsNullOrWhiteSpace(cleaned) ? string.Empty : cleaned + Environment.NewLine,
@@ -335,6 +338,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
 
             // Antigravity global hooks live at ~/.gemini/config/hooks.json with top-level hook name keys.
             var root = LoadJsonObjectOrEmpty(AgyHookConfigPath);
+            RemoveLegacyGroveAgyEntry(root);
             root["pylon"] = new JsonObject
             {
                 ["SessionStart"] = BuildAgyHookArray("session_start"),
@@ -359,6 +363,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             {
                 var root = LoadJsonObjectOrEmpty(AgyHookConfigPath);
                 root.Remove("pylon");
+                RemoveLegacyGroveAgyEntry(root);
                 SaveJsonObject(AgyHookConfigPath, root);
             }
 
@@ -386,10 +391,10 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
         var arr = hooksObj[eventName] as JsonArray ?? new JsonArray();
         hooksObj[eventName] = arr;
 
-        // Remove any previous Pylon entry so reinstall is idempotent
+        // Remove any previous Pylon or legacy Grove entry so reinstall/upgrade is idempotent
         for (var i = arr.Count - 1; i >= 0; i--)
         {
-            if (arr[i]?.ToJsonString().Contains(PylonMarker, StringComparison.OrdinalIgnoreCase) == true)
+            if (ContainsManagedHookMarker(arr[i]?.ToJsonString()))
             {
                 arr.RemoveAt(i);
             }
@@ -417,11 +422,30 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
 
         for (var i = arr.Count - 1; i >= 0; i--)
         {
-            if (arr[i]?.ToJsonString().Contains(PylonMarker, StringComparison.OrdinalIgnoreCase) == true)
+            if (ContainsManagedHookMarker(arr[i]?.ToJsonString()))
             {
                 arr.RemoveAt(i);
             }
         }
+    }
+
+    private static bool ContainsManagedHookMarker(string? text) =>
+        !string.IsNullOrEmpty(text)
+        && (text.Contains(PylonMarker, StringComparison.OrdinalIgnoreCase)
+            || text.Contains(LegacyGroveMarker, StringComparison.OrdinalIgnoreCase));
+
+    private static void RemoveLegacyGroveAgyEntry(JsonObject root)
+    {
+        if (root["grove"]?.ToJsonString().Contains(LegacyGroveMarker, StringComparison.OrdinalIgnoreCase) == true)
+        {
+            root.Remove("grove");
+        }
+    }
+
+    private static string StripAllManagedBlocks(string text)
+    {
+        var cleaned = StripManagedBlock(text, CodexManagedBegin, CodexManagedEnd);
+        return StripManagedBlock(cleaned, LegacyCodexManagedBegin, LegacyCodexManagedEnd);
     }
 
     private static JsonObject LoadJsonObjectOrEmpty(string path)
