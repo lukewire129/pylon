@@ -65,6 +65,11 @@ public partial class PluginCardWindow : FluentWindow
     private bool _closed;
     private string? _pendingFocusItemId;
 
+    // PR traffic card only: the write time of the last items.json this window put on screen.
+    private DateTime? _prTrafficShownUtc;
+
+    private bool IsPrTrafficCard => string.Equals(_info.PluginId, PrTrafficPaths.PluginId, StringComparison.Ordinal);
+
     public static void ShowFor(Window? owner, PluginCardInfo info, string? focusItemId = null)
     {
         if (Open.TryGetValue(info.PluginId, out var existing))
@@ -378,6 +383,17 @@ public partial class PluginCardWindow : FluentWindow
         }
 
         OpenExternal(url);
+        AcknowledgePrTraffic(itemId);
+    }
+
+    /// <summary>
+    /// The user opened this row or started an agent from it, so the core stops calling it "newly red".
+    /// Only the id goes to the core. It rewrites its own summary, and the card follows through items.json.
+    /// </summary>
+    private static void AcknowledgePrTraffic(string? itemId)
+    {
+        // A small file write behind a lock: keep it off the UI thread.
+        _ = Task.Run(() => PrTrafficNavigation.Acknowledge(itemId));
     }
 
     private async Task StartPrTrafficAsync(string? itemId)
@@ -459,6 +475,7 @@ public partial class PluginCardWindow : FluentWindow
             PostNotice(result.Succeeded ? "info" : "error", result.Message);
             if (result.Succeeded)
             {
+                AcknowledgePrTraffic(itemId);
                 Application.Current.MainWindow?.Activate();
             }
         }
@@ -778,6 +795,8 @@ public partial class PluginCardWindow : FluentWindow
         try
         {
             var info = new FileInfo(_info.ItemsFilePath);
+            // Read before the file itself, so it is never later than the list that gets posted below.
+            DateTime? writtenUtc = IsPrTrafficCard ? File.GetLastWriteTimeUtc(info.FullName) : null;
             var load = PluginItemsFile.LoadForCard(info.FullName);
             switch (load.Status)
             {
@@ -795,6 +814,7 @@ public partial class PluginCardWindow : FluentWindow
                     ClearOversize();
                     _hasPostedData = true;
                     core.PostWebMessageAsJson(new JsonObject { ["type"] = "data", ["payload"] = payload }.ToJsonString());
+                    _prTrafficShownUtc = writtenUtc ?? _prTrafficShownUtc;
                     if (_pendingFocusItemId is { Length: > 0 } pendingId)
                     {
                         _pendingFocusItemId = null;
@@ -879,5 +899,12 @@ public partial class PluginCardWindow : FluentWindow
         _watchTimer.Stop();
         Open.Remove(_info.PluginId);
         CardWebView.Dispose();
+        if (_prTrafficShownUtc is { } shownUtc)
+        {
+            // Closing the card is how the user says "seen". The core clears "newly red" only for rows it had
+            // published before the last list this window showed was written. The page is not asked.
+            var shownUpTo = new DateTimeOffset(DateTime.SpecifyKind(shownUtc, DateTimeKind.Utc));
+            _ = Task.Run(() => PrTrafficNavigation.AcknowledgeShown(shownUpTo));
+        }
     }
 }

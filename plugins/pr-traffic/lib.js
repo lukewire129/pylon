@@ -163,7 +163,9 @@ function recount(card) {
   const newlyRedCount = card.items.filter((item) => item.newlyRed).length;
   return {
     ...card,
-    badgeCount: redCount,
+    // The badge is "newly failed and not dealt with yet". The core decides when a row stops being that;
+    // a red row the user has already opened no longer counts.
+    badgeCount: newlyRedCount,
     totals: {
       prCount: card.items.length,
       redCount,
