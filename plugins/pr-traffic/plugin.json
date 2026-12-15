@@ -1,0 +1,10 @@
+{
+  "pylon": 1,
+  "id": "pr-traffic",
+  "name": "PR 신호등",
+  "version": "1.0.0",
+  "description": "내가 연 PR의 CI 실패, 리뷰, 충돌을 신호등으로 보여 줍니다. 상태는 Pylon이 가져오고, 이 플러그인은 네트워크를 쓰지 않습니다.",
+  "requires": { "node": ">=22" },
+  "run": { "command": "node", "args": ["main.js"] },
+  "card": { "title": "PR 신호등", "entry": "ui/index.html" }
+}
