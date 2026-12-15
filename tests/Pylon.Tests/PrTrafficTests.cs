@@ -394,6 +394,8 @@ public class PrTrafficTests
         var parsed = PluginManifestParser.ParseFile(pluginDir);
         Assert.True(parsed.IsValid, parsed.Error);
         Assert.Equal(PrTrafficPaths.PluginId, parsed.Manifest!.Id);
+        // Without the "pylon" key the catalog does not offer the plugin.
+        Assert.Equal(PluginManifestParser.CurrentSignature, parsed.Manifest.Signature);
         Assert.NotNull(parsed.Manifest.Card);
         Assert.Equal("ui/index.html", parsed.Manifest.Card!.Entry);
         Assert.Empty(parsed.Manifest.ToolRequirements);
