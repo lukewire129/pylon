@@ -417,8 +417,11 @@ public static partial class SafetyScanRules
 
             while (match.Success)
             {
+                // A name shaped like a token would be redacted later, and a variable finding without
+                // its name fails validation, which drops the whole summary. The embedded-secret rule
+                // reports that line instead.
                 var name = match.Groups[1].Value;
-                if (IsSecretIdentifier(name))
+                if (IsSecretIdentifier(name) && !SafetyScanRedactor.ContainsSecret(name))
                 {
                     return name;
                 }
