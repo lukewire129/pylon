@@ -38,7 +38,6 @@ public interface IPylonPluginInstallerService
 public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
 {
     private const string PylonMarker = "pylon-hook.ps1";
-    private const string LegacyStatusLineMarker = "pylon-statusline.ps1";
     private const string CodexManagedBegin = "# >>> pylon-managed hook >>>";
     private const string CodexManagedEnd = "# <<< pylon-managed hook <<<";
 
@@ -49,7 +48,6 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
     public string ClaudeSettingsPath => Path.Combine(_userProfileDir, ".claude", "settings.json");
     public string CodexConfigPath => Path.Combine(_userProfileDir, ".codex", "config.toml");
     public string AgyHookConfigPath => Path.Combine(_userProfileDir, ".gemini", "config", "hooks.json");
-    private string LegacyAgyHookConfigPath => Path.Combine(_userProfileDir, ".gemini", "antigravity-cli", "hooks", "pylon.json");
 
     public PylonPluginInstallerService(string? userProfileOverride = null, string? hooksDirectoryOverride = null)
     {
@@ -223,12 +221,6 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             UpsertClaudeHook(hooks, "Notification", BuildHookCommand("claude", "notification"));
             UpsertClaudeHook(hooks, "Stop", BuildHookCommand("claude", "stop"));
 
-            // Clean up any previously installed pylon-statusline.ps1 entry
-            if (root["statusLine"]?.ToJsonString().Contains(LegacyStatusLineMarker, StringComparison.OrdinalIgnoreCase) == true)
-            {
-                root.Remove("statusLine");
-            }
-
             SaveJsonObject(ClaudeSettingsPath, root);
             return new PylonPluginInstallResult(true, "claude", ClaudeSettingsPath, HookScriptPath, "Claude Code Pylon 훅 설치 완료");
         }
@@ -254,11 +246,6 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
                 {
                     RemovePylonHookEntries(hooks, eventName);
                 }
-            }
-
-            if (root["statusLine"]?.ToJsonString().Contains(LegacyStatusLineMarker, StringComparison.OrdinalIgnoreCase) == true)
-            {
-                root.Remove("statusLine");
             }
 
             SaveJsonObject(ClaudeSettingsPath, root);
@@ -348,7 +335,6 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             };
 
             SaveJsonObject(AgyHookConfigPath, root);
-            TryDeleteFile(LegacyAgyHookConfigPath);
             return new PylonPluginInstallResult(true, "agy", AgyHookConfigPath, HookScriptPath, "Antigravity CLI(agy) Pylon 훅 설치 완료");
         }
         catch (Exception ex)
@@ -368,27 +354,11 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
                 SaveJsonObject(AgyHookConfigPath, root);
             }
 
-            TryDeleteFile(LegacyAgyHookConfigPath);
             return new PylonPluginInstallResult(true, "agy", AgyHookConfigPath, HookScriptPath, "Antigravity CLI(agy) Pylon 훅 제거 완료");
         }
         catch (Exception ex)
         {
             return new PylonPluginInstallResult(false, "agy", AgyHookConfigPath, HookScriptPath, $"Antigravity CLI 훅 제거 실패: {ex.Message}");
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch
-        {
-            // Best-effort legacy cleanup
         }
     }
 

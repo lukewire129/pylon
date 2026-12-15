@@ -191,14 +191,6 @@ public partial class App : Application
                 // Non-fatal if hook directory is read-only.
             }
 
-#if DEBUG
-            if (string.IsNullOrWhiteSpace(statePathOverride))
-            {
-                // A Debug build has no setup program: put the agent hooks in place on start.
-                PylonDevSetup.EnsureAgentIntegration();
-            }
-#endif
-
             var mainWindow = _host.Services.GetRequiredService<MainWindow>();
             MainWindow = mainWindow;
 
