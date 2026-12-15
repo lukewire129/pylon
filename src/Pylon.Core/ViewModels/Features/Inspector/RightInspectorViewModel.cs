@@ -249,6 +249,10 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     [ObservableProperty]
     private string _activeTargetPath = string.Empty;
 
+    public bool IsActiveTargetRealPath => _activeTargetIsRealPath;
+
+    private GitRemoteHostKind _lastRemoteHostKind = GitRemoteHostKind.None;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowWorktreePurposeCard))]
     [NotifyPropertyChangedFor(nameof(ShowWorktreeRunCard))]
@@ -2220,28 +2224,67 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Invalidates cached snapshots for <paramref name="targetPath"/> so the next focus/load reads fresh data.
+    /// </summary>
+    public void InvalidateCachedPath(string? targetPath)
+    {
+        var normalizedTarget = NormalizeComparablePath(targetPath);
+        if (string.IsNullOrEmpty(normalizedTarget))
+        {
+            return;
+        }
+
+        var staleKeys = _directorySnapshotCache.Keys
+            .Where(k =>
+            {
+                var sep = k.IndexOf('|');
+                var cachedPath = sep >= 0 ? k[(sep + 1)..] : k;
+                return string.Equals(NormalizeComparablePath(cachedPath), normalizedTarget, StringComparison.OrdinalIgnoreCase);
+            })
+            .ToList();
+        foreach (var key in staleKeys)
+        {
+            _directorySnapshotCache.Remove(key);
+        }
+    }
+
+    /// <summary>
+    /// Refreshes the currently focused target's git changes and file tree without toggling the loading spinner.
+    /// Intended for background FileSystemWatcher triggers.
+    /// </summary>
+    public async Task RefreshCurrentTargetQuietlyAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_activeTargetId) || string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            return;
+        }
+
+        InvalidateCachedPath(ActiveTargetPath);
+
+        await LoadDirectoryTargetAsync(
+            _activeTargetId,
+            ActiveTargetName,
+            ActiveTargetBranch,
+            ActiveTargetPath,
+            _activeTargetIsRealPath,
+            bypassCache: true,
+            quiet: true);
+
+        if (!IsAllScope && !string.IsNullOrWhiteSpace(_activeScopeWorkId))
+        {
+            await LoadUnifiedWorkChangesAsync(_activeScopeWorkId);
+        }
+    }
+
+    /// <summary>
     /// Invalidates cached snapshots for <paramref name="targetPath"/> after an agent finishes a turn/session,
     /// and immediately reloads the file tree and git changes when the inspector is showing that folder (or work scope).
     /// </summary>
     public async Task RefreshAfterAgentHookAsync(string? targetPath)
     {
-        var normalizedTarget = NormalizeComparablePath(targetPath);
-        if (!string.IsNullOrEmpty(normalizedTarget))
-        {
-            var staleKeys = _directorySnapshotCache.Keys
-                .Where(k =>
-                {
-                    var sep = k.IndexOf('|');
-                    var cachedPath = sep >= 0 ? k[(sep + 1)..] : k;
-                    return string.Equals(NormalizeComparablePath(cachedPath), normalizedTarget, StringComparison.OrdinalIgnoreCase);
-                })
-                .ToList();
-            foreach (var key in staleKeys)
-            {
-                _directorySnapshotCache.Remove(key);
-            }
-        }
+        InvalidateCachedPath(targetPath);
 
+        var normalizedTarget = NormalizeComparablePath(targetPath);
         var activeNormalized = NormalizeComparablePath(ActiveTargetPath);
         if (!string.IsNullOrEmpty(activeNormalized) &&
             (string.IsNullOrEmpty(normalizedTarget) ||
@@ -2340,7 +2383,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         string branch,
         string path,
         bool isRealPath,
-        bool bypassCache = false)
+        bool bypassCache = false,
+        bool quiet = false)
     {
         var cacheKey = $"{targetId}|{path}";
         var now = DateTimeOffset.UtcNow;
@@ -2386,8 +2430,11 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveTargetName = name;
         ActiveTargetBranch = branch;
         ActiveTargetPath = path;
-        IsLoading = true;
-        ErrorMessage = null;
+        if (!quiet)
+        {
+            IsLoading = true;
+            ErrorMessage = null;
+        }
 
         try
         {
@@ -2402,9 +2449,11 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                 ? Task.Run(() => _gitService.GetChangedFilesAsync(targetId, path, isRealPath, token), token)
                 : _gitService.GetChangedFilesAsync(targetId, path, isRealPath, token);
             var treeTask = _fileSystem.LoadFileTreeAsync(targetId, path, isRealPath, token);
-            var remoteHostTask = isRealPath
-                ? Task.Run(() => _gitService.DetectRemoteHostKindAsync(path, isRealPath, token), token)
-                : _gitService.DetectRemoteHostKindAsync(path, isRealPath, token);
+            var remoteHostTask = quiet
+                ? Task.FromResult(_lastRemoteHostKind)
+                : (isRealPath
+                    ? Task.Run(() => _gitService.DetectRemoteHostKindAsync(path, isRealPath, token), token)
+                    : _gitService.DetectRemoteHostKindAsync(path, isRealPath, token));
             var syncStatusTask = isRealPath
                 ? Task.Run(() => _gitService.GetRemoteSyncStatusAsync(path, fetchFirst: false, token), token)
                 : Task.FromResult(GitRemoteSyncStatus.None);
@@ -2484,6 +2533,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     private void ApplyRemoteHostKind(GitRemoteHostKind hostKind)
     {
+        _lastRemoteHostKind = hostKind;
         switch (hostKind)
         {
             case GitRemoteHostKind.GitHub:

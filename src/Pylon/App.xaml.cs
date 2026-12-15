@@ -355,6 +355,7 @@ public partial class App : Application
         services.AddSingleton<IPylonUpdateService>(_ => new PylonUpdateService(PylonUpdateChannels.App));
         services.AddSingleton<IAgentQuotaService, AgentQuotaService>();
         services.AddSingleton<IGitHeadWatcherService, GitHeadWatcherService>();
+        services.AddSingleton<IWorkspaceFileWatcherService, WorkspaceFileWatcherService>();
         services.AddSingleton<IWorkspaceStateService>(sp => new WorkspaceStateService(
             sp.GetRequiredService<IGitService>(),
             seedData: null,

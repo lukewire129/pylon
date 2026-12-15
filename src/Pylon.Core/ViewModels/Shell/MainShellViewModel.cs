@@ -39,11 +39,16 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private readonly IBotHarnessService _botHarnessService;
     private readonly IFileSystemService _fileSystem;
     private readonly IGitService _gitService;
+    private readonly IDiffService _diffService;
     private readonly IWorktreeContextService _worktreeContextService;
     private readonly IPylonPluginInstallerService _pluginInstaller;
     private readonly IAgentExtensionsService _agentExtensionsService;
     private readonly IAgentQuotaService _agentQuotaService;
     private readonly IGitHeadWatcherService _gitHeadWatcher;
+    private readonly IWorkspaceFileWatcherService _workspaceFileWatcher;
+    private readonly object _watcherRefreshSync = new();
+    private bool _isWatcherRefreshRunning;
+    private string? _pendingWatcherRefreshPath;
     private readonly bool _autoRefreshQuotasOnInit;
     private readonly Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>> _verifyCommandRunner;
     private readonly Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>> _setupCommandRunner;
@@ -215,7 +220,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         IAgentQuotaService? agentQuotaService = null,
         IGitHeadWatcherService? gitHeadWatcher = null,
         Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>>? setupCommandRunner = null,
-        IAgentExtensionsService? agentExtensionsService = null)
+        IAgentExtensionsService? agentExtensionsService = null,
+        IWorkspaceFileWatcherService? workspaceFileWatcher = null,
+        IDiffService? diffService = null)
     {
         _workspaceState = workspaceState;
         _localApiInfo = localApiInfo;
@@ -224,12 +231,14 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _botHarnessService = botHarnessService ?? new BotHarnessService();
         _fileSystem = fileSystem ?? new FileSystemService();
         _gitService = gitService ?? new GitService();
+        _diffService = diffService ?? new DiffService();
         _worktreeContextService = worktreeContextService ?? new WorktreeContextService();
         _pluginInstaller = pluginInstaller ?? new PylonPluginInstallerService();
         _agentExtensionsService = agentExtensionsService ?? new AgentExtensionsService();
         _autoRefreshQuotasOnInit = agentQuotaService is not null;
         _agentQuotaService = agentQuotaService ?? new AgentQuotaService();
         _gitHeadWatcher = gitHeadWatcher ?? new GitHeadWatcherService();
+        _workspaceFileWatcher = workspaceFileWatcher ?? new WorkspaceFileWatcherService();
         _verifyCommandRunner = verifyCommandRunner ?? WorktreeBootstrapService.RunSetupCommandAsync;
         _setupCommandRunner = setupCommandRunner ?? WorktreeBootstrapService.RunSetupCommandAsync;
 
@@ -296,6 +305,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _worktreeContextService.UsageChanged += OnUsageChanged;
         _agentQuotaService.QuotasChanged += OnQuotasChanged;
         _gitHeadWatcher.BranchChanged += OnGitHeadBranchChanged;
+        _workspaceFileWatcher.FilesChanged += OnWorkspaceFilesChanged;
+        Inspector.PropertyChanged += OnInspectorPropertyChanged;
         Workspace.PropertyChanged += OnWorkspacePropertyChanged;
         _localApiInfo.Ready += OnLocalApiReady;
         _themeService.ThemeChanged += OnThemeChanged;
@@ -1683,6 +1694,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _daemonAgentPollCts.Cancel();
         _gitHeadWatcher.BranchChanged -= OnGitHeadBranchChanged;
         _gitHeadWatcher.Dispose();
+        _workspaceFileWatcher.FilesChanged -= OnWorkspaceFilesChanged;
+        _workspaceFileWatcher.Dispose();
+        Inspector.PropertyChanged -= OnInspectorPropertyChanged;
         Workspace.PersistAllBotSessions();
         PersistAppState(force: true);
         // Never kill the daemon immediately on UI shutdown: detach cleanly so the daemon
@@ -2400,7 +2414,19 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             return;
         }
 
-        _dispatcher.Invoke(() => _ = Inspector.RefreshAfterAgentHookAsync(args.TargetPath));
+        // The focused real-path target is continuously monitored by _workspaceFileWatcher.
+        // Invalidate cached snapshots for background targets so switching to them reloads fresh state.
+        _dispatcher.Invoke(() =>
+        {
+            if (Inspector.IsActiveTargetRealPath)
+            {
+                Inspector.InvalidateCachedPath(args.TargetPath);
+            }
+            else
+            {
+                _ = Inspector.RefreshAfterAgentHookAsync(args.TargetPath);
+            }
+        });
     }
 
     private void OnProjectDeleted(object? sender, ProjectDeletedEventArgs args)
@@ -2925,8 +2951,29 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private void OnDiffOpenRequested(object? sender, (GitFileChange Change, DiffDocument Diff) args)
     {
         var (projectId, projectName) = ResolveProjectContextForWorktreeId(args.Change.WorktreeId);
-        Workspace.OpenOrFocusDiffCard(args.Change, args.Diff, projectId, projectName);
+        var rootPath = ResolveDiffRootPath(args.Change.WorktreeId);
+        Workspace.OpenOrFocusDiffCard(args.Change, args.Diff, projectId, projectName, rootPath);
         StatusMessage = $"Git Diff 열기: {args.Change.RelativePath}";
+    }
+
+    private string? ResolveDiffRootPath(string? worktreeId)
+    {
+        if (string.IsNullOrWhiteSpace(worktreeId))
+        {
+            return null;
+        }
+
+        if (_workspaceState.GetWorktree(worktreeId) is { } wt && !string.IsNullOrWhiteSpace(wt.Path))
+        {
+            return wt.Path;
+        }
+
+        if (_workspaceState.GetProject(worktreeId) is { } proj && !string.IsNullOrWhiteSpace(proj.RootPath))
+        {
+            return proj.RootPath;
+        }
+
+        return string.IsNullOrWhiteSpace(Inspector.ActiveTargetPath) ? null : Inspector.ActiveTargetPath;
     }
 
     private (string? ProjectId, string ProjectName) ResolveProjectContextForWorktreeId(string? worktreeId)
@@ -3601,6 +3648,176 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         });
     }
 
+    private void OnInspectorPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        if (e.PropertyName is nameof(RightInspectorViewModel.ActiveTargetPath)
+            or nameof(RightInspectorViewModel.TargetKind))
+        {
+            SyncActiveTargetFileWatcher();
+        }
+    }
+
+    private void SyncActiveTargetFileWatcher()
+    {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        var shouldWatch = Inspector.TargetKind is InspectorTargetKind.Project or InspectorTargetKind.Worktree
+            && Inspector.IsActiveTargetRealPath
+            && !string.IsNullOrWhiteSpace(Inspector.ActiveTargetPath);
+
+        _workspaceFileWatcher.Watch(shouldWatch ? Inspector.ActiveTargetPath : null);
+    }
+
+    private void OnWorkspaceFilesChanged(object? sender, string changedRootPath)
+    {
+        if (_isShuttingDown || string.IsNullOrWhiteSpace(changedRootPath))
+        {
+            return;
+        }
+
+        ScheduleWatcherRefresh(changedRootPath);
+    }
+
+    private void ScheduleWatcherRefresh(string rootPath)
+    {
+        lock (_watcherRefreshSync)
+        {
+            if (_isWatcherRefreshRunning)
+            {
+                _pendingWatcherRefreshPath = rootPath;
+                return;
+            }
+
+            _isWatcherRefreshRunning = true;
+            _pendingWatcherRefreshPath = null;
+        }
+
+        _dispatcher.Invoke(() => _ = RunWatcherRefreshLoopAsync(rootPath));
+    }
+
+    private async Task RunWatcherRefreshLoopAsync(string initialRootPath)
+    {
+        var currentPath = initialRootPath;
+        while (!_isShuttingDown)
+        {
+            try
+            {
+                if (IsMatchingActiveTargetPath(currentPath))
+                {
+                    await Inspector.RefreshCurrentTargetQuietlyAsync();
+                    await ReloadOpenDiffTabsForRootAsync(currentPath);
+                }
+            }
+            catch
+            {
+                // Best-effort live reload; never crash the UI dispatcher on transient I/O errors.
+            }
+
+            string? nextPath;
+            lock (_watcherRefreshSync)
+            {
+                nextPath = _pendingWatcherRefreshPath;
+                _pendingWatcherRefreshPath = null;
+                if (string.IsNullOrWhiteSpace(nextPath))
+                {
+                    _isWatcherRefreshRunning = false;
+                    return;
+                }
+            }
+
+            currentPath = nextPath;
+        }
+
+        lock (_watcherRefreshSync)
+        {
+            _isWatcherRefreshRunning = false;
+            _pendingWatcherRefreshPath = null;
+        }
+    }
+
+    private bool IsMatchingActiveTargetPath(string rootPath)
+    {
+        if (string.IsNullOrWhiteSpace(Inspector.ActiveTargetPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var a = Path.GetFullPath(Inspector.ActiveTargetPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var b = Path.GetFullPath(rootPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return string.Equals(Inspector.ActiveTargetPath.Trim(), rootPath.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private async Task ReloadOpenDiffTabsForRootAsync(string rootPath)
+    {
+        var openDiffs = Workspace.GetOpenLiveDiffTabs(rootPath);
+        if (openDiffs.Count == 0)
+        {
+            return;
+        }
+
+        var currentChanges = Inspector.ChangedFiles.ToList();
+        foreach (var diffTab in openDiffs)
+        {
+            if (_isShuttingDown || diffTab.SourceChange is not { } sourceChange)
+            {
+                continue;
+            }
+
+            var latestChange = currentChanges.FirstOrDefault(c =>
+                string.Equals(c.RelativePath, sourceChange.RelativePath, StringComparison.OrdinalIgnoreCase) &&
+                c.IsStaged == sourceChange.IsStaged)
+                ?? currentChanges.FirstOrDefault(c =>
+                    string.Equals(c.RelativePath, sourceChange.RelativePath, StringComparison.OrdinalIgnoreCase));
+
+            if (latestChange is null)
+            {
+                diffTab.UpdateDocument(new DiffDocument(
+                    diffTab.Document.FilePath,
+                    "변경 없음",
+                    0,
+                    0,
+                    [],
+                    []));
+                continue;
+            }
+
+            try
+            {
+                var pair = await Task.Run(() => _gitService.GetFileDiffContentsAsync(latestChange, rootPath));
+                if (_isShuttingDown)
+                {
+                    return;
+                }
+
+                var updatedDoc = _diffService.BuildDiff(
+                    diffTab.Document.FilePath,
+                    pair.StatusLabel,
+                    pair.OldContent,
+                    pair.NewContent);
+                diffTab.UpdateDocument(updatedDoc, latestChange);
+            }
+            catch
+            {
+                // Ignore transient file read / git errors while a file is mid-write.
+            }
+        }
+    }
+
     private void OnGitHeadBranchChanged(object? sender, (string TargetId, bool IsProject, string BranchName) args)
     {
         if (_isShuttingDown)
@@ -3608,13 +3825,21 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             return;
         }
 
+        string? changedPath = null;
         if (args.IsProject)
         {
             _workspaceState.UpdateProjectCurrentBranch(args.TargetId, args.BranchName);
+            changedPath = _workspaceState.GetProject(args.TargetId)?.RootPath;
         }
         else
         {
             _workspaceState.UpdateWorktreeBranch(args.TargetId, args.BranchName);
+            changedPath = _workspaceState.GetWorktree(args.TargetId)?.Path;
+        }
+
+        if (!string.IsNullOrWhiteSpace(changedPath) && IsMatchingActiveTargetPath(changedPath))
+        {
+            ScheduleWatcherRefresh(changedPath);
         }
     }
 
