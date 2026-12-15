@@ -28,6 +28,10 @@ public static class SafetyScanFiles
     public static StringComparison PathComparison =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
+    /// <summary>Same rule as <see cref="PathComparison"/>, for the sets that remember what was already read.</summary>
+    public static StringComparer PathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
     public static bool IsContained(string root, string path)
     {
         var rootFull = Normalize(root);

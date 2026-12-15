@@ -24,8 +24,8 @@ public static class SafetyScanRunner
     {
         var projectIncluded = !string.IsNullOrWhiteSpace(input.ProjectRoot) && Directory.Exists(input.ProjectRoot);
         var findings = new List<SafetyScanDraft>();
-        var seenFiles = new HashSet<string>(StringComparer.Ordinal);
-        var seenDirs = new HashSet<string>(StringComparer.Ordinal);
+        var seenFiles = new HashSet<string>(SafetyScanFiles.PathComparer);
+        var seenDirs = new HashSet<string>(SafetyScanFiles.PathComparer);
         var fileCount = 0;
         var truncated = false;
 
@@ -59,7 +59,7 @@ public static class SafetyScanRunner
     public static IReadOnlyList<SafetyScanTarget> ListTargets(SafetyScanInput input)
     {
         var list = new List<SafetyScanTarget>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(SafetyScanFiles.PathComparer);
 
         if (!string.IsNullOrWhiteSpace(input.ProjectRoot) && Directory.Exists(input.ProjectRoot))
         {
