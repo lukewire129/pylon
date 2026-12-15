@@ -185,15 +185,18 @@ public static partial class SafetyScanRules
 
         var hits = new List<SafetyScanHit>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+
+        // The whole-text rules below count lines in the same text the line rules were split from.
+        text = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var lines = text.Split('\n');
         for (var i = 0; i < lines.Length && hits.Count < 40; i++)
         {
             InspectLine(lines[i], i + 1, hits, seen);
         }
 
-        if (hits.Count < 40 && TryMatch(PrivateKey, text, out _))
+        if (hits.Count < 40 && TryMatch(PrivateKey, text, out var privateKey))
         {
-            Add(hits, seen, EmbeddedSecret, High, LineOf(text, "-----BEGIN"), null);
+            Add(hits, seen, EmbeddedSecret, High, LineAt(text, privateKey.Index), null);
         }
 
         if (hits.Count < 40)
@@ -506,9 +509,6 @@ public static partial class SafetyScanRules
 
         return value.All(ch => ch is 'x' or 'X' or '*' or '.');
     }
-
-    private static int LineOf(string text, string marker) =>
-        LineAt(text, text.IndexOf(marker, StringComparison.Ordinal));
 
     private static int LineAt(string text, int index)
     {
