@@ -442,6 +442,106 @@ public sealed class PylonTerminalDaemonTests
     }
 
     [Fact]
+    public async Task DaemonServer_OrphanIdleShutdown_DisabledByDefault_KeepsDetachedSessionAlive()
+    {
+        var pipeName = UniquePipe("orphan-default-off");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        // No explicit orphanIdleShutdownDelay and no stateFilePath -> Rule 2 is OFF by default.
+        using var server = new PylonTerminalDaemonServer(
+            factory,
+            pipeName,
+            idleShutdownDelay: Timeout.InfiniteTimeSpan);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serverTask = server.RunAsync(cts.Token);
+
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(
+            pipeName,
+            launchDaemon: () => false,
+            fallbackFactory: null);
+
+        var client = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory,
+            new Dictionary<string, string>(),
+            SessionKey: "ps:orphan-default-off"));
+
+        client.Start();
+        Assert.Single(factory.CreatedSessions);
+        client.Detach();
+
+        // Detached session must remain alive.
+        await Task.Delay(350);
+        Assert.False(serverTask.IsCompleted);
+        var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName, timeoutMs: 500);
+        var detached = Assert.Single(sessions);
+        Assert.Equal("ps:orphan-default-off", detached.SessionKey);
+        Assert.Equal(0, detached.ClientCount);
+
+        await PylonTerminalDaemonClient.StopDaemonAsync(pipeName, timeoutMs: 500);
+        Assert.True(await serverTask.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [Fact]
+    public async Task DaemonServer_OrphanIdleShutdown_StaysAliveWhileHookWaiting_ThenExitsAfterStopHook()
+    {
+        var pipeName = UniquePipe("orphan-wait");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(
+            factory,
+            pipeName,
+            idleShutdownDelay: Timeout.InfiniteTimeSpan,
+            orphanIdleShutdownDelay: TimeSpan.FromMilliseconds(250));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serverTask = server.RunAsync(cts.Token);
+
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(
+            pipeName,
+            launchDaemon: () => false,
+            fallbackFactory: null);
+
+        var client = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory,
+            new Dictionary<string, string>(),
+            SessionKey: "ps:orphan-wait-test"));
+
+        client.Start();
+        Assert.Single(factory.CreatedSessions);
+
+        // Agent enters WAIT (waiting for user input / approval) before UI detaches.
+        var waitingHook = JsonSerializer.Serialize(new PipeHookEnvelope(
+            Token: "t",
+            Event: "waiting",
+            AgentType: "claude",
+            WorktreeId: "wt-wait"));
+        Assert.True(await PylonTerminalDaemonClient.EnqueueBufferedHookAsync(waitingHook, pipeName, timeoutMs: 5000));
+
+        client.Detach();
+
+        // Daemon must stay alive even past orphanIdleShutdownDelay while agent is in WAIT state.
+        await Task.Delay(450);
+        Assert.False(serverTask.IsCompleted);
+        Assert.NotNull(await PylonTerminalDaemonClient.PingAsync(pipeName, timeoutMs: 250));
+
+        // Once the agent finishes (stop), orphan idle shutdown proceeds.
+        var stopHook = JsonSerializer.Serialize(new PipeHookEnvelope(
+            Token: "t",
+            Event: "stop",
+            AgentType: "claude",
+            WorktreeId: "wt-wait"));
+        _ = await PylonTerminalDaemonClient.EnqueueBufferedHookAsync(stopHook, pipeName, timeoutMs: 5000);
+
+        var ran = await serverTask.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(ran);
+    }
+
+    [Fact]
     public async Task DaemonServer_OrphanIdleShutdown_StaysAliveWhileHookRunning_ThenExitsAfterStopHook()
     {
         var pipeName = UniquePipe("orphan-hook");

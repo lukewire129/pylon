@@ -294,6 +294,8 @@ internal static class PylonTuiApp
         // Right-click menu on a sidebar entry, and a one-line text input (e.g. new branch name).
         (int X, int Y, List<(string Label, Action Run)> Items, int Selected)? contextMenu = null;
         (string Title, StringBuilder Text, Func<string, Task> Submit)? textInput = null;
+        // Startup overlay listing detached daemon sessions (ClientCount == 0) so the user can attach or kill them.
+        (List<DaemonSessionInfo> Sessions, int Selected)? detachedOverlay = null;
 
         TuiTileNode? rootTile = null;
         TerminalPane? focusedPane = null;
@@ -1931,6 +1933,74 @@ internal static class PylonTuiApp
             dirty = true;
         }
 
+        void AttachDetachedSession(DaemonSessionInfo session)
+        {
+            GetWorkspaceBounds(out var wsX, out var wsY, out var wsW, out var wsH, out _, out _);
+            var boardKey = AgentActivityBoard.ResolveBoardKeyForDirectory(session.WorkingDirectory, knownProjects, knownWorktrees);
+            var folder = Path.GetFileName(session.WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            var title = string.IsNullOrWhiteSpace(folder) ? session.SessionKey : folder;
+
+            lock (renderLock)
+            {
+                var existing = ComputeLayout(rootTile, wsX, wsY, wsW, wsH)
+                    .FirstOrDefault(r => string.Equals(r.Pane.SessionKey, session.SessionKey, StringComparison.OrdinalIgnoreCase));
+                if (existing.Pane is not null)
+                {
+                    focusedPane = existing.Pane;
+                    focus = FocusRegion.Terminal;
+                    dirty = true;
+                    return;
+                }
+
+                DetachAllPanes(rootTile);
+                rootTile = null;
+                focusedPane = null;
+            }
+
+            var pane = CreatePane(title, session.WorkingDirectory, session.SessionKey, Math.Max(8, wsW), Math.Max(3, wsH - 1), boardKey: boardKey);
+            lock (renderLock)
+            {
+                rootTile = TuiTileNode.Leaf(pane);
+                focusedPane = pane;
+                focus = FocusRegion.Terminal;
+                layoutKey = boardKey;
+                dirty = true;
+            }
+
+            RecordLastView(boardKey);
+        }
+
+        async Task LoadStartupDetachedOverlayAsync()
+        {
+            try
+            {
+                var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 400);
+                if (sessions.Count == 0) return;
+
+                HashSet<string> openKeys;
+                lock (renderLock)
+                {
+                    openKeys = EnumeratePanes(rootTile)
+                        .Select(p => p.SessionKey)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                }
+
+                var detached = sessions
+                    .Where(s => s.IsRunning && s.ClientCount == 0 && !openKeys.Contains(s.SessionKey))
+                    .OrderBy(s => s.CreatedAt)
+                    .ToList();
+                if (detached.Count > 0)
+                {
+                    detachedOverlay = (detached, 0);
+                    dirty = true;
+                }
+            }
+            catch
+            {
+                // Ignore if daemon is not running yet.
+            }
+        }
+
         string ActiveWorkspaceBreadcrumb()
         {
             var boardKey = focusedPane?.BoardKey;
@@ -2350,8 +2420,44 @@ internal static class PylonTuiApp
                 sb.Append($"\x1b[{my + 2 + menu.Items.Count};{mx + 1}H{BgElevated}{FgBorder}╰{new string('─', menuW - 2)}╯\x1b[0m");
             }
 
+            if (detachedOverlay is { } det && det.Sessions.Count > 0 && width >= 30 && height >= 8)
+            {
+                var boxW = Math.Clamp(width - 6, 28, 78);
+                var maxVisible = Math.Clamp(height - 7, 1, 10);
+                var visibleCount = Math.Min(det.Sessions.Count, maxVisible);
+                var scrollStart = Math.Clamp(det.Selected - visibleCount + 1, 0, Math.Max(0, det.Sessions.Count - visibleCount));
+                var boxH = visibleCount + 4; // top border + title + items + footer + bottom border (title in top, footer in row before bottom)
+                var bx = Math.Max(0, (width - boxW) / 2);
+                var by = Math.Max(0, (height - boxH) / 2);
+                var innerW = boxW - 2;
+
+                var header = $" 연결되지 않은 세션 ({det.Sessions.Count}) ";
+                var dashCount = Math.Max(0, innerW - DisplayCols(header) - 1);
+                sb.Append($"\x1b[{by + 1};{bx + 1}H{BgElevated}{FgBorderFocus}╭─{FgPrimary}{header}{FgBorderFocus}{new string('─', dashCount)}╮");
+
+                for (var i = 0; i < visibleCount; i++)
+                {
+                    var idx = scrollStart + i;
+                    var s = det.Sessions[idx];
+                    var sel = idx == det.Selected;
+                    var folder = Path.GetFileName(s.WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    var name = string.IsNullOrWhiteSpace(folder) ? s.SessionKey : folder;
+                    var agentTag = string.IsNullOrWhiteSpace(s.ActiveAgent) ? string.Empty : $" [{s.ActiveAgent}]";
+                    var rowText = $" {(sel ? "▸" : " ")} {name}{agentTag}  {s.WorkingDirectory}";
+                    sb.Append($"\x1b[{by + 2 + i};{bx + 1}H{BgElevated}{FgBorderFocus}│");
+                    sb.Append(sel ? $"{BgHover}{FgPrimary}" : $"{BgElevated}{FgSecondary}");
+                    sb.Append(PadOrTruncatePlain(rowText, innerW));
+                    sb.Append($"{BgElevated}{FgBorderFocus}│");
+                }
+
+                sb.Append($"\x1b[{by + 2 + visibleCount};{bx + 1}H{BgElevated}{FgBorderFocus}├{new string('─', innerW)}┤");
+                const string hint = " Enter 붙기 · x 종료 · X 모두 종료 · Esc 유지";
+                sb.Append($"\x1b[{by + 3 + visibleCount};{bx + 1}H{BgElevated}{FgBorderFocus}│{FgMuted}{PadOrTruncatePlain(hint, innerW)}{FgBorderFocus}│");
+                sb.Append($"\x1b[{by + 4 + visibleCount};{bx + 1}H{BgElevated}{FgBorderFocus}╰{new string('─', innerW)}╯\x1b[0m");
+            }
+
             sb.Append("\x1b[?7h");
-            if (cursorRow > 0 && cursorCol > 0 && !prefixActive && textInput is null)
+            if (cursorRow > 0 && cursorCol > 0 && !prefixActive && textInput is null && detachedOverlay is null)
             {
                 sb.Append($"\x1b[{cursorRow};{cursorCol}H\x1b[?25h");
             }
@@ -2420,6 +2526,7 @@ internal static class PylonTuiApp
             Console.Write("\x1b[?1049h\x1b[2J\x1b[H");
             await ReloadEntriesAsync();
             await RestoreLastViewAsync();
+            await LoadStartupDetachedOverlayAsync();
 
             var running = true;
             var lastRefreshTick = Environment.TickCount64;
@@ -2748,6 +2855,60 @@ internal static class PylonTuiApp
                         else if (!char.IsControl(rec.KeyEvent.UnicodeChar) && typing.Text.Length < 260)
                         {
                             typing.Text.Append(rec.KeyEvent.UnicodeChar);
+                        }
+
+                        dirty = true;
+                        continue;
+                    }
+
+                    if (detachedOverlay is { } detNav)
+                    {
+                        var keyChar = rec.KeyEvent.UnicodeChar;
+                        if (vk == Win32Console.VK_UP || keyChar == 'k')
+                        {
+                            var nextSel = Math.Clamp(detNav.Selected - 1, 0, detNav.Sessions.Count - 1);
+                            detachedOverlay = detNav with { Selected = nextSel };
+                        }
+                        else if (vk == Win32Console.VK_DOWN || keyChar == 'j')
+                        {
+                            var nextSel = Math.Clamp(detNav.Selected + 1, 0, detNav.Sessions.Count - 1);
+                            detachedOverlay = detNav with { Selected = nextSel };
+                        }
+                        else if (vk == Win32Console.VK_RETURN || keyChar is 'a' or 'A')
+                        {
+                            var target = detNav.Sessions[detNav.Selected];
+                            detachedOverlay = null;
+                            AttachDetachedSession(target);
+                        }
+                        else if (keyChar == 'X')
+                        {
+                            var toKill = detNav.Sessions.ToList();
+                            detachedOverlay = null;
+                            _ = Task.Run(async () =>
+                            {
+                                foreach (var s in toKill)
+                                {
+                                    await PylonTerminalDaemonClient.KillSessionAsync(s.SessionKey);
+                                }
+                                await ReloadEntriesAsync();
+                            });
+                        }
+                        else if (keyChar is 'x' or 'd' || vk == Win32Console.VK_DELETE)
+                        {
+                            var target = detNav.Sessions[detNav.Selected];
+                            detNav.Sessions.RemoveAt(detNav.Selected);
+                            detachedOverlay = detNav.Sessions.Count == 0
+                                ? null
+                                : (detNav.Sessions, Math.Clamp(detNav.Selected, 0, detNav.Sessions.Count - 1));
+                            _ = Task.Run(async () =>
+                            {
+                                await PylonTerminalDaemonClient.KillSessionAsync(target.SessionKey);
+                                await ReloadEntriesAsync();
+                            });
+                        }
+                        else if (vk == Win32Console.VK_ESCAPE || keyChar is 'q' or 'Q')
+                        {
+                            detachedOverlay = null;
                         }
 
                         dirty = true;

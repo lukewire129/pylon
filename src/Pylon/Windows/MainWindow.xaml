@@ -962,7 +962,7 @@
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                Margin="0,0,0,6" />
 
-                                    <TextBlock Text="자동 종료 정책: UI 미연결 + 모든 에이전트 대기/완료 상태 3분 유지 시 자동 종료"
+                                    <TextBlock Text="{Binding DaemonAutoShutdownPolicyText}"
                                                TextWrapping="Wrap"
                                                FontSize="11.5"
                                                Foreground="{DynamicResource TextMutedBrush}"

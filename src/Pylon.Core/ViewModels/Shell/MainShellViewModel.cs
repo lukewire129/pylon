@@ -260,6 +260,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Sidebar.BranchCreated += OnBranchCreated;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
         InitScratch();
+        InitDaemonSettings();
         InitQuotaAgentOptions();
 
         Inspector.WorkScopeRequested += OnWorkScopeRequested;
@@ -1709,7 +1710,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 Workspace.HasSplitTab ? Workspace.SplitOrientation.ToString() : null,
                 _scratchRootPath,
                 _defaultAgent,
-                GetDisabledQuotaAgentsForPersistence());
+                GetDisabledQuotaAgentsForPersistence(),
+                _daemonOrphanIdleMinutes);
 
             _workspaceState.PersistState(uiState);
         }

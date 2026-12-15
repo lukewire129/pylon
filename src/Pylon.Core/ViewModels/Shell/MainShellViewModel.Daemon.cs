@@ -1,0 +1,161 @@
+using Pylon.Core.Domain;
+using Pylon.Core.Services;
+using Pylon.Core.ViewModels.Features.Workspace;
+
+namespace Pylon.Core.ViewModels.Shell;
+
+public sealed record DaemonOrphanIdleOption(int? Minutes, string Label)
+{
+    public override string ToString() => Label;
+}
+
+public sealed partial class MainShellViewModel
+{
+    private int? _daemonOrphanIdleMinutes;
+
+    public static IReadOnlyList<DaemonOrphanIdleOption> DaemonOrphanIdleOptions { get; } =
+    [
+        new(null, "사용 안 함 (권장)"),
+        new(30, "30분"),
+        new(60, "1시간"),
+        new(360, "6시간"),
+        new(1440, "24시간"),
+        new(4320, "72시간")
+    ];
+
+    public int? DaemonOrphanIdleMinutes => _daemonOrphanIdleMinutes;
+
+    public DaemonOrphanIdleOption SelectedDaemonOrphanIdleOption
+    {
+        get => DaemonOrphanIdleOptions.FirstOrDefault(o => o.Minutes == _daemonOrphanIdleMinutes)
+            ?? DaemonOrphanIdleOptions[0];
+        set
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            SetDaemonOrphanIdleMinutes(value.Minutes);
+        }
+    }
+
+    public string DaemonAutoShutdownPolicyText => _daemonOrphanIdleMinutes is > 0
+        ? $"자동 종료 정책: 빈 데몬 3분 · 미연결 유휴 세션 {FormatOrphanIdleDuration(_daemonOrphanIdleMinutes.Value)} 뒤 종료"
+        : "자동 종료 정책: 빈 데몬만 3분 뒤 종료 (열린 세션은 유지)";
+
+    private void InitDaemonSettings()
+    {
+        _daemonOrphanIdleMinutes = NormalizeDaemonOrphanIdleMinutes(_workspaceState.InitialUiState?.DaemonOrphanIdleMinutes);
+    }
+
+    public void SetDaemonOrphanIdleMinutes(int? minutes)
+    {
+        var normalized = NormalizeDaemonOrphanIdleMinutes(minutes);
+        if (_daemonOrphanIdleMinutes == normalized)
+        {
+            return;
+        }
+
+        _daemonOrphanIdleMinutes = normalized;
+        OnPropertyChanged(nameof(DaemonOrphanIdleMinutes));
+        OnPropertyChanged(nameof(SelectedDaemonOrphanIdleOption));
+        OnPropertyChanged(nameof(DaemonAutoShutdownPolicyText));
+        PersistAppState(force: true);
+    }
+
+    private static int? NormalizeDaemonOrphanIdleMinutes(int? raw) => raw is > 0 ? raw.Value : null;
+
+    private static string FormatOrphanIdleDuration(int minutes)
+    {
+        if (minutes % 60 == 0)
+        {
+            return $"{minutes / 60}시간";
+        }
+
+        return $"{minutes}분";
+    }
+
+    public async Task<IReadOnlyList<DaemonSessionInfo>> GetDetachedDaemonSessionsAsync()
+    {
+        if (!Workspace.UsesTerminalDaemon)
+        {
+            return Array.Empty<DaemonSessionInfo>();
+        }
+
+        var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600).ConfigureAwait(false);
+        if (sessions.Count == 0)
+        {
+            return Array.Empty<DaemonSessionInfo>();
+        }
+
+        HashSet<string> openKeys = new(StringComparer.OrdinalIgnoreCase);
+        _dispatcher.Invoke(() =>
+        {
+            foreach (var tab in Workspace.Tabs.OfType<TerminalTabViewModel>())
+            {
+                CollectOpenSessionKeys(tab, openKeys);
+            }
+        });
+
+        return sessions
+            .Where(s => s.IsRunning && s.ClientCount == 0 && !openKeys.Contains(s.SessionKey))
+            .OrderBy(s => s.CreatedAt)
+            .ToList();
+    }
+
+    private static void CollectOpenSessionKeys(TerminalTabViewModel tab, HashSet<string> keys)
+    {
+        if (!keys.Add(tab.TabKey))
+        {
+            return;
+        }
+
+        if (tab.SplitPaneTerminal is { } split)
+        {
+            CollectOpenSessionKeys(split, keys);
+        }
+    }
+
+    public void AttachDetachedDaemonSession(DaemonSessionInfo session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        var (worktree, project) = AgentRunRules.ResolveTarget(
+            null,
+            null,
+            session.WorkingDirectory,
+            _workspaceState.GetAllWorktrees(),
+            _workspaceState.GetAllProjects());
+
+        var projectId = worktree?.ProjectId ?? project?.Id;
+        var label = worktree?.Name
+            ?? project?.Name
+            ?? Path.GetFileName(session.WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            label = session.SessionKey;
+        }
+
+        if (!string.IsNullOrWhiteSpace(projectId))
+        {
+            Workspace.SwitchProjectScope(projectId, worktree?.Id);
+        }
+
+        Workspace.AttachToDaemonSession(session.SessionKey, session.WorkingDirectory, label, projectId, worktree?.Id);
+        StatusMessage = $"세션에 다시 연결했습니다: {label}";
+        _ = RefreshDaemonStatusAsync();
+    }
+
+    public async Task<bool> KillDetachedDaemonSessionAsync(string sessionKey)
+    {
+        if (string.IsNullOrWhiteSpace(sessionKey))
+        {
+            return false;
+        }
+
+        var killed = await PylonTerminalDaemonClient.KillSessionAsync(sessionKey, timeoutMs: 1000).ConfigureAwait(false);
+        await RefreshDaemonStatusAsync().ConfigureAwait(false);
+        return killed;
+    }
+}

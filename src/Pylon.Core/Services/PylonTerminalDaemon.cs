@@ -109,7 +109,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
     private readonly IPowerShellSessionFactory _sessionFactory;
     private readonly string _pipeName;
     private readonly TimeSpan _idleShutdownDelay;
-    private readonly TimeSpan _orphanIdleShutdownDelay;
+    private readonly TimeSpan? _explicitOrphanIdleShutdownDelay;
     private readonly int _replayBufferMaxChars;
     private readonly JsonAppStateStore? _stateStore;
     private readonly ConcurrentDictionary<string, ManagedDaemonSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
@@ -137,7 +137,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         _sessionFactory = sessionFactory ?? new PowerShellSessionFactory();
         _pipeName = string.IsNullOrWhiteSpace(pipeName) ? PylonTerminalDaemonProtocol.DefaultPipeName : pipeName.Trim();
         _idleShutdownDelay = idleShutdownDelay ?? TimeSpan.FromMinutes(3);
-        _orphanIdleShutdownDelay = orphanIdleShutdownDelay ?? TimeSpan.FromMinutes(3);
+        _explicitOrphanIdleShutdownDelay = orphanIdleShutdownDelay;
         _replayBufferMaxChars = Math.Clamp(replayBufferMaxChars, 4096, 2_097_152);
         if (!string.IsNullOrWhiteSpace(stateFilePath))
         {
@@ -869,11 +869,11 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             var evt = (evtRaw ?? string.Empty).Trim().ToLowerInvariant();
             var targetKey = wtId ?? projId ?? cwd ?? "default";
 
-            if (evt is "prompt_submit" or "user_prompt_submit" or "running")
+            if (evt is "prompt_submit" or "user_prompt_submit" or "running" or "notification" or "waiting" or "blocked")
             {
                 _runningHookTargets[targetKey] = true;
             }
-            else if (evt is "stop" or "turn_complete" or "completed" or "failed" or "error" or "notification" or "waiting" or "blocked")
+            else if (evt is "stop" or "turn_complete" or "completed" or "failed" or "error" or "session_end")
             {
                 _runningHookTargets[targetKey] = false;
             }
@@ -1000,10 +1000,55 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
     private bool HasRunningHookTarget() => _runningHookTargets.Values.Any(v => v);
 
+    private bool HasProtectedActiveAgent()
+    {
+        if (HasRunningHookTarget())
+        {
+            return true;
+        }
+
+        var state = LoadStateSafe();
+        if (state is null)
+        {
+            return false;
+        }
+
+        foreach (var session in _sessions.Values)
+        {
+            if (session.IsDisposed || !session.IsRunning || session.ActiveAgent is null)
+            {
+                continue;
+            }
+
+            var status = ResolveAgentStatus(session, state);
+            if (status is AgentPromptRules.Working or AgentPromptRules.Blocked)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private TimeSpan ResolveOrphanIdleShutdownDelay()
+    {
+        if (_explicitOrphanIdleShutdownDelay.HasValue)
+        {
+            return _explicitOrphanIdleShutdownDelay.Value;
+        }
+
+        var minutes = LoadStateSafe()?.Ui?.DaemonOrphanIdleMinutes;
+        return minutes is > 0
+            ? TimeSpan.FromMinutes(minutes.Value)
+            : Timeout.InfiniteTimeSpan;
+    }
+
     private void EvaluateOrphanIdleShutdown()
     {
-        if (_orphanIdleShutdownDelay == Timeout.InfiniteTimeSpan || _orphanIdleShutdownDelay <= TimeSpan.Zero)
+        var delay = ResolveOrphanIdleShutdownDelay();
+        if (delay == Timeout.InfiniteTimeSpan || delay <= TimeSpan.Zero)
         {
+            CancelOrphanIdleTimer();
             return;
         }
 
@@ -1013,14 +1058,13 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _orphanTimerCts?.Dispose();
             _orphanTimerCts = null;
 
-            if (_disposed || _sessions.IsEmpty || TotalClientCount > 0 || HasRunningHookTarget())
+            if (_disposed || _sessions.IsEmpty || TotalClientCount > 0 || HasProtectedActiveAgent())
             {
                 return;
             }
 
             var cts = new CancellationTokenSource();
             _orphanTimerCts = cts;
-            var delay = _orphanIdleShutdownDelay;
 
             _ = Task.Run(async () =>
             {
@@ -1028,7 +1072,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 {
                     while (!cts.Token.IsCancellationRequested)
                     {
-                        if (_sessions.IsEmpty || TotalClientCount > 0 || HasRunningHookTarget())
+                        if (_sessions.IsEmpty || TotalClientCount > 0 || HasProtectedActiveAgent())
                         {
                             return;
                         }
@@ -1045,7 +1089,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                             if (!cts.Token.IsCancellationRequested &&
                                 !_sessions.IsEmpty &&
                                 TotalClientCount == 0 &&
-                                !HasRunningHookTarget())
+                                !HasProtectedActiveAgent())
                             {
                                 RequestStop();
                             }

@@ -361,7 +361,8 @@
                                 BorderBrush="{DynamicResource AppBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="6"
-                                Padding="12,10">
+                                Padding="12,10"
+                                Margin="0,0,0,12">
                             <DockPanel>
                                 <ui:Button DockPanel.Dock="Right"
                                            Content="폴더 선택"
@@ -382,6 +383,34 @@
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                Margin="0,3,12,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Section 4: Terminal daemon orphan idle timeout -->
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,10">
+                            <DockPanel>
+                                <ComboBox DockPanel.Dock="Right"
+                                          Width="170"
+                                          VerticalAlignment="Center"
+                                          ItemsSource="{Binding DaemonOrphanIdleOptions}"
+                                          SelectedItem="{Binding SelectedDaemonOrphanIdleOption, Mode=TwoWay}"
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.AutomationId="SettingsDaemonOrphanIdleComboBox" />
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="미연결 터미널 세션 자동 종료"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="화면이 닫혀 연결된 클라이언트가 없는 유휴 세션을 자동 종료할 시간입니다. 빈 데몬은 항상 3분 뒤 종료됩니다."
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,3,0,0" />
                                 </StackPanel>
                             </DockPanel>
                         </Border>

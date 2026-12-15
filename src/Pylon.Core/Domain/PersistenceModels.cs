@@ -39,7 +39,8 @@ public sealed record AppUiState(
     string? SplitOrientation = null,
     string? ScratchRootPath = null,
     string? DefaultAgent = null,
-    List<string>? DisabledQuotaAgents = null);
+    List<string>? DisabledQuotaAgents = null,
+    int? DaemonOrphanIdleMinutes = null);
 
 public sealed record AppPersistedState(
     int SchemaVersion,

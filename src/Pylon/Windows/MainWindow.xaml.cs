@@ -172,6 +172,42 @@ public partial class MainWindow : FluentWindow
         _viewModel.StartDaemonAgentPolling();
         _ = _viewModel.RefreshDaemonStatusAsync();
         _ = CheckForAppUpdatesInBackgroundAsync();
+        _ = PromptDetachedDaemonSessionsAsync();
+    }
+
+    private async Task PromptDetachedDaemonSessionsAsync()
+    {
+        try
+        {
+            var detached = await _viewModel.GetDetachedDaemonSessionsAsync();
+            if (detached.Count == 0 || !IsLoaded)
+            {
+                return;
+            }
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (!IsLoaded || _isModalDialogActive)
+                {
+                    return;
+                }
+
+                _isModalDialogActive = true;
+                try
+                {
+                    var dialog = new DetachedSessionsDialogWindow(this, _viewModel, detached);
+                    dialog.ShowDialog();
+                }
+                finally
+                {
+                    _isModalDialogActive = false;
+                }
+            });
+        }
+        catch
+        {
+            // Never block startup if daemon query fails.
+        }
     }
 
     private async Task CheckForAppUpdatesInBackgroundAsync()
