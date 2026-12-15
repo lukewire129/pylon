@@ -291,6 +291,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         _workspaceState.StateChanged += OnWorkspaceStateChanged;
         _workspaceState.ProjectDeleted += OnProjectDeleted;
+        _workspaceState.AgentHookCompleted += OnAgentHookCompleted;
         _worktreeContextService.UsageChanged += OnUsageChanged;
         _agentQuotaService.QuotasChanged += OnQuotasChanged;
         _gitHeadWatcher.BranchChanged += OnGitHeadBranchChanged;
@@ -2390,6 +2391,16 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     /// A workspace was removed from the list: close its terminals (and its worktrees' terminals),
     /// then end whatever is still left for it in the terminal daemon (detached agents, other windows).
     /// </summary>
+    private void OnAgentHookCompleted(object? sender, AgentHookCompletedEventArgs args)
+    {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        _dispatcher.Invoke(() => _ = Inspector.RefreshAfterAgentHookAsync(args.TargetPath));
+    }
+
     private void OnProjectDeleted(object? sender, ProjectDeletedEventArgs args)
     {
         if (_isShuttingDown)

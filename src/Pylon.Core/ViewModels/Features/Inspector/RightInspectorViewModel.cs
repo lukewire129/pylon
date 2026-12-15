@@ -136,6 +136,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public ObservableCollection<CrossRepoGitChangeItem> UnifiedWorkChanges { get; } = [];
     public ObservableCollection<WorktreeVerifyResultItem> ActiveWorkVerifyResults { get; } = [];
     public ObservableCollection<GitFileChange> ChangedFiles { get; } = [];
+    public ObservableCollection<GitFileChange> StagedFiles { get; } = [];
+    public ObservableCollection<GitFileChange> UnstagedFiles { get; } = [];
     public ObservableCollection<FileTreeNode> FileTree { get; } = [];
     public ObservableCollection<HarnessTreeNode> HarnessTree { get; } = [];
     public ObservableCollection<WorkModel> ActiveBotWorks { get; } = [];
@@ -539,6 +541,41 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasNoChanges;
 
+    public bool HasStagedFiles => StagedFiles.Count > 0;
+    public bool HasUnstagedFiles => UnstagedFiles.Count > 0;
+    public string StagedFilesHeader => $"스테이징됨 ({StagedFiles.Count})";
+    public string UnstagedFilesHeader => $"변경 사항 ({UnstagedFiles.Count})";
+    public string CommitButtonToolTip => HasStagedFiles
+        ? "스테이징된 변경 파일만 커밋합니다"
+        : "모든 변경 파일을 스테이징하고 커밋합니다";
+
+    private void ApplyChangedFiles(IEnumerable<GitFileChange> items)
+    {
+        ChangedFiles.Clear();
+        StagedFiles.Clear();
+        UnstagedFiles.Clear();
+
+        foreach (var item in items)
+        {
+            ChangedFiles.Add(item);
+            if (item.IsStaged)
+            {
+                StagedFiles.Add(item);
+            }
+            else
+            {
+                UnstagedFiles.Add(item);
+            }
+        }
+
+        HasNoChanges = ChangedFiles.Count == 0;
+        OnPropertyChanged(nameof(HasStagedFiles));
+        OnPropertyChanged(nameof(HasUnstagedFiles));
+        OnPropertyChanged(nameof(StagedFilesHeader));
+        OnPropertyChanged(nameof(UnstagedFilesHeader));
+        OnPropertyChanged(nameof(CommitButtonToolTip));
+    }
+
     [ObservableProperty]
     private bool _hasNoFiles;
 
@@ -903,12 +940,109 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         SourceControlMessage = null;
         try
         {
-            var result = await _gitService.CommitAllAsync(ActiveTargetPath, CommitMessageDraft);
+            var result = HasStagedFiles
+                ? await _gitService.CommitStagedAsync(ActiveTargetPath, CommitMessageDraft)
+                : await _gitService.CommitAllAsync(ActiveTargetPath, CommitMessageDraft);
             SourceControlMessage = result.Message;
             StatusNotice?.Invoke(this, result.Message);
             if (result.Succeeded)
             {
                 CommitMessageDraft = string.Empty;
+                _directorySnapshotCache.Clear();
+                await RefreshCurrentTargetAsync();
+                await LoadUnifiedWorkChangesAsync(_activeScopeWorkId);
+            }
+        }
+        finally
+        {
+            IsSourceControlBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task StageFileAsync(GitFileChange? change)
+    {
+        if (change is null || string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            return;
+        }
+
+        await RunStagingOperationAsync(
+            () => _gitService.StageFileAsync(ActiveTargetPath, change.RelativePath));
+    }
+
+    [RelayCommand]
+    public async Task UnstageFileAsync(GitFileChange? change)
+    {
+        if (change is null || string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            return;
+        }
+
+        await RunStagingOperationAsync(
+            () => _gitService.UnstageFileAsync(ActiveTargetPath, change.RelativePath));
+    }
+
+    [RelayCommand]
+    public async Task StageAllAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            return;
+        }
+
+        await RunStagingOperationAsync(
+            () => _gitService.StageAllAsync(ActiveTargetPath));
+    }
+
+    [RelayCommand]
+    public async Task UnstageAllAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            return;
+        }
+
+        await RunStagingOperationAsync(
+            () => _gitService.UnstageAllAsync(ActiveTargetPath));
+    }
+
+    [RelayCommand]
+    public async Task StageUnifiedChangeAsync(CrossRepoGitChangeItem? item)
+    {
+        if (item is null || string.IsNullOrWhiteSpace(item.WorktreePath))
+        {
+            return;
+        }
+
+        await RunStagingOperationAsync(
+            () => _gitService.StageFileAsync(item.WorktreePath, item.Change.RelativePath));
+    }
+
+    [RelayCommand]
+    public async Task UnstageUnifiedChangeAsync(CrossRepoGitChangeItem? item)
+    {
+        if (item is null || string.IsNullOrWhiteSpace(item.WorktreePath))
+        {
+            return;
+        }
+
+        await RunStagingOperationAsync(
+            () => _gitService.UnstageFileAsync(item.WorktreePath, item.Change.RelativePath));
+    }
+
+    private async Task RunStagingOperationAsync(Func<Task<GitOperationResult>> action)
+    {
+        IsSourceControlBusy = true;
+        SourceControlMessage = null;
+        try
+        {
+            var result = await action();
+            SourceControlMessage = result.Message;
+            StatusNotice?.Invoke(this, result.Message);
+            if (result.Succeeded)
+            {
+                _directorySnapshotCache.Clear();
                 await RefreshCurrentTargetAsync();
                 await LoadUnifiedWorkChangesAsync(_activeScopeWorkId);
             }
@@ -2085,6 +2219,60 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             bypassCache: true);
     }
 
+    /// <summary>
+    /// Invalidates cached snapshots for <paramref name="targetPath"/> after an agent finishes a turn/session,
+    /// and immediately reloads the file tree and git changes when the inspector is showing that folder (or work scope).
+    /// </summary>
+    public async Task RefreshAfterAgentHookAsync(string? targetPath)
+    {
+        var normalizedTarget = NormalizeComparablePath(targetPath);
+        if (!string.IsNullOrEmpty(normalizedTarget))
+        {
+            var staleKeys = _directorySnapshotCache.Keys
+                .Where(k =>
+                {
+                    var sep = k.IndexOf('|');
+                    var cachedPath = sep >= 0 ? k[(sep + 1)..] : k;
+                    return string.Equals(NormalizeComparablePath(cachedPath), normalizedTarget, StringComparison.OrdinalIgnoreCase);
+                })
+                .ToList();
+            foreach (var key in staleKeys)
+            {
+                _directorySnapshotCache.Remove(key);
+            }
+        }
+
+        var activeNormalized = NormalizeComparablePath(ActiveTargetPath);
+        if (!string.IsNullOrEmpty(activeNormalized) &&
+            (string.IsNullOrEmpty(normalizedTarget) ||
+             string.Equals(activeNormalized, normalizedTarget, StringComparison.OrdinalIgnoreCase)))
+        {
+            await RefreshCurrentTargetAsync();
+        }
+
+        if (!IsAllScope && !string.IsNullOrWhiteSpace(_activeScopeWorkId))
+        {
+            await LoadUnifiedWorkChangesAsync(_activeScopeWorkId);
+        }
+    }
+
+    private static string NormalizeComparablePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return path.Trim().TrimEnd('\\', '/');
+        }
+    }
+
     public void CancelPendingOperations(int waitTimeoutMs = DefaultCancelWaitTimeoutMs)
     {
         CancellationTokenSource? ctsToCancel;
@@ -2169,11 +2357,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                 IsLoading = false;
                 ErrorMessage = null;
 
-                ChangedFiles.Clear();
-                foreach (var item in cached.Changes)
-                {
-                    ChangedFiles.Add(item);
-                }
+                ApplyChangedFiles(cached.Changes);
 
                 FileTree.Clear();
                 foreach (var node in cached.Tree)
@@ -2181,7 +2365,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                     FileTree.Add(node);
                 }
 
-                HasNoChanges = ChangedFiles.Count == 0;
                 HasNoFiles = FileTree.Count == 0;
                 ApplyRemoteHostKind(cached.RemoteHost);
                 return;
@@ -2257,11 +2440,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                 _workspaceState.UpdateProjectCurrentBranch(targetId, resolvedBranch);
             }
 
-            ChangedFiles.Clear();
-            foreach (var item in changesTask.Result)
-            {
-                ChangedFiles.Add(item);
-            }
+            ApplyChangedFiles(changesTask.Result);
 
             FileTree.Clear();
             foreach (var node in treeTask.Result)
@@ -2269,7 +2448,6 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                 FileTree.Add(node);
             }
 
-            HasNoChanges = ChangedFiles.Count == 0;
             HasNoFiles = FileTree.Count == 0;
             ApplyRemoteHostKind(remoteHostTask.Result);
             RemoteAheadCount = syncStatusTask.Result.AheadCount;
@@ -2390,9 +2568,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveTargetName = emptyTitle;
         ActiveTargetBranch = string.Empty;
         ActiveTargetPath = string.Empty;
-        ChangedFiles.Clear();
+        ApplyChangedFiles([]);
         FileTree.Clear();
-        HasNoChanges = true;
         HasNoFiles = true;
         ErrorMessage = null;
     }

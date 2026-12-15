@@ -644,6 +644,167 @@ trust_level = "trusted"
     }
 
     [Fact]
+    public async Task GitService_Stages_Unstages_SplitsStatus_AndCommitsStagedOnly()
+    {
+        var tempRepo = Path.Combine(Path.GetTempPath(), $"pylon-stage-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRepo);
+
+        static void RunGit(string dir, string args)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("git", args)
+            {
+                WorkingDirectory = dir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            p.WaitForExit();
+            Assert.Equal(0, p.ExitCode);
+        }
+
+        try
+        {
+            RunGit(tempRepo, "init");
+            RunGit(tempRepo, "config user.name TestUser");
+            RunGit(tempRepo, "config user.email test@example.com");
+
+            var fileA = Path.Combine(tempRepo, "a.txt");
+            var fileB = Path.Combine(tempRepo, "b.txt");
+            File.WriteAllText(fileA, "line1\n", Encoding.UTF8);
+            File.WriteAllText(fileB, "baseB\n", Encoding.UTF8);
+            RunGit(tempRepo, "add -A");
+            RunGit(tempRepo, "commit -m init");
+
+            // Modify both files
+            File.WriteAllText(fileA, "line1\nstagedA\n", Encoding.UTF8);
+            File.WriteAllText(fileB, "baseB\nunstagedB\n", Encoding.UTF8);
+
+            var git = new GitService();
+
+            // Stage only a.txt
+            var stageRes = await git.StageFileAsync(tempRepo, "a.txt");
+            Assert.True(stageRes.Succeeded, stageRes.Message);
+
+            var changes = await git.GetChangedFilesAsync("wt1", tempRepo, isRealPath: true);
+            Assert.Contains(changes, c => c.RelativePath == "a.txt" && c.IsStaged);
+            Assert.Contains(changes, c => c.RelativePath == "b.txt" && !c.IsStaged);
+
+            // Modify a.txt again so it has both staged and unstaged changes (MM)
+            File.WriteAllText(fileA, "line1\nstagedA\nworkingA\n", Encoding.UTF8);
+            var mmChanges = await git.GetChangedFilesAsync("wt1", tempRepo, isRealPath: true);
+            var stagedA = mmChanges.Single(c => c.RelativePath == "a.txt" && c.IsStaged);
+            var unstagedA = mmChanges.Single(c => c.RelativePath == "a.txt" && !c.IsStaged);
+
+            var stagedDiff = await git.GetFileDiffContentsAsync(stagedA, tempRepo);
+            Assert.Contains("line1", stagedDiff.OldContent);
+            Assert.Contains("stagedA", stagedDiff.NewContent);
+            Assert.DoesNotContain("workingA", stagedDiff.NewContent);
+
+            var unstagedDiff = await git.GetFileDiffContentsAsync(unstagedA, tempRepo);
+            Assert.Contains("stagedA", unstagedDiff.OldContent);
+            Assert.Contains("workingA", unstagedDiff.NewContent);
+
+            // Unstage a.txt -> returns to unstaged git diff
+            var unstageRes = await git.UnstageFileAsync(tempRepo, "a.txt");
+            Assert.True(unstageRes.Succeeded, unstageRes.Message);
+
+            var afterUnstage = await git.GetChangedFilesAsync("wt1", tempRepo, isRealPath: true);
+            Assert.DoesNotContain(afterUnstage, c => c.IsStaged);
+            Assert.Contains(afterUnstage, c => c.RelativePath == "a.txt" && !c.IsStaged);
+
+            // Stage a.txt and commit staged only -> b.txt remains unstaged
+            Assert.True((await git.StageFileAsync(tempRepo, "a.txt")).Succeeded);
+            var commitRes = await git.CommitStagedAsync(tempRepo, "commit only a");
+            Assert.True(commitRes.Succeeded, commitRes.Message);
+
+            var afterCommit = await git.GetChangedFilesAsync("wt1", tempRepo, isRealPath: true);
+            Assert.DoesNotContain(afterCommit, c => c.RelativePath == "a.txt");
+            Assert.Contains(afterCommit, c => c.RelativePath == "b.txt" && !c.IsStaged);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRepo))
+            {
+                try { Directory.Delete(tempRepo, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AgentHookCompletion_ReloadsInspectorFileTree_AndGitChanges()
+    {
+        var tempRepo = Path.Combine(Path.GetTempPath(), $"pylon-hook-reload-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRepo);
+
+        static void RunGit(string dir, string args)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("git", args)
+            {
+                WorkingDirectory = dir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            p.WaitForExit();
+            Assert.Equal(0, p.ExitCode);
+        }
+
+        try
+        {
+            RunGit(tempRepo, "init");
+            RunGit(tempRepo, "config user.name TestUser");
+            RunGit(tempRepo, "config user.email test@example.com");
+            File.WriteAllText(Path.Combine(tempRepo, "initial.txt"), "hello\n", Encoding.UTF8);
+            RunGit(tempRepo, "add -A");
+            RunGit(tempRepo, "commit -m init");
+
+            var git = new GitService();
+            var fileSystem = new FileSystemService();
+            var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create());
+            var work = state.AddWork(new WorkCreateRequest("훅 리로드 테스트", FolderName: "hook-reload"));
+            var proj = state.GetAllProjects().First();
+            var wt = state.AddWorktree(new WorktreeCreateRequest(proj.Id, "wt-hook", "main", WorkId: work.Id, Path: tempRepo));
+            var inspector = new Pylon.Core.ViewModels.Features.Inspector.RightInspectorViewModel(
+                state,
+                git,
+                fileSystem,
+                new DiffService(),
+                new BotHarnessService(),
+                shellLauncher: new FakeShellLauncherService());
+
+            await inspector.LoadWorktreeAsync(wt, forceRefresh: true);
+            Assert.DoesNotContain(inspector.FileTree, n => n.Name == "created-by-agent.txt");
+            Assert.DoesNotContain(inspector.ChangedFiles, c => c.RelativePath == "created-by-agent.txt");
+
+            // Simulate agent creating a file during a turn, then firing turn_complete hook
+            File.WriteAllText(Path.Combine(tempRepo, "created-by-agent.txt"), "agent output\n", Encoding.UTF8);
+
+            AgentHookCompletedEventArgs? captured = null;
+            state.AgentHookCompleted += (_, e) => captured = e;
+            state.ApplyAgentHook(wt.Id, AgentHookFacts.From("turn_complete", "claude", "sess-1", null, "done", DateTimeOffset.Now));
+
+            Assert.NotNull(captured);
+            Assert.Equal(tempRepo, captured!.TargetPath);
+
+            await inspector.RefreshAfterAgentHookAsync(captured.TargetPath);
+
+            Assert.Contains(inspector.FileTree, n => n.Name == "created-by-agent.txt");
+            Assert.Contains(inspector.ChangedFiles, c => c.RelativePath == "created-by-agent.txt");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRepo))
+            {
+                try { Directory.Delete(tempRepo, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [Fact]
     public async Task PylonHookPipeService_HandlesNamedPipeEvents_AndReturnsSessionStartContext()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-pipe-{Guid.NewGuid():N}");
