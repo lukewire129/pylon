@@ -95,7 +95,7 @@
                        VerticalAlignment="Center"
                        Visibility="Collapsed" />
             <ui:Button DockPanel.Dock="Right" Content="시작" Appearance="Primary" Margin="8,0,0,0" Click="OnStartClick" IsDefault="False" />
-            <ui:Button DockPanel.Dock="Right" Content="취소" Click="OnCancelClick" />
+            <ui:Button DockPanel.Dock="Right" Content="취소" Click="OnCancelClick" IsCancel="True" IsDefault="True" />
         </DockPanel>
     </Grid>
 </ui:FluentWindow>

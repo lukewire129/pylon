@@ -1491,6 +1491,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _gitHeadWatcher.SyncWatchedTargets(_workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees());
         _ = RefreshAllProjectsRemoteSyncAsync();
         _ = PublishWorktreeHygieneAsync();
+        _ = PublishPrTrafficAsync();
+        StartPrTrafficRefresh();
         if (_autoRefreshQuotasOnInit)
         {
             _ = Task.Run(() => _agentQuotaService.RefreshAllAsync(includeCliCommands: true));
@@ -1660,6 +1662,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         }
 
         _isShuttingDown = true;
+        StopPrTrafficRefresh();
         _daemonAgentPollCts.Cancel();
         _gitHeadWatcher.BranchChanged -= OnGitHeadBranchChanged;
         _gitHeadWatcher.Dispose();
