@@ -54,9 +54,10 @@ function weekday(date) {
   return WEEKDAYS[new Date(utc).getUTCDay()] || '';
 }
 
+/** Whole percent, rounded down: a share just under a mark's bar must not read as having reached it. */
 function percent(part, whole) {
   if (typeof part !== 'number' || typeof whole !== 'number' || !(whole > 0) || !(part >= 0)) return null;
-  return Math.round((part / whole) * 100);
+  return Math.floor((part / whole) * 100);
 }
 
 function emptyCard(message, status) {

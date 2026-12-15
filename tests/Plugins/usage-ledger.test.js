@@ -155,7 +155,7 @@ test('buildCard makes one row per place, drops paths and prices, and says cost i
   assert.equal(marked.spike, true);
   assert.equal(marked.cacheHeavy, true);
   // Each mark says what it was measured against.
-  assert.equal(marked.notes[0], '이번 주 사용량의 31%를 썼습니다 · 등록된 작업 중앙값의 8배');
+  assert.equal(marked.notes[0], '이번 주 사용량의 30%를 썼습니다 · 등록된 작업 중앙값의 8배');
   assert.equal(marked.notes[1], '보낸 입력의 98%가 캐시 다시 읽기입니다 · 이번 주 캐시 읽기의 60%');
   // Sessions sit inside the place, largest first, with no id of their own.
   assert.deepEqual(marked.sessions.map((row) => row.totalLabel), ['399,000', '1,000']);

@@ -18,7 +18,7 @@
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
-  body { background: var(--bg); color: var(--text); font: 13px/1.45 "Segoe UI", "Malgun Gothic", sans-serif; display: flex; flex-direction: column; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.45 "Segoe UI", "Malgun Gothic", sans-serif; display: flex; flex-direction: column; word-break: keep-all; overflow-wrap: anywhere; }
   header { padding: 14px 16px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
   h1 { margin: 0; font-size: 16px; font-weight: 650; }
   .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
@@ -46,7 +46,7 @@
   .chev { flex: none; width: 14px; color: var(--muted); transition: transform .12s ease; }
   .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
   .body { min-width: 0; flex: 1; display: block; }
-  .title { display: block; font-weight: 600; word-break: break-all; }
+  .title { display: block; font-weight: 600; }
   .mark { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; vertical-align: 1px; background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
   .meta { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
   .warn { display: block; color: var(--warn); font-size: 12px; margin-top: 3px; }
