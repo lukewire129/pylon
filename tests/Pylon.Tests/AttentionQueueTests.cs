@@ -2,6 +2,7 @@ using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AttentionQueue;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Services;
 
 namespace Pylon.Tests;
 
@@ -372,6 +373,59 @@ public class AttentionQueueTests
             Assert.Contains("third", json, StringComparison.Ordinal);
             Assert.DoesNotContain("first", json, StringComparison.Ordinal);
             Assert.Equal(json, File.ReadAllText(AttentionQueuePaths.AuthoritativeSummary(stateFile)));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover temp folder does not change the assertion above.
+            }
+        }
+    }
+
+    [Fact]
+    public void A_queue_built_on_a_state_change_already_sees_the_hook_that_caused_it()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-attention-order-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var stateFile = Path.Combine(root, "state.json");
+        try
+        {
+            var state = new WorkspaceStateService(
+                new GitService(),
+                SampleWorkspaceSeed.Create(botsRootDirectory: Path.Combine(root, "bots")),
+                new BotHarnessService(Path.Combine(root, "bots")),
+                new JsonAppStateStore(stateFile));
+            var project = state.GetAllProjects().First();
+            var worktree = state.AddWorktree(new WorktreeCreateRequest(project.Id, "feat-order", "feat/order", Path: root));
+
+            // The shell rebuilds the queue from this event. What it reads here is what the card shows
+            // until the next change, so the hook that caused the change must already be in the hook log.
+            var seen = new List<string>();
+            state.StateChanged += (_, _) =>
+            {
+                Assert.True(SessionJournalStore.TryCopyRecords(stateFile, out var records));
+                var queue = AttentionQueueSchema.Build(
+                    AttentionQueueStore.ToSources(state.GetAllProjects(), state.GetAllWorktrees()), records, DateTimeOffset.Now);
+                var row = queue.Items.SingleOrDefault(item =>
+                    item.WorktreeId == worktree.Id || (item.WorktreeId is null && item.ProjectId == project.Id));
+                seen.Add(row is null ? "-" : row.Kind + (row.Since is null ? " (no time)" : ""));
+            };
+
+            var at = DateTimeOffset.Now.AddMinutes(-5);
+            state.ApplyAgentHook(worktree.Id, AgentHookFacts.From("prompt_submit", "claude", "sess-order", null, null, at, "wt:order#1"));
+            state.ApplyAgentHook(worktree.Id, AgentHookFacts.From("blocked", "claude", "sess-order", null, null, at.AddMinutes(1), "wt:order#1"));
+            state.ApplyAgentHook(worktree.Id, AgentHookFacts.From("prompt_submit", "claude", "sess-order", null, null, at.AddMinutes(2), "wt:order#1"));
+            Assert.Equal(["-", AttentionQueueKinds.Permission, "-"], seen);
+
+            // The project root is noted the same way.
+            seen.Clear();
+            state.ApplyAgentHookToProject(project.Id, AgentHookFacts.From("blocked", "claude", "sess-root", null, null, at.AddMinutes(3), "proj:root#1"));
+            Assert.Equal([AttentionQueueKinds.Permission], seen);
         }
         finally
         {
