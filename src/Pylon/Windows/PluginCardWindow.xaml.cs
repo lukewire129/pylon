@@ -58,8 +58,9 @@ public partial class PluginCardWindow : FluentWindow
     private long _lastLength = -1;
     private bool _hasPostedData;
     private bool _closed;
+    private string? _pendingFocusItemId;
 
-    public static void ShowFor(Window? owner, PluginCardInfo info)
+    public static void ShowFor(Window? owner, PluginCardInfo info, string? focusItemId = null)
     {
         if (Open.TryGetValue(info.PluginId, out var existing))
         {
@@ -68,16 +69,28 @@ public partial class PluginCardWindow : FluentWindow
                 existing.WindowState = WindowState.Normal;
             }
 
+            // Momentary Topmost toggle ensures the window surfaces when activated from a Windows toast
+            // while another application has foreground focus.
+            existing.Topmost = true;
+            existing.Topmost = false;
             existing.Activate();
+            if (!string.IsNullOrWhiteSpace(focusItemId))
+            {
+                existing.FocusItem(focusItemId);
+            }
+
             return;
         }
 
-        var window = new PluginCardWindow(owner, info);
+        var window = new PluginCardWindow(owner, info, focusItemId);
         Open[info.PluginId] = window;
         window.Show();
+        window.Topmost = true;
+        window.Topmost = false;
+        window.Activate();
     }
 
-    private PluginCardWindow(Window? owner, PluginCardInfo info)
+    private PluginCardWindow(Window? owner, PluginCardInfo info, string? focusItemId = null)
     {
         InitializeComponent();
         if (owner is not null && owner.IsVisible)
@@ -86,6 +99,7 @@ public partial class PluginCardWindow : FluentWindow
         }
 
         _info = info;
+        _pendingFocusItemId = string.IsNullOrWhiteSpace(focusItemId) ? null : focusItemId;
         _hostName = $"plugin-{info.PluginId}.pylon";
         Title = info.Title;
         CardTitleBar.Title = info.Title;
@@ -523,6 +537,22 @@ public partial class PluginCardWindow : FluentWindow
         }
     }
 
+    public void FocusItem(string itemId)
+    {
+        if (_closed || string.IsNullOrWhiteSpace(itemId))
+        {
+            return;
+        }
+
+        if (_hasPostedData && CardWebView.CoreWebView2 is { } core)
+        {
+            core.PostWebMessageAsJson(new JsonObject { ["type"] = "focus-item", ["id"] = itemId }.ToJsonString());
+            return;
+        }
+
+        _pendingFocusItemId = itemId;
+    }
+
     private void PushData()
     {
         if (_closed || CardWebView.CoreWebView2 is not { } core)
@@ -550,6 +580,12 @@ public partial class PluginCardWindow : FluentWindow
                     ClearOversize();
                     _hasPostedData = true;
                     core.PostWebMessageAsJson(new JsonObject { ["type"] = "data", ["payload"] = payload }.ToJsonString());
+                    if (_pendingFocusItemId is { Length: > 0 } pendingId)
+                    {
+                        _pendingFocusItemId = null;
+                        core.PostWebMessageAsJson(new JsonObject { ["type"] = "focus-item", ["id"] = pendingId }.ToJsonString());
+                    }
+
                     return;
             }
         }

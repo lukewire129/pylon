@@ -51,6 +51,7 @@ public partial class MainWindow : FluentWindow
         _viewModel = viewModel;
         _updateService = updateService;
         DataContext = viewModel;
+        NotificationHost.DataContext = App.Notifications;
 
         Loaded += OnLoaded;
         PreviewKeyDown += OnWindowPreviewKeyDown;

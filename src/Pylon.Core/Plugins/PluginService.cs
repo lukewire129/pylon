@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Pylon.Core.Plugins.Catalog;
+using Pylon.Core.Plugins.Notifications;
 using Pylon.Core.Services;
 
 namespace Pylon.Core.Plugins;
@@ -58,6 +59,8 @@ public interface IPluginService : IDisposable
     NodeRuntimeInfo Node { get; }
     string PluginsDirectory { get; }
     event Action? Changed;
+    /// <summary>Raised when a running plugin writes a new <c>items.json</c> (used by core notification processing).</summary>
+    event Action<PluginItemsFileChangedEvent>? ItemsFileUpdated;
 
     /// <summary>Re-checks Node.js, syncs bundled plugins into ~/.pylon/plugins and rescans the folder.</summary>
     void Refresh();
@@ -148,6 +151,7 @@ public sealed class PluginService : IPluginService
     public NodeRuntimeInfo Node { get; private set; } = NodeRuntimeInfo.Missing;
     public IReadOnlyList<PluginInfo> Plugins { get { lock (_gate) { return _snapshot; } } }
     public event Action? Changed;
+    public event Action<PluginItemsFileChangedEvent>? ItemsFileUpdated;
 
     public PluginService(
         IPluginProcessLauncher launcher,
@@ -1213,6 +1217,7 @@ public sealed class PluginService : IPluginService
         }
 
         var changed = false;
+        var fileEvents = new List<PluginItemsFileChangedEvent>();
         lock (_gate)
         {
             if (_disposed)
@@ -1231,7 +1236,27 @@ public sealed class PluginService : IPluginService
                         slot.BadgeCount = count;
                         changed = true;
                     }
+
+                    if (length > 0 && ItemsFileUpdated is not null)
+                    {
+                        var path = Path.Combine(_dataDirectory, slot.Id, PluginCardInfo.ItemsFileName);
+                        var name = slot.Manifest?.Name ?? slot.Id;
+                        var configCopy = new Dictionary<string, string>(slot.Config, StringComparer.Ordinal);
+                        fileEvents.Add(new PluginItemsFileChangedEvent(slot.Id, name, path, configCopy));
+                    }
                 }
+            }
+        }
+
+        foreach (var ev in fileEvents)
+        {
+            try
+            {
+                ItemsFileUpdated?.Invoke(ev);
+            }
+            catch
+            {
+                // Never let a notification listener break badge polling.
             }
         }
 

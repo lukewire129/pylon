@@ -19,7 +19,14 @@
         <DataTemplate x:Key="PluginFieldTemplate">
                                                 <StackPanel Margin="0,0,0,14"
                                                             Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
-                                                    <TextBlock Text="{Binding LabelText}" Style="{StaticResource FormLabelTextStyle}" />
+                                                    <TextBlock Text="{Binding LabelText}"
+                                                               Visibility="{Binding ShowTopLabel, Converter={StaticResource BoolToVisibility}}"
+                                                               Style="{StaticResource FormLabelTextStyle}" />
+                                                    <CheckBox Content="{Binding LabelText}"
+                                                              IsChecked="{Binding BoolValue, Mode=TwoWay}"
+                                                              Visibility="{Binding IsBoolean, Converter={StaticResource BoolToVisibility}}"
+                                                              FontWeight="SemiBold"
+                                                              Margin="0,0,0,2" />
                                                     <TextBlock Text="{Binding Description}"
                                                                Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}"
                                                                TextWrapping="Wrap"
