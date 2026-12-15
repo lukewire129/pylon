@@ -172,6 +172,17 @@ public class AttentionQueueTests
     }
 
     [Fact]
+    public void A_line_that_masking_turns_path_shaped_does_not_block_the_whole_summary()
+    {
+        // "./deploy.sh" follows a letter, so it does not read as a path until the key before it is replaced.
+        // The validator refuses a summary with such a line, and then no row of any agent is published.
+        var summary = Build(WaitingRun(summary: "use AKIAIOSFODNN7EXAMPLE./deploy.sh next"));
+        var row = Assert.Single(summary.Items);
+        Assert.Equal("use [redacted][path] next", row.Summary);
+        Assert.True(AttentionQueueSchema.TryValidate(AttentionQueueSchema.Serialize(summary), out var error), error);
+    }
+
+    [Fact]
     public void A_path_shaped_id_is_left_out_and_rows_sort_oldest_first()
     {
         var leaked = Build(WaitingRun(worktreeId: "/home/SECRETUSER/wt", summary: "skip me"));

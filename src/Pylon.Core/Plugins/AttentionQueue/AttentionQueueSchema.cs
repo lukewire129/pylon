@@ -750,20 +750,23 @@ public static partial class AttentionQueueText
             : trimmed[..AttentionQueueSchema.MaxNameChars];
     }
 
+    private const int MaxMaskPasses = 4;
+
     public static string MaskSummary(string? raw, string kind, bool failed)
     {
         var line = OneLine(raw);
-        if (line.Length > 0)
+
+        // One pass can uncover a match for an earlier pattern: "AKIA…./run.sh" becomes "[redacted]./run.sh",
+        // and only then does "./run.sh" start like a path. So the passes repeat until nothing changes.
+        for (var pass = 0; pass < MaxMaskPasses && line.Length > 0; pass++)
         {
-            line = HomePath().Replace(line, "[path]");
-            line = TildePath().Replace(line, "[path]");
-            line = Jwt().Replace(line, "[redacted]");
-            line = UrlCredential().Replace(line, "[redacted]@");
-            line = PrefixedSecret().Replace(line, "[redacted]");
-            line = Bearer().Replace(line, "[redacted]");
-            line = Assignment().Replace(line, "[redacted]");
-            line = LongToken().Replace(line, "[redacted]");
-            line = Regex.Replace(line, @"[ ]{2,}", " ").Trim();
+            var masked = MaskOnce(line);
+            if (string.Equals(masked, line, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            line = masked;
         }
 
         if (line.Length == 0 || IsOnlyMarker(line))
@@ -776,7 +779,22 @@ public static partial class AttentionQueueText
             line = line[..(AttentionQueueSchema.MaxSummaryChars - 1)].TrimEnd() + "…";
         }
 
-        return line;
+        // The validator refuses the whole summary when one line still looks sensitive, and the card would
+        // then keep its old rows. A line that could not be cleaned becomes the fixed status line instead.
+        return LooksSensitive(line) ? Fallback(kind, failed) : line;
+    }
+
+    private static string MaskOnce(string line)
+    {
+        line = HomePath().Replace(line, "[path]");
+        line = TildePath().Replace(line, "[path]");
+        line = Jwt().Replace(line, "[redacted]");
+        line = UrlCredential().Replace(line, "[redacted]@");
+        line = PrefixedSecret().Replace(line, "[redacted]");
+        line = Bearer().Replace(line, "[redacted]");
+        line = Assignment().Replace(line, "[redacted]");
+        line = LongToken().Replace(line, "[redacted]");
+        return Regex.Replace(line, @"[ ]{2,}", " ").Trim();
     }
 
     public static bool LooksSensitive(string? text)
