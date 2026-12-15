@@ -201,6 +201,7 @@ public partial class App : Application
             AgentStart.TerminalOpener = shell;
             SessionJournalNavigation.Open = shell.OpenSessionJournalPlace;
             WorktreeHygieneNavigation.Remove = shell.RemoveWorktreeFromHygieneCardAsync;
+            WorktreeHygieneNavigation.Open = shell.OpenWorktreeFromHygieneCard;
             WorktreeHygieneNavigation.Refresh = () => { _ = shell.PublishWorktreeHygieneAsync(); };
             AttentionQueueNavigation.Open = shell.OpenAttentionQueuePlaceAsync;
             AttentionQueueNavigation.Refresh = shell.PublishAttentionQueue;

@@ -76,7 +76,7 @@ test('buildCard keeps candidates first and drops paths and credentials', () => {
   assert.equal(card.items[0].actionLabel, '정리 제안');
   assert.equal(card.items[1].actionLabel, '등록만 정리');
   assert.equal(card.items[2].canPropose, false);
-  assert.equal(card.items[2].reasonText, '커밋하지 않은 변경');
+  assert.equal(card.items[2].reasonText, '정리할 수 없는 이유: 커밋하지 않은 변경');
   assert.equal(card.items[0].ageLabel, '3일 전');
   const encoded = JSON.stringify(card);
   assert.equal(encoded.includes('SECRETUSER'), false);
@@ -85,6 +85,35 @@ test('buildCard keeps candidates first and drops paths and credentials', () => {
   assert.equal(encoded.includes('"path"'), false);
   assert.ok(Buffer.byteLength(encoded) < lib.MAX_SNAPSHOT_BYTES);
   assert.ok(lib.MAX_SNAPSHOT_BYTES < 5 * 1024 * 1024);
+});
+
+test('a row that cannot be cleaned says why, and what frees it only when that is all it takes', () => {
+  const blocked = (reasons, facts = {}) => lib.buildCard(summary([
+    row('wt_' + 'e'.repeat(20), { grade: 'blocked', action: 'none', reasons, ...facts }),
+  ]), { nowMs: NOW }).items[0];
+
+  const inUse = blocked(['running', 'open'], { isOpen: true, isRunning: true });
+  assert.equal(inUse.canPropose, false);
+  assert.match(inUse.reasonText, /^정리할 수 없는 이유: 에이전트 실행 중 · 열려 있는 작업\. 에이전트를 끝내고/);
+
+  // Closing the terminal would not be enough for these, so the row must not promise it.
+  for (const facts of [{ uncommittedCount: 2 }, { uncommittedCount: null }, { unpushedCount: 1 }, { merged: false }, { isMain: true }]) {
+    assert.doesNotMatch(blocked(['open'], facts).reasonText, /닫으면 정리할 수 있습니다/);
+  }
+  assert.doesNotMatch(blocked(['open', 'dirty']).reasonText, /닫으면 정리할 수 있습니다/);
+  assert.equal(blocked([]).reasonText, '지금은 정리할 수 없습니다.');
+});
+
+test('a row can be opened unless its folder is gone', () => {
+  const card = lib.buildCard(summary([
+    row('wt_' + '1'.repeat(20), { branch: 'clean' }),
+    row('wt_' + '2'.repeat(20), { branch: 'busy', grade: 'blocked', action: 'none', reasons: ['running', 'open'] }),
+    row('wt_' + '3'.repeat(20), { branch: 'gone', grade: 'caution', action: 'prune', reasons: ['missing'] }),
+    row('wt_' + '4'.repeat(20), { branch: 'ghost', grade: 'caution', action: 'prune', reasons: ['unlisted'] }),
+  ]), { nowMs: NOW });
+
+  const canOpen = Object.fromEntries(card.items.map((item) => [item.branch, item.canOpen]));
+  assert.deepEqual(canOpen, { clean: true, busy: true, gone: false, ghost: false });
 });
 
 test('a byte budget drops the tail and stays under the cap', () => {

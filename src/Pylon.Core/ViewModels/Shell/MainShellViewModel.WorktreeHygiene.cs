@@ -52,6 +52,44 @@ public sealed partial class MainShellViewModel
         }
     }
 
+    /// <summary>
+    /// A row of the worktree-hygiene card was clicked: goes to that worktree as a click in the sidebar does.
+    /// The card sent only an id, a hash of the folder, so it can only name a folder Pylon already lists.
+    /// Returns null when it was opened, otherwise why not.
+    /// </summary>
+    public string? OpenWorktreeFromHygieneCard(string id)
+    {
+        const string FolderGone = "폴더가 없어 열 수 없습니다.";
+        bool Is(string? path) => !string.IsNullOrWhiteSpace(path) &&
+            string.Equals(WorktreeHygieneRules.IdFor(path), id, StringComparison.Ordinal);
+
+        if (_workspaceState.GetAllWorktrees().FirstOrDefault(worktree => Is(worktree.Path)) is { } match)
+        {
+            if (!Directory.Exists(match.Path))
+            {
+                return FolderGone;
+            }
+
+            Sidebar.SelectWorktreeCommand.Execute(match);
+            StatusMessage = $"워크트리 정리: {match.Name}";
+            return null;
+        }
+
+        if (_workspaceState.GetAllProjects().FirstOrDefault(project => Is(project.RootPath)) is { } root)
+        {
+            if (!Directory.Exists(root.RootPath))
+            {
+                return FolderGone;
+            }
+
+            Sidebar.SelectProjectCommand.Execute(root);
+            StatusMessage = $"워크트리 정리: {root.Name}";
+            return null;
+        }
+
+        return "Pylon 목록에 없는 워크트리라 열 수 없습니다. 그 폴더를 작업공간으로 추가하면 열 수 있습니다.";
+    }
+
     /// <summary>The card sent only an id. Paths and grades are read again here, and the person is asked before anything is removed.</summary>
     public async Task<WorktreeHygieneRemovalResult> RemoveWorktreeFromHygieneCardAsync(string? worktreeId)
     {

@@ -85,6 +85,18 @@ function pickReasons(raw) {
   return reasons;
 }
 
+/**
+ * Why a row has no clean-up button, in words. A worktree that is only held by a running agent or an open
+ * terminal says what frees it; with uncommitted, unpushed or unmerged work left that would not be true.
+ */
+function blockedText(raw, reasons) {
+  if (reasons.length === 0) return '지금은 정리할 수 없습니다.';
+  const text = `정리할 수 없는 이유: ${reasons.map((reason) => reason.label).join(' · ')}`;
+  const onlyInUse = reasons.every((reason) => reason.code === 'running' || reason.code === 'open')
+    && raw.isMain !== true && raw.merged === true && raw.uncommittedCount === 0 && raw.unpushedCount === 0;
+  return onlyInUse ? `${text}. 에이전트를 끝내고 터미널을 닫으면 정리할 수 있습니다.` : text;
+}
+
 function pickItem(raw, nowMs) {
   if (!raw || typeof raw.id !== 'string' || !/^wt_[0-9a-f]{20}$/.test(raw.id)) return null;
   if (!GRADES.has(raw.grade) || !ACTIONS.has(raw.action)) return null;
@@ -93,6 +105,7 @@ function pickItem(raw, nowMs) {
     ? Math.round(raw.sizeBytes)
     : null;
   const action = raw.action;
+  const canPropose = action === 'remove' || action === 'prune';
   return {
     id: raw.id,
     projectName: typeof raw.projectName === 'string' ? raw.projectName : '',
@@ -102,9 +115,11 @@ function pickItem(raw, nowMs) {
     action,
     // Git no longer lists it: what is left is Pylon's entry and maybe a leftover folder, not a git registration.
     actionLabel: action === 'prune' && reasons.some((reason) => reason.code === 'unlisted') ? '남은 항목 정리' : ACTION_LABELS[action],
-    canPropose: action === 'remove' || action === 'prune',
+    canPropose,
+    // Nothing to open when the folder is gone.
+    canOpen: !reasons.some((reason) => reason.code === 'missing' || reason.code === 'unlisted'),
     reasons,
-    reasonText: reasons.map((reason) => reason.label).join(' · '),
+    reasonText: canPropose ? reasons.map((reason) => reason.label).join(' · ') : blockedText(raw, reasons),
     sizeBytes,
     sizeLabel: formatBytes(sizeBytes),
     lastActivityAt: typeof raw.lastActivityAt === 'string' ? raw.lastActivityAt : null,

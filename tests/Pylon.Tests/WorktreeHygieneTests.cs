@@ -3,6 +3,10 @@ using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Pylon.Core.Services;
+using Pylon.Core.ViewModels.Features.Inspector;
+using Pylon.Core.ViewModels.Features.Sidebar;
+using Pylon.Core.ViewModels.Features.Workspace;
+using Pylon.Core.ViewModels.Shell;
 
 namespace Pylon.Tests;
 
@@ -473,6 +477,50 @@ public class WorktreeHygieneTests
         finally
         {
             WorktreeHygieneNavigation.Remove = null;
+        }
+    }
+
+    [Fact]
+    public async Task A_clicked_row_opens_the_listed_folder_it_names_and_nothing_else()
+    {
+        var root = Directory.CreateTempSubdirectory("pylon-hygiene-open-").FullName;
+        var git = new GitService();
+        var state = new WorkspaceStateService(git, seedData: null);
+        var project = await state.RegisterLocalProjectAsync(Directory.CreateDirectory(Path.Combine(root, "repo")).FullName, activeWorkId: null);
+        var worktree = state.AddWorktree(new WorktreeCreateRequest(project.Id, "fix", "fix/a",
+            Path: Directory.CreateDirectory(Path.Combine(root, "fix")).FullName));
+        var gone = state.AddWorktree(new WorktreeCreateRequest(project.Id, "gone", "fix/b", Path: Path.Combine(root, "gone")));
+        var dispatcher = new ImmediateUiDispatcher();
+        var api = new FakeLocalApiInfo();
+        var shell = new MainShellViewModel(
+            state, api, dispatcher,
+            new LeftSidebarViewModel(state, new FakeFolderPickerService()),
+            new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), api),
+            new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()));
+        WorktreeHygieneNavigation.Open = shell.OpenWorktreeFromHygieneCard;
+        try
+        {
+            await shell.ApplyScopeAsync(WorkScopeOption.All);
+
+            Assert.True(WorktreeHygieneNavigation.TryOpen(WorktreeHygieneRules.IdFor(worktree.Path), out var error), error);
+            Assert.Equal(worktree.Id, shell.Sidebar.SelectedWorktreeId);
+
+            Assert.True(WorktreeHygieneNavigation.TryOpen(WorktreeHygieneRules.IdFor(project.RootPath), out error), error);
+            Assert.Equal(project.Id, shell.Sidebar.SelectedProjectId);
+
+            // A folder that is gone, one Pylon does not list, and a path instead of an id: told, and nothing moves.
+            foreach (var bad in new[] { WorktreeHygieneRules.IdFor(gone.Path), WorktreeHygieneRules.IdFor(root), worktree.Path, "", null })
+            {
+                Assert.False(WorktreeHygieneNavigation.TryOpen(bad, out error));
+                Assert.False(string.IsNullOrWhiteSpace(error));
+                Assert.Equal(project.Id, shell.Sidebar.SelectedProjectId);
+            }
+        }
+        finally
+        {
+            WorktreeHygieneNavigation.Open = null;
+            shell.Shutdown();
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }
 

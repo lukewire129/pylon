@@ -281,8 +281,7 @@
                                    Appearance="Primary"
                                    Margin="0,0,8,0"
                                    Visibility="{Binding HasCard, Converter={StaticResource BoolToVisibility}}"
-                                   Command="{Binding DataContext.OpenCardCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                   CommandParameter="{Binding}" />
+                                   Click="OnOpenCardClick" />
                         <ui:Button Content="설정"
                                    Margin="0,0,8,0"
                                    Visibility="{Binding DataContext.HasConfig, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVisibility}}"

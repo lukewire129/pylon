@@ -51,6 +51,22 @@ public partial class PluginDetailWindow : FluentWindow
 
     private void OnBackClick(object sender, RoutedEventArgs e) => ShowPage(settings: false);
 
+    /// <summary>
+    /// This popup is modal: while it is open every window that was there before it is locked. A card window that was
+    /// already open would come to the front and not react, not even to its close button, and a card in the fixed
+    /// panel sits in the locked main window. So the popup goes first, and the card opens once the lock is off.
+    /// </summary>
+    private void OnOpenCardClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not PluginItemViewModel item)
+        {
+            return;
+        }
+
+        Close();
+        Dispatcher.BeginInvoke(() => _viewModel.OpenCardCommand.Execute(item));
+    }
+
     private void ShowPage(bool settings)
     {
         SettingsPage.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;

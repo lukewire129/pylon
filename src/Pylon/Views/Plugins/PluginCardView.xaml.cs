@@ -394,6 +394,11 @@ public partial class PluginCardView : UserControl
                     // Only the id is taken from the page. The core reads git again and asks before deleting.
                     _ = RemoveWorktreeAsync(removeId.GetString());
                     break;
+                case "open-worktree" when string.Equals(_info.PluginId, WorktreeHygienePaths.PluginId, StringComparison.Ordinal)
+                    && root.TryGetProperty("id", out var openWorktreeId):
+                    // Only the id is taken from the page. The core finds the folder in its own workspace list.
+                    OpenHygieneWorktree(openWorktreeId.GetString());
+                    break;
                 case "open-queue" when string.Equals(_info.PluginId, AttentionQueuePaths.PluginId, StringComparison.Ordinal)
                     && root.TryGetProperty("id", out var queueId):
                     // Only the id is taken from the page. The core looks the place up and asks before launching a terminal.
@@ -415,6 +420,17 @@ public partial class PluginCardView : UserControl
         {
             // Malformed message from the page: ignore.
         }
+    }
+
+    private void OpenHygieneWorktree(string? itemId)
+    {
+        if (!WorktreeHygieneNavigation.TryOpen(itemId, out var error))
+        {
+            PostNotice("warn", error ?? "워크트리를 열 수 없습니다.");
+            return;
+        }
+
+        Application.Current?.MainWindow?.Activate();
     }
 
     private void OpenUsagePlace(string? itemId)

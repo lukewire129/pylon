@@ -173,7 +173,7 @@ window.pylon.onMessage(function (m) {
 | `open-place` | `session-journal` |
 | `open-usage` | `usage-ledger` |
 | `open-pr` | `pr-traffic` |
-| `remove-worktree` | `worktree-hygiene` |
+| `open-worktree`, `remove-worktree` | `worktree-hygiene` |
 | `fix-instruction` | `instruction-health` |
 
 각 플러그인이 읽는 것은 [기본 플러그인](builtin.md)에 있습니다. 일반 플러그인의 본보기로는 `repo-watch`가 맞습니다.
