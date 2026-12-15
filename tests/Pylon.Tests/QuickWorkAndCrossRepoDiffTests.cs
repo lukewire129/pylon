@@ -132,6 +132,31 @@ public sealed class QuickWorkAndCrossRepoDiffTests
 
         var ignored = TerminalTranscriptBuffer.TryExtractOscTitle("\x1B]0;Windows PowerShell\x07");
         Assert.Null(ignored);
+        Assert.Null(TerminalTranscriptBuffer.TryExtractOscTitle("\x1B]0;관리자: Windows PowerShell\x07"));
+        Assert.Null(TerminalTranscriptBuffer.TryExtractOscTitle("\x1B]0;관리자: C:\\Program Files\\PowerShell\\7\\pwsh.exe\x07"));
+    }
+
+    [Fact]
+    public void WorktreeModel_SidebarPrimaryTitle_AlwaysUsesWorktreeName()
+    {
+        var worktree = new WorktreeModel(
+            Id: "wt-1",
+            ProjectId: "proj-1",
+            WorkId: "",
+            Name: "my-feature",
+            BranchName: "feat/my-feature",
+            Path: @"C:\repo\wt\my-feature",
+            AssignedBotId: "",
+            TaskSummary: "task summary",
+            Status: WorkStatus.InProgress,
+            DurationMinutes: 0,
+            ChangedFilesCount: 0,
+            IsRealPath: true,
+            Purpose: "워크트리 목적",
+            RunPrompt: "프롬프트 내용",
+            SessionTitle: "관리자: Windows PowerShell");
+
+        Assert.Equal("my-feature", worktree.SidebarPrimaryTitle);
     }
 
     [Fact]

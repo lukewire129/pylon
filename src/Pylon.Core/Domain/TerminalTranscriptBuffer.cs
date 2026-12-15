@@ -120,10 +120,9 @@ public sealed partial class TerminalTranscriptBuffer
             }
 
             // Ignore generic shell executable titles or raw Windows drive paths
-            if (cleaned.Equals("pwsh", StringComparison.OrdinalIgnoreCase) ||
-                cleaned.Equals("powershell", StringComparison.OrdinalIgnoreCase) ||
-                cleaned.Equals("Windows PowerShell", StringComparison.OrdinalIgnoreCase) ||
+            if (AgentPresenceTracker.IsShellTitle(cleaned) ||
                 cleaned.StartsWith("Administrator:", StringComparison.OrdinalIgnoreCase) ||
+                cleaned.StartsWith("관리자:", StringComparison.Ordinal) ||
                 (cleaned.Length >= 3 && char.IsLetter(cleaned[0]) && cleaned[1] == ':' && (cleaned[2] == '\\' || cleaned[2] == '/')))
             {
                 continue;

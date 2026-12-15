@@ -523,10 +523,7 @@ public sealed record WorktreeModel(
         }
     }
 
-    public string SidebarPrimaryTitle =>
-        !string.IsNullOrWhiteSpace(SessionTitle)
-            ? SessionTitle.Trim()
-            : (!string.IsNullOrWhiteSpace(DisplayTaskTitle) ? DisplayTaskTitle : Name);
+    public string SidebarPrimaryTitle => Name;
 }
 
 public sealed record WorktreeCreateRequest(
