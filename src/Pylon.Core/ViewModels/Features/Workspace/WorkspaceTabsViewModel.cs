@@ -1479,7 +1479,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         GitFileChange change,
         DiffDocument document,
         string? projectId,
-        string? projectName)
+        string? projectName,
+        string? rootPath = null)
     {
         var innerKey = $"diff:{change.WorktreeId}:{change.RelativePath}".ToLowerInvariant();
         var fileName = Path.GetFileName(change.RelativePath);
@@ -1487,7 +1488,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         var effectiveProjectName = string.IsNullOrWhiteSpace(projectName) ? "Workspace" : projectName.Trim();
         var cardKey = $"diff-card:{(effectiveProjectId ?? effectiveProjectName).ToLowerInvariant()}{AreaKeySuffix(effectiveProjectId)}";
 
-        var innerDiff = new GitDiffTabViewModel(innerKey, fileName, document)
+        var innerDiff = new GitDiffTabViewModel(innerKey, fileName, document, change, rootPath)
         {
             ProjectId = effectiveProjectId
         };
@@ -1515,6 +1516,62 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         ActiveTab = container;
         TabsChanged?.Invoke(this, EventArgs.Empty);
         return container;
+    }
+
+    public IReadOnlyList<GitDiffTabViewModel> GetOpenLiveDiffTabs(string rootPath)
+    {
+        if (string.IsNullOrWhiteSpace(rootPath))
+        {
+            return [];
+        }
+
+        var normalizedRoot = NormalizeComparablePath(rootPath);
+        if (string.IsNullOrEmpty(normalizedRoot))
+        {
+            return [];
+        }
+
+        var matches = new List<GitDiffTabViewModel>();
+        foreach (var tab in Tabs)
+        {
+            if (tab is GitDiffTabViewModel directDiff &&
+                directDiff.IsLiveWorktreeDiff &&
+                string.Equals(NormalizeComparablePath(directDiff.RootPath), normalizedRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                matches.Add(directDiff);
+            }
+            else if (tab is DocumentWorkspaceTabViewModel docTab)
+            {
+                foreach (var inner in docTab.EnumerateDocuments())
+                {
+                    if (inner is GitDiffTabViewModel nestedDiff &&
+                        nestedDiff.IsLiveWorktreeDiff &&
+                        string.Equals(NormalizeComparablePath(nestedDiff.RootPath), normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matches.Add(nestedDiff);
+                    }
+                }
+            }
+        }
+
+        return matches;
+    }
+
+    private static string NormalizeComparablePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return path.Trim().TrimEnd('\\', '/');
+        }
     }
 
     public void DetachTab(TerminalTabViewModel? tab)

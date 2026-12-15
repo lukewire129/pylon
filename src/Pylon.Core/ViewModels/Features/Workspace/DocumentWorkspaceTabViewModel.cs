@@ -350,6 +350,14 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
         Document.OnClosed();
     }
 
+    public IEnumerable<WorkspaceTabViewModel> EnumerateDocuments()
+    {
+        foreach (var pane in EnumeratePanes())
+        {
+            yield return pane.Document;
+        }
+    }
+
     private IEnumerable<DocumentWorkspaceTabViewModel> EnumeratePanes()
     {
         var current = this;
