@@ -245,6 +245,13 @@ public class SafetyScanTests
         Assert.Contains(summary.Findings, finding => finding.Rule == SafetyScanRules.IgnoreInstructions && finding.Location.Contains("SKILL.md:", StringComparison.Ordinal));
         Assert.Equal(1, summary.Findings.Count(finding => finding.Rule == SafetyScanRules.IgnoreInstructions && finding.Location.Contains("SKILL.md:", StringComparison.Ordinal)));
         Assert.Contains(summary.Findings, finding => finding.Rule == SafetyScanRules.SymlinkEscape);
+
+        // Each outside link is listed by its own name, and nothing behind it is reported.
+        // The linked files hold a secret value and a curl pipe, so opening either one would add a finding here.
+        Assert.Contains(summary.Findings, finding => finding.Rule == SafetyScanRules.SymlinkEscape && finding.Location == ".mcp.json:1");
+        Assert.DoesNotContain(summary.Findings, finding => finding.Rule != SafetyScanRules.SymlinkEscape && finding.Location.StartsWith(".mcp.json:", StringComparison.Ordinal));
+        Assert.Contains(summary.Findings, finding => finding.Rule == SafetyScanRules.SymlinkEscape && finding.Location == "claude/skills/escape:1");
+        Assert.DoesNotContain(summary.Findings, finding => finding.Location.StartsWith("claude/skills/escape/", StringComparison.Ordinal));
         Assert.Contains(summary.Findings, finding => finding.Rule == SafetyScanRules.FileTooLarge && finding.Location.EndsWith("big.md:1", StringComparison.Ordinal));
         Assert.DoesNotContain(summary.Findings, finding => finding.Rule == SafetyScanRules.CurlPipeShell && finding.Location.Contains("big.md", StringComparison.Ordinal));
         Assert.Contains(summary.Findings, finding => finding.Rule == SafetyScanRules.BroadFilesystem && finding.Location.StartsWith(".cursor/mcp.json:", StringComparison.Ordinal));
