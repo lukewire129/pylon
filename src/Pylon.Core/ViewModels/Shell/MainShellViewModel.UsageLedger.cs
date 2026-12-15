@@ -1,11 +1,152 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.UsageLedger;
 
 namespace Pylon.Core.ViewModels.Shell;
 
+public sealed class QuotaAgentOption : ObservableObject
+{
+    private readonly Action<QuotaAgentOption> _onToggled;
+    private bool _isEnabled;
+
+    public QuotaAgentOption(
+        AgentType agentType,
+        string key,
+        string displayName,
+        bool isCliInstalled,
+        bool isEnabled,
+        Action<QuotaAgentOption> onToggled)
+    {
+        AgentType = agentType;
+        Key = key;
+        DisplayName = displayName;
+        IsCliInstalled = isCliInstalled;
+        _isEnabled = isEnabled;
+        _onToggled = onToggled;
+    }
+
+    public AgentType AgentType { get; }
+    public string Key { get; }
+    public string DisplayName { get; }
+    public bool IsCliInstalled { get; }
+    public string CliStatusText => IsCliInstalled ? "설치됨" : "미설치";
+
+    public bool IsEnabled
+    {
+        get => _isEnabled;
+        set
+        {
+            if (SetProperty(ref _isEnabled, value))
+            {
+                _onToggled(this);
+            }
+        }
+    }
+}
+
 public sealed partial class MainShellViewModel
 {
     private readonly UsageLedgerPublishGate _usageLedgerPublishes = new();
+    private readonly HashSet<string> _disabledQuotaAgents = new(StringComparer.OrdinalIgnoreCase);
+
+    public ObservableCollection<QuotaAgentOption> QuotaAgentOptions { get; } = [];
+
+    private void InitQuotaAgentOptions()
+    {
+        _disabledQuotaAgents.Clear();
+        var saved = _workspaceState.InitialUiState?.DisabledQuotaAgents;
+        if (saved is not null)
+        {
+            foreach (var raw in saved)
+            {
+                if (AgentTypeMetadata.TryParseAgentType(raw, out var agentType))
+                {
+                    _disabledQuotaAgents.Add(AgentTypeMetadata.ToBadgeText(agentType));
+                }
+            }
+        }
+
+        ApplyQuotaAgentFilterToService();
+        RebuildQuotaAgentOptions();
+    }
+
+    public void RebuildQuotaAgentOptions()
+    {
+        QuotaAgentOptions.Clear();
+        foreach (var snapshot in _agentQuotaService.GetAllAgentQuotas())
+        {
+            var key = AgentTypeMetadata.ToBadgeText(snapshot.AgentType);
+            var enabled = !_disabledQuotaAgents.Contains(key);
+            QuotaAgentOptions.Add(new QuotaAgentOption(
+                snapshot.AgentType,
+                key,
+                snapshot.DisplayName,
+                snapshot.IsCliInstalled,
+                enabled,
+                OnQuotaAgentOptionToggled));
+        }
+    }
+
+    public void SetQuotaAgentEnabled(AgentType agentType, bool isEnabled)
+    {
+        var key = AgentTypeMetadata.ToBadgeText(agentType);
+        var changed = isEnabled
+            ? _disabledQuotaAgents.Remove(key)
+            : _disabledQuotaAgents.Add(key);
+
+        if (!changed)
+        {
+            return;
+        }
+
+        var option = QuotaAgentOptions.FirstOrDefault(o => o.AgentType == agentType);
+        if (option is not null && option.IsEnabled != isEnabled)
+        {
+            option.IsEnabled = isEnabled;
+            return;
+        }
+
+        ApplyQuotaAgentFilterToService();
+        SyncInstalledAgentQuotas();
+        PersistAppState(force: true);
+    }
+
+    private void OnQuotaAgentOptionToggled(QuotaAgentOption option)
+    {
+        if (option.IsEnabled)
+        {
+            _disabledQuotaAgents.Remove(option.Key);
+        }
+        else
+        {
+            _disabledQuotaAgents.Add(option.Key);
+        }
+
+        ApplyQuotaAgentFilterToService();
+        SyncInstalledAgentQuotas();
+        PersistAppState(force: true);
+    }
+
+    private void ApplyQuotaAgentFilterToService()
+    {
+        if (_disabledQuotaAgents.Count == 0)
+        {
+            _agentQuotaService.SetEnabledAgents(null);
+            return;
+        }
+
+        var enabled = _agentQuotaService.GetAllAgentQuotas()
+            .Select(s => s.AgentType)
+            .Where(t => !_disabledQuotaAgents.Contains(AgentTypeMetadata.ToBadgeText(t)))
+            .ToList();
+        _agentQuotaService.SetEnabledAgents(enabled);
+    }
+
+    private List<string>? GetDisabledQuotaAgentsForPersistence() =>
+        _disabledQuotaAgents.Count == 0
+            ? null
+            : _disabledQuotaAgents.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>
     /// Refreshes the summary the usage card reads. Quota numbers are copied from snapshots the app

@@ -138,10 +138,13 @@ public sealed record AgentQuotaSnapshot(
 public interface IAgentQuotaService
 {
     event EventHandler? QuotasChanged;
+    IReadOnlyList<AgentQuotaSnapshot> GetAllAgentQuotas();
     IReadOnlyList<AgentQuotaSnapshot> GetInstalledAgentQuotas();
+    void SetEnabledAgents(IReadOnlyCollection<AgentType>? enabledAgents);
     Task RefreshClaudeAsync(CancellationToken cancellationToken = default);
     Task RefreshCodexAsync(CancellationToken cancellationToken = default);
     Task RefreshAgyAsync(CancellationToken cancellationToken = default);
+    Task RefreshGrokAsync(CancellationToken cancellationToken = default);
     Task RefreshAllAsync(bool includeCliCommands, CancellationToken cancellationToken = default);
 }
 
@@ -151,12 +154,14 @@ public interface IAgentQuotaService
 /// - Claude Code: GET https://api.anthropic.com/api/oauth/usage using local ~/.claude/.credentials.json token
 /// - Codex CLI: JSON-RPC `account/rateLimits/read` via `codex app-server`
 /// - Antigravity (agy): `agy -p /usage --output-format json`
+/// - Grok Build (grok): `grok usage --json`
 /// </summary>
 public sealed partial class AgentQuotaService : IAgentQuotaService
 {
     private const string ClaudeOAuthUsageUrl = "https://api.anthropic.com/api/oauth/usage";
     private const string ClaudeOAuthBetaHeader = "oauth-2025-04-20";
     private const int CliTimeoutMs = 12000;
+    private static readonly AgentType[] SupportedOrder = [AgentType.Claude, AgentType.Codex, AgentType.Agy, AgentType.Grok];
 
     private static readonly HttpClient SharedHttpClient = new()
     {
@@ -169,7 +174,9 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
     private readonly Func<string, CancellationToken, Task<string?>> _claudeUsageFetcher;
     private readonly Func<CancellationToken, Task<string?>> _codexRpcRunner;
     private readonly Func<CancellationToken, Task<string?>> _agyUsageRunner;
+    private readonly Func<CancellationToken, Task<string?>> _grokUsageRunner;
     private readonly Dictionary<AgentType, AgentQuotaSnapshot> _snapshots = new();
+    private HashSet<AgentType>? _enabledAgents;
 
     public event EventHandler? QuotasChanged;
 
@@ -178,18 +185,53 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
         Func<string, bool>? cliInstalledDetector = null,
         Func<string, CancellationToken, Task<string?>>? claudeUsageFetcher = null,
         Func<CancellationToken, Task<string?>>? codexRpcRunner = null,
-        Func<CancellationToken, Task<string?>>? agyUsageRunner = null)
+        Func<CancellationToken, Task<string?>>? agyUsageRunner = null,
+        Func<CancellationToken, Task<string?>>? grokUsageRunner = null)
     {
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         _claudeCredentialsPath = string.IsNullOrWhiteSpace(claudeCredentialsPathOverride)
             ? Path.Combine(userProfile, ".claude", ".credentials.json")
             : Path.GetFullPath(claudeCredentialsPathOverride.Trim());
-        _cliInstalledDetector = cliInstalledDetector ?? PylonPluginInstallerService.IsExecutableOnPath;
+        _cliInstalledDetector = cliInstalledDetector ?? DefaultCliInstalledDetector;
         _claudeUsageFetcher = claudeUsageFetcher ?? FetchClaudeOAuthUsageAsync;
         _codexRpcRunner = codexRpcRunner ?? RunCodexAppServerRateLimitsAsync;
         _agyUsageRunner = agyUsageRunner ?? RunAgyUsageJsonCliAsync;
+        _grokUsageRunner = grokUsageRunner ?? RunGrokUsageJsonCliAsync;
 
         InitializeDefaults();
+    }
+
+    private static bool DefaultCliInstalledDetector(string command)
+    {
+        if (PylonPluginInstallerService.IsExecutableOnPath(command))
+        {
+            return true;
+        }
+
+        if (string.Equals(command, "grok", StringComparison.OrdinalIgnoreCase))
+        {
+            return ResolveLocalGrokExecutablePath() is not null;
+        }
+
+        return false;
+    }
+
+    private static string? ResolveLocalGrokExecutablePath()
+    {
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(userProfile))
+        {
+            return null;
+        }
+
+        var exePath = Path.Combine(userProfile, ".grok", "bin", "grok.exe");
+        if (File.Exists(exePath))
+        {
+            return exePath;
+        }
+
+        var unixPath = Path.Combine(userProfile, ".grok", "bin", "grok");
+        return File.Exists(unixPath) ? unixPath : null;
     }
 
     private void InitializeDefaults()
@@ -213,18 +255,60 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
                 _cliInstalledDetector("agy"),
                 new QuotaWindowSnapshot(null, null),
                 new QuotaWindowSnapshot(null, null));
+
+            _snapshots[AgentType.Grok] = new AgentQuotaSnapshot(
+                AgentType.Grok, "Grok Build", "Grok",
+                _cliInstalledDetector("grok"),
+                new QuotaWindowSnapshot(null, null),
+                new QuotaWindowSnapshot(null, null));
+        }
+    }
+
+    public void SetEnabledAgents(IReadOnlyCollection<AgentType>? enabledAgents)
+    {
+        lock (_sync)
+        {
+            _enabledAgents = enabledAgents is null
+                ? null
+                : new HashSet<AgentType>(enabledAgents);
+        }
+    }
+
+    private bool IsAgentEnabled(AgentType agentType)
+    {
+        lock (_sync)
+        {
+            return _enabledAgents is null || _enabledAgents.Contains(agentType);
+        }
+    }
+
+    public IReadOnlyList<AgentQuotaSnapshot> GetAllAgentQuotas()
+    {
+        lock (_sync)
+        {
+            var result = new List<AgentQuotaSnapshot>();
+            foreach (var agent in SupportedOrder)
+            {
+                if (_snapshots.TryGetValue(agent, out var snap))
+                {
+                    result.Add(snap);
+                }
+            }
+
+            return result;
         }
     }
 
     public IReadOnlyList<AgentQuotaSnapshot> GetInstalledAgentQuotas()
     {
-        AgentType[] order = [AgentType.Claude, AgentType.Codex, AgentType.Agy];
         lock (_sync)
         {
             var result = new List<AgentQuotaSnapshot>();
-            foreach (var agent in order)
+            foreach (var agent in SupportedOrder)
             {
-                if (_snapshots.TryGetValue(agent, out var snap) && snap.IsCliInstalled)
+                if (_snapshots.TryGetValue(agent, out var snap) &&
+                    snap.IsCliInstalled &&
+                    (_enabledAgents is null || _enabledAgents.Contains(agent)))
                 {
                     result.Add(snap);
                 }
@@ -241,10 +325,16 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
             return;
         }
 
-        await Task.WhenAll(
-            RefreshClaudeAsync(cancellationToken),
-            RefreshCodexAsync(cancellationToken),
-            RefreshAgyAsync(cancellationToken)).ConfigureAwait(false);
+        var tasks = new List<Task>();
+        if (IsAgentEnabled(AgentType.Claude)) tasks.Add(RefreshClaudeAsync(cancellationToken));
+        if (IsAgentEnabled(AgentType.Codex)) tasks.Add(RefreshCodexAsync(cancellationToken));
+        if (IsAgentEnabled(AgentType.Agy)) tasks.Add(RefreshAgyAsync(cancellationToken));
+        if (IsAgentEnabled(AgentType.Grok)) tasks.Add(RefreshGrokAsync(cancellationToken));
+
+        if (tasks.Count > 0)
+        {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
     }
 
     public async Task RefreshClaudeAsync(CancellationToken cancellationToken = default)
@@ -384,6 +474,121 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
         }
 
         QuotasChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task RefreshGrokAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_cliInstalledDetector("grok"))
+        {
+            return;
+        }
+
+        string? output;
+        try
+        {
+            output = await _grokUsageRunner(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return;
+        }
+
+        var parsed = ParseGrokUsageJson(output);
+        if (parsed is null)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            var current = _snapshots[AgentType.Grok];
+            _snapshots[AgentType.Grok] = current with
+            {
+                IsCliInstalled = true,
+                FiveHour = parsed.Value.FiveHour.HasValue ? parsed.Value.FiveHour : current.FiveHour,
+                SevenDay = parsed.Value.SevenDay.HasValue ? parsed.Value.SevenDay : current.SevenDay,
+                UpdatedAt = DateTimeOffset.Now,
+                PlanName = !string.IsNullOrWhiteSpace(parsed.Value.PlanName) ? parsed.Value.PlanName : current.PlanName
+            };
+        }
+
+        QuotasChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public static (QuotaWindowSnapshot FiveHour, QuotaWindowSnapshot SevenDay, string? PlanName)? ParseGrokUsageJson(string output)
+    {
+        var trimmed = output.Trim();
+        var jsonStart = trimmed.IndexOf('{');
+        var jsonEnd = trimmed.LastIndexOf('}');
+        if (jsonStart >= 0 && jsonEnd > jsonStart)
+        {
+            var candidateJson = trimmed[jsonStart..(jsonEnd + 1)];
+            try
+            {
+                using var doc = JsonDocument.Parse(candidateJson);
+                var root = doc.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    var status = ReadString(root, "status");
+                    if (!string.IsNullOrWhiteSpace(status) &&
+                        !string.Equals(status, "ok", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(status, "success", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return null;
+                    }
+
+                    var planRaw = ReadString(root, "plan") ?? ReadString(root, "planName") ?? ReadString(root, "tier");
+                    var planName = !string.IsNullOrWhiteSpace(planRaw) ? NormalizePlanName(planRaw) : null;
+                    var usedPercent = ReadDouble(root, "usedPercent")
+                        ?? ReadDouble(root, "used_percent")
+                        ?? ReadDouble(root, "usedPercentage")
+                        ?? ReadDouble(root, "used_percentage");
+                    var resetsAt = ReadTimestamp(root, "resetsAt") ?? ReadTimestamp(root, "resets_at");
+                    var period = (ReadString(root, "period") ?? "weekly").ToLowerInvariant();
+
+                    var fiveHour = TryReadQuotaWindow(root, "five_hour", "fiveHour") ?? new QuotaWindowSnapshot(null, null);
+                    var sevenDay = TryReadQuotaWindow(root, "seven_day", "sevenDay", "weekly") ?? new QuotaWindowSnapshot(null, null);
+
+                    if (usedPercent.HasValue)
+                    {
+                        var clamped = Math.Clamp(usedPercent.Value, 0.0, 100.0);
+                        var windowSnap = new QuotaWindowSnapshot(clamped, resetsAt);
+                        if (period is "5h" or "five_hour" or "fivehour" or "session")
+                        {
+                            fiveHour = windowSnap;
+                        }
+                        else
+                        {
+                            sevenDay = windowSnap;
+                        }
+                    }
+
+                    if (!fiveHour.HasValue && !sevenDay.HasValue && string.IsNullOrWhiteSpace(planName))
+                    {
+                        return null;
+                    }
+
+                    return (fiveHour, sevenDay, planName);
+                }
+            }
+            catch
+            {
+                // Fall through to plain text parsing
+            }
+        }
+
+        var (pf, ps, pp) = ParseUsagePlainText(output);
+        if (!pf.HasValue && !ps.HasValue && string.IsNullOrWhiteSpace(pp))
+        {
+            return null;
+        }
+
+        return (pf, ps, pp);
     }
 
     public static (string? AccessToken, string? SubscriptionPlan) ReadClaudeLocalCredentials(string credentialsPath)
@@ -814,6 +1019,49 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
         }
     }
 
+    private static async Task<string?> RunGrokUsageJsonCliAsync(CancellationToken cancellationToken)
+    {
+        var fileName = PylonPluginInstallerService.IsExecutableOnPath("grok")
+            ? "grok"
+            : ResolveLocalGrokExecutablePath() ?? "grok";
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = fileName,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        psi.ArgumentList.Add("usage");
+        psi.ArgumentList.Add("--json");
+
+        using var process = Process.Start(psi);
+        if (process is null)
+        {
+            return null;
+        }
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(CliTimeoutMs);
+        try
+        {
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(cts.Token);
+            await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+            return string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
+        }
+        catch
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            return null;
+        }
+    }
+
     private static QuotaWindowSnapshot? TryReadQuotaWindow(JsonElement parent, params string[] keys)
     {
         foreach (var key in keys)
@@ -866,6 +1114,8 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
         var lower = trimmed.ToLowerInvariant();
         if (lower.Contains("max")) return "Max";
         if (lower.Contains("ultra")) return "Ultra";
+        if (lower.Contains("super")) return "Super";
+        if (lower.Contains("premium")) return "Premium";
         if (lower.Contains("enterprise")) return "Enterprise";
         if (lower.Contains("team")) return "Team";
         if (lower.Contains("plus")) return "Plus";

@@ -13,6 +13,18 @@ namespace Pylon.Views.Plugins;
 /// </summary>
 public partial class PluginCatalogView : UserControl
 {
+    private const double MinCardWidth = 290;
+
+    public static readonly DependencyProperty CardColumnsProperty = DependencyProperty.Register(
+        nameof(CardColumns), typeof(int), typeof(PluginCatalogView), new PropertyMetadata(2));
+
+    /// <summary>How many cards fit in a row; they share the full width.</summary>
+    public int CardColumns
+    {
+        get => (int)GetValue(CardColumnsProperty);
+        set => SetValue(CardColumnsProperty, value);
+    }
+
     public PluginCatalogView()
     {
         InitializeComponent();
@@ -27,14 +39,23 @@ public partial class PluginCatalogView : UserControl
         }
     }
 
-    private void OnCardClick(object sender, MouseButtonEventArgs e)
+    private void OnContentSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (sender is not ListBoxItem { DataContext: PluginItemViewModel item } || DataContext is not PluginSidebarViewModel vm)
+        if (e.WidthChanged)
+        {
+            CardColumns = Math.Max(1, (int)(e.NewSize.Width / MinCardWidth));
+        }
+    }
+
+    private void OnToggleClick(object sender, RoutedEventArgs e) => PluginToggle.Apply(sender, DataContext as PluginSidebarViewModel);
+
+    private void OnCardClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: PluginItemViewModel item } || DataContext is not PluginSidebarViewModel vm)
         {
             return;
         }
 
-        e.Handled = true;
         vm.SelectedItem = item;
         PluginDetailWindow.ShowFor(Window.GetWindow(this), vm);
         vm.SelectedItem = null; // nothing stays "open" behind the catalog once the popup is closed

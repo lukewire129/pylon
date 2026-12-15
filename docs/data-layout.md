@@ -3,13 +3,14 @@
 ```text
 C:\Users\<사용자>\.pylon\
 ├── state.json                       # 앱 상태
+├── plugin-cards.json                # 플러그인 카드 자리 (창 / 고정 패널)
 ├── bots\                            # 봇 하네스 문서
 ├── hooks\pylon-hook.ps1             # 에이전트 훅 릴레이 스크립트
 ├── contexts\<worktree-id>.md        # 워크트리별 크로스-에이전트 컨텍스트 스냅샷
 └── works\<작업폴더>\<프로젝트>\<워크트리>\
 ```
 
-플러그인 관련 경로(`plugins/`, `plugin-data/`)는 [플러그인](plugins.md)을 참고하세요.
+플러그인 관련 경로(`plugins/`, `plugin-data/`)는 [플러그인](plugins/README.md)을 참고하세요.
 
 ## 작업 폴더명 규칙
 

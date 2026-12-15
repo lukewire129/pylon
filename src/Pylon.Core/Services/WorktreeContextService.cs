@@ -203,11 +203,18 @@ public sealed class WorktreeContextService : IWorktreeContextService
             return;
         }
 
+        var normalizedKey = targetKey.Trim();
         lock (_sync)
         {
             TryDeleteFile(GetContextFilePath(targetKey));
             TryDeleteFile(GetMetaFilePath(targetKey));
-            _targetUsages.Remove(targetKey);
+            if (_targetUsages.Remove(normalizedKey, out var removedUsage))
+            {
+                var sessionKey = !string.IsNullOrWhiteSpace(removedUsage.SessionId)
+                    ? $"{removedUsage.AgentType}:{removedUsage.SessionId.Trim()}"
+                    : $"{removedUsage.AgentType}:{normalizedKey}";
+                _sessionUsages.Remove(sessionKey);
+            }
         }
     }
 
@@ -320,6 +327,7 @@ public sealed class WorktreeContextService : IWorktreeContextService
         {
             _targetUsages[targetKey.Trim()] = usage;
             _sessionUsages[sessionKey] = usage;
+            PruneSessionUsagesLocked();
         }
 
         UsageChanged?.Invoke(this, EventArgs.Empty);
@@ -341,9 +349,31 @@ public sealed class WorktreeContextService : IWorktreeContextService
         {
             _targetUsages[targetKey.Trim()] = usage;
             _sessionUsages[sessionKey] = usage;
+            PruneSessionUsagesLocked();
         }
 
         UsageChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private const int MaxTrackedSessionUsages = 500;
+
+    private void PruneSessionUsagesLocked()
+    {
+        if (_sessionUsages.Count <= MaxTrackedSessionUsages)
+        {
+            return;
+        }
+
+        var overflow = _sessionUsages.Count - MaxTrackedSessionUsages;
+        var oldestKeys = _sessionUsages
+            .OrderBy(kvp => kvp.Value.UpdatedAt)
+            .Take(overflow)
+            .Select(kvp => kvp.Key)
+            .ToList();
+        foreach (var key in oldestKeys)
+        {
+            _sessionUsages.Remove(key);
+        }
     }
 
     public AgentContextUsage? GetTargetUsage(string targetKey)

@@ -21,8 +21,9 @@ public interface IAutomationRunner
 }
 
 /// <summary>
-/// Runs an automation as one headless agent run: <c>claude -p</c> in the bot's folder, the prompt on stdin.
-/// The bot's own CLAUDE.md / SOUL.md / MEMORY.md are what make it "that bot"; nothing of an earlier chat is resumed.
+/// Runs an automation as one headless agent run (<c>claude -p</c>, <c>codex exec -</c>, or <c>agy -p</c>)
+/// in the bot's folder, with the prompt on stdin.
+/// The bot's own CLAUDE.md / AGENTS.md / SOUL.md / MEMORY.md are what make it "that bot"; nothing of an earlier chat is resumed.
 /// </summary>
 public sealed class AutomationRunner : IAutomationRunner
 {
@@ -30,49 +31,102 @@ public sealed class AutomationRunner : IAutomationRunner
 
     public Task<AutomationRunResult> RunAsync(AutomationDefinition definition, string agent, CancellationToken cancellationToken)
     {
-        if (BuildArguments(agent, definition.Permission) is not { } args)
+        var normalized = NormalizeAgent(agent);
+        if (BuildArguments(normalized, definition.Permission) is not { } args)
         {
             return Task.FromResult(new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero,
-                $"자동화는 아직 Claude 봇만 실행할 수 있습니다. (이 봇의 에이전트: {agent})"));
+                $"자동화는 비대화형 실행을 지원하는 에이전트(Claude, Codex, Antigravity)만 실행할 수 있습니다. (이 봇의 에이전트: {agent})"));
         }
 
-        if (ResolveClaude() is not { } command)
+        if (ResolveAgentCommand(normalized) is not { } command)
         {
             return Task.FromResult(new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero,
-                "claude 명령을 찾을 수 없습니다. Claude Code가 설치되어 있고 PATH에 있는지 확인하세요."));
+                $"{normalized} 명령을 찾을 수 없습니다. 해당 에이전트 CLI가 설치되어 있고 PATH에 있는지 확인하세요."));
         }
 
         return RunProcessAsync(command.FileName, [.. command.LeadingArgs, .. args], definition.BotFolder,
             BuildPrompt(definition), definition.Timeout, cancellationToken);
     }
 
-    /// <summary>The arguments after the program name, or null when that agent cannot be run unattended yet.</summary>
+    private static string NormalizeAgent(string? agent) =>
+        (agent ?? "claude").Trim().ToLowerInvariant() switch
+        {
+            "" or "claude" or "claude-code" => "claude",
+            "codex" or "openai-codex" => "codex",
+            "agy" or "antigravity" or "antigravity-cli" => "agy",
+            var other => other
+        };
+
+    /// <summary>The arguments after the program name, or null when that agent cannot be run unattended.</summary>
     public static IReadOnlyList<string>? BuildArguments(string? agent, AutomationPermission permission)
     {
-        if (!string.Equals((agent ?? "claude").Trim(), "claude", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
         // The prompt goes in on stdin, so nothing the user wrote is ever parsed as a command-line argument.
-        var args = new List<string> { "-p", "--output-format", "text" };
-        switch (permission)
+        switch (NormalizeAgent(agent))
         {
-            case AutomationPermission.Read:
-                // No editing tools, no shell and no sub-agents: a shell command or a helper agent could write
-                // files just as well. (Seen in a real run: with only the editing tools off it tried PowerShell,
-                // and with the shell off too it tried a sub-agent.)
-                args.AddRange(["--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell", "Agent", "Task"]);
-                break;
-            case AutomationPermission.Full:
-                args.Add("--dangerously-skip-permissions");
-                break;
-            default:
-                args.AddRange(["--permission-mode", "acceptEdits"]);
-                break;
-        }
+            case "claude":
+            {
+                var args = new List<string> { "-p", "--output-format", "text" };
+                switch (permission)
+                {
+                    case AutomationPermission.Read:
+                        // No editing tools, no shell and no sub-agents: a shell command or a helper agent could write
+                        // files just as well. (Seen in a real run: with only the editing tools off it tried PowerShell,
+                        // and with the shell off too it tried a sub-agent.)
+                        args.AddRange(["--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell", "Agent", "Task"]);
+                        break;
+                    case AutomationPermission.Full:
+                        args.Add("--dangerously-skip-permissions");
+                        break;
+                    default:
+                        args.AddRange(["--permission-mode", "acceptEdits"]);
+                        break;
+                }
 
-        return args;
+                return args;
+            }
+
+            case "codex":
+            {
+                var args = new List<string> { "exec", "--skip-git-repo-check", "--ephemeral", "--color", "never" };
+                switch (permission)
+                {
+                    case AutomationPermission.Read:
+                        args.AddRange(["--sandbox", "read-only"]);
+                        break;
+                    case AutomationPermission.Full:
+                        args.Add("--dangerously-bypass-approvals-and-sandbox");
+                        break;
+                    default:
+                        args.AddRange(["--sandbox", "workspace-write"]);
+                        break;
+                }
+
+                args.Add("-");
+                return args;
+            }
+
+            case "agy":
+            {
+                var args = new List<string> { "-p", "--output-format", "text" };
+                switch (permission)
+                {
+                    case AutomationPermission.Read:
+                        args.AddRange(["--mode", "plan"]);
+                        break;
+                    case AutomationPermission.Full:
+                        args.Add("--dangerously-skip-permissions");
+                        break;
+                    default:
+                        args.AddRange(["--mode", "accept-edits"]);
+                        break;
+                }
+
+                return args;
+            }
+
+            default:
+                return null;
+        }
     }
 
     /// <summary>What the bot is told: that nobody is watching, then the automation's own text.</summary>
@@ -86,16 +140,16 @@ public sealed class AutomationRunner : IAutomationRunner
         {definition.Prompt}
         """;
 
-    // claude.exe (native install) is started directly; an npm shim (claude.cmd) needs cmd.exe in front.
-    private static (string FileName, IReadOnlyList<string> LeadingArgs)? ResolveClaude()
+    // Native .exe installs are started directly; npm .cmd shims need cmd.exe in front.
+    private static (string FileName, IReadOnlyList<string> LeadingArgs)? ResolveAgentCommand(string normalizedAgent)
     {
         var path = EnvironmentPath.Refresh();
-        if (PylonDoctor.FindOnPath("claude.exe", path).FirstOrDefault() is { } exe)
+        if (PylonDoctor.FindOnPath($"{normalizedAgent}.exe", path).FirstOrDefault() is { } exe)
         {
             return (exe, []);
         }
 
-        if (PylonDoctor.FindOnPath("claude.cmd", path).FirstOrDefault() is { } cmd)
+        if (PylonDoctor.FindOnPath($"{normalizedAgent}.cmd", path).FirstOrDefault() is { } cmd)
         {
             return ("cmd.exe", ["/d", "/c", cmd]);
         }

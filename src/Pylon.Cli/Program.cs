@@ -24,6 +24,7 @@ if (OperatingSystem.IsWindows())
             }
 
             PylonPathEnvironmentHelper.RemoveCurrentAppDirectoryFromUserPath();
+            PylonPluginInstallerService.UninstallHooksIfNoSiblingInstalled(PylonUpdateChannels.CliPackId);
         });
 }
 
@@ -32,18 +33,6 @@ velopackBuilder.Run();
 var installer = new PylonPluginInstallerService();
 
 var command = args.Length == 0 ? string.Empty : args[0].Trim().ToLowerInvariant().TrimStart('-');
-
-#if DEBUG
-// A Debug build has no setup program: opening a screen puts the agent hooks in place.
-if (command is "" or "tui" or "ui" or "app")
-{
-    var installed = PylonDevSetup.EnsureAgentIntegration();
-    if (installed.Count > 0 && command is not "")
-    {
-        Console.Error.WriteLine($"[debug] installed: {string.Join(", ", installed)}");
-    }
-}
-#endif
 
 if (args.Length == 0)
 {

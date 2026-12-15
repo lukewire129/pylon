@@ -11,4 +11,4 @@ dotnet test Pylon.sln
 dotnet run --project src/Pylon
 ```
 
-플러그인(Node) 순수 함수 테스트는 `node --test tests/Plugins` 입니다 — [플러그인](plugins.md)
+플러그인(Node) 순수 함수 테스트는 `node --test tests/Plugins` 입니다 — [플러그인](plugins/README.md)

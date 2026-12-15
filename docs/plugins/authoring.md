@@ -1,8 +1,8 @@
 # 플러그인 만들기
 
-Pylon 플러그인은 **Node 프로그램 하나와, 원하면 카드 페이지 하나**입니다. 프로그램은 뒤에서 돌면서 결과를 JSON 파일로 쓰고, 카드 페이지는 그 파일을 받아 화면에 그립니다. Pylon은 프로그램을 켜고 끄고, 설정 폼을 그리고, 카드 창을 띄워 줍니다.
+Pylon 플러그인은 **Node 프로그램 하나와, 원하면 카드 페이지 하나**입니다. 프로그램은 뒤에서 돌면서 결과를 JSON 파일로 쓰고, 카드 페이지는 그 파일을 받아 화면에 그립니다. Pylon은 프로그램을 켜고 끄고, 설정 폼을 그리고, 카드를 창이나 패널에 띄워 줍니다.
 
-플러그인이 해도 되는 일과 안 되는 일(경계 규칙)은 [플러그인](plugins.md)에 있습니다. 이 문서는 만드는 방법만 다룹니다.
+플러그인이 해도 되는 일과 안 되는 일(경계 규칙)은 [플러그인](README.md#경계-규칙)에 있습니다. 이 문서는 만드는 방법을 순서대로 다룹니다. Pylon이 지원하는 기능과 메시지·파일 형식을 찾아보려면 [플러그인 API](api.md)를 보세요.
 
 ## 1. 가장 작은 플러그인
 
@@ -151,7 +151,7 @@ process.on('SIGINT', stop);
 | `card` | | `{ "title": "...", "entry": "ui/index.html" }`. 카드 페이지. 없으면 카드 없는 플러그인입니다. |
 | `config` | | 설정 항목 목록. [5장](#5-설정) 참고. |
 | `discover` | | `{ "entry": "discover.js" }`. `목록에서 고르기`용 스크립트. [6장](#6-필요-도구와-목록에서-고르기) 참고. |
-| `image` | | 카탈로그 그림. 폴더 안의 png/jpg/gif/bmp. |
+| `image` | | 카탈로그 그림. 폴더 안의 png/jpg/gif/bmp. 없으면 이름 첫 글자 타일이 나옵니다. |
 
 주석(`//`)과 끝 쉼표는 허용됩니다. 모르는 항목은 무시됩니다.
 
@@ -205,7 +205,7 @@ process.on('SIGINT', stop);
 | 항목 속성 | 내용 |
 | --- | --- |
 | `key` | 영문으로 시작, 영문·숫자·`_`, 40자 이하. `config.json`의 키가 됩니다. |
-| `type` | `string`(기본), `number`, `select`, `lines`, `list` |
+| `type` | `string`(기본), `number`, `select`, `boolean`, `lines`, `list` |
 | `label`, `description` | 폼에 보이는 이름과 설명 |
 | `default` | 폼의 처음 값 |
 | `options` | `select`의 선택지 (필수) |
@@ -215,7 +215,7 @@ process.on('SIGINT', stop);
 | `picker` | `lines`에서 `목록에서 고르기` 버튼을 켭니다. `discover`가 있어야 합니다. |
 | `hidden` | 폼에 나오지 않고 카드 페이지가 직접 편집합니다. |
 
-`config.json`에 저장되는 모양: `string`·`select`는 문자열, `number`는 숫자, `lines`는 문자열 배열, `list`는 객체 배열입니다.
+`config.json`에 저장되는 모양: `string`·`select`는 문자열, `number`는 숫자, `boolean`은 `true`/`false`, `lines`는 문자열 배열, `list`는 객체 배열입니다.
 
 **하위 항목 목록 (`list`)**: 사용자가 항목을 추가·삭제하는 목록입니다.
 
@@ -232,7 +232,7 @@ process.on('SIGINT', stop);
 
 `fields` 안에는 `list`를 다시 넣을 수 없습니다. `itemTitle`의 `{키}`는 그 항목의 값으로 바뀝니다.
 
-**카드가 직접 관리하는 설정 (`hidden`)**: 설정 화면을 카드 안에 두고 싶을 때 씁니다. `hidden`으로 선언한 항목만 카드에서 바꿀 수 있고, 값은 64KB까지입니다. 주고받는 메시지는 [7장](#7-카드-페이지)에 있습니다.
+**카드가 직접 관리하는 설정 (`hidden`)**: 설정 화면을 카드 안에 두고 싶을 때 씁니다. `hidden`으로 선언한 항목만 카드에서 바꿀 수 있고, 사용자가 설정 폼을 저장해도 그 값은 그대로입니다. 값은 64KB까지입니다. 주고받는 메시지는 [7장](#7-카드-페이지)에 있습니다.
 
 ## 6. 필요 도구와 목록에서 고르기
 
@@ -260,11 +260,12 @@ process.on('SIGINT', stop);
 { "options": [{ "value": "owner/repo", "label": "owner/repo", "group": "owner" }], "warnings": [], "error": null }
 ```
 
+- 사용자가 체크박스로 골라 적용하면 목록에 있는 항목만 줄에 더하거나 빼고, 손으로 쓴 다른 줄은 그대로 둡니다.
 - 한도: 60초, 2MB, 2000개.
 
 ## 7. 카드 페이지
 
-카드는 별도 창의 WebView2에서 열립니다. 페이지가 쓸 수 있는 것은 `window.pylon` 하나입니다.
+카드는 WebView2에서 열립니다. 처음에는 별도 창이고, 사용자가 오른쪽 고정 패널로 옮길 수 있습니다. 패널은 폭이 240~520px이니 좁은 폭에서도 읽히게 만드세요(`@media (max-width: 560px)`). 자리를 옮기거나 테마를 바꾸면 페이지를 새로 불러옵니다. 페이지가 쓸 수 있는 것은 `window.pylon` 하나입니다.
 
 | 함수 | 내용 |
 | --- | --- |
@@ -282,7 +283,7 @@ process.on('SIGINT', stop);
 | `{ type: 'discover', id, values }` | `{ type: 'discover-result', id, ok, options, message }`. `values`는 문자열만, 각 500자. |
 | `{ type: 'start-agent', id }` | `{ type: 'notice', level, text }`. [8장](#8-카드에서-에이전트-시작) 참고. |
 
-`notice`의 `level`은 `info`, `warn`, `error` 중 하나입니다.
+`notice`의 `level`은 `info`, `warn`, `error` 중 하나입니다. 사용자가 알림을 누르면 요청하지 않아도 `{ type: 'focus-item', id }`가 옵니다. 알림을 보내는 법은 [플러그인 API](api.md#알림)에 있습니다.
 
 **제약**
 
@@ -344,7 +345,7 @@ my-plugins\              # 저장소
 
 - `plugin.json`에 `"pylon": 1`이 있어야 카탈로그에 나옵니다.
 - 폴더당 파일 200개, 24MB(파일당 6MB) 이하입니다. `.pylon-source.json`이라는 이름과 폴더 밖을 가리키는 경로는 무시됩니다.
-- 사용자는 카탈로그의 `소스 관리`에 저장소 주소를 추가합니다. `https://github.com/owner/repo`, GitLab·Enterprise 주소, `#브랜치`, 그리고 브라우저의 폴더 링크(`…/tree/<브랜치>/<폴더>`)가 됩니다. 폴더 링크면 그 폴더 아래의 `plugins`를 읽습니다.
+- 사용자는 카탈로그의 `소스 관리`에 저장소 주소를 추가합니다. `https://github.com/owner/repo`, GitLab·Enterprise 주소, `#브랜치`, 그리고 브라우저의 폴더 링크(`…/tree/<브랜치>/<폴더>`)가 됩니다. 폴더 링크면 그 폴더 아래의 `plugins`를 읽습니다. 브랜치 이름에 `/`가 있으면 `https://…/owner/repo?dir=<폴더>#<브랜치>`로 적습니다.
 - 목록과 내려받기는 사용자의 `gh` / `glab` 로그인으로 하므로 private 저장소도 됩니다.
 - 저장소의 파일이 바뀌면 설치한 사용자에게 `업데이트`가 뜨고, 누를 때만 적용됩니다. 켜기/끄기, 설정, 데이터는 유지됩니다.
 
