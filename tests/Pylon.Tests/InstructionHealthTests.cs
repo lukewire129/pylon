@@ -1,8 +1,10 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.InstructionHealth;
@@ -567,6 +569,125 @@ public class InstructionHealthTests
     }
 
     [Fact]
+    public void A_reparse_point_is_a_link_only_when_its_tag_says_so()
+    {
+        // Real links, and anything whose tag could not be read.
+        Assert.True(InstructionHealthFiles.IsLinkTag(0xA000000C)); // symbolic link
+        Assert.True(InstructionHealthFiles.IsLinkTag(0xA0000003)); // junction, mount point
+        Assert.True(InstructionHealthFiles.IsLinkTag(0xA000001D)); // WSL symbolic link
+        Assert.True(InstructionHealthFiles.IsLinkTag(0x8000001B)); // app execution alias
+        Assert.True(InstructionHealthFiles.IsLinkTag(null));
+        Assert.True(InstructionHealthFiles.IsLinkTag(0));
+
+        // What a folder and a file under OneDrive report (cloud files), and other tags that are not links.
+        Assert.False(InstructionHealthFiles.IsLinkTag(0x9000001A));
+        Assert.False(InstructionHealthFiles.IsLinkTag(0x9000401A));
+        Assert.False(InstructionHealthFiles.IsLinkTag(0x9000601A));
+        Assert.False(InstructionHealthFiles.IsLinkTag(0x9000701A));
+        Assert.False(InstructionHealthFiles.IsLinkTag(0x80000013)); // deduplicated file
+        Assert.False(InstructionHealthFiles.IsLinkTag(0x9000001C)); // projected file system
+    }
+
+    [Fact]
+    public async Task A_reparse_point_that_is_not_a_link_is_not_refused_as_one()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var dir = Temp();
+        var root = Path.Combine(dir.Path, "repo");
+        var marked = Path.Combine(root, "marked");
+        var markedFile = Path.Combine(root, "marked.txt");
+        var real = Path.Combine(dir.Path, "real");
+        Directory.CreateDirectory(marked);
+        Directory.CreateDirectory(real);
+        File.WriteAllText(markedFile, "x\n");
+        File.WriteAllText(Path.Combine(root, "AGENTS.md"), "Keep answers short.\n");
+        Junction(Path.Combine(root, "junction"), real);
+        try
+        {
+            // A tag of our own, without the link bit: the same kind of mark a cloud provider puts on its entries.
+            if (!TryMarkAsReparsePoint(marked) || !TryMarkAsReparsePoint(markedFile))
+            {
+                return; // this file system has no reparse points
+            }
+
+            Assert.True(new DirectoryInfo(marked).Attributes.HasFlag(FileAttributes.ReparsePoint));
+            Assert.True(new FileInfo(markedFile).Attributes.HasFlag(FileAttributes.ReparsePoint));
+            Assert.False(InstructionHealthFiles.IsLink(new DirectoryInfo(marked)));
+            Assert.False(InstructionHealthFiles.IsLink(new FileInfo(markedFile)));
+            Assert.True(InstructionHealthFiles.IsLink(new DirectoryInfo(Path.Combine(root, "junction"))));
+            Assert.False(InstructionHealthFiles.IsLink(new DirectoryInfo(real)));
+
+            // Nothing serves our tag, so the marked folder cannot be listed. The scan walks into it, gets nothing,
+            // and still reports the rest of the worktree.
+            var tree = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-reparse", "pylon", root, null)]));
+            Assert.Equal("AGENTS.md", Assert.Single(tree.Files).RelativePath);
+        }
+        finally
+        {
+            // A marked folder cannot be listed, so the usual clean-up would stop at it.
+            Directory.Delete(marked);
+            File.Delete(markedFile);
+        }
+    }
+
+    [Fact]
+    public void A_real_cloud_folder_is_not_a_link_when_windows_shows_its_reparse_points()
+    {
+        // Windows hides the reparse points of cloud files from ordinary programs and shows them to a program that
+        // asks (PowerShell 7 does) or that lives under the Windows folder. This asks for this thread only, looks at
+        // the OneDrive folder of this machine without opening a file, and puts the setting back.
+        // Where there is no OneDrive folder it checks nothing.
+        var cloud = Environment.GetEnvironmentVariable("OneDrive");
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(cloud) || !Directory.Exists(cloud))
+        {
+            return;
+        }
+
+        const sbyte exposePlaceholders = 2;
+        sbyte previous;
+        try
+        {
+            previous = RtlSetThreadPlaceholderCompatibilityMode(exposePlaceholders);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return;
+        }
+
+        if (previous < 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var root = new DirectoryInfo(cloud);
+            if (!root.Attributes.HasFlag(FileAttributes.ReparsePoint) || root.LinkTarget is not null)
+            {
+                return;
+            }
+
+            Assert.False(InstructionHealthFiles.IsLink(root));
+            var child = root.EnumerateDirectories().FirstOrDefault(entry =>
+                entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry.LinkTarget is null &&
+                !entry.Name.Contains("..", StringComparison.Ordinal));
+            if (child is not null)
+            {
+                Assert.False(InstructionHealthFiles.IsLink(child));
+                Assert.Equal(InstructionPathState.Found, InstructionHealthFiles.Lookup(cloud, child.Name));
+            }
+        }
+        finally
+        {
+            RtlSetThreadPlaceholderCompatibilityMode(previous);
+        }
+    }
+
+    [Fact]
     public async Task A_stale_instruction_file_is_a_warning_and_a_recent_one_is_not()
     {
         using var oldRepo = Temp();
@@ -927,6 +1048,61 @@ public class InstructionHealthTests
             throw new InvalidOperationException(stderr + stdout);
         }
     }
+
+    /// <summary>
+    /// Puts a reparse tag of our own on an existing file or empty folder. The tag has no link bit, so the entry
+    /// has the reparse-point attribute and is not a link. Any user may do this to something they can write.
+    /// </summary>
+    private static bool TryMarkAsReparsePoint(string path)
+    {
+        const uint genericWrite = 0x40000000;
+        const uint shareAll = 0x7;
+        const uint openExisting = 3;
+        const uint openReparsePoint = 0x00200000;
+        const uint backupSemantics = 0x02000000;
+        const uint setReparsePoint = 0x000900A4;
+        const uint ownTag = 0x00007E57;
+
+        using var handle = CreateFileW(path, genericWrite, shareAll, IntPtr.Zero, openExisting, openReparsePoint | backupSemantics, IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            return false;
+        }
+
+        // REPARSE_GUID_DATA_BUFFER: tag, data length, reserved, the owner's GUID, then the data.
+        var data = "pylon-test"u8;
+        var buffer = new byte[24 + data.Length];
+        BitConverter.TryWriteBytes(buffer.AsSpan(0, 4), ownTag);
+        BitConverter.TryWriteBytes(buffer.AsSpan(4, 2), (ushort)data.Length);
+        new Guid("5f1d3c2a-7b64-4c0e-9a51-3e0c8d2b6f10").TryWriteBytes(buffer.AsSpan(8, 16));
+        data.CopyTo(buffer.AsSpan(24));
+        return DeviceIoControl(handle, setReparsePoint, buffer, (uint)buffer.Length, IntPtr.Zero, 0, out _, IntPtr.Zero);
+    }
+
+    [DllImport("ntdll.dll")]
+    private static extern sbyte RtlSetThreadPlaceholderCompatibilityMode(sbyte mode);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string fileName,
+        uint desiredAccess,
+        uint shareMode,
+        IntPtr securityAttributes,
+        uint creationDisposition,
+        uint flagsAndAttributes,
+        IntPtr templateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(
+        SafeFileHandle device,
+        uint controlCode,
+        byte[] inBuffer,
+        uint inBufferSize,
+        IntPtr outBuffer,
+        uint outBufferSize,
+        out uint bytesReturned,
+        IntPtr overlapped);
 
     private static void Git(string cwd, string? when, params string[] args)
     {
