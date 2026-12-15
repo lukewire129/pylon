@@ -9,6 +9,7 @@ using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Plugins.UsageLedger;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Microsoft.Web.WebView2.Core;
 using Wpf.Ui.Controls;
@@ -135,6 +136,11 @@ public partial class PluginCardWindow : FluentWindow
                 WorktreeHygieneNavigation.RequestRefresh();
             }
 
+            if (string.Equals(_info.PluginId, UsageLedgerPaths.PluginId, StringComparison.Ordinal))
+            {
+                UsageLedgerNavigation.RequestRefresh();
+            }
+
             var theme = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";
             core.Navigate($"https://{_hostName}/{entry}?theme={theme}");
             _watchTimer.Start();
@@ -206,12 +212,28 @@ public partial class PluginCardWindow : FluentWindow
                     // Only the id is taken from the page. The core reads git again and asks before deleting.
                     _ = RemoveWorktreeAsync(removeId.GetString());
                     break;
+                case "open-usage" when string.Equals(_info.PluginId, UsageLedgerPaths.PluginId, StringComparison.Ordinal)
+                    && root.TryGetProperty("id", out var usageId):
+                    // Only the id is taken from the page. The core looks up the place in its own index.
+                    OpenUsagePlace(usageId.GetString());
+                    break;
             }
         }
         catch
         {
             // Malformed message from the page: ignore.
         }
+    }
+
+    private void OpenUsagePlace(string? itemId)
+    {
+        if (!UsageLedgerNavigation.TryOpen(itemId, out var error))
+        {
+            PostNotice("warn", error ?? "작업을 열 수 없습니다.");
+            return;
+        }
+
+        Application.Current?.MainWindow?.Activate();
     }
 
     private void OpenJournalPlace(string? itemId)
