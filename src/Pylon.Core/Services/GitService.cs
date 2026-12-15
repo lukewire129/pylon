@@ -74,6 +74,24 @@ public interface IGitService
         string workingDirectory,
         string message,
         CancellationToken cancellationToken = default) => Task.FromResult(new GitOperationResult(false, "커밋이 지원되지 않습니다."));
+    Task<GitOperationResult> CommitStagedAsync(
+        string workingDirectory,
+        string message,
+        CancellationToken cancellationToken = default) => Task.FromResult(new GitOperationResult(false, "스테이징 커밋이 지원되지 않습니다."));
+    Task<GitOperationResult> StageFileAsync(
+        string workingDirectory,
+        string relativePath,
+        CancellationToken cancellationToken = default) => Task.FromResult(new GitOperationResult(false, "스테이징이 지원되지 않습니다."));
+    Task<GitOperationResult> UnstageFileAsync(
+        string workingDirectory,
+        string relativePath,
+        CancellationToken cancellationToken = default) => Task.FromResult(new GitOperationResult(false, "스테이징 해제가 지원되지 않습니다."));
+    Task<GitOperationResult> StageAllAsync(
+        string workingDirectory,
+        CancellationToken cancellationToken = default) => Task.FromResult(new GitOperationResult(false, "전체 스테이징이 지원되지 않습니다."));
+    Task<GitOperationResult> UnstageAllAsync(
+        string workingDirectory,
+        CancellationToken cancellationToken = default) => Task.FromResult(new GitOperationResult(false, "전체 스테이징 해제가 지원되지 않습니다."));
     Task<GitOperationResult> PushBranchAsync(
         string workingDirectory,
         string branchName,
@@ -607,6 +625,125 @@ public sealed class GitService : IGitService
         }
 
         return new GitOperationResult(true, $"커밋 완료: {message.Trim()}");
+    }
+
+    public async Task<GitOperationResult> CommitStagedAsync(
+        string workingDirectory,
+        string message,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            return new GitOperationResult(false, "작업 폴더를 찾을 수 없습니다.");
+        }
+
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return new GitOperationResult(false, "커밋 메시지를 입력해 주세요.");
+        }
+
+        var commitResult = await RunGitAsync(workingDirectory, ["commit", "-m", message.Trim()], GitWriteTimeoutMs, cancellationToken);
+        if (commitResult.ExitCode != 0)
+        {
+            return new GitOperationResult(false, FormatGitFailureMessage("커밋 실패", commitResult.StdErr, commitResult.StdOut));
+        }
+
+        return new GitOperationResult(true, $"스테이징 커밋 완료: {message.Trim()}");
+    }
+
+    public async Task<GitOperationResult> StageFileAsync(
+        string workingDirectory,
+        string relativePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            return new GitOperationResult(false, "작업 폴더를 찾을 수 없습니다.");
+        }
+
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            return new GitOperationResult(false, "스테이징할 파일 경로가 없습니다.");
+        }
+
+        var gitRel = relativePath.Replace('\\', '/');
+        var result = await RunGitAsync(workingDirectory, ["add", "--", gitRel], GitWriteTimeoutMs, cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            return new GitOperationResult(false, FormatGitFailureMessage("스테이징 실패", result.StdErr, result.StdOut));
+        }
+
+        return new GitOperationResult(true, $"스테이징 완료: {gitRel}");
+    }
+
+    public async Task<GitOperationResult> UnstageFileAsync(
+        string workingDirectory,
+        string relativePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            return new GitOperationResult(false, "작업 폴더를 찾을 수 없습니다.");
+        }
+
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            return new GitOperationResult(false, "스테이징 해제할 파일 경로가 없습니다.");
+        }
+
+        var gitRel = relativePath.Replace('\\', '/');
+        var result = await RunGitAsync(workingDirectory, ["restore", "--staged", "--", gitRel], GitWriteTimeoutMs, cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            // Fallback for repositories without an initial HEAD commit
+            result = await RunGitAsync(workingDirectory, ["rm", "--cached", "--", gitRel], GitWriteTimeoutMs, cancellationToken);
+            if (result.ExitCode != 0)
+            {
+                return new GitOperationResult(false, FormatGitFailureMessage("스테이징 해제 실패", result.StdErr, result.StdOut));
+            }
+        }
+
+        return new GitOperationResult(true, $"스테이징 해제 완료: {gitRel}");
+    }
+
+    public async Task<GitOperationResult> StageAllAsync(
+        string workingDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            return new GitOperationResult(false, "작업 폴더를 찾을 수 없습니다.");
+        }
+
+        var result = await RunGitAsync(workingDirectory, ["add", "-A"], GitWriteTimeoutMs, cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            return new GitOperationResult(false, FormatGitFailureMessage("전체 스테이징 실패", result.StdErr, result.StdOut));
+        }
+
+        return new GitOperationResult(true, "모든 변경 파일을 스테이징했습니다.");
+    }
+
+    public async Task<GitOperationResult> UnstageAllAsync(
+        string workingDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            return new GitOperationResult(false, "작업 폴더를 찾을 수 없습니다.");
+        }
+
+        var result = await RunGitAsync(workingDirectory, ["restore", "--staged", "."], GitWriteTimeoutMs, cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            result = await RunGitAsync(workingDirectory, ["reset", "HEAD"], GitWriteTimeoutMs, cancellationToken);
+            if (result.ExitCode != 0)
+            {
+                return new GitOperationResult(false, FormatGitFailureMessage("전체 스테이징 해제 실패", result.StdErr, result.StdOut));
+            }
+        }
+
+        return new GitOperationResult(true, "모든 스테이징을 해제했습니다.");
     }
 
     public async Task<GitOperationResult> PushBranchAsync(
@@ -1345,30 +1482,67 @@ public sealed class GitService : IGitService
         var changes = new List<GitFileChange>();
         foreach (var rawLine in result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
-            if (rawLine.Length < 4)
+            var line = rawLine.TrimEnd('\r');
+            if (line.Length < 4)
             {
                 continue;
             }
 
-            var statusPart = rawLine[..2].Trim();
-            var relPath = rawLine[3..].Trim().Trim('"');
+            var indexChar = line[0];
+            var workTreeChar = line[1];
+            var relPath = line[3..].Trim().Trim('"');
             if (relPath.Contains(" -> ", StringComparison.Ordinal))
             {
-                relPath = relPath.Split(" -> ", StringSplitOptions.RemoveEmptyEntries).Last();
+                relPath = relPath.Split(" -> ", StringSplitOptions.RemoveEmptyEntries).Last().Trim('"');
             }
 
-            var normalizedCode = NormalizeStatusCode(statusPart);
+            var normalizedPath = relPath.Replace('\\', '/');
             var fullPath = Path.Combine(directoryPath, relPath.Replace('/', Path.DirectorySeparatorChar));
 
-            changes.Add(new GitFileChange(
-                relPath.Replace('\\', '/'),
-                fullPath,
-                normalizedCode,
-                MapStatusLabel(normalizedCode),
-                0,
-                0,
-                false,
-                worktreeId));
+            if (indexChar == '?' && workTreeChar == '?')
+            {
+                changes.Add(new GitFileChange(
+                    normalizedPath,
+                    fullPath,
+                    "A",
+                    MapStatusLabel("A"),
+                    0,
+                    0,
+                    false,
+                    worktreeId,
+                    IsStaged: false));
+                continue;
+            }
+
+            if (indexChar is not (' ' or '?' or '!'))
+            {
+                var stagedCode = NormalizeStatusCode(indexChar.ToString());
+                changes.Add(new GitFileChange(
+                    normalizedPath,
+                    fullPath,
+                    stagedCode,
+                    MapStatusLabel(stagedCode),
+                    0,
+                    0,
+                    false,
+                    worktreeId,
+                    IsStaged: true));
+            }
+
+            if (workTreeChar is not (' ' or '?' or '!'))
+            {
+                var unstagedCode = NormalizeStatusCode(workTreeChar.ToString());
+                changes.Add(new GitFileChange(
+                    normalizedPath,
+                    fullPath,
+                    unstagedCode,
+                    MapStatusLabel(unstagedCode),
+                    0,
+                    0,
+                    false,
+                    worktreeId,
+                    IsStaged: false));
+            }
         }
 
         return changes;
@@ -1393,15 +1567,48 @@ public sealed class GitService : IGitService
                 entry.GitStatusLabel ?? change.StatusLabel);
         }
 
+        var gitRel = change.RelativePath.Replace('\\', '/');
+        if (change.IsStaged)
+        {
+            var stagedOld = string.Empty;
+            if (!string.Equals(change.StatusCode, "A", StringComparison.Ordinal))
+            {
+                var headResult = await RunGitAsync(rootPath, ["show", $"HEAD:{gitRel}"], GitReadTimeoutMs, cancellationToken);
+                if (headResult.ExitCode == 0)
+                {
+                    stagedOld = headResult.StdOut;
+                }
+            }
+
+            var stagedNew = string.Empty;
+            if (!string.Equals(change.StatusCode, "D", StringComparison.Ordinal))
+            {
+                var indexResult = await RunGitAsync(rootPath, ["show", $":{gitRel}"], GitReadTimeoutMs, cancellationToken);
+                if (indexResult.ExitCode == 0)
+                {
+                    stagedNew = indexResult.StdOut;
+                }
+            }
+
+            return new DiffPair(stagedOld, stagedNew, $"{change.StatusLabel} (스테이징됨)");
+        }
+
         var oldContent = string.Empty;
         if (!string.Equals(change.StatusCode, "?", StringComparison.Ordinal) &&
             !string.Equals(change.StatusCode, "A", StringComparison.Ordinal))
         {
-            var gitRel = change.RelativePath.Replace('\\', '/');
-            var headResult = await RunGitAsync(rootPath, ["show", $"HEAD:{gitRel}"], GitReadTimeoutMs, cancellationToken);
-            if (headResult.ExitCode == 0)
+            var indexResult = await RunGitAsync(rootPath, ["show", $":{gitRel}"], GitReadTimeoutMs, cancellationToken);
+            if (indexResult.ExitCode == 0)
             {
-                oldContent = headResult.StdOut;
+                oldContent = indexResult.StdOut;
+            }
+            else
+            {
+                var headResult = await RunGitAsync(rootPath, ["show", $"HEAD:{gitRel}"], GitReadTimeoutMs, cancellationToken);
+                if (headResult.ExitCode == 0)
+                {
+                    oldContent = headResult.StdOut;
+                }
             }
         }
 

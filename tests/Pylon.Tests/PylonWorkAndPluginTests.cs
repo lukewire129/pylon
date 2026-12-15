@@ -136,6 +136,125 @@ public sealed class PylonWorkAndPluginTests
     }
 
     [Fact]
+    public void PluginInstaller_CodexInsertsNotifyBeforeFirstTableHeaderAndRejectsDuplicateRootNotify()
+    {
+        var tempHome = Path.Combine(Path.GetTempPath(), $"pylon-codex-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempHome);
+
+        try
+        {
+            var codexDir = Path.Combine(tempHome, ".codex");
+            Directory.CreateDirectory(codexDir);
+            var configPath = Path.Combine(codexDir, "config.toml");
+
+            File.WriteAllText(configPath, """
+model = "gpt-5.6-sol"
+service_tier = "default"
+[projects.'c:\users\dm']
+trust_level = "trusted"
+
+[hooks.state.'test']
+enabled = true
+""", Encoding.UTF8);
+
+            var installer = new PylonPluginInstallerService(tempHome);
+            var installResult = Assert.Single(installer.Install("codex"));
+            Assert.True(installResult.Succeeded);
+
+            var installedToml = File.ReadAllText(configPath, Encoding.UTF8);
+            var notifyIdx = installedToml.IndexOf("notify = [", StringComparison.Ordinal);
+            var firstTableIdx = installedToml.IndexOf("[projects.", StringComparison.Ordinal);
+            Assert.True(notifyIdx > 0, "notify should be inserted after existing root keys");
+            Assert.True(notifyIdx < firstTableIdx, "notify must be placed before the first TOML [table] header");
+
+            // Re-installing should remain idempotent and keep notify at root
+            var reinstallResult = Assert.Single(installer.Install("codex"));
+            Assert.True(reinstallResult.Succeeded);
+            var reinstalledToml = File.ReadAllText(configPath, Encoding.UTF8);
+            Assert.Equal(installedToml, reinstalledToml);
+
+            // Uninstalling removes the managed block cleanly while keeping root keys and tables
+            var uninstallResult = Assert.Single(installer.Uninstall("codex"));
+            Assert.True(uninstallResult.Succeeded);
+            var afterUninstall = File.ReadAllText(configPath, Encoding.UTF8);
+            Assert.DoesNotContain("pylon-managed hook", afterUninstall);
+            Assert.Contains("model = \"gpt-5.6-sol\"", afterUninstall);
+            Assert.Contains("[projects.'c:\\users\\dm']", afterUninstall);
+            Assert.Contains("[hooks.state.'test']", afterUninstall);
+
+            // If another tool already defined a root-level notify, Install("codex") refuses instead of producing duplicate keys
+            var conflictingToml = """
+model = "gpt-5.6-sol"
+notify = ["powershell.exe", "-File", "other-hook.ps1"]
+
+[projects.'c:\users\dm']
+trust_level = "trusted"
+""";
+            File.WriteAllText(configPath, conflictingToml, Encoding.UTF8);
+
+            var conflictResult = Assert.Single(installer.Install("codex"));
+            Assert.False(conflictResult.Succeeded);
+            Assert.Equal(conflictingToml, File.ReadAllText(configPath, Encoding.UTF8));
+        }
+        finally
+        {
+            if (Directory.Exists(tempHome))
+            {
+                Directory.Delete(tempHome, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void PluginInstaller_UninstallHooksIfNoSiblingInstalled_RespectsSiblingPackage()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-uninst-{Guid.NewGuid():N}");
+        var tempHome = Path.Combine(tempRoot, "home");
+        var tempLocalAppData = Path.Combine(tempRoot, "localappdata");
+        Directory.CreateDirectory(tempHome);
+        Directory.CreateDirectory(tempLocalAppData);
+
+        try
+        {
+            var installer = new PylonPluginInstallerService(tempHome);
+            Assert.All(installer.Install("all"), r => Assert.True(r.Succeeded));
+            Assert.True(File.Exists(installer.HookScriptPath));
+
+            // Create sibling CLI exe: uninstalling App must keep hooks intact
+            var cliCurrentDir = Path.Combine(tempLocalAppData, PylonUpdateChannels.CliPackId, "current");
+            Directory.CreateDirectory(cliCurrentDir);
+            var cliExePath = Path.Combine(cliCurrentDir, "pylon.exe");
+            File.WriteAllText(cliExePath, string.Empty, Encoding.UTF8);
+
+            var cleanedWithSibling = PylonPluginInstallerService.UninstallHooksIfNoSiblingInstalled(
+                PylonUpdateChannels.AppPackId,
+                localAppDataOverride: tempLocalAppData,
+                userProfileOverride: tempHome);
+            Assert.False(cleanedWithSibling);
+            Assert.All(installer.GetStatus(), s => Assert.True(s.IsInstalled));
+            Assert.True(File.Exists(installer.HookScriptPath));
+
+            // Remove sibling CLI exe: uninstalling App now removes all hooks and the hook script
+            File.Delete(cliExePath);
+
+            var cleanedWithoutSibling = PylonPluginInstallerService.UninstallHooksIfNoSiblingInstalled(
+                PylonUpdateChannels.AppPackId,
+                localAppDataOverride: tempLocalAppData,
+                userProfileOverride: tempHome);
+            Assert.True(cleanedWithoutSibling);
+            Assert.All(installer.GetStatus(), s => Assert.False(s.IsInstalled));
+            Assert.False(File.Exists(installer.HookScriptPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void AgentHooks_TracksStatusSessionAndSharesContextAcrossDifferentAgentsOnSameWorktree()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-ctx-{Guid.NewGuid():N}");
@@ -470,6 +589,217 @@ public sealed class PylonWorkAndPluginTests
             if (Directory.Exists(tempRoot))
             {
                 Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AgentQuotaService_FetchesGrokUsageJson_AndRespectsEnabledAgentFilter()
+    {
+        var futureIso = DateTimeOffset.UtcNow.AddDays(3).ToString("o");
+        var grokJson = $$"""
+        {
+          "status": "ok",
+          "plan": "Premium",
+          "period": "weekly",
+          "usedPercent": 57.49783299624386,
+          "resetsAt": "{{futureIso}}",
+          "payAsYouGo": { "mode": "unlimited", "usedCents": 0 },
+          "partialFailure": null
+        }
+        """;
+
+        var codexCalled = 0;
+        var agyCalled = 0;
+        var grokCalled = 0;
+
+        var quotaService = new AgentQuotaService(
+            cliInstalledDetector: cmd => cmd is "codex" or "agy" or "grok",
+            codexRpcRunner: _ => { codexCalled++; return Task.FromResult<string?>(null); },
+            agyUsageRunner: _ => { agyCalled++; return Task.FromResult<string?>(null); },
+            grokUsageRunner: _ => { grokCalled++; return Task.FromResult<string?>(grokJson); });
+
+        Assert.Equal(4, quotaService.GetAllAgentQuotas().Count);
+        Assert.Equal(3, quotaService.GetInstalledAgentQuotas().Count);
+
+        // Disable codex & agy -> only grok remains visible and refreshed
+        quotaService.SetEnabledAgents([AgentType.Grok]);
+        var visible = quotaService.GetInstalledAgentQuotas();
+        Assert.Single(visible);
+        Assert.Equal(AgentType.Grok, visible[0].AgentType);
+
+        await quotaService.RefreshAllAsync(includeCliCommands: true);
+
+        Assert.Equal(0, codexCalled);
+        Assert.Equal(0, agyCalled);
+        Assert.Equal(1, grokCalled);
+
+        var grok = quotaService.GetInstalledAgentQuotas().Single(q => q.AgentType == AgentType.Grok);
+        Assert.Equal("Premium", grok.PlanName);
+        Assert.Equal("--", grok.FiveHour.PercentText);
+        Assert.Equal("57%", grok.SevenDay.PercentText);
+        Assert.Equal("Grok 57%", grok.CompactChipText);
+        Assert.Equal("normal", grok.HeadlineLevel);
+        Assert.False(string.IsNullOrWhiteSpace(grok.SevenDay.ResetCountdownText));
+    }
+
+    [Fact]
+    public async Task GitService_Stages_Unstages_SplitsStatus_AndCommitsStagedOnly()
+    {
+        var tempRepo = Path.Combine(Path.GetTempPath(), $"pylon-stage-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRepo);
+
+        static void RunGit(string dir, string args)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("git", args)
+            {
+                WorkingDirectory = dir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            p.WaitForExit();
+            Assert.Equal(0, p.ExitCode);
+        }
+
+        try
+        {
+            RunGit(tempRepo, "init");
+            RunGit(tempRepo, "config user.name TestUser");
+            RunGit(tempRepo, "config user.email test@example.com");
+
+            var fileA = Path.Combine(tempRepo, "a.txt");
+            var fileB = Path.Combine(tempRepo, "b.txt");
+            File.WriteAllText(fileA, "line1\n", Encoding.UTF8);
+            File.WriteAllText(fileB, "baseB\n", Encoding.UTF8);
+            RunGit(tempRepo, "add -A");
+            RunGit(tempRepo, "commit -m init");
+
+            // Modify both files
+            File.WriteAllText(fileA, "line1\nstagedA\n", Encoding.UTF8);
+            File.WriteAllText(fileB, "baseB\nunstagedB\n", Encoding.UTF8);
+
+            var git = new GitService();
+
+            // Stage only a.txt
+            var stageRes = await git.StageFileAsync(tempRepo, "a.txt");
+            Assert.True(stageRes.Succeeded, stageRes.Message);
+
+            var changes = await git.GetChangedFilesAsync("wt1", tempRepo, isRealPath: true);
+            Assert.Contains(changes, c => c.RelativePath == "a.txt" && c.IsStaged);
+            Assert.Contains(changes, c => c.RelativePath == "b.txt" && !c.IsStaged);
+
+            // Modify a.txt again so it has both staged and unstaged changes (MM)
+            File.WriteAllText(fileA, "line1\nstagedA\nworkingA\n", Encoding.UTF8);
+            var mmChanges = await git.GetChangedFilesAsync("wt1", tempRepo, isRealPath: true);
+            var stagedA = mmChanges.Single(c => c.RelativePath == "a.txt" && c.IsStaged);
+            var unstagedA = mmChanges.Single(c => c.RelativePath == "a.txt" && !c.IsStaged);
+
+            var stagedDiff = await git.GetFileDiffContentsAsync(stagedA, tempRepo);
+            Assert.Contains("line1", stagedDiff.OldContent);
+            Assert.Contains("stagedA", stagedDiff.NewContent);
+            Assert.DoesNotContain("workingA", stagedDiff.NewContent);
+
+            var unstagedDiff = await git.GetFileDiffContentsAsync(unstagedA, tempRepo);
+            Assert.Contains("stagedA", unstagedDiff.OldContent);
+            Assert.Contains("workingA", unstagedDiff.NewContent);
+
+            // Unstage a.txt -> returns to unstaged git diff
+            var unstageRes = await git.UnstageFileAsync(tempRepo, "a.txt");
+            Assert.True(unstageRes.Succeeded, unstageRes.Message);
+
+            var afterUnstage = await git.GetChangedFilesAsync("wt1", tempRepo, isRealPath: true);
+            Assert.DoesNotContain(afterUnstage, c => c.IsStaged);
+            Assert.Contains(afterUnstage, c => c.RelativePath == "a.txt" && !c.IsStaged);
+
+            // Stage a.txt and commit staged only -> b.txt remains unstaged
+            Assert.True((await git.StageFileAsync(tempRepo, "a.txt")).Succeeded);
+            var commitRes = await git.CommitStagedAsync(tempRepo, "commit only a");
+            Assert.True(commitRes.Succeeded, commitRes.Message);
+
+            var afterCommit = await git.GetChangedFilesAsync("wt1", tempRepo, isRealPath: true);
+            Assert.DoesNotContain(afterCommit, c => c.RelativePath == "a.txt");
+            Assert.Contains(afterCommit, c => c.RelativePath == "b.txt" && !c.IsStaged);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRepo))
+            {
+                try { Directory.Delete(tempRepo, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AgentHookCompletion_ReloadsInspectorFileTree_AndGitChanges()
+    {
+        var tempRepo = Path.Combine(Path.GetTempPath(), $"pylon-hook-reload-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRepo);
+
+        static void RunGit(string dir, string args)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("git", args)
+            {
+                WorkingDirectory = dir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            p.WaitForExit();
+            Assert.Equal(0, p.ExitCode);
+        }
+
+        try
+        {
+            RunGit(tempRepo, "init");
+            RunGit(tempRepo, "config user.name TestUser");
+            RunGit(tempRepo, "config user.email test@example.com");
+            File.WriteAllText(Path.Combine(tempRepo, "initial.txt"), "hello\n", Encoding.UTF8);
+            RunGit(tempRepo, "add -A");
+            RunGit(tempRepo, "commit -m init");
+
+            var git = new GitService();
+            var fileSystem = new FileSystemService();
+            var state = new WorkspaceStateService(git, SampleWorkspaceSeed.Create());
+            var work = state.AddWork(new WorkCreateRequest("훅 리로드 테스트", FolderName: "hook-reload"));
+            var proj = state.GetAllProjects().First();
+            var wt = state.AddWorktree(new WorktreeCreateRequest(proj.Id, "wt-hook", "main", WorkId: work.Id, Path: tempRepo));
+            var inspector = new Pylon.Core.ViewModels.Features.Inspector.RightInspectorViewModel(
+                state,
+                git,
+                fileSystem,
+                new DiffService(),
+                new BotHarnessService(),
+                shellLauncher: new FakeShellLauncherService());
+
+            await inspector.LoadWorktreeAsync(wt, forceRefresh: true);
+            Assert.DoesNotContain(inspector.FileTree, n => n.Name == "created-by-agent.txt");
+            Assert.DoesNotContain(inspector.ChangedFiles, c => c.RelativePath == "created-by-agent.txt");
+
+            // Simulate agent creating a file during a turn, then firing turn_complete hook
+            File.WriteAllText(Path.Combine(tempRepo, "created-by-agent.txt"), "agent output\n", Encoding.UTF8);
+
+            AgentHookCompletedEventArgs? captured = null;
+            state.AgentHookCompleted += (_, e) => captured = e;
+            state.ApplyAgentHook(wt.Id, AgentHookFacts.From("turn_complete", "claude", "sess-1", null, "done", DateTimeOffset.Now));
+
+            Assert.NotNull(captured);
+            Assert.Equal(tempRepo, captured!.TargetPath);
+
+            await inspector.RefreshAfterAgentHookAsync(captured.TargetPath);
+
+            Assert.Contains(inspector.FileTree, n => n.Name == "created-by-agent.txt");
+            Assert.Contains(inspector.ChangedFiles, c => c.RelativePath == "created-by-agent.txt");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRepo))
+            {
+                try { Directory.Delete(tempRepo, recursive: true); } catch { }
             }
         }
     }
@@ -963,14 +1293,16 @@ public sealed class PylonWorkAndPluginTests
             Assert.Equal("Terminal", root.Title);
             Assert.Equal(AgentType.Claude, root.TabAgentType);
 
-            // Exit Claude back to PowerShell -> tab logo clears and triggers auto-clear
-            var clearCount = 0;
-            root.ClearTerminalRequested += (_, _) => clearCount++;
+            // Exit Claude back to PowerShell -> tab logo clears without injecting Ctrl+L (\x0c)
+            // or forcing a renderer-only clear (which would desync xterm.js from ConPTY).
+            root.AttachRendererAndTakeInitialOutput();
+            var injectedChunks = new List<string>();
+            root.OutputChunkReceived += (_, chunk) => injectedChunks.Add(chunk);
             root.UpdateDetectedAgent(null);
             Assert.Equal("Terminal", root.Title);
             Assert.Null(root.TabAgentType);
             Assert.False(root.HasTabAgentLogo);
-            Assert.Equal(1, clearCount);
+            Assert.DoesNotContain("\x0c", injectedChunks);
         }
         finally
         {

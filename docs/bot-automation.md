@@ -1,6 +1,6 @@
 # 봇 자동화
 
-고정한 낙서(봇)를 정해진 때에 **혼자 한 번 실행**하는 기능입니다. 실행은 봇 폴더에서 `claude -p`로 하고, 그때 할 일은 자동화 파일에 적힌 글입니다. 봇의 `CLAUDE.md`, `.memory/SOUL.md`, `.memory/MEMORY.md`가 그대로 쓰이므로 "그 봇"으로 일합니다. 이전 대화를 이어받지는 않습니다.
+고정한 낙서(봇)를 정해진 때에 **혼자 한 번 실행**하는 기능입니다. 실행은 봇 폴더에서 해당 봇의 에이전트 CLI(`claude -p`, `codex exec -`, `agy -p`)로 하고, 그때 할 일은 자동화 파일에 적힌 글입니다. 봇의 `CLAUDE.md` / `AGENTS.md`, `.memory/SOUL.md`, `.memory/MEMORY.md`가 그대로 쓰이므로 "그 봇"으로 일합니다. 이전 대화를 이어받지는 않습니다.
 
 ## 만들기
 
@@ -28,11 +28,11 @@ permission: edit
 
 혼자 도는 동안에는 권한을 물어볼 사람이 없으므로, 무엇까지 해도 되는지를 미리 정합니다.
 
-| 값 | 할 수 있는 일 | 실행 옵션 |
+| 값 | 할 수 있는 일 | 실행 옵션 (Claude / Codex / Antigravity) |
 | --- | --- | --- |
-| `read` | 읽고 답하기만. 파일을 고치지 않고, 명령과 보조 에이전트도 쓰지 않습니다. | `--disallowedTools Edit Write NotebookEdit Bash PowerShell Agent Task` |
-| `edit` | 봇 폴더의 파일을 고칠 수 있습니다(메모리 포함). 명령 실행은 사용자의 Claude 설정에서 허용한 것만 됩니다. | `--permission-mode acceptEdits` |
-| `full` | 확인 없이 모든 작업. | `--dangerously-skip-permissions` |
+| `read` | 읽고 답하기만. 파일을 고치지 않고, 명령과 보조 에이전트도 쓰지 않습니다. | `--disallowedTools ...` / `--sandbox read-only` / `--mode plan` |
+| `edit` | 봇 폴더의 파일을 고칠 수 있습니다(메모리 포함). | `--permission-mode acceptEdits` / `--sandbox workspace-write` / `--mode accept-edits` |
+| `full` | 확인 없이 모든 작업. | `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox` / `--dangerously-skip-permissions` |
 
 `full`은 봇이 이 PC에서 무엇이든 할 수 있다는 뜻입니다. 꼭 필요한 자동화에만 쓰세요.
 
@@ -52,7 +52,7 @@ permission: edit
 - 켠 직후에는 실행하지 않고, 다음 때부터 실행합니다.
 - 한 번에 하나씩 실행합니다.
 - 고정하지 않은 낙서는 봇이 아니므로 실행하지 않습니다.
-- 지금은 Claude 봇만 됩니다.
+- 비대화형 실행을 지원하는 에이전트(Claude, Codex, Antigravity) 봇에서 동작하며, 해당 CLI가 PC의 PATH에 설치되어 있어야 합니다.
 
 실행 중에는 봇의 상태 점이 "실행 중"이 되고, 끝나면 "확인 전"으로 남습니다. 실패하면 "실패"로 표시됩니다.
 
