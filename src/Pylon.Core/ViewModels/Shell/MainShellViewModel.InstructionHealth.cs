@@ -15,6 +15,11 @@ public sealed partial class MainShellViewModel
     /// <summary>Refreshes the summary the card reads. Safe to call before <see cref="InstructionHealthStore.UseStateFile"/>.</summary>
     public async Task PublishInstructionHealthAsync()
     {
+        if (!IsCardPluginOn(InstructionHealthPaths.PluginId))
+        {
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(InstructionHealthStore.ConfiguredStateFile))
         {
             return;

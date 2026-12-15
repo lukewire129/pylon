@@ -68,6 +68,13 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     /// <summary>Yes/No question (title, message) for cleaning up a workspace whose last card was closed.</summary>
     public Func<string, string, bool>? ConfirmWorkspaceCleanup { get; set; }
 
+    /// <summary>
+    /// Whether the plugin of a card is switched on. The summaries the core makes for the newer cards (waiting queue,
+    /// usage, PR lights, instruction files, settings scan) exist only for their card, so while its plugin is off
+    /// nothing is scanned and no gh / glab is called for it. Set by the app; "on" by default (tests, no plugin service).
+    /// </summary>
+    public Func<string, bool> IsCardPluginOn { get; set; } = _ => true;
+
     /// <summary>Informational notice (title, message), e.g. cleanup refused because of unsaved work.</summary>
     public Action<string, string>? NotifyWorkspaceCleanup { get; set; }
 

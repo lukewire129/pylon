@@ -16,6 +16,11 @@ public sealed partial class MainShellViewModel
     /// </summary>
     public async Task PublishPrTrafficAsync(CancellationToken cancellationToken = default)
     {
+        if (!IsCardPluginOn(PrTrafficPaths.PluginId))
+        {
+            return;
+        }
+
         if (_isShuttingDown || string.IsNullOrWhiteSpace(PrTrafficStore.ConfiguredStateFile))
         {
             return;

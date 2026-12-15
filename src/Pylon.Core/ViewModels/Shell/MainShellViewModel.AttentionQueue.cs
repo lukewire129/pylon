@@ -18,6 +18,11 @@ public sealed partial class MainShellViewModel
     /// <summary>Refreshes the summary the card reads. No-op until <see cref="AttentionQueueStore.UseStateFile"/>.</summary>
     public void PublishAttentionQueue()
     {
+        if (!IsCardPluginOn(AttentionQueuePaths.PluginId))
+        {
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(AttentionQueueStore.ConfiguredStateFile))
         {
             return;

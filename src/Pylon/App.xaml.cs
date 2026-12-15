@@ -216,6 +216,37 @@ public partial class App : Application
             InstructionHealthNavigation.Start = shell.StartFixFromInstructionCardAsync;
             InstructionHealthNavigation.Refresh = () => { _ = shell.PublishInstructionHealthAsync(); };
             SafetyScanNavigation.Refresh = () => { _ = shell.PublishSafetyScanAsync(); };
+            if (Plugins is { } cardPlugins)
+            {
+                // These summaries are made only while their card's plugin is on. When one is switched on later
+                // (installed, or turned on), make its summary right away instead of at the next trigger.
+                shell.IsCardPluginOn = cardPlugins.IsEnabled;
+                var publishers = new Dictionary<string, Action>(StringComparer.Ordinal)
+                {
+                    [AttentionQueuePaths.PluginId] = shell.PublishAttentionQueue,
+                    [UsageLedgerPaths.PluginId] = shell.PublishUsageLedger,
+                    [PrTrafficPaths.PluginId] = () => { _ = shell.PublishPrTrafficAsync(); },
+                    [InstructionHealthPaths.PluginId] = () => { _ = shell.PublishInstructionHealthAsync(); },
+                    [SafetyScanPaths.PluginId] = () => { _ = shell.PublishSafetyScanAsync(); }
+                };
+                var on = new HashSet<string>(publishers.Keys.Where(cardPlugins.IsEnabled), StringComparer.Ordinal);
+                cardPlugins.Changed += () =>
+                {
+                    foreach (var (id, publish) in publishers)
+                    {
+                        bool turnedOn;
+                        lock (on)
+                        {
+                            turnedOn = cardPlugins.IsEnabled(id) ? on.Add(id) : on.Remove(id) && false;
+                        }
+
+                        if (turnedOn)
+                        {
+                            Dispatcher.BeginInvoke(publish);
+                        }
+                    }
+                };
+            }
             _host.Services.GetRequiredService<PylonHookPipeService>().CardOpener = shell.OpenCardFromAgent;
             mainWindow.Show();
 
