@@ -13,6 +13,7 @@ using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Plugins.UsageLedger;
 using Pylon.Core.Plugins.PrTraffic;
 using Pylon.Core.Plugins.InstructionHealth;
+using Pylon.Core.Plugins.SafetyScan;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Pylon.Core.Services;
 using Pylon.Core.Workers;
@@ -99,6 +100,7 @@ public partial class App : Application
             UsageLedgerStore.UseStateFile(stateFile);
             PrTrafficStore.UseStateFile(stateFile);
             InstructionHealthStore.UseStateFile(stateFile);
+            SafetyScanStore.UseStateFile(stateFile);
             var disableDaemon = isSmokeTest || e.Args.Any(a => string.Equals(a, "--no-daemon", StringComparison.OrdinalIgnoreCase));
 
             var builder = Host.CreateApplicationBuilder(e.Args);
@@ -207,6 +209,7 @@ public partial class App : Application
             PrTrafficNavigation.Refresh = () => { _ = shell.PublishPrTrafficAsync(); };
             InstructionHealthNavigation.Start = shell.StartFixFromInstructionCardAsync;
             InstructionHealthNavigation.Refresh = () => { _ = shell.PublishInstructionHealthAsync(); };
+            SafetyScanNavigation.Refresh = () => { _ = shell.PublishSafetyScanAsync(); };
             _host.Services.GetRequiredService<PylonHookPipeService>().CardOpener = shell.OpenCardFromAgent;
             mainWindow.Show();
 

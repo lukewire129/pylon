@@ -1497,6 +1497,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _ = PublishPrTrafficAsync();
         StartPrTrafficRefresh();
         _ = PublishInstructionHealthAsync();
+        _ = PublishSafetyScanAsync();
         if (_autoRefreshQuotasOnInit)
         {
             _ = Task.Run(() => _agentQuotaService.RefreshAllAsync(includeCliCommands: true));

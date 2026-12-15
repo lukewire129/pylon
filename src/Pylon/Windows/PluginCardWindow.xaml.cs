@@ -13,6 +13,7 @@ using Pylon.Core.Plugins.PrTraffic;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Plugins.InstructionHealth;
 using Pylon.Core.Plugins.UsageLedger;
+using Pylon.Core.Plugins.SafetyScan;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Microsoft.Web.WebView2.Core;
 using Wpf.Ui.Controls;
@@ -68,6 +69,11 @@ public partial class PluginCardWindow : FluentWindow
     {
         if (Open.TryGetValue(info.PluginId, out var existing))
         {
+            if (string.Equals(info.PluginId, SafetyScanPaths.PluginId, StringComparison.Ordinal))
+            {
+                SafetyScanNavigation.RequestRefresh();
+            }
+
             if (existing.WindowState == WindowState.Minimized)
             {
                 existing.WindowState = WindowState.Normal;
@@ -176,6 +182,11 @@ public partial class PluginCardWindow : FluentWindow
             if (string.Equals(_info.PluginId, InstructionHealthPaths.PluginId, StringComparison.Ordinal))
             {
                 InstructionHealthNavigation.RequestRefresh();
+            }
+
+            if (string.Equals(_info.PluginId, SafetyScanPaths.PluginId, StringComparison.Ordinal))
+            {
+                SafetyScanNavigation.RequestRefresh();
             }
 
             var theme = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";

@@ -1,0 +1,10 @@
+{
+  "pylon": 1,
+  "id": "safety-scan",
+  "name": "설정 안전 점검",
+  "version": "1.0.0",
+  "description": "스킬, MCP, 훅 설정에서 수상한 패턴을 읽기 전용 카드로 보여 줍니다. 요약은 Pylon이 만들고, 이 플러그인은 파일을 고치거나 네트워크를 쓰지 않습니다.",
+  "requires": { "node": ">=22" },
+  "run": { "command": "node", "args": ["main.js"] },
+  "card": { "title": "설정 안전 점검", "entry": "ui/index.html" }
+}
