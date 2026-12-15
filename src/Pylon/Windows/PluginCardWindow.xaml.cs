@@ -11,6 +11,7 @@ using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.AttentionQueue;
 using Pylon.Core.Plugins.PrTraffic;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Plugins.InstructionHealth;
 using Pylon.Core.Plugins.UsageLedger;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Microsoft.Web.WebView2.Core;
@@ -22,8 +23,8 @@ namespace Pylon.Windows;
 /// Shows a plugin's card page in its own window. The page is sandboxed: it is served from a virtual host that maps
 /// only the plugin folder, it cannot navigate away, and it talks to Pylon through a few messages
 /// (data in, open a link, start an agent, open a briefing row, propose a worktree cleanup, open a waiting row,
-/// open a pull request). Pylon API tokens never reach the page. A cleanup, queue or pull-request message carries
-/// only an item id.
+/// open a pull request, propose an instruction-file fix). Pylon API tokens never reach the page. A cleanup, queue,
+/// pull-request or fix message carries only an item id.
 /// </summary>
 public partial class PluginCardWindow : FluentWindow
 {
@@ -172,6 +173,11 @@ public partial class PluginCardWindow : FluentWindow
                 PrTrafficNavigation.RequestRefresh();
             }
 
+            if (string.Equals(_info.PluginId, InstructionHealthPaths.PluginId, StringComparison.Ordinal))
+            {
+                InstructionHealthNavigation.RequestRefresh();
+            }
+
             var theme = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";
             core.Navigate($"https://{_hostName}/{entry}?theme={theme}");
             _watchTimer.Start();
@@ -265,6 +271,11 @@ public partial class PluginCardWindow : FluentWindow
                     && root.TryGetProperty("id", out var usageId):
                     // Only the id is taken from the page. The core looks up the place in its own index.
                     OpenUsagePlace(usageId.GetString());
+                    break;
+                case "fix-instruction" when string.Equals(_info.PluginId, InstructionHealthPaths.PluginId, StringComparison.Ordinal)
+                    && root.TryGetProperty("id", out var fixId):
+                    // Only the id is taken from the page. The core scans again and asks before starting an agent.
+                    _ = FixInstructionAsync(fixId.GetString());
                     break;
             }
         }
@@ -447,6 +458,41 @@ public partial class PluginCardWindow : FluentWindow
         finally
         {
             _startBusy = false;
+        }
+    }
+
+    private bool _fixBusy;
+
+    private async Task FixInstructionAsync(string? itemId)
+    {
+        if (_fixBusy || _closed)
+        {
+            return;
+        }
+
+        _fixBusy = true;
+        try
+        {
+            var result = await InstructionHealthNavigation.StartAsync(itemId);
+            var level = result.Kind switch
+            {
+                InstructionHealthStartKind.Started => "info",
+                InstructionHealthStartKind.Failed => "error",
+                _ => "warn"
+            };
+            PostNotice(level, result.Message);
+            if (result.Succeeded)
+            {
+                Application.Current?.MainWindow?.Activate();
+            }
+        }
+        catch (Exception ex)
+        {
+            PostNotice("error", "에이전트를 시작하지 못했습니다: " + ex.Message);
+        }
+        finally
+        {
+            _fixBusy = false;
         }
     }
 

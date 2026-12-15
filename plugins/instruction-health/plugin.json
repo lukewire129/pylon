@@ -1,0 +1,10 @@
+{
+  "pylon": 1,
+  "id": "instruction-health",
+  "name": "지침 파일 점검",
+  "version": "1.0.0",
+  "description": "워크트리의 AGENTS.md와 CLAUDE.md를 규칙으로 점검합니다. 요약은 Pylon이 만들고, 이 플러그인은 네트워크를 쓰지 않습니다.",
+  "requires": { "node": ">=22" },
+  "run": { "command": "node", "args": ["main.js"] },
+  "card": { "title": "지침 파일 점검", "entry": "ui/index.html" }
+}
