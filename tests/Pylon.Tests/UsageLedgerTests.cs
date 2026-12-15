@@ -257,6 +257,49 @@ public class UsageLedgerTests
     }
 
     [Fact]
+    public void An_agy_conversation_kept_in_four_forms_is_counted_once()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-agy-forms-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // The layout Antigravity writes: the whole transcript, a "full" copy, and both again in chunks.
+            var logs = Path.Combine(home, ".gemini", "antigravity-cli", "brain", "conv-1", ".system_generated", "logs");
+            var first = AgyStep(0, "2026-12-15T08:00:00Z", 100, 10);
+            var second = AgyStep(1, "2026-12-15T08:01:00Z", 200, 20);
+            var files = new Dictionary<string, string>
+            {
+                [Path.Combine(logs, "transcript.jsonl")] = first + "\n" + second,
+                [Path.Combine(logs, "transcript_full.jsonl")] = first + "\n" + second,
+                [Path.Combine(logs, "chunks", "transcript", "00000000.jsonl")] = first,
+                [Path.Combine(logs, "chunks", "transcript", "00000001.jsonl")] = second,
+                [Path.Combine(logs, "chunks", "transcript_full", "00000000.jsonl")] = first + "\n" + second
+            };
+            foreach (var (path, text) in files)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, text);
+                Touch(path);
+            }
+
+            var facts = UsageLedgerScan.Collect(home, [], Now, Zone);
+            var session = Assert.Single(facts.Sessions);
+            Assert.Equal("agy", session.Agent);
+            Assert.Equal(300, session.InputCount);
+            Assert.Equal(30, session.OutputCount);
+            Assert.Equal(2, session.TurnCount);
+            Assert.False(facts.Truncated);
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+        }
+    }
+
+    private static string AgyStep(int index, string createdAt, long input, long output) =>
+        "{\"step_index\":" + index + ",\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"" + createdAt +
+        "\",\"model\":\"gemini\",\"input_tokens\":" + input + ",\"cache_read_tokens\":0,\"output_tokens\":" + output + "}";
+
+    [Fact]
     public void No_session_roots_means_the_card_is_unavailable_instead_of_zero()
     {
         var home = Path.Combine(Path.GetTempPath(), "pylon-usage-empty-" + Guid.NewGuid().ToString("N"));

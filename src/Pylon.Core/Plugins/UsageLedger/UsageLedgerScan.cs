@@ -95,7 +95,7 @@ public static class UsageLedgerScan
         }
 
         var weekStart = UsageLedgerWeek.WeekStart(now, zone);
-        var candidates = files
+        var candidates = OneFormPerConversation(files)
             .Where(file => file.Modified >= weekStart.AddHours(-36))
             .OrderByDescending(file => file.Modified)
             .ToList();
@@ -137,6 +137,40 @@ public static class UsageLedgerScan
     }
 
     private sealed record SessionFile(string Agent, string FullPath, string RelativePath, DateTimeOffset Modified);
+
+    private const string AgyWholeTranscript = "transcript.jsonl";
+
+    /// <summary>
+    /// Antigravity keeps one conversation in four forms: <c>transcript.jsonl</c>,
+    /// <c>transcript_full.jsonl</c>, and both again as chunk files. Each form repeats the same steps,
+    /// so summing every file counts a conversation about four times. When a conversation folder has
+    /// <c>transcript.jsonl</c>, only that file is read. A folder without one keeps all its files.
+    /// </summary>
+    private static List<SessionFile> OneFormPerConversation(List<SessionFile> files)
+    {
+        var withWhole = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+        {
+            if (file.Agent == "agy" && IsAgyWholeTranscript(file))
+            {
+                withWhole.Add(FirstSegment(file.RelativePath));
+            }
+        }
+
+        if (withWhole.Count == 0)
+        {
+            return files;
+        }
+
+        return files
+            .Where(file => file.Agent != "agy" ||
+                           !withWhole.Contains(FirstSegment(file.RelativePath)) ||
+                           IsAgyWholeTranscript(file))
+            .ToList();
+    }
+
+    private static bool IsAgyWholeTranscript(SessionFile file) =>
+        string.Equals(Path.GetFileName(file.RelativePath), AgyWholeTranscript, StringComparison.OrdinalIgnoreCase);
 
     private static void Walk(string agentRoot, string directory, string agent, int depth, List<SessionFile> files)
     {
