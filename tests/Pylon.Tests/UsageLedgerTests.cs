@@ -103,13 +103,17 @@ public class UsageLedgerTests
         Assert.Null(codex.FiveHourPercent);
         Assert.Null(codex.PlanName);
 
+        // Three sessions, and one of them is the large one: still too few to compare, so no spike.
         var tooFew = UsageLedgerSchema.Build(
-            new UsageLedgerFacts(true, false, rows.Take(2).ToArray()),
+            new UsageLedgerFacts(true, false, rows.Skip(1).ToArray()),
             [],
             Now,
             Zone);
+        Assert.Equal(3, tooFew.Summary.Sessions.Count);
+        Assert.Contains(tooFew.Summary.Sessions, row => row.TotalCount == 40000);
         Assert.False(tooFew.Summary.Spike.Available);
         Assert.DoesNotContain(tooFew.Summary.Sessions, row => row.Spike);
+        Assert.True(UsageLedgerSchema.TryValidate(UsageLedgerSchema.Serialize(tooFew.Summary), out var tooFewError), tooFewError);
 
         Assert.False(UsageLedgerSchema.TryValidate(json.Replace("\"costAvailable\": false", "\"costAvailable\": true", StringComparison.Ordinal), out _));
         Assert.False(UsageLedgerSchema.TryValidate(json.Replace("\"weekStart\"", "\"accessToken\": \"x\", \"weekStart\"", StringComparison.Ordinal), out _));
