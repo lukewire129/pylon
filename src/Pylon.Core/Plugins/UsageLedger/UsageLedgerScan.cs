@@ -12,8 +12,10 @@ namespace Pylon.Core.Plugins.UsageLedger;
 public sealed record UsageLedgerPlace(string ProjectId, string? WorktreeId, string Name, string Path);
 
 /// <summary>
-/// One session's counts for the current week. Identifiers of the place stay here so the core can
-/// remember where a click goes. They are not part of the plugin summary.
+/// One session's counts for the current week. A sub-agent's transcript is folded into the session
+/// that started it, and <see cref="SubagentCount"/> says how many were. Identifiers of the place
+/// stay here so the core can group by place and remember where a click goes. They are not part of
+/// the plugin summary, and neither is <see cref="Id"/>.
 /// </summary>
 public sealed record UsageLedgerObserved(
     string Id,
@@ -28,7 +30,8 @@ public sealed record UsageLedgerObserved(
     int TurnCount,
     DateTimeOffset? LastAt,
     long UntimedCount,
-    long[] DayCounts);
+    long[] DayCounts,
+    int SubagentCount = 0);
 
 public sealed record UsageLedgerFacts(bool UsageAvailable, bool Truncated, IReadOnlyList<UsageLedgerObserved> Sessions);
 
@@ -106,6 +109,8 @@ public static class UsageLedgerScan
         }
 
         var sessions = new List<UsageLedgerObserved>();
+        // Where each session sits in the list, so a sub-agent's file can be added to its parent.
+        var bySession = new Dictionary<string, int>(StringComparer.Ordinal);
         // Responses already counted in this scan. A resumed session repeats them in its new file.
         var counted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in candidates)
@@ -127,8 +132,18 @@ public static class UsageLedgerScan
                 continue;
             }
 
-            if (session is not null)
+            if (session is null)
             {
+                continue;
+            }
+
+            if (bySession.TryGetValue(session.Id, out var index))
+            {
+                sessions[index] = Merge(sessions[index], session);
+            }
+            else
+            {
+                bySession[session.Id] = sessions.Count;
                 sessions.Add(session);
             }
         }
@@ -137,6 +152,72 @@ public static class UsageLedgerScan
     }
 
     private sealed record SessionFile(string Agent, string FullPath, string RelativePath, DateTimeOffset Modified);
+
+    private const string ClaudeSubagentFolder = "subagents";
+
+    /// <summary>
+    /// Claude keeps a sub-agent's transcript under the session that started it:
+    /// <c>&lt;project&gt;/&lt;session&gt;/subagents/agent-*.jsonl</c>, beside <c>&lt;project&gt;/&lt;session&gt;.jsonl</c>.
+    /// Both get the same key, so the sub-agent's counts are added to that session instead of
+    /// becoming a row of their own. Every other file is its own session.
+    /// </summary>
+    private static string SessionKey(SessionFile file)
+    {
+        var normalized = file.RelativePath.Replace('\\', '/');
+        if (file.Agent != "claude")
+        {
+            return normalized;
+        }
+
+        var parts = normalized.Split('/');
+        if (IsClaudeSubagent(parts))
+        {
+            return parts[0] + "/" + parts[1];
+        }
+
+        return parts.Length == 2 && parts[1].EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
+            ? parts[0] + "/" + parts[1][..^".jsonl".Length]
+            : normalized;
+    }
+
+    private static bool IsSubagent(SessionFile file) =>
+        file.Agent == "claude" && IsClaudeSubagent(file.RelativePath.Replace('\\', '/').Split('/'));
+
+    private static bool IsClaudeSubagent(string[] parts) =>
+        parts.Length >= 4 && string.Equals(parts[2], ClaudeSubagentFolder, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Two files of one session. A count one of them did not report stays unknown for the session.</summary>
+    private static UsageLedgerObserved Merge(UsageLedgerObserved first, UsageLedgerObserved second)
+    {
+        var days = new long[UsageLedgerWeek.Days];
+        for (var i = 0; i < days.Length; i++)
+        {
+            days[i] = first.DayCounts[i] + second.DayCounts[i];
+        }
+
+        return first with
+        {
+            InputCount = first.InputCount + second.InputCount,
+            OutputCount = first.OutputCount + second.OutputCount,
+            CacheReadCount = first.CacheReadCount + second.CacheReadCount,
+            CacheCreateCount = first.CacheCreateCount + second.CacheCreateCount,
+            TurnCount = first.TurnCount + second.TurnCount,
+            LastAt = Later(first.LastAt, second.LastAt),
+            UntimedCount = first.UntimedCount + second.UntimedCount,
+            DayCounts = days,
+            SubagentCount = first.SubagentCount + second.SubagentCount
+        };
+    }
+
+    private static DateTimeOffset? Later(DateTimeOffset? left, DateTimeOffset? right)
+    {
+        if (left is null || right is null)
+        {
+            return left ?? right;
+        }
+
+        return right > left ? right : left;
+    }
 
     private const string AgyWholeTranscript = "transcript.jsonl";
 
@@ -559,7 +640,7 @@ public static class UsageLedgerScan
         long untimed,
         long[] days) =>
         new(
-            IdFor(file.Agent, file.RelativePath),
+            IdFor(file.Agent, SessionKey(file)),
             file.Agent,
             place?.Name ?? "",
             place?.ProjectId,
@@ -571,7 +652,8 @@ public static class UsageLedgerScan
             turns,
             lastAt,
             untimed,
-            days);
+            days,
+            IsSubagent(file) ? 1 : 0);
 
     private static UsageLedgerPlace? MatchEncoded(string encodedDirectory, IReadOnlyList<UsageLedgerPlace> places)
     {

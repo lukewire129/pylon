@@ -391,7 +391,7 @@ public class UsageLedgerTests
     }
 
     [Fact]
-    public void A_sub_agent_result_in_the_parent_transcript_is_not_counted_as_the_parents_usage()
+    public void A_sub_agent_is_counted_once_and_inside_the_session_that_started_it()
     {
         // The parent's tool-result line carries the usage of the sub-agent's last turn.
         // That turn is already in the sub-agent's own transcript.
@@ -415,13 +415,25 @@ public class UsageLedgerTests
             ]));
             Touch(parentFile);
             var agentFile = Path.Combine(dir, "parent", "subagents", "agent-a1.jsonl");
-            File.WriteAllText(agentFile, Response("2026-12-14T09:59:30Z", "msg_a", "req_a", 500, 700));
+            File.WriteAllText(agentFile, Response("2026-12-15T09:59:30Z", "msg_a", "req_a", 500, 700));
             Touch(agentFile);
+            var otherFile = Path.Combine(dir, "other.jsonl");
+            File.WriteAllText(otherFile, Response("2026-12-14T08:00:00Z", "msg_o", "req_o", 1, 1));
+            Touch(otherFile);
 
+            // The sub-agent's file is not a session of its own: its counts, its day, and its last
+            // activity belong to the parent. A session without sub-agents is left as it is.
             var facts = UsageLedgerScan.Collect(home, [], Now, Zone);
             Assert.Equal(2, facts.Sessions.Count);
-            Assert.Equal(510, facts.Sessions.Sum(session => session.InputCount));
-            Assert.Equal(702, facts.Sessions.Sum(session => session.OutputCount));
+            var session = Assert.Single(facts.Sessions, row => row.SubagentCount == 1);
+            Assert.Equal(510, session.InputCount);
+            Assert.Equal(702, session.OutputCount);
+            Assert.Equal(2, session.TurnCount);
+            Assert.Equal(12, session.DayCounts[0]);
+            Assert.Equal(1200, session.DayCounts[1]);
+            Assert.Equal(DateTimeOffset.Parse("2026-12-15T09:59:30Z"), session.LastAt);
+            var other = Assert.Single(facts.Sessions, row => row.SubagentCount == 0);
+            Assert.Equal(2, other.InputCount + other.OutputCount);
         }
         finally
         {
