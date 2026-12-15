@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Pylon.Core.Scratch;
 
 namespace Pylon.Core.Plugins.InstructionHealth;
 
@@ -173,6 +174,13 @@ public static class InstructionHealthScanner
     {
         var directory = new DirectoryInfo(root.RootPath);
         if (!directory.Exists || InstructionHealthFiles.IsLink(directory))
+        {
+            return null;
+        }
+
+        // A scratch pad's CLAUDE.md and AGENTS.md belong to Pylon: both are rewritten from one template every
+        // time the pad is opened. Reporting them (two identical files) or offering to fix them would be undone.
+        if (ScratchFolder.IsScratch(directory.FullName))
         {
             return null;
         }

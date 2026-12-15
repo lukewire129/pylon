@@ -4,6 +4,7 @@ using System.Text.Json;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.InstructionHealth;
+using Pylon.Core.Scratch;
 
 namespace Pylon.Tests;
 
@@ -214,6 +215,24 @@ public class InstructionHealthTests
         File.WriteAllText(Path.Combine(dir.Path, "App.csproj"), "<Project />\n");
         var present = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-dotnet", "pylon", dir.Path, null)]));
         Assert.DoesNotContain(present.Findings, finding => finding.Rule == InstructionHealthRulesCodes.NoSolution);
+    }
+
+    [Fact]
+    public async Task A_scratch_pad_is_not_scanned_because_pylon_rewrites_its_instruction_files()
+    {
+        using var dir = Temp();
+        var pad = ScratchFolder.Create(dir.Path);
+        Assert.True(File.Exists(Path.Combine(pad, "CLAUDE.md")));
+        Assert.True(File.Exists(Path.Combine(pad, "AGENTS.md")));
+        Assert.Empty(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-scratch", "scratch", pad, null)]));
+
+        // The same two files in a folder that is not a scratch pad are still reported.
+        var plain = Path.Combine(dir.Path, "plain");
+        Directory.CreateDirectory(plain);
+        File.Copy(Path.Combine(pad, "CLAUDE.md"), Path.Combine(plain, "CLAUDE.md"));
+        File.Copy(Path.Combine(pad, "AGENTS.md"), Path.Combine(plain, "AGENTS.md"));
+        var tree = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-plain", "plain", plain, null)]));
+        Assert.Contains(tree.Findings, finding => finding.Rule == InstructionHealthRulesCodes.Duplicate);
     }
 
     [Fact]
