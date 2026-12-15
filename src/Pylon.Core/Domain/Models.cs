@@ -6,6 +6,7 @@ public enum AgentType
     Claude,
     Codex,
     Agy,
+    Grok,
     Copilot,
     ScriptOnly
 }
@@ -19,6 +20,7 @@ public static class AgentTypeMetadata
             AgentType.Claude => "claude",
             AgentType.Codex => "codex",
             AgentType.Agy => "agy",
+            AgentType.Grok => "grok",
             AgentType.Copilot => "copilot",
             AgentType.ScriptOnly => "script-only",
             _ => "script-only"
@@ -43,6 +45,11 @@ public static class AgentTypeMetadata
                 return true;
             case "agy":
                 agentType = AgentType.Agy;
+                return true;
+            case "grok":
+            case "grok-build":
+            case "grokbuild":
+                agentType = AgentType.Grok;
                 return true;
             case "copilot":
             case "gh-copilot":
@@ -83,6 +90,9 @@ public static class AgentTypeMetadata
             AgentType.Agy => !string.IsNullOrWhiteSpace(resumeSessionId)
                 ? $"agy --resume {resumeSessionId}"
                 : "agy",
+            AgentType.Grok => !string.IsNullOrWhiteSpace(resumeSessionId)
+                ? $"grok --resume {resumeSessionId}"
+                : "grok",
             AgentType.Copilot => "gh copilot",
             AgentType.ScriptOnly => null,
             _ => null
@@ -105,6 +115,9 @@ public static class AgentTypeMetadata
             AgentType.Agy => trimmedSessionId is not null
                 ? $"agy --resume {trimmedSessionId}"
                 : "agy",
+            AgentType.Grok => trimmedSessionId is not null
+                ? $"grok --resume {trimmedSessionId}"
+                : "grok",
             AgentType.Copilot => "gh copilot",
             AgentType.ScriptOnly => null,
             _ => null

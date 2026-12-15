@@ -11,8 +11,10 @@ namespace Pylon.Views.Workspace;
 public partial class WorkGraphTabView : UserControl
 {
     private WorkGraphTabViewModel? _boundVm;
+    private bool _isInitializing;
     private bool _isInitialized;
     private bool _isNavigationCompleted;
+    private bool _isDisposed;
 
     public WorkGraphTabView()
     {
@@ -25,6 +27,11 @@ public partial class WorkGraphTabView : UserControl
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         AttachViewModel(DataContext as WorkGraphTabViewModel);
         if (App.ThemeService is not null)
         {
@@ -39,9 +46,20 @@ public partial class WorkGraphTabView : UserControl
             return;
         }
 
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        _isInitializing = true;
         try
         {
             await App.WebViewEnvironment.InitializeWebViewAsync(GraphWebView, GetCurrentCanvasColor());
+            if (_isDisposed || GraphWebView.CoreWebView2 is null)
+            {
+                return;
+            }
+
             GraphWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
             GraphWebView.NavigationCompleted += OnNavigationCompleted;
 
@@ -49,6 +67,11 @@ public partial class WorkGraphTabView : UserControl
             if (File.Exists(htmlPath))
             {
                 var html = await File.ReadAllTextAsync(htmlPath);
+                if (_isDisposed || GraphWebView.CoreWebView2 is null)
+                {
+                    return;
+                }
+
                 GraphWebView.NavigateToString(html);
             }
             else
@@ -61,22 +84,51 @@ public partial class WorkGraphTabView : UserControl
         }
         catch (Exception ex)
         {
-            FallbackText.Text = $"WebView2 초기화 오류: {ex.Message}";
-            FallbackBanner.Visibility = Visibility.Visible;
+            if (!_isDisposed)
+            {
+                FallbackText.Text = $"WebView2 초기화 오류: {ex.Message}";
+                FallbackBanner.Visibility = Visibility.Visible;
+            }
+        }
+        finally
+        {
+            _isInitializing = false;
         }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _isDisposed = true;
+        _isNavigationCompleted = false;
         DetachViewModel();
         if (App.ThemeService is not null)
         {
             App.ThemeService.ThemeChanged -= OnThemeChanged;
         }
+
+        try
+        {
+            if (GraphWebView.CoreWebView2 is not null)
+            {
+                GraphWebView.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
+            }
+
+            GraphWebView.NavigationCompleted -= OnNavigationCompleted;
+            GraphWebView.Dispose();
+        }
+        catch
+        {
+            // Ignore shutdown disposal races.
+        }
     }
 
     private async void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         AttachViewModel(e.NewValue as WorkGraphTabViewModel);
         if (_isNavigationCompleted)
         {
@@ -87,8 +139,18 @@ public partial class WorkGraphTabView : UserControl
 
     private void OnThemeChanged(object? sender, AppThemeMode mode)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         Dispatcher.InvokeAsync(async () =>
         {
+            if (_isDisposed)
+            {
+                return;
+            }
+
             GraphWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
             await PushThemeAsync();
         });
@@ -125,6 +187,11 @@ public partial class WorkGraphTabView : UserControl
 
     private async void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         _isNavigationCompleted = true;
         await PushThemeAsync();
         await PushGraphPayloadAsync();
@@ -132,6 +199,11 @@ public partial class WorkGraphTabView : UserControl
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         var raw = e.TryGetWebMessageAsString();
         if (string.IsNullOrWhiteSpace(raw))
         {
@@ -142,6 +214,11 @@ public partial class WorkGraphTabView : UserControl
         {
             _ = Dispatcher.InvokeAsync(async () =>
             {
+                if (_isDisposed)
+                {
+                    return;
+                }
+
                 await PushThemeAsync();
                 await PushGraphPayloadAsync();
             });
@@ -153,7 +230,7 @@ public partial class WorkGraphTabView : UserControl
 
     private async Task PushThemeAsync()
     {
-        if (!_isNavigationCompleted || GraphWebView.CoreWebView2 is null)
+        if (_isDisposed || !_isNavigationCompleted || GraphWebView.CoreWebView2 is null)
         {
             return;
         }
@@ -171,7 +248,7 @@ public partial class WorkGraphTabView : UserControl
 
     private async Task PushGraphPayloadAsync()
     {
-        if (!_isNavigationCompleted || _boundVm is null || GraphWebView.CoreWebView2 is null)
+        if (_isDisposed || !_isNavigationCompleted || _boundVm is null || GraphWebView.CoreWebView2 is null)
         {
             return;
         }

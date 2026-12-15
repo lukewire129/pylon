@@ -24,7 +24,24 @@ namespace Pylon.Cli;
 /// </summary>
 internal static class PylonTuiApp
 {
-    private const int SidebarWidth = 32;
+    private const int DefaultSidebarWidth = 28;
+    private const int MinSidebarWidth = 18;
+
+    // WPF DarkTheme (Monochrome Obsidian) aligned palette — subtle backgrounds, restrained accents.
+    private const string BgSurface = "\x1b[48;2;16;16;19m";      // #101013 AppSurfaceColor
+    private const string BgElevated = "\x1b[48;2;23;23;27m";     // #17171B AppElevatedColor
+    private const string BgHover = "\x1b[48;2;29;29;34m";        // #1D1D22 AppHoverColor
+    private const string FgPrimary = "\x1b[38;2;242;242;245m";   // #F2F2F5 TextPrimaryColor
+    private const string FgSecondary = "\x1b[38;2;147;147;158m"; // #93939E TextSecondaryColor
+    private const string FgMuted = "\x1b[38;2;94;94;105m";       // #5E5E69 TextMutedColor
+    private const string FgAccent = "\x1b[38;2;228;228;231m";    // #E4E4E7 AccentPrimaryColor
+    private const string FgBorder = "\x1b[38;2;45;45;53m";       // #2D2D35 AppBorderStrongColor
+    private const string FgBorderFocus = "\x1b[38;2;147;147;158m";
+    private const string FgBranch = "\x1b[38;2;118;134;124m";    // subtle muted sage
+    private const string FgWait = "\x1b[38;2;245;158;11m";       // #F59E0B StatusWarningColor
+    private const string FgReview = "\x1b[38;2;56;189;248m";     // #38BDF8 StatusInfoColor
+    private const string FgRun = "\x1b[38;2;34;197;94m";         // #22C55E StatusSuccessColor
+    private const string FgFail = "\x1b[38;2;239;68;68m";        // #EF4444 StatusDangerColor
 
     private enum FocusRegion
     {
@@ -173,6 +190,7 @@ internal static class PylonTuiApp
     }
 
     private readonly record struct PaneRect(TerminalPane Pane, int X, int Y, int Width, int Height);
+    private readonly record struct SplitDivider(int X, int Y, int Length, SplitAxis Axis);
 
     public static async Task<int> RunAsync()
     {
@@ -239,9 +257,15 @@ internal static class PylonTuiApp
         }
 
         var selectedIndex = 0;
-        // Sidebar = 작업공간 (top) / 에이전트 (bottom), split 5:5 by default; the divider row is draggable.
+        // Sidebar = workspaces (top) / agents (bottom), split 5:5 by default; both the horizontal
+        // section divider and the vertical sidebar edge are draggable.
+        var sidebarWidth = DefaultSidebarWidth;
         var sidebarSplitRatio = 0.5;
         var draggingSidebarDivider = false;
+        var draggingSidebarWidth = false;
+        var agentRunCount = 0;
+        var agentWaitCount = 0;
+        var agentReviewCount = 0;
         // Text selection by dragging inside a card: highlighted while dragging, copied on mouse-up, and the
         // highlight + "복사되었습니다." toast stay for a moment afterwards.
         PaneDrag? paneDrag = null;   // drag in progress
@@ -327,16 +351,17 @@ internal static class PylonTuiApp
         {
             var width = Math.Max(30, Console.WindowWidth);
             var height = Math.Max(8, Console.WindowHeight);
-            // Bottom bars (Ctrl+B help, prompts) overlay the workspace's last row; nothing gets resized.
-            bodyHeight = height;
-            leftW = showSidebar ? Math.Min(SidebarWidth, width / 2) : 0;
+            // Bottom frame reserves 2 rows: horizontal divider (bodyHeight) + status bar (bodyHeight + 1).
+            bodyHeight = Math.Max(4, height - 2);
+            var maxSidebarW = Math.Clamp(width / 2, MinSidebarWidth, Math.Max(MinSidebarWidth, width - 20));
+            leftW = showSidebar ? Math.Clamp(sidebarWidth, Math.Min(MinSidebarWidth, maxSidebarW), maxSidebarW) : 0;
             wsX = showSidebar ? leftW + 1 : 0; // 0-based column after vertical divider
             wsY = 0;
-            wsW = Math.Max(20, width - wsX);
-            wsH = Math.Max(6, bodyHeight);
+            wsW = Math.Max(12, width - wsX);
+            wsH = bodyHeight;
         }
 
-        List<PaneRect> ComputeLayout(TuiTileNode? node, int x, int y, int w, int h)
+        List<PaneRect> ComputeLayout(TuiTileNode? node, int x, int y, int w, int h, List<SplitDivider>? dividers = null)
         {
             var result = new List<PaneRect>();
             if (node is null || w <= 0 || h <= 0)
@@ -352,17 +377,19 @@ internal static class PylonTuiApp
 
             if (node.Axis == SplitAxis.Vertical)
             {
-                var firstW = Math.Max(12, w / 2);
-                var secondW = Math.Max(12, w - firstW);
-                result.AddRange(ComputeLayout(node.First, x, y, firstW, h));
-                result.AddRange(ComputeLayout(node.Second, x + firstW, y, secondW, h));
+                var firstW = Math.Clamp((w - 1) / 2, 1, Math.Max(1, w - 2));
+                var secondW = Math.Max(1, w - firstW - 1);
+                dividers?.Add(new SplitDivider(x + firstW, y, h, SplitAxis.Vertical));
+                result.AddRange(ComputeLayout(node.First, x, y, firstW, h, dividers));
+                result.AddRange(ComputeLayout(node.Second, x + firstW + 1, y, secondW, h, dividers));
             }
             else if (node.Axis == SplitAxis.Horizontal)
             {
-                var firstH = Math.Max(5, h / 2);
-                var secondH = Math.Max(5, h - firstH);
-                result.AddRange(ComputeLayout(node.First, x, y, w, firstH));
-                result.AddRange(ComputeLayout(node.Second, x, y + firstH, w, secondH));
+                var firstH = Math.Clamp((h - 1) / 2, 2, Math.Max(2, h - 3));
+                var secondH = Math.Max(2, h - firstH - 1);
+                dividers?.Add(new SplitDivider(x, y + firstH, w, SplitAxis.Horizontal));
+                result.AddRange(ComputeLayout(node.First, x, y, w, firstH, dividers));
+                result.AddRange(ComputeLayout(node.Second, x, y + firstH + 1, w, secondH, dividers));
             }
 
             return result;
@@ -375,8 +402,8 @@ internal static class PylonTuiApp
             {
                 foreach (var pr in ComputeLayout(rootTile, wsX, wsY, wsW, wsH))
                 {
-                    // left │ + right │ / top ╭─╮ + bottom ╰─╯
-                    pr.Pane.ApplySize(pr.Width - 2, pr.Height - 2);
+                    // Single title row at top; no side/bottom box borders.
+                    pr.Pane.ApplySize(pr.Width, Math.Max(1, pr.Height - 1));
                 }
             }
         }
@@ -395,7 +422,7 @@ internal static class PylonTuiApp
                 var count = Math.Clamp(Math.Abs(notches), 1, 10);
                 if (buf.MouseTrackingEnabled)
                 {
-                    var col = Math.Clamp(mouseX - pr.X, 1, buf.Cols);
+                    var col = Math.Clamp(mouseX - pr.X + 1, 1, buf.Cols);
                     var row = Math.Clamp(mouseY - pr.Y, 1, buf.Rows);
                     var button = up ? 64 : 65;
                     var one = buf.MouseSgrEncoding
@@ -419,7 +446,7 @@ internal static class PylonTuiApp
             }
         }
 
-        // Left click inside a card's content (the border takes 1 cell on each side). Only the live screen is
+        // Left click inside a card's content (row 0 of the rect is the title bar). Only the live screen is
         // clickable; a scrolled-back view shows rows that no longer match what the app draws.
         async Task ClickInPaneAsync(PaneRect pr, int mouseX, int mouseY, bool ctrl)
         {
@@ -429,7 +456,7 @@ internal static class PylonTuiApp
             lock (renderLock)
             {
                 var buf = pane.Buffer;
-                var col = mouseX - pr.X - 1;
+                var col = mouseX - pr.X;
                 var row = mouseY - pr.Y - 1;
                 if (buf.ScrollOffset != 0 || col < 0 || row < 0 || col >= buf.Cols || row >= buf.Rows)
                 {
@@ -1011,7 +1038,7 @@ internal static class PylonTuiApp
                 if (!panes.TryGetValue(n.SessionKey, out var pane))
                 {
                     pane = CreatePane(n.Title ?? n.SessionKey, n.WorkingDirectory ?? fallbackDir, n.SessionKey,
-                        Math.Max(8, wsW / 2 - 2), Math.Max(3, wsH / 2 - 2), n.LaunchCommand, key);
+                        Math.Max(8, (wsW - 1) / 2), Math.Max(3, (wsH - 1) / 2 - 1), n.LaunchCommand, key);
                     pane.LaunchCommand = n.LaunchCommand;
                     panes[n.SessionKey] = pane;
                 }
@@ -1058,8 +1085,8 @@ internal static class PylonTuiApp
             GetWorkspaceBounds(out var wsX, out var wsY, out var wsW, out var wsH, out _, out _);
             var existingRects = ComputeLayout(rootTile, wsX, wsY, wsW, wsH);
             var curRect = existingRects.FirstOrDefault(r => ReferenceEquals(r.Pane, focusedPane));
-            var newCols = axis == SplitAxis.Vertical ? Math.Max(8, curRect.Width / 2 - 2) : Math.Max(8, curRect.Width - 2);
-            var newRows = axis == SplitAxis.Horizontal ? Math.Max(3, curRect.Height / 2 - 2) : Math.Max(3, curRect.Height - 2);
+            var newCols = axis == SplitAxis.Vertical ? Math.Max(8, (curRect.Width - 1) / 2) : Math.Max(8, curRect.Width);
+            var newRows = axis == SplitAxis.Horizontal ? Math.Max(3, (curRect.Height - 1) / 2 - 1) : Math.Max(3, curRect.Height - 1);
 
             splitCounter++;
             TerminalPane newPane;
@@ -1104,8 +1131,8 @@ internal static class PylonTuiApp
                 curRect = ComputeLayout(rootTile, wsX, wsY, wsW, wsH).FirstOrDefault(r => ReferenceEquals(r.Pane, origin));
             }
 
-            var newCols = axis == SplitAxis.Vertical ? Math.Max(8, curRect.Width / 2 - 2) : Math.Max(8, curRect.Width - 2);
-            var newRows = axis == SplitAxis.Horizontal ? Math.Max(3, curRect.Height / 2 - 2) : Math.Max(3, curRect.Height - 2);
+            var newCols = axis == SplitAxis.Vertical ? Math.Max(8, (curRect.Width - 1) / 2) : Math.Max(8, curRect.Width);
+            var newRows = axis == SplitAxis.Horizontal ? Math.Max(3, (curRect.Height - 1) / 2 - 1) : Math.Max(3, curRect.Height - 1);
             var pane = CreatePane(title, origin.WorkingDirectory, $"card:{Guid.NewGuid():N}", newCols, newRows, startupCommand, origin.BoardKey);
             pane.LaunchCommand = startupCommand;
 
@@ -1562,24 +1589,30 @@ internal static class PylonTuiApp
             }
         }
 
-        // Dot colors mirror the WPF sidebar status keys (waiting / review / failed / running / idle).
-        const string BranchColor = "\x1b[38;5;108m"; // muted green, distinct from the name
-
+        // Dot colors mirror the WPF DarkTheme semantic status keys (waiting / review / failed / running / idle).
         static string StatusColorAnsi(string statusColorKey) => statusColorKey switch
         {
-            "waiting" => "\x1b[38;5;214m",
-            "review" => "\x1b[38;5;75m",
-            "failed" => "\x1b[91m",
-            "running" => "\x1b[92m",
-            _ => "\x1b[90m"
+            "waiting" => FgWait,
+            "review" => FgReview,
+            "failed" => FgFail,
+            "running" => FgRun,
+            _ => FgMuted
         };
 
         static string AccentAnsi(string accentKey) => accentKey switch
         {
-            "waiting" => "\x1b[1;38;5;214m",
-            "review" => "\x1b[1;38;5;75m",
-            "running" => "\x1b[1;92m",
-            _ => "\x1b[1;90m"
+            "waiting" => FgWait,
+            "review" => FgReview,
+            "running" => FgRun,
+            _ => FgMuted
+        };
+
+        static string AgentGroupLabel(AgentActivityBucket bucket) => bucket switch
+        {
+            AgentActivityBucket.WaitingForUser => "wait",
+            AgentActivityBucket.NeedsReview => "review",
+            AgentActivityBucket.Running => "run",
+            _ => "idle"
         };
 
         // Blank, non-selectable row used to give the sidebar some breathing room.
@@ -1590,7 +1623,7 @@ internal static class PylonTuiApp
         static void AddBranchLine(List<SidebarEntry> list, string indent, string? branch)
         {
             if (string.IsNullOrWhiteSpace(branch)) return;
-            list.Add(new SidebarEntry("ws", indent + branch, string.Empty, BranchColor, string.Empty, string.Empty,
+            list.Add(new SidebarEntry("ws", indent + branch, string.Empty, FgBranch, string.Empty, string.Empty,
                 WorktreeRunStatus.Idle, IsHeader: true, IsDetail: true));
         }
 
@@ -1610,7 +1643,7 @@ internal static class PylonTuiApp
         // (A plain shell left open doesn't count: that's not an agent.)
         (string Glyph, string Color) WorkspaceDot(string? statusColorKey, bool hasLiveAgent) =>
             statusColorKey is null or "idle"
-                ? (hasLiveAgent ? "○" : "·", "\x1b[90m")
+                ? (hasLiveAgent ? "○" : "·", FgMuted)
                 : ("●", StatusColorAnsi(statusColorKey));
 
         async Task ReloadEntriesAsync()
@@ -1698,11 +1731,11 @@ internal static class PylonTuiApp
 
                 var next = new List<SidebarEntry>();
 
-                // 낙서 / 작업공간 both live in the top pane (section "ws"), so click, arrow-walk and scrolling work for both.
+                // scratch / workspaces both live in the top pane (section "ws"), so click, arrow-walk and scrolling work for both.
                 var scratchPads = projects.Where(p => ScratchFolder.IsScratch(p.RootPath)).ToList();
                 if (scratchPads.Count > 0)
                 {
-                    next.Add(new SidebarEntry("ws", "낙서", string.Empty, "\x1b[1;90m", string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
+                    next.Add(new SidebarEntry("ws", "scratch", string.Empty, FgMuted, string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
                     next.Add(Spacer("ws"));
                     // Pinned pads first, then the throwaway ones newest first (their names are timestamps).
                     foreach (var p in scratchPads
@@ -1721,7 +1754,7 @@ internal static class PylonTuiApp
                     next.Add(Spacer("ws"));
                 }
 
-                next.Add(new SidebarEntry("ws", "작업공간", string.Empty, "\x1b[1;90m", string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
+                next.Add(new SidebarEntry("ws", "workspaces", string.Empty, FgMuted, string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
                 next.Add(Spacer("ws"));
                 foreach (var p in projects.Where(p => !ScratchFolder.IsScratch(p.RootPath)).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
                 {
@@ -1740,7 +1773,7 @@ internal static class PylonTuiApp
                     var (glyph, color) = WorkspaceDot(rolledUp, projectWorktreeKeys.Any(liveAgents.ContainsKey));
                     next.Add(new SidebarEntry("ws", p.Name, glyph, color, key, norm, p.RunStatus, IsHeader: false,
                         ResumeCommand: AgentResume.For(p, resumeContexts).Command, BoardKey: boardKey));
-                    // Same column as the name ("▸ ● name" → text starts at col 4); worktrees show only their name.
+                    // Same column as the name ("▌ ● name" → text starts at col 4); worktrees show only their name.
                     AddBranchLine(next, "    ", CurrentBranch(p.RootPath) ?? KnownBranch(p.DefaultBranch));
 
                     foreach (var wt in worktrees
@@ -1751,7 +1784,7 @@ internal static class PylonTuiApp
                         var (wtKey, wtDs) = ResolveSessionForDir(wtPath);
                         var wtBoardKey = AgentActivityBoard.WorktreeKey(wt.Id);
                         var (wtGlyph, wtColor) = WorkspaceDot(statusByKey.GetValueOrDefault(wtBoardKey), liveAgents.ContainsKey(wtBoardKey));
-                        // Worktrees: dot sits right before the name, indented under the project name column.
+                        // Worktrees: branch connector └ sits right before the dot, indented under the project name.
                         next.Add(new SidebarEntry("ws", wt.Name, wtGlyph, wtColor, wtKey, wtPath, wt.RunStatus, IsHeader: false,
                             ResumeCommand: AgentResume.For(wt, resumeContexts).Command, BoardKey: wtBoardKey, Indent: 2));
                     }
@@ -1761,23 +1794,30 @@ internal static class PylonTuiApp
                 {
                     var cwd = NormalizePath(Environment.CurrentDirectory);
                     var (key, ds) = ResolveSessionForDir(cwd);
-                    next.Add(new SidebarEntry("ws", Path.GetFileName(cwd), "·", "\x1b[90m", key, cwd, WorktreeRunStatus.Idle, IsHeader: false));
+                    next.Add(new SidebarEntry("ws", Path.GetFileName(cwd), "·", FgMuted, key, cwd, WorktreeRunStatus.Idle, IsHeader: false));
                 }
 
-                // Section 2: agents — same groups/order/labels as the WPF sidebar.
-                next.Add(new SidebarEntry("agent", "에이전트", string.Empty, "\x1b[1;90m", string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
+                // Section 2: agents — same groups/order as the WPF sidebar, compact two-line layout.
+                var nextRunCount = 0;
+                var nextWaitCount = 0;
+                var nextReviewCount = 0;
+                next.Add(new SidebarEntry("agent", "agents", string.Empty, FgMuted, string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
                 next.Add(Spacer("agent"));
                 if (groups.Count == 0)
                 {
-                    next.Add(new SidebarEntry("agent", "  활성 에이전트가 없습니다.", string.Empty, "\x1b[90m", string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
+                    next.Add(new SidebarEntry("agent", "  활성 에이전트 없음", string.Empty, FgMuted, string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
                 }
 
                 var firstGroup = true;
                 foreach (var group in groups)
                 {
+                    if (group.Bucket == AgentActivityBucket.Running) nextRunCount += group.Items.Count;
+                    else if (group.Bucket == AgentActivityBucket.WaitingForUser) nextWaitCount += group.Items.Count;
+                    else if (group.Bucket == AgentActivityBucket.NeedsReview) nextReviewCount += group.Items.Count;
+
                     if (!firstGroup) next.Add(Spacer("agent"));
                     firstGroup = false;
-                    next.Add(new SidebarEntry("agent", $" {group.Title} {group.Items.Count}", string.Empty, AccentAnsi(group.AccentKey), string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
+                    next.Add(new SidebarEntry("agent", $" {AgentGroupLabel(group.Bucket)}", string.Empty, AccentAnsi(group.AccentKey), string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
                     foreach (var item in group.Items)
                     {
                         WorktreeModel? wt = item.WorktreeId is null
@@ -1789,15 +1829,24 @@ internal static class PylonTuiApp
                         var resume = wt is not null
                             ? AgentResume.For(wt, resumeContexts).Command
                             : proj is not null ? AgentResume.For(proj, resumeContexts).Command : null;
-                        var badge = item.AgentType.HasValue ? $"  {AgentTypeMetadata.ToBadgeText(item.AgentType.Value)}" : string.Empty;
-                        next.Add(new SidebarEntry("agent", item.DisplayText + badge, "●", StatusColorAnsi(item.StatusColorKey), key, dir,
+                        var label = !string.IsNullOrWhiteSpace(item.WorktreeName) ? item.WorktreeName : item.ProjectName;
+                        next.Add(new SidebarEntry("agent", label, "●", StatusColorAnsi(item.StatusColorKey), key, dir,
                             wt?.RunStatus ?? proj?.RunStatus ?? WorktreeRunStatus.Idle, IsHeader: false, ResumeCommand: resume, BoardKey: item.Key));
+                        if (item.AgentType.HasValue)
+                        {
+                            var agentName = AgentTypeMetadata.ToBadgeText(item.AgentType.Value).ToLowerInvariant();
+                            next.Add(new SidebarEntry("agent", "    " + agentName, string.Empty, FgMuted, string.Empty, string.Empty,
+                                WorktreeRunStatus.Idle, IsHeader: true, IsDetail: true));
+                        }
                     }
                 }
 
                 lock (renderLock)
                 {
                     entries = next;
+                    agentRunCount = nextRunCount;
+                    agentWaitCount = nextWaitCount;
+                    agentReviewCount = nextReviewCount;
                     if (entries.Count > 0)
                     {
                         if (selectedIndex < 0 || selectedIndex >= entries.Count || entries[selectedIndex].IsHeader)
@@ -1853,7 +1902,7 @@ internal static class PylonTuiApp
                 focusedPane = null;
             }
 
-            var pane = CreatePane(entry.Label.Trim(), entry.WorkingDirectory, entry.SessionKey, Math.Max(8, wsW - 2), Math.Max(3, wsH - 2), startupCommand: entry.ResumeCommand, boardKey: entry.BoardKey);
+            var pane = CreatePane(entry.Label.Trim(), entry.WorkingDirectory, entry.SessionKey, Math.Max(8, wsW), Math.Max(3, wsH - 1), startupCommand: entry.ResumeCommand, boardKey: entry.BoardKey);
             lock (renderLock)
             {
                 rootTile = TuiTileNode.Leaf(pane);
@@ -1882,6 +1931,34 @@ internal static class PylonTuiApp
             dirty = true;
         }
 
+        string ActiveWorkspaceBreadcrumb()
+        {
+            var boardKey = focusedPane?.BoardKey;
+            if (string.IsNullOrWhiteSpace(boardKey) && selectedIndex >= 0 && selectedIndex < entries.Count)
+            {
+                boardKey = entries[selectedIndex].BoardKey;
+            }
+
+            var (wtId, projId) = AgentActivityBoard.ParseKey(boardKey);
+            if (wtId is not null)
+            {
+                var wt = knownWorktrees.FirstOrDefault(w => string.Equals(w.Id, wtId, StringComparison.OrdinalIgnoreCase));
+                var proj = wt is not null
+                    ? knownProjects.FirstOrDefault(p => string.Equals(p.Id, wt.ProjectId, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                if (proj is not null && wt is not null) return $"{proj.Name} > {wt.Name}";
+                if (wt is not null) return wt.Name;
+            }
+
+            if (projId is not null)
+            {
+                var proj = knownProjects.FirstOrDefault(p => string.Equals(p.Id, projId, StringComparison.OrdinalIgnoreCase));
+                if (proj is not null) return proj.Name;
+            }
+
+            return focusedPane?.Title ?? "pylon";
+        }
+
         void RenderScreen()
         {
             var width = Math.Max(30, Console.WindowWidth);
@@ -1893,10 +1970,20 @@ internal static class PylonTuiApp
 
             int cursorRow = -1;
             int cursorCol = -1;
+            var dividers = new List<SplitDivider>();
+            string breadcrumb;
+            int runCount;
+            int waitCount;
+            int reviewCount;
 
             lock (renderLock)
             {
                 var snapEntries = entries;
+                runCount = agentRunCount;
+                waitCount = agentWaitCount;
+                reviewCount = agentReviewCount;
+                breadcrumb = ActiveWorkspaceBreadcrumb();
+
                 var (topH, dividerRow, _, bottomH) = SidebarSplit(bodyHeight);
                 var wsCount = snapEntries.Count(e => e.Section == "ws");
                 var agentCount = snapEntries.Count(e => e.Section == "agent");
@@ -1904,40 +1991,50 @@ internal static class PylonTuiApp
                 {
                     var sel = snapEntries[selectedIndex];
                     var posInSection = snapEntries.Take(selectedIndex).Count(e => e.Section == sel.Section);
+                    var hasDetailBelow = selectedIndex + 1 < snapEntries.Count && snapEntries[selectedIndex + 1].IsDetail;
+                    var lastRow = posInSection + (hasDetailBelow ? 1 : 0);
                     if (sel.Section == "ws")
                     {
-                        // Keep the selected workspace's branch line (next row) visible too.
-                        var lastRow = posInSection +
-                            (selectedIndex + 1 < snapEntries.Count && snapEntries[selectedIndex + 1].IsDetail ? 1 : 0);
                         if (posInSection < wsScroll) wsScroll = posInSection;
                         else if (lastRow >= wsScroll + topH) wsScroll = lastRow - topH + 1;
                     }
                     else
                     {
                         if (posInSection < agentScroll) agentScroll = posInSection;
-                        else if (posInSection >= agentScroll + bottomH) agentScroll = posInSection - bottomH + 1;
+                        else if (lastRow >= agentScroll + bottomH) agentScroll = lastRow - bottomH + 1;
                     }
                 }
                 wsScroll = Math.Clamp(wsScroll, 0, Math.Max(0, wsCount - topH));
                 agentScroll = Math.Clamp(agentScroll, 0, Math.Max(0, agentCount - bottomH));
 
-                // 1. Render Left Sidebar + main vertical divider
+                var rects = ComputeLayout(rootTile, wsX, wsY, wsW, wsH, dividers);
+
+                // Collect horizontal pane dividers touching the sidebar edge for clean T-junctions.
+                var rightHorizAtRow = new HashSet<int>();
+                foreach (var d in dividers)
+                {
+                    if (d.Axis == SplitAxis.Horizontal && d.X == wsX)
+                    {
+                        rightHorizAtRow.Add(d.Y);
+                    }
+                }
+
+                // 1. Render Left Sidebar + vertical separator
                 if (showSidebar)
                 {
-                    var sidebarBorderColor = focus == FocusRegion.Sidebar ? "\x1b[36m" : "\x1b[90m";
+                    var sidebarEdgeColor = draggingSidebarWidth || focus == FocusRegion.Sidebar ? FgBorderFocus : FgBorder;
                     for (var row = 0; row < bodyHeight; row++)
                     {
                         sb.Append($"\x1b[{row + 1};1H");
                         if (row == dividerRow)
                         {
-                            // Draggable divider between 작업공간 and 에이전트.
-                            var grip = " ⋯ ";
-                            var side = Math.Max(0, leftW - grip.Length);
-                            var dividerColor = draggingSidebarDivider ? "\x1b[96m" : "\x1b[90m";
-                            sb.Append(dividerColor)
-                              .Append(new string('─', side / 2)).Append(grip).Append(new string('─', side - side / 2))
+                            // Draggable horizontal divider between workspaces and agents.
+                            var hDivColor = draggingSidebarDivider ? FgBorderFocus : FgBorder;
+                            sb.Append(BgSurface).Append(hDivColor)
+                              .Append(new string('─', leftW))
                               .Append("\x1b[0m");
-                            sb.Append($"{sidebarBorderColor}├\x1b[0m");
+                            var junction = rightHorizAtRow.Contains(row) ? '┼' : '┤';
+                            sb.Append($"{sidebarEdgeColor}{junction}\x1b[0m");
                             continue;
                         }
 
@@ -1953,72 +2050,60 @@ internal static class PylonTuiApp
                             if (item.IsDetail)
                             {
                                 var ownerSelected = entryIdx - 1 == selectedIndex;
-                                var bgDetail = ownerSelected ? "\x1b[48;5;238m" : string.Empty;
-                                sb.Append(bgDetail).Append(item.DotAnsiColor)
-                                  .Append(PadOrTruncatePlain(item.Label, leftW)).Append("\x1b[0m");
+                                var bgDetail = ownerSelected ? BgHover : BgSurface;
+                                var bar = ownerSelected ? $"{FgAccent}▌" : " ";
+                                sb.Append(bgDetail).Append(bar).Append(item.DotAnsiColor)
+                                  .Append(PadOrTruncatePlain(item.Label.Length > 0 ? item.Label[1..] : string.Empty, Math.Max(0, leftW - 1)))
+                                  .Append("\x1b[0m");
                             }
                             else if (item.IsHeader)
                             {
-                                sb.Append($"{item.DotAnsiColor}{PadOrTruncatePlain($" {item.Label}", leftW)}\x1b[0m");
+                                sb.Append(BgSurface).Append(item.DotAnsiColor)
+                                  .Append(PadOrTruncatePlain($" {item.Label}", leftW)).Append("\x1b[0m");
                             }
                             else
                             {
-                                var bg = isSel ? "\x1b[48;5;238m" : string.Empty;
-                                var fg = isSel ? "\x1b[97m" : (isActive ? "\x1b[96m" : "\x1b[37m");
-                                var marker = isSel ? "▸" : " ";
-                                sb.Append(bg);
-                                sb.Append(fg);
-                                sb.Append(marker);
-                                sb.Append(' ');
+                                var bg = isSel ? BgHover : BgSurface;
+                                var fg = isSel ? FgPrimary : (isActive ? FgAccent : FgSecondary);
+                                var marker = isSel ? $"{FgAccent}▌" : " ";
+                                sb.Append(bg).Append(marker).Append(' ');
                                 var indent = Math.Min(item.Indent, Math.Max(0, leftW - 6));
                                 if (indent > 0)
                                 {
-                                    // Dim vertical guide under the parent's dot ties worktrees to their project.
-                                    sb.Append("\x1b[38;5;240m│").Append(' ', indent - 1);
+                                    // Tree connector └ under the parent project.
+                                    sb.Append(FgMuted).Append(' ', Math.Max(0, indent - 2)).Append("└ ");
                                 }
-                                sb.Append(item.DotAnsiColor);
-                                sb.Append(item.DotGlyph);
-                                sb.Append(' ');
+                                sb.Append(item.DotAnsiColor).Append(item.DotGlyph).Append(' ');
                                 sb.Append(fg);
                                 var labelWidth = Math.Max(0, leftW - 4 - indent);
-                                var badge = item.RightBadge ?? string.Empty;
-                                var maxBadge = labelWidth / 2;
-                                if (badge.Length > maxBadge && maxBadge > 1)
-                                {
-                                    badge = badge[..(maxBadge - 1)] + "…";
-                                }
-
-                                if (badge.Length > 0 && badge.Length + 4 < labelWidth)
-                                {
-                                    sb.Append(PadOrTruncatePlain(item.Label, labelWidth - badge.Length - 1));
-                                    sb.Append(' ').Append("\x1b[90m").Append(badge);
-                                }
-                                else
-                                {
-                                    sb.Append(PadOrTruncatePlain(item.Label, labelWidth));
-                                }
+                                sb.Append(PadOrTruncatePlain(item.Label, labelWidth));
                                 sb.Append("\x1b[0m");
                             }
                         }
                         else
                         {
-                            sb.Append(new string(' ', leftW));
+                            sb.Append(BgSurface).Append(new string(' ', leftW)).Append("\x1b[0m");
                         }
 
-                        sb.Append($"{sidebarBorderColor}│\x1b[0m");
+                        var edgeGlyph = rightHorizAtRow.Contains(row) ? '├' : '│';
+                        sb.Append($"{sidebarEdgeColor}{edgeGlyph}\x1b[0m");
                     }
                 }
 
-                // 2. Render Workspace Area (empty or multi-pane split tree with card titles)
-                var rects = ComputeLayout(rootTile, wsX, wsY, wsW, wsH);
+                // 2. Render Workspace Area (empty, single borderless pane, or multi-pane with dividers)
                 if (rects.Count == 0)
                 {
+                    var hintRow = Math.Max(0, bodyHeight / 2);
                     for (var row = 0; row < bodyHeight; row++)
                     {
                         sb.Append($"\x1b[{row + 1};{wsX + 1}H");
-                        if (row == 0)
+                        if (row == hintRow)
                         {
-                            sb.Append($"\x1b[90m{PadOrTruncatePlain(" 작업공간 또는 에이전트를 클릭/Enter로 연결하세요 (Ctrl+B 단축키)", wsW)}\x1b[0m");
+                            const string hint = "작업공간 또는 에이전트를 선택하세요  (Ctrl+B 단축키)";
+                            var padLeft = Math.Max(1, (wsW - DisplayWidth(hint)) / 2);
+                            sb.Append(FgMuted)
+                              .Append(PadOrTruncatePlain(new string(' ', padLeft) + hint, wsW))
+                              .Append("\x1b[0m");
                         }
                         else
                         {
@@ -2028,34 +2113,40 @@ internal static class PylonTuiApp
                 }
                 else
                 {
+                    var isMultiPane = rects.Count > 1;
                     foreach (var pr in rects)
                     {
                         var isPaneFocused = focus == FocusRegion.Terminal && ReferenceEquals(pr.Pane, focusedPane);
-                        pr.Pane.ApplySize(pr.Width - 2, pr.Height - 2);
+                        pr.Pane.ApplySize(pr.Width, Math.Max(1, pr.Height - 1));
                         var contentW = pr.Pane.Buffer.Cols;
                         var contentH = pr.Pane.Buffer.Rows;
                         var scrolledBack = pr.Pane.Buffer.ScrollOffset;
 
-                        var borderColor = isPaneFocused ? "\x1b[96m" : "\x1b[90m";
-                        var titleColor = isPaneFocused ? "\x1b[1;97m" : "\x1b[37m";
-                        var focusBadge = isPaneFocused ? "●" : "○";
-
-                        // Top card border with embedded title: ╭─ ● Title  Path ─────────╮
+                        // Minimal title row: agent kind only (no ● dot, no full path).
                         sb.Append($"\x1b[{pr.Y + 1};{pr.X + 1}H");
-                        var scrollBadge = scrolledBack > 0 ? $" ↑{scrolledBack}줄 (입력 시 복귀)" : string.Empty;
-                        var rawTitle = $" {focusBadge} {pr.Pane.Title}{scrollBadge}  {pr.Pane.WorkingDirectory} ";
-                        var maxTitleCols = Math.Max(0, pr.Width - 4); // ╭─ ... ─╮
-                        var truncatedTitle = TruncatePlain(rawTitle, maxTitleCols, out var titleCols);
-                        var rightDashes = Math.Max(0, pr.Width - 3 - titleCols); // ╭─ (2) + title + rightDashes + ╮ (1)
-                        sb.Append(borderColor).Append("╭─");
-                        sb.Append(titleColor).Append(truncatedTitle);
-                        sb.Append(borderColor).Append(new string('─', rightDashes)).Append("╮\x1b[0m");
+                        var agentLabel = pr.Pane.ActiveAgent.HasValue
+                            ? AgentTypeMetadata.ToBadgeText(pr.Pane.ActiveAgent.Value).ToLowerInvariant()
+                            : "shell";
+                        var scrollBadge = scrolledBack > 0 ? $"  ↑{scrolledBack}줄 (입력 시 복귀)" : string.Empty;
+                        var titleBg = isPaneFocused ? (isMultiPane ? BgElevated : BgSurface) : BgSurface;
+                        var titleFg = isPaneFocused ? FgPrimary : FgMuted;
+                        sb.Append(titleBg);
+                        if (isMultiPane && isPaneFocused)
+                        {
+                            sb.Append(FgAccent).Append('▌').Append(titleFg)
+                              .Append(PadOrTruncatePlain($" {agentLabel}{scrollBadge}", Math.Max(0, pr.Width - 1)));
+                        }
+                        else
+                        {
+                            sb.Append(titleFg)
+                              .Append(PadOrTruncatePlain($" {agentLabel}{scrollBadge}", pr.Width));
+                        }
+                        sb.Append("\x1b[0m");
 
-                        // Middle content rows: │ <VT content> │
+                        // Terminal content rows (borderless).
                         for (var r = 0; r < contentH; r++)
                         {
                             sb.Append($"\x1b[{pr.Y + 2 + r};{pr.X + 1}H");
-                            sb.Append(borderColor).Append("│\x1b[0m");
                             var selFrom = -1;
                             var selTo = -1;
                             if (selView is { } sv && ReferenceEquals(sv.Pane, pr.Pane))
@@ -2068,87 +2159,199 @@ internal static class PylonTuiApp
                                 }
                             }
                             pr.Pane.Buffer.RenderRow(sb, r, contentW, selFrom, selTo);
-                            sb.Append(borderColor).Append("│\x1b[0m");
                         }
-
-                        // Bottom card border: ╰──────────────────────╯
-                        sb.Append($"\x1b[{pr.Y + pr.Height};{pr.X + 1}H");
-                        sb.Append(borderColor).Append('╰').Append(new string('─', Math.Max(0, pr.Width - 2))).Append("╯\x1b[0m");
 
                         if (ReferenceEquals(toastPane, pr.Pane) && Environment.TickCount64 < toastUntil)
                         {
                             const string toastText = " 복사되었습니다. ";
                             var toastW = DisplayWidth(toastText);
-                            if (pr.Width >= toastW + 4)
+                            if (pr.Width >= toastW + 2)
                             {
-                                sb.Append($"\x1b[{pr.Y + pr.Height};{pr.X + 1 + (pr.Width - toastW) / 2}H\x1b[30;48;5;151m{toastText}\x1b[0m");
+                                sb.Append($"\x1b[{pr.Y + pr.Height};{pr.X + 1 + (pr.Width - toastW) / 2}H{BgElevated}{FgPrimary}{toastText}\x1b[0m");
                             }
                         }
 
                         if (isPaneFocused && scrolledBack == 0 && pr.Pane.Buffer.CursorVisible)
                         {
-                            cursorRow = Math.Clamp(pr.Y + 2 + pr.Pane.Buffer.CursorRow, pr.Y + 2, pr.Y + pr.Height - 1);
-                            cursorCol = Math.Clamp(pr.X + 2 + pr.Pane.Buffer.CursorCol, pr.X + 2, pr.X + pr.Width - 1);
+                            cursorRow = Math.Clamp(pr.Y + 2 + pr.Pane.Buffer.CursorRow, pr.Y + 2, pr.Y + pr.Height);
+                            cursorCol = Math.Clamp(pr.X + 1 + pr.Pane.Buffer.CursorCol, pr.X + 1, pr.X + pr.Width);
                         }
+                    }
+
+                    // Draw 1-cell dividers between split cards (only when 2+ cards exist).
+                    if (dividers.Count > 0)
+                    {
+                        var masks = new Dictionary<(int X, int Y), int>();
+                        foreach (var d in dividers)
+                        {
+                            if (d.Axis == SplitAxis.Vertical)
+                            {
+                                for (var r = d.Y; r < d.Y + d.Length; r++)
+                                {
+                                    masks[(d.X, r)] = masks.GetValueOrDefault((d.X, r)) | 0b0011; // Up | Down
+                                }
+                            }
+                            else
+                            {
+                                for (var c = d.X; c < d.X + d.Length; c++)
+                                {
+                                    masks[(c, d.Y)] = masks.GetValueOrDefault((c, d.Y)) | 0b1100; // Left | Right
+                                }
+                            }
+                        }
+
+                        sb.Append(FgBorder);
+                        foreach (var ((dx, dy), mask) in masks)
+                        {
+                            var glyph = mask switch
+                            {
+                                0b1111 => '┼',
+                                0b1011 => '├',
+                                0b0111 => '┤',
+                                0b1110 => '┬',
+                                0b1101 => '┴',
+                                0b0011 => '│',
+                                _ => '─'
+                            };
+                            sb.Append($"\x1b[{dy + 1};{dx + 1}H{glyph}");
+                        }
+                        sb.Append("\x1b[0m");
                     }
                 }
             }
+
+            // 3. Bottom horizontal separator (row = bodyHeight)
+            var bottomVertJoin = new HashSet<int>();
+            foreach (var d in dividers)
+            {
+                if (d.Axis == SplitAxis.Vertical && d.Y + d.Length == bodyHeight)
+                {
+                    bottomVertJoin.Add(d.X);
+                }
+            }
+
+            sb.Append($"\x1b[{bodyHeight + 1};1H{FgBorder}");
+            for (var x = 0; x < width; x++)
+            {
+                if (showSidebar && x == leftW) sb.Append('┼');
+                else if (bottomVertJoin.Contains(x)) sb.Append('┴');
+                else sb.Append('─');
+            }
+            sb.Append("\x1b[0m");
+
+            // 4. Persistent bottom status bar (row = bodyHeight + 1, 1-based: height)
+            // Left (sidebar width): focused workspace path
+            // Right (workspace width): left-aligned Ctrl+B / prompt / input space + right-aligned agent status counts
+            sb.Append($"\x1b[{bodyHeight + 2};1H{BgSurface}");
+            int rightStartX;
+            int rightWidth;
+            if (showSidebar)
+            {
+                var leftFg = focus == FocusRegion.Terminal ? FgPrimary : FgSecondary;
+                sb.Append(leftFg).Append(PadOrTruncatePlain($" {breadcrumb}", leftW));
+                sb.Append(FgBorder).Append('│');
+                rightStartX = wsX;
+                rightWidth = Math.Max(1, width - rightStartX);
+            }
+            else
+            {
+                var crumb = $" {breadcrumb} ";
+                var crumbCols = Math.Min(DisplayWidth(crumb), Math.Max(4, width / 3));
+                sb.Append(FgPrimary).Append(PadOrTruncatePlain(crumb, crumbCols));
+                sb.Append(FgBorder).Append('│');
+                rightStartX = crumbCols + 1;
+                rightWidth = Math.Max(1, width - rightStartX);
+            }
+
+            // Build right-aligned agent status summary (e.g. "1 RUN   1 WAIT")
+            var statusParts = new List<(string Text, string Color)>();
+            if (runCount > 0) statusParts.Add(($"{runCount} RUN", FgRun));
+            if (waitCount > 0) statusParts.Add(($"{waitCount} WAIT", FgWait));
+            if (reviewCount > 0) statusParts.Add(($"{reviewCount} REVIEW", FgReview));
+
+            var statusPlainLen = 0;
+            for (var i = 0; i < statusParts.Count; i++)
+            {
+                if (i > 0) statusPlainLen += 3;
+                statusPlainLen += DisplayWidth(statusParts[i].Text);
+            }
+            if (statusPlainLen > 0) statusPlainLen += 1; // right padding
+
+            // Determine left-aligned message/command space inside the right area.
+            var hideStatusForMessage = textInput is not null || pendingPrompt is not null || prefixActive;
+            var msgSpace = hideStatusForMessage
+                ? rightWidth
+                : Math.Max(0, rightWidth - (statusPlainLen > 0 ? statusPlainLen + 2 : 0));
+
+            if (textInput is { } input)
+            {
+                var head = $"  {input.Title}: ";
+                const string inputKeys = "▏  [Enter] 확인  [Esc] 취소";
+                var typedText = TailThatFits(input.Text.ToString(), Math.Max(0, msgSpace - DisplayCols(head) - DisplayCols(inputKeys)));
+                sb.Append(BgElevated).Append(FgPrimary)
+                  .Append(PadOrTruncatePlain(head + typedText + inputKeys, msgSpace));
+            }
+            else if (pendingPrompt is { } prompt)
+            {
+                var flat = prompt.Message.Replace("\r", string.Empty).Replace("\n\n", " · ").Replace("\n", " · ");
+                var keys = prompt.OnYes is null ? "  [아무 키] 닫기" : "  [y] 진행  [n] 취소";
+                sb.Append(BgElevated).Append(FgWait).Append("  ● ")
+                  .Append(FgPrimary)
+                  .Append(PadOrTruncatePlain($"{prompt.Title}: {flat}{keys}", Math.Max(0, msgSpace - 4)));
+            }
+            else if (prefixActive)
+            {
+                sb.Append(BgElevated).Append(FgAccent).Append("  Ctrl+B")
+                  .Append(FgSecondary)
+                  .Append(PadOrTruncatePlain("  v 세로 · - 가로 · x 닫기 · ↑↓←→ 이동 · w 작업공간 · a 에이전트 · Shift+N 추가 · L 사이드바 · Q 종료 · Esc 취소", Math.Max(0, msgSpace - 8)));
+            }
+            else if (navSection is not null)
+            {
+                var walkLabel = navSection == "ws" ? "  [workspaces]" : "  [agents]";
+                var walkText = walkLabel + "  ↑↓ 고르기 · Enter 전환 · Esc 취소";
+                sb.Append(FgAccent).Append(PadOrTruncatePlain(walkText, msgSpace));
+            }
+            else
+            {
+                sb.Append(FgMuted).Append(PadOrTruncatePlain("  Ctrl+B", msgSpace));
+            }
+
+            if (!hideStatusForMessage)
+            {
+                var gap = rightWidth - msgSpace - statusPlainLen;
+                if (gap > 0) sb.Append(BgSurface).Append(new string(' ', gap));
+                if (statusParts.Count > 0)
+                {
+                    sb.Append(BgSurface);
+                    for (var i = 0; i < statusParts.Count; i++)
+                    {
+                        if (i > 0) sb.Append("   ");
+                        sb.Append(statusParts[i].Color).Append(statusParts[i].Text);
+                    }
+                    sb.Append(' ');
+                }
+            }
+            sb.Append("\x1b[0m");
 
             if (contextMenu is { } menu)
             {
                 var menuW = menu.Items.Max(i => DisplayWidth(i.Label)) + 4;
                 var mx = Math.Clamp(menu.X, 0, Math.Max(0, width - menuW - 1));
                 var my = Math.Clamp(menu.Y, 0, Math.Max(0, height - menu.Items.Count - 3));
-                sb.Append($"\x1b[{my + 1};{mx + 1}H\x1b[0;37;48;5;236m╭{new string('─', menuW - 2)}╮");
+                sb.Append($"\x1b[{my + 1};{mx + 1}H{BgElevated}{FgBorder}╭{new string('─', menuW - 2)}╮");
                 for (var i = 0; i < menu.Items.Count; i++)
                 {
                     var sel = i == menu.Selected;
-                    sb.Append($"\x1b[{my + 2 + i};{mx + 1}H\x1b[0;37;48;5;236m│");
-                    sb.Append(sel ? "\x1b[30;48;5;151m" : "\x1b[97;48;5;236m");
+                    sb.Append($"\x1b[{my + 2 + i};{mx + 1}H{BgElevated}{FgBorder}│");
+                    sb.Append(sel ? $"{BgHover}{FgPrimary}" : $"{BgElevated}{FgSecondary}");
                     sb.Append(PadOrTruncatePlain($" {menu.Items[i].Label}", menuW - 2));
-                    sb.Append("\x1b[0;37;48;5;236m│");
+                    sb.Append($"{BgElevated}{FgBorder}│");
                 }
-                sb.Append($"\x1b[{my + 2 + menu.Items.Count};{mx + 1}H\x1b[0;37;48;5;236m╰{new string('─', menuW - 2)}╯\x1b[0m");
-            }
-
-            if (textInput is { } input)
-            {
-                sb.Append($"\x1b[{height};{wsX + 1}H\x1b[46;30m");
-                var barWidth = Math.Max(1, Math.Min(wsW, width - wsX) - 1);
-                var head = $" {input.Title}: ";
-                const string InputKeys = "▏  [Enter] 확인  [Esc] 취소";
-                // A long text (a folder path) keeps its end in view: that is where the typing happens.
-                var typedText = TailThatFits(input.Text.ToString(), barWidth - DisplayCols(head) - DisplayCols(InputKeys));
-                sb.Append(PadOrTruncatePlain(head + typedText + InputKeys, barWidth));
-                sb.Append("\x1b[0m");
-            }
-            else if (pendingPrompt is { } prompt)
-            {
-                var flat = prompt.Message.Replace("\r", string.Empty).Replace("\n\n", " · ").Replace("\n", " · ");
-                var keys = prompt.OnYes is null ? "  [아무 키] 닫기" : "  [y] 진행  [n] 취소";
-                sb.Append($"\x1b[{height};{wsX + 1}H\x1b[43;30m");
-                sb.Append(PadOrTruncatePlain($" {prompt.Title}: {flat}{keys}", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
-                sb.Append("\x1b[0m");
-            }
-
-            // Show bottom shortcut bar ONLY while Ctrl+B prefix mode is active
-            if (prefixActive)
-            {
-                // Only across the workspace area, never over the sidebar.
-                sb.Append($"\x1b[{height};{wsX + 1}H\x1b[44;97m");
-                sb.Append(PadOrTruncatePlain(" [Ctrl+B]  v 세로분할 · - 가로분할 · x 닫기 · ↑↓←→ 포커스 · w 작업공간 · a 에이전트 · Shift+N 작업공간 추가 · L 사이드바 · Q 종료 · Esc 취소", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
-                sb.Append("\x1b[0m");
-            }
-            else if (navSection is not null)
-            {
-                sb.Append($"\x1b[{height};{wsX + 1}H\x1b[44;97m");
-                var walkLabel = navSection == "ws" ? " [작업공간 이동]" : " [에이전트 이동]";
-                sb.Append(PadOrTruncatePlain(walkLabel + "  ↑↓ 고르기 · Enter 전환 · Esc 취소", Math.Max(1, Math.Min(wsW, width - wsX) - 1)));
-                sb.Append("\x1b[0m");
+                sb.Append($"\x1b[{my + 2 + menu.Items.Count};{mx + 1}H{BgElevated}{FgBorder}╰{new string('─', menuW - 2)}╯\x1b[0m");
             }
 
             sb.Append("\x1b[?7h");
-            if (cursorRow > 0 && cursorCol > 0 && !prefixActive)
+            if (cursorRow > 0 && cursorCol > 0 && !prefixActive && textInput is null)
             {
                 sb.Append($"\x1b[{cursorRow};{cursorCol}H\x1b[?25h");
             }
@@ -2298,8 +2501,8 @@ internal static class PylonTuiApp
                                 }
 
                                 var target = wheelRects.FirstOrDefault(r =>
-                                    m.dwMousePosition.X > r.X && m.dwMousePosition.X < r.X + r.Width - 1 &&
-                                    m.dwMousePosition.Y > r.Y && m.dwMousePosition.Y < r.Y + r.Height - 1);
+                                    m.dwMousePosition.X >= r.X && m.dwMousePosition.X < r.X + r.Width &&
+                                    m.dwMousePosition.Y >= r.Y + 1 && m.dwMousePosition.Y < r.Y + r.Height);
                                 if (target.Pane is not null && delta != 0)
                                 {
                                     var notches = Math.Max(1, Math.Abs(delta) / 120) * (delta > 0 ? 1 : -1);
@@ -2351,7 +2554,7 @@ internal static class PylonTuiApp
                             if (dragRect.Pane is not null)
                             {
                                 var buf = dragRect.Pane.Buffer;
-                                var headCol = Math.Clamp(m.dwMousePosition.X - dragRect.X - 1, 0, buf.Cols - 1);
+                                var headCol = Math.Clamp(m.dwMousePosition.X - dragRect.X, 0, buf.Cols - 1);
                                 var headRow = Math.Clamp(m.dwMousePosition.Y - dragRect.Y - 1, 0, buf.Rows - 1);
                                 if (headCol != drag.HeadCol || headRow != drag.HeadRow)
                                 {
@@ -2403,6 +2606,27 @@ internal static class PylonTuiApp
                             continue;
                         }
 
+                        if (draggingSidebarWidth)
+                        {
+                            if (!leftDown)
+                            {
+                                draggingSidebarWidth = false;
+                            }
+                            else if (m.dwEventFlags == Win32Console.MOUSE_MOVED)
+                            {
+                                var maxW = Math.Max(MinSidebarWidth, Console.WindowWidth / 2);
+                                var nextW = Math.Clamp(m.dwMousePosition.X, MinSidebarWidth, maxW);
+                                if (nextW != sidebarWidth)
+                                {
+                                    sidebarWidth = nextW;
+                                    SyncAllPaneSizes();
+                                }
+                            }
+
+                            dirty = true;
+                            continue;
+                        }
+
                         if (draggingSidebarDivider)
                         {
                             if (!leftDown)
@@ -2426,7 +2650,12 @@ internal static class PylonTuiApp
                                 ImeModeSwitcher.Restore(prefixImeRestore);
                                 prefixImeRestore = null;
                             }
-                            if (showSidebar && m.dwMousePosition.X <= leftW && m.dwMousePosition.Y == SidebarSplit(bodyHeight).DividerRow)
+                            if (showSidebar && m.dwMousePosition.X == leftW && m.dwMousePosition.Y < bodyHeight)
+                            {
+                                draggingSidebarWidth = true;
+                                dirty = true;
+                            }
+                            else if (showSidebar && m.dwMousePosition.X < leftW && m.dwMousePosition.Y == SidebarSplit(bodyHeight).DividerRow)
                             {
                                 draggingSidebarDivider = true;
                                 dirty = true;
@@ -2437,7 +2666,7 @@ internal static class PylonTuiApp
                                 var clickedIdx = SidebarEntryIndexAtRow(entries, m.dwMousePosition.Y, bodyHeight);
                                 if (clickedIdx > 0 && clickedIdx < entries.Count && entries[clickedIdx].IsDetail)
                                 {
-                                    clickedIdx--; // branch line belongs to the workspace above
+                                    clickedIdx--; // branch / agent detail line belongs to the entry above
                                 }
                                 if (clickedIdx >= 0 && clickedIdx < entries.Count && !entries[clickedIdx].IsHeader)
                                 {
@@ -2469,12 +2698,14 @@ internal static class PylonTuiApp
                                     focus = FocusRegion.Terminal;
                                     RecordLastView(hit.Pane.BoardKey);
                                     dirty = true;
-                                    // The click itself waits for the button-up: if the mouse moved by then it was a
-                                    // text selection, not a click.
-                                    var startCol = Math.Clamp(m.dwMousePosition.X - hit.X - 1, 0, hit.Pane.Buffer.Cols - 1);
-                                    var startRow = Math.Clamp(m.dwMousePosition.Y - hit.Y - 1, 0, hit.Pane.Buffer.Rows - 1);
-                                    paneDrag = new PaneDrag(hit.Pane, startRow, startCol, wasFocused);
-                                    selView = paneDrag;
+                                    // Clicking on the title row only focuses the card; drag/click starts in content rows.
+                                    if (m.dwMousePosition.Y >= hit.Y + 1)
+                                    {
+                                        var startCol = Math.Clamp(m.dwMousePosition.X - hit.X, 0, hit.Pane.Buffer.Cols - 1);
+                                        var startRow = Math.Clamp(m.dwMousePosition.Y - hit.Y - 1, 0, hit.Pane.Buffer.Rows - 1);
+                                        paneDrag = new PaneDrag(hit.Pane, startRow, startCol, wasFocused);
+                                        selView = paneDrag;
+                                    }
                                     toastUntil = 0;
                                     toastPane = null;
                                 }

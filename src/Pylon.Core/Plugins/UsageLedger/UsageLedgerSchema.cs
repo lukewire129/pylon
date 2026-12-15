@@ -23,7 +23,7 @@ public static class UsageLedgerSchema
     public const long MaxFileBytes = 1024 * 1024;
     public const string UnknownPlace = "알 수 없는 작업";
 
-    private static readonly string[] Agents = ["claude", "codex", "agy"];
+    private static readonly string[] Agents = ["claude", "codex", "agy", "grok"];
     private static readonly Regex SafeId = new("^[A-Za-z0-9_-]{1,80}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex SafePlan = new("^[A-Za-z0-9 ._-]{1,40}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     // Parentheses are in real Windows ids, such as "Central Standard Time (Mexico)".
@@ -525,6 +525,11 @@ public static class UsageLedgerSchema
         if (text.Contains("antigravity", StringComparison.Ordinal) || text.Contains("agy", StringComparison.Ordinal))
         {
             return "agy";
+        }
+
+        if (text.Contains("grok", StringComparison.Ordinal))
+        {
+            return "grok";
         }
 
         return null;

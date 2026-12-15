@@ -6,6 +6,7 @@ using System.Windows.Media;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Pylon.Core.Services;
+using Pylon.Core.ViewModels.Features.Plugins;
 using Pylon.Core.ViewModels.Features.Sidebar;
 using Pylon.Core.ViewModels.Features.Workspace;
 using Pylon.Core.ViewModels.Shell;
@@ -52,6 +53,7 @@ public partial class MainWindow : FluentWindow
         _updateService = updateService;
         DataContext = viewModel;
         NotificationHost.DataContext = App.Notifications;
+        InitializePluginPanel();
 
         Loaded += OnLoaded;
         PreviewKeyDown += OnWindowPreviewKeyDown;
@@ -60,6 +62,11 @@ public partial class MainWindow : FluentWindow
         _viewModel.Sidebar.ProjectClicked += OnSidebarWorkspaceClicked;
         _viewModel.Sidebar.WorktreeClicked += OnSidebarWorkspaceClicked;
         _viewModel.PropertyChanged += OnShellPropertyChanged;
+        if (App.PluginSidebar is { } pluginSidebar)
+        {
+            pluginSidebar.PropertyChanged += OnPluginSidebarPropertyChanged;
+        }
+
         _viewModel.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
         _viewModel.Workspace.ActivatePoppedOutTile = ActivatePopoutWindow;
         _viewModel.ConfirmForceRemoveWorktree = OnConfirmForceRemoveWorktree;
@@ -87,6 +94,13 @@ public partial class MainWindow : FluentWindow
                 System.Windows.MessageBoxButton.YesNo,
                 System.Windows.MessageBoxImage.Question,
                 System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
+        _viewModel.PickAgentForScratch = () =>
+        {
+            var dialog = new AgentPickerDialogWindow(this);
+            return dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.SelectedAgentKey)
+                ? (dialog.SelectedAgentKey, dialog.RememberAsDefault)
+                : null;
+        };
         if (App.Automations is { } automations)
         {
             // Asked from the automation loop's thread, or from the sidebar menu on this one.
@@ -267,7 +281,9 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    private void UpdateSidePaneVisibility()
+    private static bool IsPluginCatalogOpen => App.PluginSidebar is { IsCatalogOpen: true };
+
+    private void UpdateLeftSidebarVisibility()
     {
         if (_viewModel.IsLeftSidebarVisible)
         {
@@ -291,8 +307,13 @@ public partial class MainWindow : FluentWindow
             LeftSidebarHost.Visibility = Visibility.Collapsed;
             LeftSidebarSplitter.Visibility = Visibility.Collapsed;
         }
+    }
 
-        if (_viewModel.IsRightInspectorVisible)
+    // Files and git belong to the workspace, and a file opened from there would land behind the plugin catalog,
+    // so the pane steps aside while the catalog is open (the user's own show/hide choice is kept).
+    private void UpdateRightInspectorVisibility()
+    {
+        if (_viewModel.IsRightInspectorVisible && !IsPluginCatalogOpen)
         {
             RightInspectorColumn.MinWidth = 240;
             RightInspectorColumn.MaxWidth = 520;
@@ -448,6 +469,12 @@ public partial class MainWindow : FluentWindow
                     _viewModel.ExecutePrefixCommand("toggleLeftSidebar");
                     return;
                 case Key.R when mods.HasFlag(ModifierKeys.Shift):
+                    if (IsPluginCatalogOpen)
+                    {
+                        _viewModel.SetPrefixModeActive(false);
+                        return;
+                    }
+
                     _viewModel.ExecutePrefixCommand("toggleRightInspector");
                     return;
                 default:
@@ -616,10 +643,15 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        if (e.PropertyName is nameof(MainShellViewModel.IsLeftSidebarVisible)
-            or nameof(MainShellViewModel.IsRightInspectorVisible))
+        if (e.PropertyName == nameof(MainShellViewModel.IsLeftSidebarVisible))
         {
-            UpdateSidePaneVisibility();
+            UpdateLeftSidebarVisibility();
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainShellViewModel.IsRightInspectorVisible))
+        {
+            UpdateRightInspectorVisibility();
             return;
         }
 
@@ -646,6 +678,14 @@ public partial class MainWindow : FluentWindow
         if (e.PropertyName == nameof(MainShellViewModel.IsSettingsDialogOpen) && _viewModel.IsSettingsDialogOpen)
         {
             ShowOwnedModal(() => new SettingsDialogWindow(this, _viewModel), () => _viewModel.IsSettingsDialogOpen);
+        }
+    }
+
+    private void OnPluginSidebarPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PluginSidebarViewModel.IsCatalogOpen))
+        {
+            UpdateRightInspectorVisibility();
         }
     }
 
@@ -732,6 +772,11 @@ public partial class MainWindow : FluentWindow
         _viewModel.Sidebar.ProjectClicked -= OnSidebarWorkspaceClicked;
         _viewModel.Sidebar.WorktreeClicked -= OnSidebarWorkspaceClicked;
         _viewModel.PropertyChanged -= OnShellPropertyChanged;
+        if (App.PluginSidebar is { } pluginSidebar)
+        {
+            pluginSidebar.PropertyChanged -= OnPluginSidebarPropertyChanged;
+        }
+
         _viewModel.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
         _viewModel.Shutdown();
         base.OnClosing(e);
@@ -1240,33 +1285,41 @@ public partial class MainWindow : FluentWindow
         var dockedBack = false;
         void DockBack()
         {
+            RemovePopoutWindowEntries(popout);
             if (dockedBack || Equals(popout.Tag, "skip-dockback"))
             {
                 return;
             }
 
             dockedBack = true;
-            _popoutWindows.Remove(tab);
+            var currentTab = contentHost.Content as WorkspaceTabViewModel ?? tab;
             contentHost.Content = null;
 
-            if (detachedSinglePane && tab is TerminalTabViewModel termReturn && detachedTermParent is not null)
+            if (ReferenceEquals(currentTab, tab))
             {
-                termReturn.ReattachToParentPane(detachedTermParent, detachedPaneOrientation);
-            }
-            else if (detachedSinglePane && tab is DocumentWorkspaceTabViewModel docReturn && detachedDocParent is not null)
-            {
-                docReturn.ReattachToParentPane(detachedDocParent, detachedPaneOrientation);
-            }
-            else if (_viewModel.Workspace.Tabs.Contains(tab))
-            {
-                if (wholeTileDetach is not null)
+                if (detachedSinglePane && tab is TerminalTabViewModel termReturn && detachedTermParent is not null)
                 {
-                    _viewModel.Workspace.RestoreDetachedTile(wholeTileDetach);
+                    termReturn.ReattachToParentPane(detachedTermParent, detachedPaneOrientation);
                 }
-                else
+                else if (detachedSinglePane && tab is DocumentWorkspaceTabViewModel docReturn && detachedDocParent is not null)
                 {
-                    _viewModel.Workspace.DropTileRelativeTo(null, tab, TileDropZone.Right);
+                    docReturn.ReattachToParentPane(detachedDocParent, detachedPaneOrientation);
                 }
+                else if (_viewModel.Workspace.Tabs.Contains(tab))
+                {
+                    if (wholeTileDetach is not null)
+                    {
+                        _viewModel.Workspace.RestoreDetachedTile(wholeTileDetach);
+                    }
+                    else
+                    {
+                        _viewModel.Workspace.DropTileRelativeTo(null, tab, TileDropZone.Right);
+                    }
+                }
+            }
+            else if (_viewModel.Workspace.Tabs.Contains(currentTab))
+            {
+                _viewModel.Workspace.DropTileRelativeTo(null, currentTab, TileDropZone.Right);
             }
 
             if (IsLoaded)
@@ -1279,6 +1332,27 @@ public partial class MainWindow : FluentWindow
 
         _popoutWindows[tab] = popout;
         popout.Show();
+    }
+
+    private void RemovePopoutWindowEntries(Window popWin)
+    {
+        List<WorkspaceTabViewModel>? keysToRemove = null;
+        foreach (var pair in _popoutWindows)
+        {
+            if (ReferenceEquals(pair.Value, popWin))
+            {
+                keysToRemove ??= new List<WorkspaceTabViewModel>();
+                keysToRemove.Add(pair.Key);
+            }
+        }
+
+        if (keysToRemove is not null)
+        {
+            foreach (var key in keysToRemove)
+            {
+                _popoutWindows.Remove(key);
+            }
+        }
     }
 
     private void PromotePopoutWindowRoot(Window popWin, WorkspaceTabViewModel oldRoot, WorkspaceTabViewModel newRoot)

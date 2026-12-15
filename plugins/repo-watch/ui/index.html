@@ -110,6 +110,27 @@
   .row:hover .start, .row:focus-within .start, .start:focus-visible { opacity: 1; }
   .start:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
   .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
+  /* Pylon's fixed panel is 240-520px wide: the server list becomes a strip on top. */
+  @media (max-width: 560px) {
+    body { flex-direction: column; }
+    .content { height: auto; min-height: 0; }
+    aside { width: auto; flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
+    .side-head { display: none; }
+    #sources { display: flex; gap: 4px; min-width: 0; overflow-x: auto; overflow-y: hidden; padding: 6px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+    .src { width: auto; flex: none; max-width: 180px; padding: 5px 8px; }
+    .src .logo { width: 22px; height: 22px; border-radius: 6px; font-size: 9px; }
+    .src .name small { display: none; }
+    .src .edit { opacity: 1; }
+    .add { flex: none; margin: 6px; padding: 5px 9px; }
+    #editor { padding: 16px 14px; }
+    .repo-row { flex-wrap: wrap; }
+    .repo-row .repo-path { flex-basis: 100%; }
+    .row-actions { flex-wrap: wrap; }
+    .title { white-space: normal; }
+    .row { flex-wrap: wrap; }
+    .row .body { flex-basis: calc(100% - 44px); }
+    .start { opacity: 1; margin-left: 44px; }
+  }
 </style>
 </head>
 <body>

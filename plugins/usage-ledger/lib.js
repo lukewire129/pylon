@@ -7,7 +7,7 @@ const path = require('node:path');
 // The summary format this plugin reads. The app and the plugin are updated separately, so an
 // older or a newer summary can be in the folder for a while. Neither is drawn: it gets a message.
 const SUPPORTED_VERSION = 2;
-const AGENTS = new Set(['claude', 'codex', 'agy']);
+const AGENTS = new Set(['claude', 'codex', 'agy', 'grok']);
 const UNKNOWN_PLACE = '알 수 없는 작업';
 // The core lists at most this many places, and this many sessions inside one. Held again here
 // so a summary that ignores the caps still cannot grow the card.
