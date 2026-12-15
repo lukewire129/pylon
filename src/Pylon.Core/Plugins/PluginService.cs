@@ -67,6 +67,8 @@ public interface IPluginService : IDisposable
     /// <summary>Starts every plugin the user switched on (call once at app start).</summary>
     void StartEnabled();
     bool SetEnabled(string id, bool enabled);
+    /// <summary>True when the user has this plugin switched on (known from the saved state, before the first <see cref="Refresh"/>).</summary>
+    bool IsEnabled(string id);
     /// <summary>Downloads a catalog plugin into the plugins folder and switches it on (it starts once its settings are filled in). Blocks: call off the UI thread.</summary>
     CatalogOperationResult Install(string id);
     /// <summary>Replaces an installed plugin with the catalog's newer files; it keeps its on/off state, settings and data. Blocks.</summary>
@@ -306,6 +308,14 @@ public sealed class PluginService : IPluginService
 
         UpdateBadges();
         PublishSnapshot();
+    }
+
+    public bool IsEnabled(string id)
+    {
+        lock (_gate)
+        {
+            return _enabled.Contains(id);
+        }
     }
 
     public bool SetEnabled(string id, bool enabled)

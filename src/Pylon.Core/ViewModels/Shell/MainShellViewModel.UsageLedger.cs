@@ -13,6 +13,11 @@ public sealed partial class MainShellViewModel
     /// </summary>
     public void PublishUsageLedger()
     {
+        if (!IsCardPluginOn(UsageLedgerPaths.PluginId))
+        {
+            return;
+        }
+
         var state = UsageLedgerStore.ConfiguredStateFile;
         if (string.IsNullOrWhiteSpace(state))
         {

@@ -12,6 +12,11 @@ public sealed partial class MainShellViewModel
     /// </summary>
     public Task PublishSafetyScanAsync()
     {
+        if (!IsCardPluginOn(SafetyScanPaths.PluginId))
+        {
+            return Task.CompletedTask;
+        }
+
         if (string.IsNullOrWhiteSpace(SafetyScanStore.ConfiguredStateFile))
         {
             return Task.CompletedTask;

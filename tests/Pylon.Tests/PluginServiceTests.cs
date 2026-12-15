@@ -145,6 +145,24 @@ public sealed class PluginServiceTests : IDisposable
     }
 
     [Fact]
+    public void IsEnabled_IsKnownFromTheSavedState_BeforeTheFirstRefresh()
+    {
+        WritePlugin("good");
+        using (var first = CreateService(new FakeLauncher()))
+        {
+            first.Refresh();
+            Assert.False(first.IsEnabled("good"));
+            Assert.True(first.SetEnabled("good", true));
+            Assert.True(first.IsEnabled("good"));
+        }
+
+        // The app asks this at start, before the plugin folder has been scanned.
+        using var second = CreateService(new FakeLauncher());
+        Assert.True(second.IsEnabled("good"));
+        Assert.False(second.IsEnabled("never-installed"));
+    }
+
+    [Fact]
     public void EnabledState_Persists_AndStartEnabledRestoresIt()
     {
         WritePlugin("good");
