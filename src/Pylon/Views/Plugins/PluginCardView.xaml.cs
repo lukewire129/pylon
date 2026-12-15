@@ -65,7 +65,9 @@ public partial class PluginCardView : UserControl
     private bool _initializeStarted;
     private string? _pendingFocusItemId;
 
-    // PR traffic card only: the write time of the last items.json this view put on screen.
+    // PR traffic card only. The write time of the last items.json posted to the page, and of the last one
+    // that was on screen. They differ while a card in the fixed panel is hidden: its page still gets new lists.
+    private DateTime? _prTrafficPostedUtc;
     private DateTime? _prTrafficShownUtc;
 
     private bool IsPrTrafficCard => string.Equals(_info.PluginId, PrTrafficPaths.PluginId, StringComparison.Ordinal);
@@ -83,6 +85,7 @@ public partial class PluginCardView : UserControl
         // WebView2 needs a shown host to start, and the fixed panel can hold cards nobody has looked at yet.
         Loaded += (_, _) => InitializeWhenShown();
         IsVisibleChanged += (_, _) => InitializeWhenShown();
+        IsVisibleChanged += (_, _) => OnPrTrafficVisibilityChanged();
         if (App.ThemeService is { } theme)
         {
             theme.ThemeChanged += OnThemeChanged;
@@ -164,9 +167,31 @@ public partial class PluginCardView : UserControl
     }
 
     /// <summary>
-    /// This view is closed, which is how the user says "seen". The core clears "newly red" for the rows it had
-    /// published before the last list shown here was written. The page is not asked, and a row that turned
-    /// red after that list keeps its mark.
+    /// A card in the fixed panel is put away without being closed: another card is picked, the right column
+    /// goes back to the inspector, or the column is hidden. That is this card's "the window was closed".
+    /// When it comes back, the list its page already holds is on screen again.
+    /// </summary>
+    private void OnPrTrafficVisibilityChanged()
+    {
+        if (!IsPrTrafficCard || _closed)
+        {
+            return;
+        }
+
+        if (IsVisible)
+        {
+            _prTrafficShownUtc = _prTrafficPostedUtc;
+        }
+        else
+        {
+            AcknowledgePrTrafficShown();
+        }
+    }
+
+    /// <summary>
+    /// This view stops showing its rows (closed, or hidden in the fixed panel). The core clears "newly red"
+    /// for the rows it had published before the last list shown here was written. The page is not asked, and
+    /// a row that turned red after that list (or while the card was hidden) keeps its mark.
     /// </summary>
     private void AcknowledgePrTrafficShown()
     {
@@ -895,7 +920,15 @@ public partial class PluginCardView : UserControl
                     ClearOversize();
                     _hasPostedData = true;
                     core.PostWebMessageAsJson(new JsonObject { ["type"] = "data", ["payload"] = payload }.ToJsonString());
-                    _prTrafficShownUtc = writtenUtc ?? _prTrafficShownUtc;
+                    if (writtenUtc is not null)
+                    {
+                        _prTrafficPostedUtc = writtenUtc;
+                        if (IsVisible)
+                        {
+                            _prTrafficShownUtc = writtenUtc;
+                        }
+                    }
+
                     if (_pendingFocusItemId is { Length: > 0 } pendingId)
                     {
                         _pendingFocusItemId = null;
