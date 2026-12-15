@@ -8,15 +8,17 @@ using System.Text.RegularExpressions;
 namespace Pylon.Core.Plugins.UsageLedger;
 
 /// <summary>
-/// Wire format of the usage-ledger summary. Version 1 is the only format the core will write.
+/// Wire format of the usage-ledger summary. Version 2 is the only format the core will write:
+/// one row per work place (a registered project or worktree), each with a capped list of its sessions.
 /// The document is usage numbers, short labels, and quota percents the core already had.
 /// It has no credential, no transcript path, and no raw provider response.
 /// Estimated cost is always unavailable: a price table would be a guess, and this card does not ask a billing API.
 /// </summary>
 public static class UsageLedgerSchema
 {
-    public const int Version = 1;
-    public const int MaxSessions = 20;
+    public const int Version = 2;
+    public const int MaxPlaces = 20;
+    public const int MaxSessionsPerPlace = 10;
     public const int MaxPlaceChars = 80;
     public const long MaxFileBytes = 1024 * 1024;
     public const string UnknownPlace = "알 수 없는 작업";
@@ -39,17 +41,18 @@ public static class UsageLedgerSchema
     private static readonly HashSet<string> RootFields = new(StringComparer.Ordinal)
     {
         "version", "generatedAt", "timeZoneId", "weekStart", "truncated", "usageAvailable", "costAvailable",
-        "totals", "pace", "spike", "days", "quotas", "sessions"
+        "totals", "pace", "spike", "cache", "days", "quotas", "places"
     };
 
     private static readonly HashSet<string> TotalFields = new(StringComparer.Ordinal)
     {
         "inputCount", "outputCount", "cacheReadCount", "cacheCreateCount",
-        "totalCount", "turnCount", "sessionCount", "untimedCount"
+        "totalCount", "turnCount", "sessionCount", "placeCount", "untimedCount"
     };
 
     private static readonly HashSet<string> PaceFields = new(StringComparer.Ordinal) { "available", "countsPerHour" };
-    private static readonly HashSet<string> SpikeFields = new(StringComparer.Ordinal) { "available", "medianCount" };
+    private static readonly HashSet<string> SpikeFields = new(StringComparer.Ordinal) { "available", "medianCount", "comparedCount" };
+    private static readonly HashSet<string> CacheFields = new(StringComparer.Ordinal) { "readCount" };
     private static readonly HashSet<string> DayFields = new(StringComparer.Ordinal) { "date", "inputCount", "outputCount", "totalCount" };
 
     private static readonly HashSet<string> QuotaFields = new(StringComparer.Ordinal)
@@ -58,10 +61,16 @@ public static class UsageLedgerSchema
         "fiveHourDepletesAt", "sevenDayDepletesAt", "fiveHourExhausts", "sevenDayExhausts"
     };
 
+    private static readonly HashSet<string> PlaceFields = new(StringComparer.Ordinal)
+    {
+        "id", "place", "agents", "inputCount", "outputCount", "cacheReadCount", "cacheCreateCount",
+        "totalCount", "turnCount", "sessionCount", "dayCounts", "spike", "cacheHeavy", "lastAt", "sessions"
+    };
+
     private static readonly HashSet<string> SessionFields = new(StringComparer.Ordinal)
     {
-        "id", "agent", "place", "inputCount", "outputCount", "cacheReadCount", "cacheCreateCount",
-        "totalCount", "turnCount", "spike", "cacheHeavy", "lastAt"
+        "agent", "inputCount", "outputCount", "cacheReadCount", "cacheCreateCount",
+        "totalCount", "turnCount", "subagentCount", "lastAt"
     };
 
     public static string Serialize(UsageLedgerSummary summary) => JsonSerializer.Serialize(summary, JsonOptions);
@@ -95,29 +104,33 @@ public static class UsageLedgerSchema
     {
         var dates = UsageLedgerWeek.WeekDates(now, zone);
         var rows = facts.UsageAvailable ? Normalize(facts.Sessions ?? []) : [];
-        var sessionCount = rows.Count;
-        var median = sessionCount >= UsageLedgerWeek.MinSessionsForSpike
-            ? UsageLedgerWeek.Median(rows.Select(row => row.Total).ToList())
-            : 0;
-        var spikeAvailable = sessionCount >= UsageLedgerWeek.MinSessionsForSpike && median > 0;
-        var totals = Sum(rows, facts.UsageAvailable);
+        var groups = Group(rows);
+        // Only registered places are compared with each other. The unmatched row is a remainder, not a work.
+        var compared = groups.Where(group => group.Id is not null).Select(group => group.Total).ToList();
+        var median = compared.Count >= UsageLedgerWeek.MinPlacesForSpike ? UsageLedgerWeek.Median(compared) : 0;
+        var basis = new Basis(
+            compared.Count,
+            median > 0 ? median : null,
+            rows.Sum(row => row.Total),
+            KnownSum(rows, row => row.Source.CacheReadCount));
+        var totals = Sum(rows, groups.Count, facts.UsageAvailable);
         var days = SumDays(rows, dates, facts.UsageAvailable);
-        var truncated = facts.Truncated || rows.Count > MaxSessions;
-        var shown = rows.Count > MaxSessions ? rows.Take(MaxSessions).ToList() : rows;
+        var truncated = facts.Truncated || groups.Count > MaxPlaces;
+        var shown = groups.Count > MaxPlaces ? groups.Take(MaxPlaces).ToList() : groups;
         var quotaRows = NormalizeQuotas(quotas, now);
-        var summary = Compose(now, zone, dates, truncated, facts.UsageAvailable, totals, days, spikeAvailable, spikeAvailable ? median : null, quotaRows, shown, sessionCount);
+        var summary = Compose(now, zone, dates, truncated, facts.UsageAvailable, totals, days, basis, quotaRows, shown);
         var json = Serialize(summary);
         while (shown.Count > 0 && Encoding.UTF8.GetByteCount(json) > MaxFileBytes)
         {
             shown.RemoveAt(shown.Count - 1);
             truncated = true;
-            summary = Compose(now, zone, dates, true, facts.UsageAvailable, totals, days, spikeAvailable, spikeAvailable ? median : null, quotaRows, shown, sessionCount);
+            summary = Compose(now, zone, dates, true, facts.UsageAvailable, totals, days, basis, quotaRows, shown);
             json = Serialize(summary);
         }
 
         var index = shown
-            .Where(row => IsPlaceId(row.Source.ProjectId) && (row.Source.WorktreeId is null || IsPlaceId(row.Source.WorktreeId)))
-            .Select(row => new UsageLedgerIndexEntry(row.Source.Id, row.Source.ProjectId!, row.Source.WorktreeId))
+            .Where(group => group.Id is not null)
+            .Select(group => new UsageLedgerIndexEntry(group.Id!, group.ProjectId!, group.WorktreeId))
             .ToList();
         return new UsageLedgerBuilt(summary, index);
     }
@@ -206,16 +219,18 @@ public static class UsageLedgerSchema
 
             if (!TryReadTotals(root, out var totals, out error) ||
                 !TryReadPace(root, totals, generatedAt.Value, zone, out error) ||
-                !TryReadSpike(root, totals.SessionCount, out var spikeAvailable, out var median, out error) ||
-                !TryReadDays(root, dates, totals, out error) ||
+                !TryReadSpike(root, totals.PlaceCount, out var spike, out error) ||
+                !TryReadCache(root, out var weekCacheRead, out error) ||
+                !TryReadDays(root, dates, totals, out var dayTotals, out error) ||
                 !TryReadQuotas(root, generatedAt.Value, out error) ||
-                !TryReadSessions(root, totals, truncated, usageAvailable, spikeAvailable, median, out error))
+                !TryReadPlaces(root, totals, truncated, usageAvailable, spike, weekCacheRead, dayTotals, out error))
             {
                 return false;
             }
 
-            if (!usageAvailable && (totals.TotalCount != 0 || totals.SessionCount != 0 || totals.UntimedCount != 0 ||
-                                    totals.CacheRead is not null || totals.CacheCreate is not null))
+            if (!usageAvailable && (totals.TotalCount != 0 || totals.SessionCount != 0 || totals.PlaceCount != 0 ||
+                                    totals.UntimedCount != 0 || totals.CacheRead is not null || totals.CacheCreate is not null ||
+                                    weekCacheRead is not null || spike.ComparedCount != 0))
             {
                 error = "Unavailable usage cannot carry counts.";
                 return false;
@@ -338,7 +353,76 @@ public static class UsageLedgerSchema
             .ToList();
     }
 
-    private static UsageLedgerTotals Sum(List<Prepared> rows, bool usageAvailable)
+    /// <summary>What the two marks are compared against. It covers the whole week, also the places that are not shown.</summary>
+    private sealed record Basis(int ComparedCount, long? Median, long WeekTotal, long? WeekCacheRead);
+
+    private sealed class PlaceGroup(string? id, string? projectId, string? worktreeId, string label)
+    {
+        public string? Id { get; } = id;
+
+        public string? ProjectId { get; } = projectId;
+
+        public string? WorktreeId { get; } = worktreeId;
+
+        public string Label { get; } = label;
+
+        public List<Prepared> Sessions { get; } = [];
+
+        public long Total { get; private set; }
+
+        public void Add(Prepared row)
+        {
+            Sessions.Add(row);
+            Total += row.Total;
+        }
+    }
+
+    /// <summary>
+    /// One group per registered place, and one for everything that matched none. A session whose
+    /// place ids the core could not look up again goes to the unmatched group, so a row has an id
+    /// exactly when the index can open it. Sessions arrive largest first and stay in that order.
+    /// </summary>
+    private static List<PlaceGroup> Group(List<Prepared> rows)
+    {
+        var groups = new Dictionary<string, PlaceGroup>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            var source = row.Source;
+            var registered = IsPlaceId(source.ProjectId) && (source.WorktreeId is null || IsPlaceId(source.WorktreeId));
+            var key = registered ? source.ProjectId + "\n" + source.WorktreeId : "";
+            if (!groups.TryGetValue(key, out var group))
+            {
+                group = registered
+                    ? new PlaceGroup(UsageLedgerScan.PlaceIdFor(source.ProjectId!, source.WorktreeId), source.ProjectId, source.WorktreeId, DisplayName(source.Place))
+                    : new PlaceGroup(null, null, null, UnknownPlace);
+                groups[key] = group;
+            }
+
+            group.Add(row);
+        }
+
+        return groups.Values
+            .OrderByDescending(group => group.Total)
+            .ThenBy(group => group.Id ?? "", StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>Sum of the counts that were reported. Null when no row reported one.</summary>
+    private static long? KnownSum(List<Prepared> rows, Func<Prepared, long?> count)
+    {
+        long? sum = null;
+        foreach (var row in rows)
+        {
+            if (count(row) is { } value)
+            {
+                sum = (sum ?? 0) + value;
+            }
+        }
+
+        return sum;
+    }
+
+    private static UsageLedgerTotals Sum(List<Prepared> rows, int placeCount, bool usageAvailable)
     {
         long? cacheRead = !usageAvailable
             ? null
@@ -358,6 +442,7 @@ public static class UsageLedgerSchema
             rows.Sum(row => row.Total),
             rows.Sum(row => (long)row.Source.TurnCount),
             rows.Count,
+            placeCount,
             rows.Sum(row => row.Untimed));
     }
 
@@ -461,15 +546,12 @@ public static class UsageLedgerSchema
         bool usageAvailable,
         UsageLedgerTotals totals,
         UsageLedgerDay[] days,
-        bool spikeAvailable,
-        long? median,
+        Basis basis,
         IReadOnlyList<UsageLedgerQuotaRow> quotas,
-        List<Prepared> shown,
-        int sessionCount)
+        List<PlaceGroup> shown)
     {
         var timed = totals.TotalCount - totals.UntimedCount;
         var perHour = usageAvailable ? UsageLedgerWeek.CountsPerHour(timed, now, zone) : null;
-        var sessions = shown.Select(row => ToRow(row, spikeAvailable, median, sessionCount)).ToList();
         return new UsageLedgerSummary(
             Version,
             now,
@@ -478,33 +560,75 @@ public static class UsageLedgerSchema
             truncated,
             usageAvailable,
             false,
-            totals with { SessionCount = sessionCount },
+            totals,
             new UsageLedgerPace(perHour is not null, perHour),
-            new UsageLedgerSpike(spikeAvailable, spikeAvailable ? median : null),
+            new UsageLedgerSpike(basis.Median is not null, basis.Median, basis.ComparedCount),
+            new UsageLedgerCache(basis.WeekCacheRead),
             days,
             quotas,
-            sessions);
+            shown.Select(group => ToPlaceRow(group, basis)).ToList());
     }
 
-    private static UsageLedgerSessionRow ToRow(Prepared row, bool spikeAvailable, long? median, int sessionCount)
+    private static UsageLedgerPlaceRow ToPlaceRow(PlaceGroup group, Basis basis)
     {
-        var total = row.Total;
-        return new UsageLedgerSessionRow(
-            row.Source.Id,
+        var sessions = group.Sessions;
+        var input = sessions.Sum(row => row.Source.InputCount);
+        var cacheRead = KnownSum(sessions, row => row.Source.CacheReadCount);
+        var cacheCreate = KnownSum(sessions, row => row.Source.CacheCreateCount);
+        var dayCounts = new long[UsageLedgerWeek.Days];
+        DateTimeOffset? lastAt = null;
+        foreach (var row in sessions)
+        {
+            for (var i = 0; i < dayCounts.Length; i++)
+            {
+                dayCounts[i] += row.Days[i];
+            }
+
+            if (row.Source.LastAt is { } at && (lastAt is null || at > lastAt))
+            {
+                lastAt = at;
+            }
+        }
+
+        return new UsageLedgerPlaceRow(
+            group.Id,
+            group.Label,
+            Agents.Where(agent => sessions.Exists(row => row.Source.Agent == agent)).ToArray(),
+            input,
+            sessions.Sum(row => row.Source.OutputCount),
+            cacheRead,
+            cacheCreate,
+            group.Total,
+            sessions.Sum(row => (long)row.Source.TurnCount),
+            sessions.Count,
+            dayCounts,
+            IsSpike(group.Id is not null, group.Total, basis.Median, basis.ComparedCount, basis.WeekTotal),
+            IsCacheHeavy(group.Id is not null, input, cacheCreate, cacheRead, basis.WeekCacheRead),
+            lastAt,
+            sessions.Take(MaxSessionsPerPlace).Select(ToSessionRow).ToList());
+    }
+
+    private static UsageLedgerSessionRow ToSessionRow(Prepared row) =>
+        new(
             row.Source.Agent,
-            DisplayName(row.Source.Place),
             row.Source.InputCount,
             row.Source.OutputCount,
             row.Source.CacheReadCount,
             row.Source.CacheCreateCount,
-            total,
+            row.Total,
             row.Source.TurnCount,
-            spikeAvailable && median is { } mid && UsageLedgerWeek.IsSpike(total, mid, sessionCount),
-            UsageLedgerWeek.IsCacheHeavy(row.Source.InputCount, row.Source.CacheReadCount),
+            Math.Max(0, row.Source.SubagentCount),
             row.Source.LastAt);
-    }
 
-    private readonly record struct TotalNumbers(long TotalCount, long UntimedCount, int SessionCount, long? CacheRead, long? CacheCreate);
+    // Both marks are for registered places only. The unmatched row mixes unrelated sessions,
+    // so "this work stands out" would not be true of it.
+    private static bool IsSpike(bool registered, long total, long? median, int comparedCount, long weekTotal) =>
+        registered && median is { } mid && UsageLedgerWeek.IsSpike(total, mid, comparedCount, weekTotal);
+
+    private static bool IsCacheHeavy(bool registered, long input, long? cacheCreate, long? cacheRead, long? weekCacheRead) =>
+        registered && UsageLedgerWeek.IsCacheHeavy(input, cacheCreate, cacheRead, weekCacheRead);
+
+    private readonly record struct TotalNumbers(long TotalCount, long UntimedCount, int SessionCount, int PlaceCount, long? CacheRead, long? CacheCreate);
 
     private static bool TryReadTotals(JsonElement root, out TotalNumbers totals, out string? error)
     {
@@ -523,18 +647,20 @@ public static class UsageLedgerSchema
             !TryLong(obj, "totalCount", out var total, out error) ||
             !TryLong(obj, "turnCount", out _, out error) ||
             !TryInt(obj, "sessionCount", out var sessionCount, out error) ||
+            !TryInt(obj, "placeCount", out var placeCount, out error) ||
             !TryLong(obj, "untimedCount", out var untimed, out error))
         {
             return false;
         }
 
-        if (total != input + output || untimed > total)
+        // Every place has at least one session, and every session sits in one place.
+        if (total != input + output || untimed > total || placeCount > sessionCount || (placeCount == 0) != (sessionCount == 0))
         {
             error = "Summary totals do not add up.";
             return false;
         }
 
-        totals = new TotalNumbers(total, untimed, sessionCount, cacheRead, cacheCreate);
+        totals = new TotalNumbers(total, untimed, sessionCount, placeCount, cacheRead, cacheCreate);
         return true;
     }
 
@@ -562,10 +688,11 @@ public static class UsageLedgerSchema
         return true;
     }
 
-    private static bool TryReadSpike(JsonElement root, int sessionCount, out bool available, out long? median, out string? error)
+    private readonly record struct SpikeBasis(bool Available, long? Median, int ComparedCount);
+
+    private static bool TryReadSpike(JsonElement root, int placeCount, out SpikeBasis basis, out string? error)
     {
-        available = false;
-        median = null;
+        basis = default;
         error = null;
         if (!root.TryGetProperty("spike", out var spike) || spike.ValueKind != JsonValueKind.Object || !HasOnly(spike, SpikeFields, out error))
         {
@@ -573,14 +700,22 @@ public static class UsageLedgerSchema
             return false;
         }
 
-        if (!TryBool(spike, "available", out available, out error) || !TryOptionalLong(spike, "medianCount", out median, out error))
+        if (!TryBool(spike, "available", out var available, out error) ||
+            !TryOptionalLong(spike, "medianCount", out var median, out error) ||
+            !TryInt(spike, "comparedCount", out var compared, out error))
         {
             return false;
         }
 
-        if (sessionCount < UsageLedgerWeek.MinSessionsForSpike && (available || median is not null))
+        if (compared > placeCount)
         {
-            error = "A spike comparison needs more sessions.";
+            error = "More places were compared than the week has.";
+            return false;
+        }
+
+        if (compared < UsageLedgerWeek.MinPlacesForSpike && (available || median is not null))
+        {
+            error = "A spike comparison needs more places.";
             return false;
         }
 
@@ -590,11 +725,26 @@ public static class UsageLedgerSchema
             return false;
         }
 
+        basis = new SpikeBasis(available, median, compared);
         return true;
     }
 
-    private static bool TryReadDays(JsonElement root, string[] dates, TotalNumbers totals, out string? error)
+    private static bool TryReadCache(JsonElement root, out long? weekCacheRead, out string? error)
     {
+        weekCacheRead = null;
+        error = null;
+        if (!root.TryGetProperty("cache", out var cache) || cache.ValueKind != JsonValueKind.Object || !HasOnly(cache, CacheFields, out error))
+        {
+            error ??= "Summary cache is missing.";
+            return false;
+        }
+
+        return TryOptionalLong(cache, "readCount", out weekCacheRead, out error);
+    }
+
+    private static bool TryReadDays(JsonElement root, string[] dates, TotalNumbers totals, out long[] dayTotals, out string? error)
+    {
+        dayTotals = new long[UsageLedgerWeek.Days];
         error = null;
         if (!root.TryGetProperty("days", out var days) || days.ValueKind != JsonValueKind.Array)
         {
@@ -622,6 +772,7 @@ public static class UsageLedgerSchema
                 return false;
             }
 
+            dayTotals[index] = total;
             sum += total;
             index++;
         }
@@ -699,27 +850,183 @@ public static class UsageLedgerSchema
         return true;
     }
 
-    private static bool TryReadSessions(
+    private static bool TryReadPlaces(
         JsonElement root,
         TotalNumbers totals,
         bool truncated,
         bool usageAvailable,
-        bool spikeAvailable,
-        long? median,
+        SpikeBasis spike,
+        long? weekCacheRead,
+        long[] dayTotals,
         out string? error)
     {
         error = null;
-        if (!root.TryGetProperty("sessions", out var sessions) || sessions.ValueKind != JsonValueKind.Array)
+        if (!root.TryGetProperty("places", out var places) || places.ValueKind != JsonValueKind.Array)
         {
-            error = "Summary sessions must be an array.";
+            error = "Summary places must be an array.";
             return false;
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var rows = 0;
-        long shown = 0;
+        var unmatched = 0;
+        long shownTotal = 0;
+        long shownSessions = 0;
+        long? shownCacheRead = null;
         long? previous = null;
-        var totalsForMedian = new List<long>();
+        var shownDays = new long[UsageLedgerWeek.Days];
+        var compared = new List<long>();
+        foreach (var place in places.EnumerateArray())
+        {
+            if (place.ValueKind != JsonValueKind.Object || !HasOnly(place, PlaceFields, out error))
+            {
+                error ??= "A place must be an object.";
+                return false;
+            }
+
+            if (!TryReadPlaceId(place, out var id, out error))
+            {
+                return false;
+            }
+
+            if (id is null ? ++unmatched > 1 : !seen.Add(id))
+            {
+                error = "A place is listed twice.";
+                return false;
+            }
+
+            if (!TryReadText(place, "place", MaxPlaceChars, out var label, out error) || label is null ||
+                label.Contains('/') || label.Contains('\\') || LeakyText(label) ||
+                (id is null && label != UnknownPlace))
+            {
+                error ??= "A place label is not a short name.";
+                return false;
+            }
+
+            if (!TryReadAgents(place, out var agents, out error) ||
+                !TryLong(place, "inputCount", out var input, out error) ||
+                !TryLong(place, "outputCount", out var output, out error) ||
+                !TryOptionalLong(place, "cacheReadCount", out var cacheRead, out error) ||
+                !TryOptionalLong(place, "cacheCreateCount", out var cacheCreate, out error) ||
+                !TryLong(place, "totalCount", out var total, out error) ||
+                !TryLong(place, "turnCount", out var turns, out error) ||
+                !TryInt(place, "sessionCount", out var sessionCount, out error) ||
+                !TryReadDayCounts(place, out var dayCounts, out error) ||
+                !TryBool(place, "spike", out var spiked, out error) ||
+                !TryBool(place, "cacheHeavy", out var cacheHeavy, out error) ||
+                !TryReadTimestamp(place, "lastAt", required: false, out _, out error))
+            {
+                return false;
+            }
+
+            if (total != input + output || sessionCount < 1 || dayCounts.Sum() > total)
+            {
+                error = "A place's counts do not add up.";
+                return false;
+            }
+
+            if (!TryReadSessions(place, agents, new PlaceNumbers(input, output, cacheRead, cacheCreate, turns, sessionCount), out error))
+            {
+                return false;
+            }
+
+            if (spiked != IsSpike(id is not null, total, spike.Available ? spike.Median : null, spike.ComparedCount, totals.TotalCount) ||
+                cacheHeavy != IsCacheHeavy(id is not null, input, cacheCreate, cacheRead, weekCacheRead))
+            {
+                error = "A place mark does not match its counts.";
+                return false;
+            }
+
+            if (previous is { } prior && total > prior)
+            {
+                error = "Places must be ordered by count.";
+                return false;
+            }
+
+            previous = total;
+            shownTotal += total;
+            shownSessions += sessionCount;
+            if (cacheRead is { } read)
+            {
+                shownCacheRead = (shownCacheRead ?? 0) + read;
+            }
+
+            if (id is not null)
+            {
+                compared.Add(total);
+            }
+
+            for (var i = 0; i < shownDays.Length; i++)
+            {
+                shownDays[i] += dayCounts[i];
+            }
+
+            rows++;
+        }
+
+        if (rows > MaxPlaces || rows > totals.PlaceCount)
+        {
+            error = "Too many places for the reported count.";
+            return false;
+        }
+
+        if (!usageAvailable && rows != 0)
+        {
+            error = "Unavailable usage cannot list places.";
+            return false;
+        }
+
+        if (!truncated)
+        {
+            if (rows != totals.PlaceCount || shownTotal != totals.TotalCount || shownSessions != totals.SessionCount ||
+                compared.Count != spike.ComparedCount || shownCacheRead != weekCacheRead || !shownDays.SequenceEqual(dayTotals))
+            {
+                error = "Place list does not match the totals.";
+                return false;
+            }
+
+            if (spike.Available && spike.Median is { } expected && expected != UsageLedgerWeek.Median(compared))
+            {
+                error = "Spike median does not match the places.";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (shownTotal > totals.TotalCount || shownSessions > totals.SessionCount || compared.Count > spike.ComparedCount ||
+            (shownCacheRead ?? 0) > (weekCacheRead ?? 0) || shownDays.Where((count, day) => count > dayTotals[day]).Any())
+        {
+            error = "Shown places exceed the week totals.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private readonly record struct PlaceNumbers(long Input, long Output, long? CacheRead, long? CacheCreate, long Turns, int SessionCount);
+
+    /// <summary>
+    /// A place lists its largest sessions, up to the cap. When that is all of them they must add up
+    /// to the place. When some are left out, the listed ones cannot be more than the place.
+    /// </summary>
+    private static bool TryReadSessions(JsonElement place, HashSet<string> agents, PlaceNumbers numbers, out string? error)
+    {
+        error = null;
+        if (!place.TryGetProperty("sessions", out var sessions) || sessions.ValueKind != JsonValueKind.Array)
+        {
+            error = "A place's sessions must be an array.";
+            return false;
+        }
+
+        var rows = 0;
+        long input = 0;
+        long output = 0;
+        long turns = 0;
+        long? cacheRead = null;
+        long? cacheCreate = null;
+        long? previous = null;
+        var listedAgents = new HashSet<string>(StringComparer.Ordinal);
         foreach (var session in sessions.EnumerateArray())
         {
             if (session.ValueKind != JsonValueKind.Object || !HasOnly(session, SessionFields, out error))
@@ -728,38 +1035,27 @@ public static class UsageLedgerSchema
                 return false;
             }
 
-            if (!TryReadText(session, "id", 23, out var id, out error) || !IsId(id) || !seen.Add(id!))
+            if (!TryReadText(session, "agent", 20, out var agent, out error) || agent is null || !agents.Contains(agent))
             {
-                error ??= "A session id is not a usage id.";
+                error ??= "A session's agent is not one of its place's agents.";
                 return false;
             }
 
-            if (!TryReadText(session, "agent", 20, out var agent, out error) || agent is null || !Agents.Contains(agent, StringComparer.Ordinal) ||
-                !TryReadText(session, "place", MaxPlaceChars, out var place, out error) || place is null ||
-                place.Contains('/') || place.Contains('\\') || LeakyText(place) ||
-                !TryLong(session, "inputCount", out var input, out error) ||
-                !TryLong(session, "outputCount", out var output, out error) ||
-                !TryOptionalLong(session, "cacheReadCount", out var cacheRead, out error) ||
-                !TryOptionalLong(session, "cacheCreateCount", out var cacheCreate, out error) ||
+            if (!TryLong(session, "inputCount", out var sessionInput, out error) ||
+                !TryLong(session, "outputCount", out var sessionOutput, out error) ||
+                !TryOptionalLong(session, "cacheReadCount", out var sessionRead, out error) ||
+                !TryOptionalLong(session, "cacheCreateCount", out var sessionCreate, out error) ||
                 !TryLong(session, "totalCount", out var total, out error) ||
-                !TryInt(session, "turnCount", out _, out error) ||
-                !TryBool(session, "spike", out var spike, out error) ||
-                !TryBool(session, "cacheHeavy", out var cacheHeavy, out error) ||
+                !TryInt(session, "turnCount", out var sessionTurns, out error) ||
+                !TryInt(session, "subagentCount", out _, out error) ||
                 !TryReadTimestamp(session, "lastAt", required: false, out _, out error))
             {
                 return false;
             }
 
-            if (total != input + output)
+            if (total != sessionInput + sessionOutput)
             {
                 error = "A session total must be input plus output.";
-                return false;
-            }
-
-            var expectSpike = spikeAvailable && median is { } mid && UsageLedgerWeek.IsSpike(total, mid, totals.SessionCount);
-            if (spike != expectSpike || cacheHeavy != UsageLedgerWeek.IsCacheHeavy(input, cacheRead))
-            {
-                error = "A session flag does not match its counts.";
                 return false;
             }
 
@@ -770,40 +1066,119 @@ public static class UsageLedgerSchema
             }
 
             previous = total;
-            shown += total;
-            totalsForMedian.Add(total);
+            input += sessionInput;
+            output += sessionOutput;
+            turns += sessionTurns;
+            if (sessionRead is { } read)
+            {
+                cacheRead = (cacheRead ?? 0) + read;
+            }
+
+            if (sessionCreate is { } created)
+            {
+                cacheCreate = (cacheCreate ?? 0) + created;
+            }
+
+            listedAgents.Add(agent);
             rows++;
-            _ = cacheCreate;
         }
 
-        if (rows > MaxSessions || rows > totals.SessionCount)
+        if (rows != Math.Min(numbers.SessionCount, MaxSessionsPerPlace))
         {
-            error = "Too many sessions for the reported count.";
+            error = "A place must list its largest sessions, up to the cap.";
             return false;
         }
 
-        if (!usageAvailable && rows != 0)
+        var matches = rows == numbers.SessionCount
+            ? input == numbers.Input && output == numbers.Output && turns == numbers.Turns &&
+              cacheRead == numbers.CacheRead && cacheCreate == numbers.CacheCreate && listedAgents.Count == agents.Count
+            : input <= numbers.Input && output <= numbers.Output && turns <= numbers.Turns &&
+              (cacheRead ?? 0) <= (numbers.CacheRead ?? 0) && (cacheCreate ?? 0) <= (numbers.CacheCreate ?? 0);
+        if (!matches)
         {
-            error = "Unavailable usage cannot list sessions.";
+            error = "A place's sessions do not match its counts.";
             return false;
         }
 
-        if (!truncated && (rows != totals.SessionCount || shown != totals.TotalCount))
+        return true;
+    }
+
+    /// <summary>Null is the one row for usage that matched no registered place. Anything else must be a usage id.</summary>
+    private static bool TryReadPlaceId(JsonElement place, out string? id, out string? error)
+    {
+        id = null;
+        error = null;
+        if (!place.TryGetProperty("id", out var value))
         {
-            error = "Session list does not match the totals.";
+            error = "Missing summary field 'id'.";
             return false;
         }
 
-        if (truncated && shown > totals.TotalCount)
+        if (value.ValueKind == JsonValueKind.Null)
         {
-            error = "Shown sessions exceed the week total.";
+            return true;
+        }
+
+        id = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        if (!IsId(id))
+        {
+            error = "A place id is not a usage id.";
             return false;
         }
 
-        if (!truncated && spikeAvailable && median is { } expected && expected != UsageLedgerWeek.Median(totalsForMedian))
+        return true;
+    }
+
+    private static bool TryReadAgents(JsonElement place, out HashSet<string> agents, out string? error)
+    {
+        agents = new HashSet<string>(StringComparer.Ordinal);
+        error = null;
+        if (!place.TryGetProperty("agents", out var list) || list.ValueKind != JsonValueKind.Array)
         {
-            error = "Spike median does not match the sessions.";
+            error = "A place's agents must be an array.";
             return false;
+        }
+
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || item.GetString() is not { } agent ||
+                !Agents.Contains(agent, StringComparer.Ordinal) || !agents.Add(agent))
+            {
+                error = "A place's agent is not one this card knows.";
+                return false;
+            }
+        }
+
+        if (agents.Count == 0)
+        {
+            error = "A place needs at least one agent.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool TryReadDayCounts(JsonElement place, out long[] dayCounts, out string? error)
+    {
+        dayCounts = new long[UsageLedgerWeek.Days];
+        error = null;
+        if (!place.TryGetProperty("dayCounts", out var list) || list.ValueKind != JsonValueKind.Array ||
+            list.GetArrayLength() != UsageLedgerWeek.Days)
+        {
+            error = "A place's dayCounts must be the seven days of this week.";
+            return false;
+        }
+
+        var index = 0;
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt64(out var count) || count < 0)
+            {
+                error = "A place's dayCounts must be non-negative integers.";
+                return false;
+            }
+
+            dayCounts[index++] = count;
         }
 
         return true;
@@ -1093,9 +1468,10 @@ public sealed record UsageLedgerSummary(
     UsageLedgerTotals Totals,
     UsageLedgerPace Pace,
     UsageLedgerSpike Spike,
+    UsageLedgerCache Cache,
     IReadOnlyList<UsageLedgerDay> Days,
     IReadOnlyList<UsageLedgerQuotaRow> Quotas,
-    IReadOnlyList<UsageLedgerSessionRow> Sessions);
+    IReadOnlyList<UsageLedgerPlaceRow> Places);
 
 public sealed record UsageLedgerTotals(
     long InputCount,
@@ -1105,11 +1481,16 @@ public sealed record UsageLedgerTotals(
     long TotalCount,
     long TurnCount,
     int SessionCount,
+    int PlaceCount,
     long UntimedCount);
 
 public sealed record UsageLedgerPace(bool Available, long? CountsPerHour);
 
-public sealed record UsageLedgerSpike(bool Available, long? MedianCount);
+/// <summary>The median of the registered places' totals, and how many places it was taken over.</summary>
+public sealed record UsageLedgerSpike(bool Available, long? MedianCount, int ComparedCount);
+
+/// <summary>Cache reads the week's transcripts reported. Null when none of them reported any.</summary>
+public sealed record UsageLedgerCache(long? ReadCount);
 
 public sealed record UsageLedgerDay(string Date, long InputCount, long OutputCount, long TotalCount);
 
@@ -1133,16 +1514,36 @@ public sealed record UsageLedgerQuotaRow(
     bool FiveHourExhausts,
     bool SevenDayExhausts);
 
-public sealed record UsageLedgerSessionRow(
-    string Id,
-    string Agent,
+/// <summary>
+/// One work place. <see cref="Id"/> is null only for the row that gathers usage matching no
+/// registered place. Counts cover every session of the place, also those <see cref="Sessions"/> leaves out.
+/// A cache count adds up the sessions that reported one, and is null when none did.
+/// </summary>
+public sealed record UsageLedgerPlaceRow(
+    string? Id,
     string Place,
+    IReadOnlyList<string> Agents,
+    long InputCount,
+    long OutputCount,
+    long? CacheReadCount,
+    long? CacheCreateCount,
+    long TotalCount,
+    long TurnCount,
+    int SessionCount,
+    long[] DayCounts,
+    bool Spike,
+    bool CacheHeavy,
+    DateTimeOffset? LastAt,
+    IReadOnlyList<UsageLedgerSessionRow> Sessions);
+
+/// <summary>A session inside a place. It has no id and no name: the card opens the place, not the session.</summary>
+public sealed record UsageLedgerSessionRow(
+    string Agent,
     long InputCount,
     long OutputCount,
     long? CacheReadCount,
     long? CacheCreateCount,
     long TotalCount,
     int TurnCount,
-    bool Spike,
-    bool CacheHeavy,
+    int SubagentCount,
     DateTimeOffset? LastAt);

@@ -6,8 +6,9 @@ namespace Pylon.Core.Plugins.UsageLedger;
 public sealed record UsageLedgerPlaceRef(string? WorktreeId, string? ProjectId);
 
 /// <summary>
-/// Opens a usage row. The page only sends an id. The worktree or project id is read from the
-/// index the core kept beside state.json, so a plugin cannot aim navigation at a path.
+/// Opens a usage row. A row is one place, and the page only sends that row's id. The worktree or
+/// project id is read from the index the core kept beside state.json, so a plugin cannot aim
+/// navigation at a path. Sessions inside a row have no id and cannot be opened on their own.
 /// Opening a place selects it. This card does not delete anything, so there is no confirm step.
 /// </summary>
 public static class UsageLedgerNavigation
