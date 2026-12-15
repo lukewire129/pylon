@@ -129,6 +129,43 @@ test('unavailable usage and a missing summary each get their own message', () =>
   assert.equal(missing.quotaMessage, '한도 정보를 아직 받지 못했습니다.');
 });
 
+test('a quota is called safe only when its reset time is known and still ahead', () => {
+  const quota = (overrides) => ({
+    agent: 'claude',
+    fiveHourPercent: 50,
+    sevenDayPercent: 10,
+    fiveHourResetsAt: null,
+    sevenDayResetsAt: null,
+    planName: null,
+    fiveHourDepletesAt: null,
+    sevenDayDepletesAt: null,
+    fiveHourExhausts: false,
+    sevenDayExhausts: false,
+    ...overrides,
+  });
+  const labels = (row) => lib.buildCard(summary([], { quotas: [row] })).quotas[0];
+
+  // No reset time: the core could not project anything, so the pace is unknown.
+  const unknown = labels(quota());
+  assert.equal(unknown.fiveHourLabel, '5시간 50% · 소진 시점을 계산할 수 없습니다');
+  assert.equal(unknown.sevenDayLabel, '7일 10% · 소진 시점을 계산할 수 없습니다');
+
+  // The reset had already passed when the summary was made: the percent is stale.
+  const stale = labels(quota({ fiveHourResetsAt: '2026-12-16T11:00:00+00:00' }));
+  assert.match(stale.fiveHourLabel, /계산할 수 없습니다/);
+
+  // Reset ahead, and the core found no depletion before it.
+  const safe = labels(quota({ sevenDayResetsAt: '2026-12-19T12:00:00.1234567+00:00' }));
+  assert.match(safe.sevenDayLabel, /닿지 않을 속도/);
+
+  const hot = labels(quota({
+    fiveHourResetsAt: '2026-12-16T14:30:00+00:00',
+    fiveHourDepletesAt: '2026-12-16T14:00:00+00:00',
+    fiveHourExhausts: true,
+  }));
+  assert.match(hot.fiveHourLabel, /닿을 수 있음/);
+});
+
 test('a byte budget drops the tail and stays under the cap', () => {
   const sessions = [];
   for (let i = 0; i < 20; i += 1) {

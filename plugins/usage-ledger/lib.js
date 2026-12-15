@@ -131,16 +131,26 @@ function pickDays(raw) {
   }));
 }
 
-function depletionLabel(percent, exhausts, at, windowLabel) {
+/**
+ * The core projects a depletion time only from a reset time that is still ahead of the summary.
+ * Without one, "exhausts: false" means the pace is unknown, not that the limit is safe.
+ */
+function resetAhead(resetsAt, generatedAt) {
+  const reset = typeof resetsAt === 'string' ? Date.parse(resetsAt) : NaN;
+  const made = typeof generatedAt === 'string' ? Date.parse(generatedAt) : NaN;
+  return Number.isFinite(reset) && Number.isFinite(made) && reset > made;
+}
+
+function depletionLabel(percent, exhausts, at, windowLabel, paceKnown) {
   if (percent == null) return `${windowLabel} 한도를 아직 모릅니다`;
   const shown = `${windowLabel} ${Math.round(percent)}%`;
   if (exhausts && typeof at === 'string' && at) return `${shown} · 리셋 전에 한도에 닿을 수 있음`;
-  if (!exhausts && percent > 0 && percent < 100) return `${shown} · 리셋 전에 한도에 닿지 않을 속도로 보임`;
+  if (!exhausts && paceKnown && percent > 0 && percent < 100) return `${shown} · 리셋 전에 한도에 닿지 않을 속도로 보임`;
   if (percent >= 100) return `${shown} · 한도에 닿아 있음`;
   return `${shown} · 소진 시점을 계산할 수 없습니다`;
 }
 
-function pickQuotas(raw) {
+function pickQuotas(raw, generatedAt) {
   if (!Array.isArray(raw)) return [];
   const rows = [];
   for (const quota of raw) {
@@ -149,8 +159,10 @@ function pickQuotas(raw) {
     const seven = countOrNull(quota.sevenDayPercent);
     rows.push({
       agent: quota.agent,
-      fiveHourLabel: depletionLabel(five, quota.fiveHourExhausts === true, quota.fiveHourDepletesAt, '5시간'),
-      sevenDayLabel: depletionLabel(seven, quota.sevenDayExhausts === true, quota.sevenDayDepletesAt, '7일'),
+      fiveHourLabel: depletionLabel(five, quota.fiveHourExhausts === true, quota.fiveHourDepletesAt, '5시간',
+        resetAhead(quota.fiveHourResetsAt, generatedAt)),
+      sevenDayLabel: depletionLabel(seven, quota.sevenDayExhausts === true, quota.sevenDayDepletesAt, '7일',
+        resetAhead(quota.sevenDayResetsAt, generatedAt)),
     });
   }
   return rows;
@@ -213,7 +225,7 @@ function buildCard(summary, options = {}) {
 
   const totals = pickTotals(summary.totals);
   const items = summary.sessions.map(pickItem).filter(Boolean).sort((a, b) => b.totalCount - a.totalCount);
-  const quotas = pickQuotas(summary.quotas);
+  const quotas = pickQuotas(summary.quotas, summary.generatedAt);
   let message = '';
   let status = 'ok';
   if (summary.usageAvailable === false) {
