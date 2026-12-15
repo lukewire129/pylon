@@ -175,12 +175,20 @@ public static partial class PrTrafficRules
             return false;
         }
 
-        if (url.Contains("token", StringComparison.OrdinalIgnoreCase) || TokenShape().IsMatch(url))
+        if (TokenShape().IsMatch(url))
         {
             return false;
         }
 
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        // A link carries a credential in its query or fragment ("?private_token=..."). The path is not searched
+        // for the word, because a repository may simply be called "design-tokens".
+        if (uri.Query.Contains("token", StringComparison.OrdinalIgnoreCase) ||
+            uri.Fragment.Contains("token", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }

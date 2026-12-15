@@ -100,6 +100,21 @@ public class PrTrafficTests
     }
 
     [Fact]
+    public void A_repository_named_after_tokens_keeps_its_link_and_a_token_in_the_query_does_not()
+    {
+        const string url = "https://github.com/acme/design-tokens/pull/9";
+        Assert.True(PrTrafficRules.IsSafeUrl(url, "github.com"));
+        Assert.False(PrTrafficRules.IsSafeUrl("https://github.com/acme/app/pull/9?access_token=abc", "github.com"));
+        Assert.False(PrTrafficRules.IsSafeUrl("https://github.com/acme/app/pull/9#private_token=abc", "github.com"));
+        Assert.False(PrTrafficRules.IsSafeUrl("https://github.com/acme/ghp_abcdefghijklmnop/pull/9", "github.com"));
+
+        var snapshot = Snapshot(9, PrTrafficCi.Failure, PrTrafficReview.None, false, "clean") with { Repo = "acme/design-tokens", Url = url };
+        var summary = PrTrafficSchema.Build([snapshot], [new PrTrafficRepoStatus("acme/design-tokens", PrTrafficHosts.GitHub, true, null)], PrTrafficSeen.Fresh(), Noon);
+        Assert.Equal(url, Assert.Single(summary.PullRequests).Url);
+        Assert.True(PrTrafficSchema.TryValidate(PrTrafficSchema.Serialize(summary), out var error), error);
+    }
+
+    [Fact]
     public void Remotes_keep_github_and_gitlab_and_drop_flags_and_other_hosts()
     {
         var chosen = PrTrafficRules.Choose("proj-abcd1234", "/home/SECRETUSER/pylon",
