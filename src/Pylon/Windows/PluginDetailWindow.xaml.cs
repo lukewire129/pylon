@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Pylon.Core.ViewModels.Features.Plugins;
+using Pylon.Views.Plugins;
 using Wpf.Ui.Controls;
 
 namespace Pylon.Windows;
@@ -30,7 +31,6 @@ public partial class PluginDetailWindow : FluentWindow
 
         _viewModel = viewModel;
         DataContext = viewModel;
-        Bar.Title = viewModel.SelectedItem?.Name ?? "플러그인";
 
         _viewModel.SettingsRequested += OnSettingsRequested;
         _viewModel.RefreshLogs();
@@ -46,6 +46,8 @@ public partial class PluginDetailWindow : FluentWindow
     }
 
     private void OnSettingsRequested(PluginItemViewModel item) => ShowPage(settings: true);
+
+    private void OnToggleClick(object sender, RoutedEventArgs e) => PluginToggle.Apply(sender, _viewModel);
 
     private void OnBackClick(object sender, RoutedEventArgs e) => ShowPage(settings: false);
 

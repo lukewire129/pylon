@@ -6,6 +6,7 @@ using System.Windows.Media;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Pylon.Core.Services;
+using Pylon.Core.ViewModels.Features.Plugins;
 using Pylon.Core.ViewModels.Features.Sidebar;
 using Pylon.Core.ViewModels.Features.Workspace;
 using Pylon.Core.ViewModels.Shell;
@@ -61,6 +62,11 @@ public partial class MainWindow : FluentWindow
         _viewModel.Sidebar.ProjectClicked += OnSidebarWorkspaceClicked;
         _viewModel.Sidebar.WorktreeClicked += OnSidebarWorkspaceClicked;
         _viewModel.PropertyChanged += OnShellPropertyChanged;
+        if (App.PluginSidebar is { } pluginSidebar)
+        {
+            pluginSidebar.PropertyChanged += OnPluginSidebarPropertyChanged;
+        }
+
         _viewModel.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
         _viewModel.Workspace.ActivatePoppedOutTile = ActivatePopoutWindow;
         _viewModel.ConfirmForceRemoveWorktree = OnConfirmForceRemoveWorktree;
@@ -268,7 +274,9 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    private void UpdateSidePaneVisibility()
+    private static bool IsPluginCatalogOpen => App.PluginSidebar is { IsCatalogOpen: true };
+
+    private void UpdateLeftSidebarVisibility()
     {
         if (_viewModel.IsLeftSidebarVisible)
         {
@@ -292,8 +300,13 @@ public partial class MainWindow : FluentWindow
             LeftSidebarHost.Visibility = Visibility.Collapsed;
             LeftSidebarSplitter.Visibility = Visibility.Collapsed;
         }
+    }
 
-        if (_viewModel.IsRightInspectorVisible)
+    // Files and git belong to the workspace, and a file opened from there would land behind the plugin catalog,
+    // so the pane steps aside while the catalog is open (the user's own show/hide choice is kept).
+    private void UpdateRightInspectorVisibility()
+    {
+        if (_viewModel.IsRightInspectorVisible && !IsPluginCatalogOpen)
         {
             RightInspectorColumn.MinWidth = 240;
             RightInspectorColumn.MaxWidth = 520;
@@ -449,6 +462,12 @@ public partial class MainWindow : FluentWindow
                     _viewModel.ExecutePrefixCommand("toggleLeftSidebar");
                     return;
                 case Key.R when mods.HasFlag(ModifierKeys.Shift):
+                    if (IsPluginCatalogOpen)
+                    {
+                        _viewModel.SetPrefixModeActive(false);
+                        return;
+                    }
+
                     _viewModel.ExecutePrefixCommand("toggleRightInspector");
                     return;
                 default:
@@ -617,10 +636,15 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        if (e.PropertyName is nameof(MainShellViewModel.IsLeftSidebarVisible)
-            or nameof(MainShellViewModel.IsRightInspectorVisible))
+        if (e.PropertyName == nameof(MainShellViewModel.IsLeftSidebarVisible))
         {
-            UpdateSidePaneVisibility();
+            UpdateLeftSidebarVisibility();
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainShellViewModel.IsRightInspectorVisible))
+        {
+            UpdateRightInspectorVisibility();
             return;
         }
 
@@ -647,6 +671,14 @@ public partial class MainWindow : FluentWindow
         if (e.PropertyName == nameof(MainShellViewModel.IsSettingsDialogOpen) && _viewModel.IsSettingsDialogOpen)
         {
             ShowOwnedModal(() => new SettingsDialogWindow(this, _viewModel), () => _viewModel.IsSettingsDialogOpen);
+        }
+    }
+
+    private void OnPluginSidebarPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PluginSidebarViewModel.IsCatalogOpen))
+        {
+            UpdateRightInspectorVisibility();
         }
     }
 
@@ -733,6 +765,11 @@ public partial class MainWindow : FluentWindow
         _viewModel.Sidebar.ProjectClicked -= OnSidebarWorkspaceClicked;
         _viewModel.Sidebar.WorktreeClicked -= OnSidebarWorkspaceClicked;
         _viewModel.PropertyChanged -= OnShellPropertyChanged;
+        if (App.PluginSidebar is { } pluginSidebar)
+        {
+            pluginSidebar.PropertyChanged -= OnPluginSidebarPropertyChanged;
+        }
+
         _viewModel.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
         _viewModel.Shutdown();
         base.OnClosing(e);

@@ -160,6 +160,7 @@
                                    Margin="0,0,4,0"
                                    shell:WindowChrome.IsHitTestVisibleInChrome="True"
                                    ToolTip="오른쪽 사이드바 접기/펼치기 (Ctrl+B → Shift+R)"
+                                   Visibility="{Binding Source={x:Static app:App.PluginSidebar}, Path=IsCatalogOpen, Converter={StaticResource InverseBoolToVisibility}}"
                                    AutomationProperties.AutomationId="RightInspectorToggleButton"
                                    AutomationProperties.Name="오른쪽 사이드바 토글">
                             <ui:SymbolIcon Symbol="PanelRight20" FontSize="15">

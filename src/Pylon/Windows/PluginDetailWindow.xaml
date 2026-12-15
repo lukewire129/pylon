@@ -4,7 +4,7 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="플러그인"
                  Width="620"
-                 Height="720"
+                 Height="580"
                  MinWidth="480"
                  MinHeight="440"
                  WindowStartupLocation="CenterOwner"
@@ -16,302 +16,332 @@
                  WindowCornerPreference="Round"
                  PreviewKeyDown="OnPreviewKeyDown">
     <ui:FluentWindow.Resources>
-        <DataTemplate x:Key="PluginFieldTemplate">
-                                                <StackPanel Margin="0,0,0,14"
-                                                            Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
-                                                    <TextBlock Text="{Binding LabelText}"
-                                                               Visibility="{Binding ShowTopLabel, Converter={StaticResource BoolToVisibility}}"
-                                                               Style="{StaticResource FormLabelTextStyle}" />
-                                                    <CheckBox Content="{Binding LabelText}"
-                                                              IsChecked="{Binding BoolValue, Mode=TwoWay}"
-                                                              Visibility="{Binding IsBoolean, Converter={StaticResource BoolToVisibility}}"
-                                                              FontWeight="SemiBold"
-                                                              Margin="0,0,0,2" />
-                                                    <TextBlock Text="{Binding Description}"
-                                                               Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}"
-                                                               TextWrapping="Wrap"
-                                                               Foreground="{DynamicResource TextMutedBrush}"
-                                                               FontSize="12"
-                                                               Margin="0,1,0,4" />
-                                                    <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
-                                                             Visibility="{Binding IsPlainText, Converter={StaticResource BoolToVisibility}}" />
-                                                    <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
-                                                             Visibility="{Binding IsLines, Converter={StaticResource BoolToVisibility}}"
-                                                             AcceptsReturn="True"
-                                                             TextWrapping="NoWrap"
-                                                             Height="84"
-                                                             VerticalScrollBarVisibility="Auto" />
-                                                    <!-- "목록에서 고르기": the plugin's discover script lists what the account can reach -->
-                                                    <StackPanel Visibility="{Binding HasPicker, Converter={StaticResource BoolToVisibility}}">
-                                                        <ui:Button Content="목록에서 고르기"
-                                                                   Margin="0,6,0,0"
-                                                                   HorizontalAlignment="Left"
-                                                                   Command="{Binding OpenPickerCommand}" />
-                                                        <Border Visibility="{Binding IsPickerOpen, Converter={StaticResource BoolToVisibility}}"
-                                                                Margin="0,8,0,0"
-                                                                Padding="10"
-                                                                CornerRadius="6"
-                                                                Background="{DynamicResource AppElevatedBrush}"
-                                                                BorderBrush="{DynamicResource AppBorderBrush}"
-                                                                BorderThickness="1">
-                                                            <StackPanel>
-                                                                <TextBlock Text="{Binding PickerMessage}"
-                                                                           Visibility="{Binding PickerMessage, Converter={StaticResource StringToVisibility}}"
-                                                                           TextWrapping="Wrap"
-                                                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                                                           FontSize="{StaticResource FontSizeSmall}"
-                                                                           Margin="0,0,0,8" />
-                                                                <StackPanel Visibility="{Binding PickOptions.Count, Converter={StaticResource CountToVisibility}}">
-                                                                    <ui:TextBox Text="{Binding PickerFilter, UpdateSourceTrigger=PropertyChanged}"
-                                                                                PlaceholderText="검색 (이름, 호스트)" />
-                                                                    <DockPanel Margin="0,8,0,6">
-                                                                        <TextBlock DockPanel.Dock="Right"
-                                                                                   Text="{Binding PickerSummary}"
-                                                                                   Foreground="{DynamicResource TextMutedBrush}"
-                                                                                   FontSize="{StaticResource FontSizeSmall}"
-                                                                                   VerticalAlignment="Center" />
-                                                                        <StackPanel Orientation="Horizontal">
-                                                                            <ui:Button Content="전체 선택" Padding="8,3" Margin="0,0,6,0"
-                                                                                       Command="{Binding SelectAllPickedCommand}" />
-                                                                            <ui:Button Content="전체 해제" Padding="8,3"
-                                                                                       Command="{Binding ClearAllPickedCommand}" />
-                                                                        </StackPanel>
-                                                                    </DockPanel>
-                                                                    <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
-                                                                        <ItemsControl ItemsSource="{Binding PickOptions}">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate>
-                                                                                    <CheckBox IsChecked="{Binding IsChecked}"
-                                                                                              Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}"
-                                                                                              Margin="0,1">
-                                                                                        <StackPanel Orientation="Horizontal">
-                                                                                            <TextBlock Text="{Binding Label}" />
-                                                                                            <TextBlock Text="{Binding Group}"
-                                                                                                       Foreground="{DynamicResource TextMutedBrush}"
-                                                                                                       FontSize="{StaticResource FontSizeCaption}"
-                                                                                                       VerticalAlignment="Center"
-                                                                                                       Margin="8,0,0,0" />
-                                                                                        </StackPanel>
-                                                                                    </CheckBox>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </ScrollViewer>
-                                                                </StackPanel>
-                                                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                                                    <ui:Button Content="적용" Appearance="Primary" Margin="0,0,6,0"
-                                                                               Visibility="{Binding PickOptions.Count, Converter={StaticResource CountToVisibility}}"
-                                                                               Command="{Binding ApplyPickerCommand}" />
-                                                                    <ui:Button Content="닫기" Command="{Binding ClosePickerCommand}" />
-                                                                </StackPanel>
-                                                            </StackPanel>
-                                                        </Border>
-                                                    </StackPanel>
-                                                    <!-- List field: sub-items the user adds and removes (e.g. one per server), each with its own fields -->
-                                                    <StackPanel Visibility="{Binding IsList, Converter={StaticResource BoolToVisibility}}">
-                                                        <ItemsControl ItemsSource="{Binding ListItems}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate>
-                                                                    <Border Margin="0,0,0,12"
-                                                                            Padding="14,12,14,2"
-                                                                            CornerRadius="8"
-                                                                            Background="{DynamicResource AppElevatedBrush}"
-                                                                            BorderBrush="{DynamicResource AppBorderBrush}"
-                                                                            BorderThickness="1">
-                                                                        <StackPanel>
-                                                                            <DockPanel Margin="0,0,0,12">
-                                                                                <ui:Button DockPanel.Dock="Right" Content="삭제" Padding="10,3"
-                                                                                           Command="{Binding RemoveCommand}" />
-                                                                                <TextBlock Text="{Binding Title}"
-                                                                                           FontWeight="SemiBold"
-                                                                                           TextTrimming="CharacterEllipsis"
-                                                                                           VerticalAlignment="Center" />
-                                                                            </DockPanel>
-                                                                            <ItemsControl ItemsSource="{Binding Fields}"
-                                                                                          ItemTemplate="{DynamicResource PluginFieldTemplate}" />
-                                                                        </StackPanel>
-                                                                    </Border>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                        <ui:Button Content="{Binding AddLabel}" Command="{Binding AddItemCommand}" />
-                                                    </StackPanel>
-                                                    <ComboBox ItemsSource="{Binding Options}"
-                                                              SelectedItem="{Binding Value, Mode=TwoWay}"
-                                                              Visibility="{Binding IsSelect, Converter={StaticResource BoolToVisibility}}" />
-                                                    <TextBlock Text="{Binding Error}"
-                                                               Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}"
-                                                               Foreground="{DynamicResource StatusDangerBrush}"
-                                                               TextWrapping="Wrap"
-                                                               FontSize="{StaticResource FontSizeSmall}"
-                                                               Margin="0,4,0,0" />
-                                                </StackPanel>
-                                            </DataTemplate>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Views/Plugins/PluginStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- One setting: name and description, with a switch or choice on the right and wider inputs below -->
+            <DataTemplate x:Key="PluginFieldTemplate">
+                <StackPanel Margin="0,0,0,12"
+                            Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
+                    <DockPanel>
+                        <ui:ToggleSwitch DockPanel.Dock="Right"
+                                         IsChecked="{Binding BoolValue, Mode=TwoWay}"
+                                         Visibility="{Binding IsBoolean, Converter={StaticResource BoolToVisibility}}"
+                                         AutomationProperties.Name="{Binding LabelText}"
+                                         VerticalAlignment="Center"
+                                         Margin="16,0,0,0" />
+                        <ComboBox DockPanel.Dock="Right"
+                                  ItemsSource="{Binding Options}"
+                                  SelectedItem="{Binding Value, Mode=TwoWay}"
+                                  Visibility="{Binding IsSelect, Converter={StaticResource BoolToVisibility}}"
+                                  AutomationProperties.Name="{Binding LabelText}"
+                                  MinWidth="160"
+                                  VerticalAlignment="Center"
+                                  Margin="16,0,0,0" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding LabelText}"
+                                       FontSize="{StaticResource FontSizeSmall}"
+                                       FontWeight="SemiBold"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Description}"
+                                       Visibility="{Binding HasDescription, Converter={StaticResource BoolToVisibility}}"
+                                       Style="{StaticResource PluginMutedTextStyle}"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+                    <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                             Visibility="{Binding IsPlainText, Converter={StaticResource BoolToVisibility}}"
+                             AutomationProperties.Name="{Binding LabelText}"
+                             Margin="0,8,0,0" />
+                    <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                             Visibility="{Binding IsLines, Converter={StaticResource BoolToVisibility}}"
+                             AutomationProperties.Name="{Binding LabelText}"
+                             AcceptsReturn="True"
+                             TextWrapping="NoWrap"
+                             Height="96"
+                             Margin="0,8,0,0"
+                             VerticalScrollBarVisibility="Auto" />
+                    <!-- "목록에서 고르기": the plugin's discover script lists what the account can reach -->
+                    <StackPanel Visibility="{Binding HasPicker, Converter={StaticResource BoolToVisibility}}">
+                        <ui:Button Content="목록에서 고르기"
+                                   Margin="0,6,0,0"
+                                   HorizontalAlignment="Left"
+                                   Command="{Binding OpenPickerCommand}" />
+                        <Border Visibility="{Binding IsPickerOpen, Converter={StaticResource BoolToVisibility}}"
+                                Margin="0,8,0,0"
+                                Padding="10"
+                                CornerRadius="6"
+                                Background="{DynamicResource AppSurfaceBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1">
+                            <StackPanel>
+                                <TextBlock Text="{Binding PickerMessage}"
+                                           Visibility="{Binding PickerMessage, Converter={StaticResource StringToVisibility}}"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Margin="0,0,0,8" />
+                                <StackPanel Visibility="{Binding PickOptions.Count, Converter={StaticResource CountToVisibility}}">
+                                    <ui:TextBox Text="{Binding PickerFilter, UpdateSourceTrigger=PropertyChanged}"
+                                                PlaceholderText="검색 (이름, 호스트)" />
+                                    <DockPanel Margin="0,8,0,6">
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Text="{Binding PickerSummary}"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   FontSize="{StaticResource FontSizeSmall}"
+                                                   VerticalAlignment="Center" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:Button Content="전체 선택" Padding="8,3" Margin="0,0,6,0"
+                                                       Command="{Binding SelectAllPickedCommand}" />
+                                            <ui:Button Content="전체 해제" Padding="8,3"
+                                                       Command="{Binding ClearAllPickedCommand}" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl ItemsSource="{Binding PickOptions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox IsChecked="{Binding IsChecked}"
+                                                              Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}"
+                                                              Margin="0,1">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding Label}" />
+                                                            <TextBlock Text="{Binding Group}"
+                                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                                       VerticalAlignment="Center"
+                                                                       Margin="8,0,0,0" />
+                                                        </StackPanel>
+                                                    </CheckBox>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                    <ui:Button Content="적용" Appearance="Primary" Margin="0,0,6,0"
+                                               Visibility="{Binding PickOptions.Count, Converter={StaticResource CountToVisibility}}"
+                                               Command="{Binding ApplyPickerCommand}" />
+                                    <ui:Button Content="닫기" Command="{Binding ClosePickerCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <!-- List field: sub-items the user adds and removes (e.g. one per server), each with its own fields -->
+                    <StackPanel Margin="0,10,0,0" Visibility="{Binding IsList, Converter={StaticResource BoolToVisibility}}">
+                        <ItemsControl ItemsSource="{Binding ListItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,0,0,12"
+                                            Padding="14,12,14,2"
+                                            CornerRadius="8"
+                                            Background="{DynamicResource AppSurfaceBrush}"
+                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                            BorderThickness="1">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,12">
+                                                <ui:Button DockPanel.Dock="Right" Content="삭제" Padding="10,3"
+                                                           Command="{Binding RemoveCommand}" />
+                                                <TextBlock Text="{Binding Title}"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                            </DockPanel>
+                                            <ItemsControl ItemsSource="{Binding Fields}"
+                                                          ItemTemplate="{DynamicResource PluginFieldTemplate}" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <ui:Button Content="{Binding AddLabel}" Margin="0,0,0,2" Command="{Binding AddItemCommand}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding Error}"
+                               Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}"
+                               Foreground="{DynamicResource StatusDangerBrush}"
+                               TextWrapping="Wrap"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </DataTemplate>
+
+            <!-- Top-level settings each get their own block -->
+            <DataTemplate x:Key="PluginFieldBlockTemplate">
+                <Border Style="{StaticResource PluginPanelStyle}"
+                        Padding="16,12,16,0"
+                        Margin="0,0,0,8"
+                        Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource PluginFieldTemplate}" />
+                </Border>
+            </DataTemplate>
+        </ResourceDictionary>
     </ui:FluentWindow.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <ui:TitleBar x:Name="Bar" Grid.Row="0" Title="플러그인" ShowMaximize="False" ShowMinimize="False" ShowClose="True" />
 
-        <!-- Page 1: description, install / remove / on-off, logs -->
-        <ScrollViewer x:Name="DetailPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="28,8,28,16">
-
-                        <Grid>
-                            <Grid.Style>
-                                <Style TargetType="Grid">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding SelectedItem}" Value="{x:Null}">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Grid.Style>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-
-                            <StackPanel Grid.Row="0" DataContext="{Binding SelectedItem}">
-                                <Grid Height="150" Margin="0,0,0,14">
-                                    <Border CornerRadius="8"
-                                            Visibility="{Binding HasImage, Converter={StaticResource BoolToVisibility}}">
-                                        <Border.Background>
-                                            <ImageBrush ImageSource="{Binding ImagePath}" Stretch="UniformToFill" />
-                                        </Border.Background>
-                                    </Border>
-                                    <Border CornerRadius="8"
-                                            Background="{DynamicResource AppElevatedBrush}"
-                                            Visibility="{Binding HasNoImage, Converter={StaticResource BoolToVisibility}}">
-                                        <TextBlock Text="{Binding Initial}"
-                                                   FontSize="52"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextMutedBrush}"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" />
-                                    </Border>
-                                </Grid>
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="{Binding Name}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding VersionText}"
-                                               Foreground="{DynamicResource TextMutedBrush}"
-                                               VerticalAlignment="Center"
-                                               Margin="10,3,0,0" />
-                                </StackPanel>
-                                <TextBlock Text="{Binding Description}"
-                                           TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           Margin="0,10,0,0" />
-                                <TextBlock Text="{Binding ToolText}"
-                                           Visibility="{Binding HasToolText, Converter={StaticResource BoolToVisibility}}"
-                                           TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextMutedBrush}"
-                                           FontSize="{StaticResource FontSizeSmall}"
-                                           Margin="0,8,0,0" />
-
-                                <TextBlock Text="{Binding SourceName, StringFormat='출처: {0}'}"
-                                           Visibility="{Binding HasSourceName, Converter={StaticResource BoolToVisibility}}"
-                                           Foreground="{DynamicResource TextMutedBrush}"
-                                           FontSize="{StaticResource FontSizeSmall}"
-                                           Margin="0,6,0,0" />
-
-                                <!-- Not installed: one action -->
-                                <ui:Button Content="설치"
-                                           Appearance="Primary"
-                                           Padding="26,8"
-                                           Margin="0,18,0,0"
-                                           HorizontalAlignment="Left"
-                                           Visibility="{Binding IsNotInstalled, Converter={StaticResource BoolToVisibility}}"
-                                           Command="{Binding DataContext.InstallCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                           CommandParameter="{Binding}" />
-
-                                <!-- Installed: state + actions -->
-                                <StackPanel Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}" Margin="0,16,0,0">
-                                    <TextBlock Text="{Binding Detail}"
-                                               TextWrapping="Wrap"
-                                               Foreground="{DynamicResource TextMutedBrush}"
-                                               FontSize="{StaticResource FontSizeSmall}"
-                                               Margin="0,0,0,10" />
-                                    <StackPanel Orientation="Horizontal">
-                                        <ui:Button Content="{Binding ToggleToolTip}"
-                                                   Appearance="Primary"
-                                                   Margin="0,0,8,0"
-                                                   IsEnabled="{Binding CanToggle}"
-                                                   Command="{Binding DataContext.ToggleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                   CommandParameter="{Binding}" />
-                                        <ui:Button Content="카드 열기"
-                                                   Margin="0,0,8,0"
-                                                   Visibility="{Binding HasCard, Converter={StaticResource BoolToVisibility}}"
-                                                   Command="{Binding DataContext.OpenCardCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                   CommandParameter="{Binding}" />
-                                        <ui:Button Content="설정"
-                                                   Margin="0,0,8,0"
-                                                   Visibility="{Binding DataContext.HasConfig, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVisibility}}"
-                                                   Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                   CommandParameter="{Binding}" />
-                                        <ui:Button Content="업데이트"
-                                                   Appearance="Caution"
-                                                   Margin="0,0,8,0"
-                                                   Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVisibility}}"
-                                                   Command="{Binding DataContext.UpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                   CommandParameter="{Binding}" />
-                                        <ui:Button Content="제거"
-                                                   Visibility="{Binding CanUninstall, Converter={StaticResource BoolToVisibility}}"
-                                                   Command="{Binding DataContext.UninstallCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                   CommandParameter="{Binding}" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </StackPanel>
-
-                <StackPanel Grid.Row="1" Margin="0,20,0,0"
-                            Visibility="{Binding SelectedItem.IsInstalled, Converter={StaticResource BoolToVisibility}}">
-                    <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,16" />
-                    <Expander Header="로그" Margin="0,22,0,0" Padding="0,8,0,0">
-                        <TextBox x:Name="LogBox"
-                                 Text="{Binding SelectedLogs, Mode=OneWay}"
-                                 IsReadOnly="True"
-                                 TextWrapping="NoWrap"
-                                 Height="200"
-                                 FontFamily="{DynamicResource MonoFontFamily}"
-                                 FontSize="13"
-                                 VerticalScrollBarVisibility="Auto"
-                                 HorizontalScrollBarVisibility="Auto"
-                                 TextChanged="OnLogTextChanged" />
-                    </Expander>
+        <!-- Both pages: who this is, its state, and its switch -->
+        <Border Grid.Row="1"
+                BorderBrush="{DynamicResource AppBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="28,8,28,16">
+            <DockPanel DataContext="{Binding SelectedItem}">
+                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource PluginIconTemplate}" VerticalAlignment="Center" />
+                <ui:ToggleSwitch DockPanel.Dock="Right"
+                                 VerticalAlignment="Center"
+                                 Margin="16,0,0,0"
+                                 Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}"
+                                 IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                 IsEnabled="{Binding CanToggle}"
+                                 Click="OnToggleClick"
+                                 ToolTip="{Binding ToggleToolTip}"
+                                 AutomationProperties.Name="{Binding Name, StringFormat='{}{0} 켜기/끄기'}" />
+                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                    <DockPanel>
+                        <TextBlock Text="{Binding Name}"
+                                   FontSize="{StaticResource FontSizeTitle}"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding VersionText}"
+                                   Style="{StaticResource PluginMutedTextStyle}"
+                                   VerticalAlignment="Bottom"
+                                   Margin="8,0,0,2" />
+                    </DockPanel>
+                    <DockPanel Margin="0,3,0,0"
+                               Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}">
+                        <Ellipse Style="{StaticResource PluginStatusDotStyle}" VerticalAlignment="Top" Margin="0,5,7,0" />
+                        <TextBlock Text="{Binding Detail}"
+                                   Style="{StaticResource PluginMutedTextStyle}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </DockPanel>
+                    <TextBlock Text="설치되지 않음"
+                               Style="{StaticResource PluginMutedTextStyle}"
+                               Margin="0,3,0,0"
+                               Visibility="{Binding IsNotInstalled, Converter={StaticResource BoolToVisibility}}" />
                 </StackPanel>
-                        </Grid>
-                        
+            </DockPanel>
+        </Border>
+
+        <!-- Page 1: description, install / remove, logs -->
+        <ScrollViewer x:Name="DetailPage" Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="28,16,28,20">
+            <StackPanel>
+                <!-- The catalog's own message strip is behind this popup, so a failed install or switch is told here as well. -->
+                <Border Style="{StaticResource PluginDangerStripStyle}"
+                        Visibility="{Binding Message, Converter={StaticResource StringToVisibility}}">
+                    <TextBlock Text="{Binding Message}"
+                               TextWrapping="Wrap"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Foreground="{DynamicResource StatusDangerBrush}" />
+                </Border>
+
+                <StackPanel DataContext="{Binding SelectedItem}">
+                    <Border Height="150"
+                            CornerRadius="8"
+                            Margin="0,0,0,16"
+                            Visibility="{Binding HasImage, Converter={StaticResource BoolToVisibility}}">
+                        <Border.Background>
+                            <ImageBrush ImageSource="{Binding ImagePath, TargetNullValue={x:Null}}" Stretch="UniformToFill" />
+                        </Border.Background>
+                    </Border>
+                    <TextBlock Text="{Binding Description}"
+                               TextWrapping="Wrap"
+                               LineHeight="21"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBlock Text="{Binding ToolText}"
+                               Visibility="{Binding HasToolText, Converter={StaticResource BoolToVisibility}}"
+                               Style="{StaticResource PluginMutedTextStyle}"
+                               Margin="0,10,0,0" />
+                    <TextBlock Text="{Binding SourceName, StringFormat='출처: {0}'}"
+                               Visibility="{Binding HasSourceName, Converter={StaticResource BoolToVisibility}}"
+                               Style="{StaticResource PluginMutedTextStyle}"
+                               Margin="0,10,0,0" />
+
+                    <!-- Not installed: one action -->
+                    <ui:Button Content="설치"
+                               Appearance="Primary"
+                               Padding="26,8"
+                               Margin="0,18,0,0"
+                               HorizontalAlignment="Left"
+                               Visibility="{Binding IsNotInstalled, Converter={StaticResource BoolToVisibility}}"
+                               Command="{Binding DataContext.InstallCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                               CommandParameter="{Binding}" />
+
+                    <!-- Installed: what can be opened on the left, removal apart on the right -->
+                    <DockPanel Margin="0,18,0,0"
+                               LastChildFill="False"
+                               Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}">
+                        <ui:Button Content="카드 열기"
+                                   Appearance="Primary"
+                                   Margin="0,0,8,0"
+                                   Visibility="{Binding HasCard, Converter={StaticResource BoolToVisibility}}"
+                                   Command="{Binding DataContext.OpenCardCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   CommandParameter="{Binding}" />
+                        <ui:Button Content="설정"
+                                   Margin="0,0,8,0"
+                                   Visibility="{Binding DataContext.HasConfig, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVisibility}}"
+                                   Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   CommandParameter="{Binding}" />
+                        <ui:Button Content="업데이트"
+                                   Appearance="Caution"
+                                   Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVisibility}}"
+                                   Command="{Binding DataContext.UpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   CommandParameter="{Binding}" />
+                        <ui:Button DockPanel.Dock="Right"
+                                   Content="제거"
+                                   Appearance="Transparent"
+                                   Foreground="{DynamicResource StatusDangerBrush}"
+                                   Visibility="{Binding CanUninstall, Converter={StaticResource BoolToVisibility}}"
+                                   Command="{Binding DataContext.UninstallCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   CommandParameter="{Binding}" />
+                    </DockPanel>
+                </StackPanel>
+
+                <Expander Header="로그"
+                          Margin="0,22,0,0"
+                          Visibility="{Binding SelectedItem.IsInstalled, Converter={StaticResource BoolToVisibility}}">
+                    <TextBox x:Name="LogBox"
+                             Text="{Binding SelectedLogs, Mode=OneWay}"
+                             IsReadOnly="True"
+                             TextWrapping="NoWrap"
+                             Height="200"
+                             FontFamily="{DynamicResource MonoFontFamily}"
+                             FontSize="{StaticResource FontSizeSmall}"
+                             VerticalScrollBarVisibility="Auto"
+                             HorizontalScrollBarVisibility="Auto"
+                             TextChanged="OnLogTextChanged" />
+                </Expander>
+            </StackPanel>
         </ScrollViewer>
 
         <!-- Page 2: settings -->
-        <Grid x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed">
+        <Grid x:Name="SettingsPage" Grid.Row="2" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="28,8,28,8">
-                <StackPanel>
-                    <TextBlock Text="{Binding SelectedItem.Name}" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4" />
-                    <TextBlock Text="{Binding SelectedItem.Detail}"
-                               TextWrapping="Wrap"
-                               Foreground="{DynamicResource TextMutedBrush}"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Margin="0,0,0,16" />
-                    <ItemsControl ItemsSource="{Binding ConfigFields}" ItemTemplate="{StaticResource PluginFieldTemplate}" />
-                </StackPanel>
+            <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="28,16,28,8">
+                <ItemsControl ItemsSource="{Binding ConfigFields}"
+                              ItemTemplate="{StaticResource PluginFieldBlockTemplate}"
+                              Focusable="False" />
             </ScrollViewer>
 
             <Border Grid.Row="1" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="28,12">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <ui:Button Content="저장" Appearance="Primary" Margin="0,0,8,0" Command="{Binding SaveConfigCommand}" />
-                        <ui:Button Content="설명으로" Click="OnBackClick" />
+                        <ui:Button Content="설명으로" Margin="0,0,8,0" Click="OnBackClick" />
+                        <ui:Button Content="저장" Appearance="Primary" Padding="20,6" Command="{Binding SaveConfigCommand}" />
                     </StackPanel>
                     <TextBlock Text="{Binding ConfigMessage}"
                                Foreground="{DynamicResource TextSecondaryBrush}"
+                               FontSize="{StaticResource FontSizeSmall}"
                                VerticalAlignment="Center"
                                TextWrapping="Wrap"
                                Margin="0,0,12,0" />

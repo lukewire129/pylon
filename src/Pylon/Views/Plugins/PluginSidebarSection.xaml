@@ -3,35 +3,19 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
     <UserControl.Resources>
-        <Style x:Key="PluginIconButtonStyle" TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">
-            <Setter Property="Padding" Value="4" />
-            <Setter Property="MinWidth" Value="26" />
-            <Setter Property="MinHeight" Value="26" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="PluginStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
 
-        <Style x:Key="PluginStatusDotStyle" TargetType="Ellipse">
-            <Setter Property="Width" Value="8" />
-            <Setter Property="Height" Value="8" />
-            <Setter Property="Margin" Value="4,0,8,0" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding IsRunning}" Value="True">
-                    <Setter Property="Fill" Value="{DynamicResource StatusSuccessBrush}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding IsBusy}" Value="True">
-                    <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding NeedsSetup}" Value="True">
-                    <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding IsProblem}" Value="True">
-                    <Setter Property="Fill" Value="{DynamicResource StatusDangerBrush}" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
+            <Style x:Key="PluginIconButtonStyle" TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">
+                <Setter Property="Padding" Value="4" />
+                <Setter Property="MinWidth" Value="26" />
+                <Setter Property="MinHeight" Value="26" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            </Style>
+        </ResourceDictionary>
     </UserControl.Resources>
 
     <StackPanel>
