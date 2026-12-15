@@ -216,12 +216,12 @@ public static class SafetyScanFiles
                 return SafetyScanOpen.TooLarge();
             }
 
-            if (ContainsNul(buffer, read))
+            var text = Decode(buffer, read);
+            if (text is null)
             {
                 return SafetyScanOpen.Missing();
             }
 
-            var text = Encoding.UTF8.GetString(buffer, 0, read);
             var stamp = Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, read))).ToLowerInvariant();
             return SafetyScanOpen.Read(realPath, text, stamp);
         }
@@ -247,6 +247,32 @@ public static class SafetyScanFiles
 
         var directory = new DirectoryInfo(path);
         return string.IsNullOrWhiteSpace(directory.LinkTarget) ? null : directory.LinkTarget;
+    }
+
+    /// <summary>
+    /// Text of a scan target, or null for a binary file. Windows PowerShell writes UTF-16 with a byte
+    /// order mark by default, and half the bytes of such a script are zero, so the mark is read
+    /// before a zero byte is taken to mean "binary".
+    /// </summary>
+    private static string? Decode(byte[] buffer, int count)
+    {
+        Encoding? wide = null;
+        if (count >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE)
+        {
+            wide = Encoding.Unicode;
+        }
+        else if (count >= 2 && buffer[0] == 0xFE && buffer[1] == 0xFF)
+        {
+            wide = Encoding.BigEndianUnicode;
+        }
+
+        if (wide is not null)
+        {
+            var decoded = wide.GetString(buffer, 2, count - 2);
+            return decoded.Contains('\0') ? null : decoded;
+        }
+
+        return ContainsNul(buffer, count) ? null : Encoding.UTF8.GetString(buffer, 0, count);
     }
 
     private static bool ContainsNul(byte[] buffer, int count)
