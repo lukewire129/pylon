@@ -309,6 +309,29 @@ public class SafetyScanTests
         AssertNoHit("Get-ChildItem Env:PATH", SafetyScanRules.EnvDump);
     }
 
+    [Fact]
+    public void A_secret_that_is_not_the_first_pair_on_its_line_is_still_found()
+    {
+        var inline = SafetyScanRules.Inspect(
+            "{ \"url\": \"https://mcp.example.com/server\", \"apiKey\": \"q8Zr2LmN7pXw4TbV\" }",
+            mcpLike: false);
+        Assert.Equal("apiKey", Assert.Single(inline, hit => hit.Rule == SafetyScanRules.EmbeddedSecret).KeyName);
+
+        var query = SafetyScanRules.Inspect("\"url\": \"https://mcp.example.com/sse?api_key=q8Zr2LmN7pXw4TbV\"", mcpLike: false);
+        Assert.Equal("api_key", Assert.Single(query, hit => hit.Rule == SafetyScanRules.EmbeddedSecret).KeyName);
+
+        var afterPlaceholder = SafetyScanRules.Inspect("token: your-api-key-value, password: q8Zr2LmN7pXw4TbV", mcpLike: false);
+        Assert.Equal("password", Assert.Single(afterPlaceholder, hit => hit.Rule == SafetyScanRules.EmbeddedSecret).KeyName);
+
+        var env = SafetyScanRules.Inspect("$a = $env:USERPROFILE; $b = $env:GH_TOKEN", mcpLike: false);
+        Assert.Equal("GH_TOKEN", Assert.Single(env, hit => hit.Rule == SafetyScanRules.CredentialEnv).KeyName);
+        var shell = SafetyScanRules.Inspect("echo ${HOME} ${API_TOKEN}", mcpLike: false);
+        Assert.Equal("API_TOKEN", Assert.Single(shell, hit => hit.Rule == SafetyScanRules.CredentialEnv).KeyName);
+
+        AssertNoHit("{ \"url\": \"https://mcp.example.com/server\", \"name\": \"filesystem-tools\" }", SafetyScanRules.EmbeddedSecret);
+        AssertNoHit("$a = $env:USERPROFILE; $b = $env:TEMP", SafetyScanRules.CredentialEnv);
+    }
+
     private static void AssertHit(string text, string rule)
     {
         var hits = SafetyScanRules.Inspect(text, mcpLike: false);

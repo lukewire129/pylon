@@ -404,15 +404,24 @@ public static partial class SafetyScanRules
     {
         foreach (var pattern in EnvReads)
         {
+            // A line can read several variables, and the first is often PATH or HOME.
             if (!TryMatch(pattern, line, out var match))
             {
                 continue;
             }
 
-            var name = match.Groups[1].Value;
-            if (IsSecretIdentifier(name))
+            while (match.Success)
             {
-                return name;
+                var name = match.Groups[1].Value;
+                if (IsSecretIdentifier(name))
+                {
+                    return name;
+                }
+
+                if (!TryNext(ref match))
+                {
+                    break;
+                }
             }
         }
 
@@ -432,31 +441,48 @@ public static partial class SafetyScanRules
             return true;
         }
 
-        if (!TryMatch(AssignedSecret, line, out var assigned))
-        {
-            return false;
-        }
-
-        var key = assigned.Groups[1].Value;
-        var value = assigned.Groups[2].Value;
-        if (!IsSecretIdentifier(key) || IsPlaceholder(value))
-        {
-            return false;
-        }
-
-        keyName = key;
-        return true;
+        keyName = SecretAssignment(line, skipPlaceholders: true);
+        return keyName is not null;
     }
 
-    private static string? AssignmentKey(string line)
+    private static string? AssignmentKey(string line) =>
+        SecretAssignment(line, skipPlaceholders: false);
+
+    /// <summary>
+    /// Key of the first assignment on the line whose key names a secret. One line often holds several
+    /// pairs (<c>"url": "...", "apiKey": "..."</c>), and a value can hold another pair (a URL query),
+    /// so the search continues right after each key instead of stopping at the first pair.
+    /// </summary>
+    private static string? SecretAssignment(string line, bool skipPlaceholders)
     {
-        if (!TryMatch(AssignedSecret, line, out var assigned))
+        var start = 0;
+        while (start < line.Length)
         {
-            return null;
+            Match assigned;
+            try
+            {
+                assigned = AssignedSecret.Match(line, start);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return null;
+            }
+
+            if (!assigned.Success)
+            {
+                return null;
+            }
+
+            var key = assigned.Groups[1];
+            if (IsSecretIdentifier(key.Value) && !(skipPlaceholders && IsPlaceholder(assigned.Groups[2].Value)))
+            {
+                return key.Value;
+            }
+
+            start = key.Index + key.Length;
         }
 
-        var key = assigned.Groups[1].Value;
-        return IsSecretIdentifier(key) ? key : null;
+        return null;
     }
 
     private static bool IsPlaceholder(string value)
@@ -545,6 +571,19 @@ public static partial class SafetyScanRules
         catch (RegexMatchTimeoutException)
         {
             match = Match.Empty;
+            return false;
+        }
+    }
+
+    private static bool TryNext(ref Match match)
+    {
+        try
+        {
+            match = match.NextMatch();
+            return match.Success;
+        }
+        catch (RegexMatchTimeoutException)
+        {
             return false;
         }
     }
