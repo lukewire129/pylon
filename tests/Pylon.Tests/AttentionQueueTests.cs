@@ -251,6 +251,8 @@ public class AttentionQueueTests
         var parsed = PluginManifestParser.ParseFile(pluginDir);
         Assert.True(parsed.IsValid, parsed.Error);
         Assert.Equal(AttentionQueuePaths.PluginId, parsed.Manifest!.Id);
+        // The catalog lists only manifests that carry the "pylon" marker.
+        Assert.Equal(PluginManifestParser.CurrentSignature, parsed.Manifest.Signature);
         Assert.NotNull(parsed.Manifest.Card);
         Assert.Equal("ui/index.html", parsed.Manifest.Card!.Entry);
         Assert.Empty(parsed.Manifest.ToolRequirements);

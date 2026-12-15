@@ -1,4 +1,5 @@
 {
+  "pylon": 1,
   "id": "attention-queue",
   "name": "입력 대기 큐",
   "version": "1.0.0",
