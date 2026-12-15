@@ -266,6 +266,13 @@ public partial class PluginCardWindow : FluentWindow
             var result = await AttentionQueueNavigation.OpenAsync(itemId);
             if (result.ShowedTerminal)
             {
+                // The plugin catalog covers the terminals in the main window. A sidebar click closes it,
+                // and this move does not go through the sidebar.
+                if (App.PluginSidebar is { IsCatalogOpen: true } catalog)
+                {
+                    catalog.IsCatalogOpen = false;
+                }
+
                 Application.Current?.MainWindow?.Activate();
             }
 
