@@ -1491,6 +1491,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _gitHeadWatcher.SyncWatchedTargets(_workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees());
         _ = RefreshAllProjectsRemoteSyncAsync();
         _ = PublishWorktreeHygieneAsync();
+        PublishAttentionQueue();
         if (_autoRefreshQuotasOnInit)
         {
             _ = Task.Run(() => _agentQuotaService.RefreshAllAsync(includeCliCommands: true));
@@ -3560,6 +3561,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 Workspace.RefreshOpenGroupChats();
                 _gitHeadWatcher.SyncWatchedTargets(_workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees());
                 PersistAppState();
+                PublishAttentionQueue();
             }
         });
     }

@@ -1,0 +1,10 @@
+{
+  "pylon": 1,
+  "id": "attention-queue",
+  "name": "입력 대기 큐",
+  "version": "1.0.0",
+  "description": "지금 사람을 기다리는 에이전트와 끝났지만 아직 안 본 실행을 읽기 전용 카드로 보여 줍니다. 요약은 Pylon이 만들고, 이 플러그인은 네트워크를 쓰지 않습니다.",
+  "requires": { "node": ">=22" },
+  "run": { "command": "node", "args": ["main.js"] },
+  "card": { "title": "입력 대기 큐", "entry": "ui/index.html" }
+}
