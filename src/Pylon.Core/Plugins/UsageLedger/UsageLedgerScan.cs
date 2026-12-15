@@ -61,6 +61,12 @@ public static class UsageLedgerScan
         return "ul_" + hash[..20];
     }
 
+    /// <summary>
+    /// Id of a place row. It is a hash, so the project and worktree ids stay out of the plugin's files.
+    /// </summary>
+    public static string PlaceIdFor(string projectId, string? worktreeId) =>
+        IdFor("place", projectId + "\n" + (worktreeId ?? ""));
+
     public static UsageLedgerFacts Collect(
         string? home,
         IReadOnlyList<UsageLedgerPlace> places,

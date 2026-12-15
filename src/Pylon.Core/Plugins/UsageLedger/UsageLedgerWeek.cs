@@ -7,11 +7,16 @@ namespace Pylon.Core.Plugins.UsageLedger;
 public static class UsageLedgerWeek
 {
     public const int Days = 7;
-    public const int MinSessionsForSpike = 4;
+
+    // The two marks are for the few places that stand out. Many places pass either test on its own
+    // every week: usage is heavy-tailed, and an agent re-reads its cache on every turn. So each
+    // mark also needs a real share of the week.
+    public const int MinPlacesForSpike = 5;
     public const int SpikeMultiple = 3;
-    public const long SpikeMinCount = 10_000;
-    public const long CacheHeavyMinCount = 20_000;
-    public const int CacheHeavyMultiple = 3;
+    public const long SpikeMinCount = 100_000;
+    public const long CacheHeavyMinCount = 1_000_000;
+    public const int CacheHeavyPercent = 98;
+    public const int StandoutSharePercent = 20;
     public static readonly TimeSpan FiveHourWindow = TimeSpan.FromHours(5);
     public static readonly TimeSpan SevenDayWindow = TimeSpan.FromDays(7);
 
@@ -148,19 +153,37 @@ public static class UsageLedgerWeek
     }
 
     /// <summary>
-    /// A session is a spike only when there are enough siblings to form a median and it is both
-    /// large in absolute counts and at least <see cref="SpikeMultiple"/> times that median.
-    /// Fewer sessions means the comparison is unavailable, not that nothing spiked.
+    /// A place is a spike only when there are enough registered places to form a median, and it is
+    /// large in absolute counts, at least <see cref="SpikeMultiple"/> times that median, and at
+    /// least <see cref="StandoutSharePercent"/> percent of everything counted this week. Usage is
+    /// heavy-tailed, so some place is always several times the median: the multiple alone marks
+    /// about one place in five. Fewer places means the comparison is unavailable, not that nothing spiked.
     /// </summary>
-    public static bool IsSpike(long total, long median, int sessionCount) =>
-        sessionCount >= MinSessionsForSpike &&
+    public static bool IsSpike(long total, long median, int comparedCount, long weekTotal) =>
+        comparedCount >= MinPlacesForSpike &&
         median > 0 &&
         total >= SpikeMinCount &&
-        total >= median * SpikeMultiple;
+        total >= (decimal)median * SpikeMultiple &&
+        HasShare(total, weekTotal);
 
-    /// <summary>Cache re-read is large only when the transcript actually reported a cache count.</summary>
-    public static bool IsCacheHeavy(long inputCount, long? cacheReadCount) =>
-        cacheReadCount is { } cache &&
-        cache >= CacheHeavyMinCount &&
-        cache >= CacheHeavyMultiple * Math.Max(inputCount, 1);
+    /// <summary>
+    /// Cache re-read is heavy when it is at least <see cref="CacheHeavyPercent"/> percent of
+    /// everything the place sent as input (new input, cache writes, and cache reads) and at least
+    /// <see cref="StandoutSharePercent"/> percent of the week's cache reads. New input alone is the
+    /// wrong base: some agents report it without the cached part, and then any session passes.
+    /// A place whose transcripts carry no cache count is never marked.
+    /// </summary>
+    public static bool IsCacheHeavy(long inputCount, long? cacheCreateCount, long? cacheReadCount, long? weekCacheReadCount)
+    {
+        if (cacheReadCount is not { } read || weekCacheReadCount is not { } week || read < CacheHeavyMinCount)
+        {
+            return false;
+        }
+
+        var sent = (decimal)inputCount + (cacheCreateCount ?? 0) + read;
+        return read * 100m >= sent * CacheHeavyPercent && HasShare(read, week);
+    }
+
+    private static bool HasShare(long part, long whole) =>
+        whole > 0 && part * 100m >= (decimal)whole * StandoutSharePercent;
 }
