@@ -128,6 +128,7 @@ public static partial class InstructionHealthRules
     public const int HeavyMinTokens = 80;
     public const int DuplicateMinChars = 40;
     public const int StaleDays = 90;
+    public const int KeyRunShortWords = 4;
     public const int MaxFilesPerTree = 40;
 
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
@@ -230,6 +231,23 @@ public static partial class InstructionHealthRules
     // GitHub tokens join the prefix with an underscore (ghp_, gho_, github_pat_), the others with a hyphen.
     [GeneratedRegex(@"\b(?:sk-|xox[baprs]-|gh[pousr]_|github_pat_)[A-Za-z0-9_\-]{8,}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SecretPrefixPattern();
+
+    // An AWS access key id: AKIA or ASIA and sixteen more capitals or digits.
+    [GeneratedRegex(@"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", RegexOptions.CultureInvariant)]
+    private static partial Regex AwsKeyIdPattern();
+
+    // 32 or more hex digits on their own, letters and digits both: a hash or an API key. A row of one letter
+    // ("aaaa") is filler. The group is atomic so a very long line stays cheap.
+    [GeneratedRegex(@"(?<![0-9A-Za-z])(?>[0-9A-Fa-f]{32,})(?![0-9A-Za-z])", RegexOptions.CultureInvariant)]
+    private static partial Regex LongHexPattern();
+
+    // A key with no name and no prefix is a long unbroken run of base64 characters (an AWS secret key is 40).
+    [GeneratedRegex(@"[A-Za-z0-9+/_-]{32,}", RegexOptions.CultureInvariant)]
+    private static partial Regex LongRunPattern();
+
+    // The words inside such a run: an acronym, a word with or without its capital, a number.
+    [GeneratedRegex(@"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", RegexOptions.CultureInvariant)]
+    private static partial Regex RunWordPattern();
 
     public static bool IsFileId(string? id) => id is not null && FileIdPattern().IsMatch(id);
 
@@ -660,6 +678,8 @@ public static partial class InstructionHealthRules
     /// Evidence the plugin may show. Text with an absolute path in it is refused, whatever the drive or the root:
     /// "C:\Users\name", "D:/Work/Acme", "/opt/acme", "//server/share", "~/notes", a URL. So is a path that climbs
     /// with "..". A path written from the worktree root ("src/Users/UserService.cs") is fine to show.
+    /// Text that looks like a credential is refused too, and this is the one place every rule's evidence goes
+    /// through: a quoted line, a path, a script name.
     /// </summary>
     public static string? SafeEvidence(string? text)
     {
@@ -679,7 +699,8 @@ public static partial class InstructionHealthRules
             clean.Contains("~/", StringComparison.Ordinal) ||
             clean.Contains("..", StringComparison.Ordinal) ||
             DrivePathPattern().IsMatch(clean) ||
-            RootedPathPattern().IsMatch(clean))
+            RootedPathPattern().IsMatch(clean) ||
+            LooksSecret(clean))
         {
             return null;
         }
@@ -688,7 +709,62 @@ public static partial class InstructionHealthRules
     }
 
     public static bool LooksSecret(string text) =>
-        SecretAssignmentPattern().IsMatch(text) || SecretPrefixPattern().IsMatch(text);
+        SecretAssignmentPattern().IsMatch(text) ||
+        SecretPrefixPattern().IsMatch(text) ||
+        AwsKeyIdPattern().IsMatch(text) ||
+        HasLongHex(text) ||
+        HasKeyLikeRun(text);
+
+    private static bool HasLongHex(string text)
+    {
+        foreach (var run in LongHexPattern().EnumerateMatches(text))
+        {
+            var value = text.AsSpan(run.Index, run.Length);
+            if (value.IndexOfAnyInRange('0', '9') >= 0 && value.IndexOfAnyExceptInRange('0', '9') >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// True for a run of 32 or more base64 characters that mixes capitals, small letters and digits and is not
+    /// made of words. File and folder names are words ("MainShellViewModel", "node_modules"),
+    /// so a long path has few pieces of one or two letters. A key has many: "wJalrXUtn" reads w, Jalr, X, Utn.
+    /// A piece between digits or separators ("x64", "e2e", "2D") is not counted.
+    /// </summary>
+    private static bool HasKeyLikeRun(string text)
+    {
+        foreach (Match run in LongRunPattern().Matches(text))
+        {
+            var value = run.ValueSpan;
+            if (value.IndexOfAnyInRange('A', 'Z') < 0 || value.IndexOfAnyInRange('a', 'z') < 0 || value.IndexOfAnyInRange('0', '9') < 0)
+            {
+                continue;
+            }
+
+            var shortWords = 0;
+            foreach (var word in RunWordPattern().EnumerateMatches(value))
+            {
+                if (word.Length > 2 || char.IsAsciiDigit(value[word.Index]))
+                {
+                    continue;
+                }
+
+                var end = word.Index + word.Length;
+                var joined = (word.Index > 0 && char.IsAsciiLetter(value[word.Index - 1])) ||
+                             (end < value.Length && char.IsAsciiLetter(value[end]));
+                if (joined && ++shortWords >= KeyRunShortWords)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     private static string BloatEvidence(InstructionHealthSource source, long tokens, int lineCount)
     {

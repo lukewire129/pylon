@@ -370,6 +370,71 @@ public class InstructionHealthTests
     }
 
     [Fact]
+    public void Evidence_from_every_rule_passes_the_credential_check()
+    {
+        const string awsKey = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+        const string gitHubToken = "ghp_16C7e42F292c6912E7710c838347Ae178B4a";
+        const string scriptKey = "sk-live-abcdefgh12345678";
+        Assert.True(InstructionHealthRules.LooksSecret(awsKey));
+        Assert.True(InstructionHealthRules.LooksSecret("use AKIAIOSFODNN7EXAMPLE as the key id"));
+        Assert.True(InstructionHealthRules.LooksSecret("the key is 5d41402abc4b2a76b9719d911017c592 for now"));
+        Assert.True(InstructionHealthRules.LooksSecret("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"));
+        // Long names made of words are not keys.
+        Assert.False(InstructionHealthRules.LooksSecret("src/Pylon.Core/ViewModels/Shell/MainShellViewModel.InstructionHealth.cs"));
+        Assert.False(InstructionHealthRules.LooksSecret("android/app/src/main/java/com/example/app2/MainActivity.kt"));
+        Assert.False(InstructionHealthRules.LooksSecret("Assets/Scripts/Player2D/PlayerController.cs"));
+        Assert.False(InstructionHealthRules.LooksSecret("tests/e2e/fixtures/Windows11/x64/ARM64/Qt6Kit"));
+        Assert.False(InstructionHealthRules.LooksSecret("src/Handlers/OnClickHandler/IsEnabledConverter2/ToStringHelper"));
+        Assert.False(InstructionHealthRules.LooksSecret("filler " + new string('a', 400) + " and build 20261215093000123456789012345678"));
+        Assert.Null(InstructionHealthRules.SafeEvidence("`" + awsKey + "` 경로가 워크트리 안에 없습니다."));
+
+        var tree = Tree("src/");
+        var analysis = InstructionHealthRules.Analyze(
+            [
+                Source("AGENTS.md",
+                    "The key file is [here](" + awsKey + ").\n" +
+                    "The old token file was `src/" + gitHubToken + ".txt`.\n" +
+                    "Run npm run " + scriptKey + " to deploy.\n" +
+                    "The vault is `vault/" + gitHubToken + "`.\n")
+            ],
+            hasSolution: true,
+            asked => asked.StartsWith("vault", StringComparison.Ordinal) ? InstructionPathState.Linked : tree(asked));
+
+        // Each finding is still there. What it quoted is not.
+        Assert.Equal(
+            [
+                (InstructionHealthRulesCodes.MissingPath, 1), (InstructionHealthRulesCodes.MissingPath, 2),
+                (InstructionHealthRulesCodes.UnknownScript, 3), (InstructionHealthRulesCodes.Symlink, 4)
+            ],
+            analysis.Findings.Select(finding => (finding.Rule, finding.Line)).OrderBy(pair => pair.Line).ToList());
+        Assert.All(analysis.Findings, finding =>
+        {
+            Assert.DoesNotContain("wJalr", finding.Evidence, StringComparison.Ordinal);
+            Assert.DoesNotContain("ghp_", finding.Evidence, StringComparison.Ordinal);
+            Assert.DoesNotContain("sk-live", finding.Evidence, StringComparison.Ordinal);
+        });
+
+        var scanned = new InstructionHealthTree("proj-test", "pylon", Path.Combine(Path.GetTempPath(), "pylon-none"), null, false, analysis.Files, analysis.Findings);
+        var identified = InstructionHealthSchema.Identify(scanned);
+        Assert.Equal(4, identified.Findings.Count);
+        var json = InstructionHealthSchema.Serialize(InstructionHealthSchema.Build([scanned], DateTimeOffset.Parse("2026-12-14T00:00:00Z")));
+        Assert.True(InstructionHealthSchema.TryValidate(json, out var error), error);
+        // The briefing an agent would get is built from the same evidence.
+        var briefs = string.Concat(identified.Findings.Select(finding => InstructionHealthStart.BuildBrief(scanned, finding)));
+        foreach (var text in new[] { json, briefs })
+        {
+            Assert.DoesNotContain("wJalr", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("ghp_", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("sk-live", text, StringComparison.Ordinal);
+        }
+
+        // A summary that carries a credential in its evidence anyway is not published.
+        var tampered = json.Replace("이 줄의 경로가 워크트리 안에 없습니다.", "`" + awsKey + "` 경로가 워크트리 안에 없습니다.", StringComparison.Ordinal);
+        Assert.NotEqual(json, tampered);
+        Assert.False(InstructionHealthSchema.TryValidate(tampered, out _));
+    }
+
+    [Fact]
     public void A_line_with_a_github_token_or_a_longer_secret_name_is_not_quoted()
     {
         Assert.True(InstructionHealthRules.LooksSecret("use ghp_16C7e42F292c6912E7710c838347Ae178B4a for gh"));
