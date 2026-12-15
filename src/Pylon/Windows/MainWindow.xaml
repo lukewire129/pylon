@@ -567,7 +567,37 @@
                     ClipToBounds="True"
                     Background="{DynamicResource AppSurfaceBrush}">
                 <Grid>
-                    <ContentControl Content="{Binding Inspector}" Margin="1" />
+                    <Grid Margin="1">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Only shown while the fixed panel holds a plugin card -->
+                        <Grid x:Name="RightPaneTabs" Margin="8,6,8,0" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="RightPaneInspectorTab"
+                                    Grid.Column="0"
+                                    Click="OnRightPaneInspectorTabClick"
+                                    Content="파일·Git"
+                                    Style="{StaticResource SegmentedButtonStyle}"
+                                    AutomationProperties.AutomationId="RightPaneInspectorTab"
+                                    AutomationProperties.Name="파일·Git" />
+                            <Button x:Name="RightPanePluginTab"
+                                    Grid.Column="1"
+                                    Click="OnRightPanePluginTabClick"
+                                    Content="플러그인"
+                                    Style="{StaticResource SegmentedButtonStyle}"
+                                    AutomationProperties.AutomationId="RightPanePluginTab"
+                                    AutomationProperties.Name="플러그인" />
+                        </Grid>
+
+                        <ContentControl x:Name="InspectorContent" Grid.Row="1" Content="{Binding Inspector}" />
+                        <pluginViews:PluginPanelView x:Name="PluginPanel" Grid.Row="1" Visibility="Collapsed" />
+                    </Grid>
                     <Border CornerRadius="8"
                             BorderBrush="{DynamicResource AppBorderBrush}"
                             BorderThickness="1"

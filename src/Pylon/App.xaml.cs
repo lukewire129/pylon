@@ -5,6 +5,8 @@ using Pylon.Core.Automation;
 using Pylon.Windows;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
+using Pylon.Core.Plugins.Cards;
+using Pylon.Views.Plugins;
 using Pylon.Core.Plugins.Catalog;
 using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.AttentionQueue;
@@ -62,6 +64,9 @@ public partial class App : Application
     public static NotificationQueueViewModel? Notifications { get; private set; }
     public static IAgentStartService? AgentStart { get; private set; }
     public static IPluginService? Plugins { get; private set; }
+
+    /// <summary>Where each plugin card opens: a window or the fixed panel. Null in a smoke test.</summary>
+    public static PluginCardPlacementStore? CardPlacements { get; private set; }
 
     /// <summary>Bot automations (scheduled unattended runs of pinned scratch pads). Null in a smoke test.</summary>
     public static BotAutomationService? Automations { get; private set; }
@@ -132,6 +137,7 @@ public partial class App : Application
                 // Node detection spawns a process, so keep it off the UI thread.
                 var plugins = _host.Services.GetRequiredService<IPluginService>();
                 Plugins = plugins;
+                CardPlacements = PluginCardPlacementStore.ForStateFile(stateFile);
                 _ = Task.Run(() =>
                 {
                     try
@@ -315,7 +321,7 @@ public partial class App : Application
                 return;
             }
 
-            PluginCardWindow.ShowFor(MainWindow, card, itemId);
+            PluginCardPlaces.Show(MainWindow, card, itemId);
         });
     }
 
