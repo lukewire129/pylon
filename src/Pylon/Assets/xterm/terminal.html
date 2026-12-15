@@ -261,6 +261,53 @@
       let agentActive = false;
       let suppressInputUntil = 0;
       let suppressEnterKeypressUntil = 0;
+      let imeComposing = false;
+      let imeCompositionData = '';
+      let lastCompositionEndAt = 0;
+      let suppressDuplicateCompositionText = '';
+      let suppressDuplicateCompositionUntil = 0;
+
+      if (term.textarea) {
+        term.textarea.addEventListener('compositionstart', function () {
+          imeComposing = true;
+          imeCompositionData = '';
+          suppressDuplicateCompositionText = '';
+          suppressDuplicateCompositionUntil = 0;
+        });
+
+        term.textarea.addEventListener('compositionupdate', function (ev) {
+          imeComposing = true;
+          imeCompositionData = typeof ev.data === 'string' ? ev.data : '';
+        });
+
+        term.textarea.addEventListener('compositionend', function () {
+          imeComposing = false;
+          imeCompositionData = '';
+          lastCompositionEndAt = Date.now();
+          if (Date.now() < suppressDuplicateCompositionUntil && term.textarea) {
+            term.textarea.value = '';
+          }
+        });
+      }
+
+      // Flush an in-progress IME syllable (e.g. Hangul) to the PTY before a custom shortcut
+      // (Shift+Enter, Ctrl+V) intercepts the keystroke or term.paste() clears term.textarea.
+      // Returns true when the follow-up action should wait briefly so the flushed character lands first.
+      function flushImeComposition() {
+        if (imeComposing && imeCompositionData) {
+          const pending = imeCompositionData;
+          imeComposing = false;
+          imeCompositionData = '';
+          suppressDuplicateCompositionText = pending;
+          suppressDuplicateCompositionUntil = Date.now() + 80;
+          if (term.textarea) {
+            term.textarea.value = '';
+          }
+          postToHost({ type: 'input', data: pending });
+          return true;
+        }
+        return Date.now() - lastCompositionEndAt < 30;
+      }
 
       // Shift+Enter is "\r" in VT like Enter, so xterm would submit the line. Send what the pane reads
       // as "new line" instead (same sequences as TerminalKeys.cs): ESC+CR for an agent TUI, a real
@@ -282,9 +329,9 @@
         const send = function () {
           postToHost({ type: 'input', data: agentActive || osBuildNumber < 22000 ? ESC_ENTER : WIN32_SHIFT_ENTER });
         };
-        // A Hangul syllable still being composed is flushed by xterm on a timer; go after it.
+        // A Hangul syllable just flushed or committed on xterm's timer needs to land in the PTY first.
         if (afterComposition) {
-          setTimeout(send, 30);
+          setTimeout(send, 20);
         } else {
           send();
         }
@@ -303,6 +350,11 @@
 
       term.onData(function (data) {
         if (prefixActive || Date.now() < suppressInputUntil) {
+          return;
+        }
+        if (suppressDuplicateCompositionText && Date.now() < suppressDuplicateCompositionUntil && data === suppressDuplicateCompositionText) {
+          suppressDuplicateCompositionText = '';
+          suppressDuplicateCompositionUntil = 0;
           return;
         }
         postToHost({ type: 'input', data });
@@ -383,7 +435,14 @@
       }
 
       function requestPaste() {
-        postToHost({ type: 'pasteRequest' });
+        const afterComposition = flushImeComposition();
+        if (afterComposition) {
+          setTimeout(function () {
+            postToHost({ type: 'pasteRequest' });
+          }, 20);
+        } else {
+          postToHost({ type: 'pasteRequest' });
+        }
       }
 
       // Capture-phase keydown handler intercepts Ctrl+B and prefix commands BEFORE xterm.js & Korean IME.
@@ -505,15 +564,11 @@
         // and even if focus drifted off term.textarea.
         if (isShiftEnter(ev)) {
           suppressEnterKeypressUntil = Date.now() + 120;
-          if (ev.isComposing || ev.keyCode === 229) {
-            // Let the IME commit the Hangul syllable, then send Shift+Enter right after xterm flushes it.
-            sendShiftEnter(true);
-          } else {
-            ev.preventDefault();
-            ev.stopPropagation();
-            ev.stopImmediatePropagation();
-            sendShiftEnter(false);
-          }
+          ev.preventDefault();
+          ev.stopPropagation();
+          ev.stopImmediatePropagation();
+          const afterComposition = flushImeComposition();
+          sendShiftEnter(afterComposition);
           return;
         }
 
@@ -536,6 +591,11 @@
 
       document.addEventListener('beforeinput', function (ev) {
         if (prefixActive || Date.now() < suppressInputUntil) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          return;
+        }
+        if (Date.now() < suppressEnterKeypressUntil && ev.inputType === 'insertLineBreak') {
           ev.preventDefault();
           ev.stopImmediatePropagation();
         }
@@ -577,6 +637,7 @@
         }
 
         if (ev.ctrlKey && !ev.altKey && (code === 'KeyV' || key === 'v')) {
+          ev.preventDefault();
           requestPaste();
           return false;
         }
@@ -768,6 +829,7 @@
           }
 
           if (msg.type === 'paste' && typeof msg.text === 'string' && msg.text.length > 0) {
+            flushImeComposition();
             term.paste(msg.text);
             term.focus();
             return;
