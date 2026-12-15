@@ -3,196 +3,303 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:sys="clr-namespace:System;assembly=mscorlib"
+             xmlns:scm="clr-namespace:System.ComponentModel;assembly=WindowsBase"
              Visibility="{Binding IsCatalogOpen, Converter={StaticResource BoolToVisibility}}"
+             Focusable="True"
+             FocusVisualStyle="{x:Null}"
              IsVisibleChanged="OnVisibleChanged"
              PreviewKeyDown="OnPreviewKeyDown">
     <UserControl.Resources>
-        <!-- Catalog card: picture (or letter tile), name, short description, state -->
-        <Style x:Key="PluginCardItemStyle" TargetType="ListBoxItem">
-            <Setter Property="Margin" Value="0,0,12,12" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <EventSetter Event="PreviewMouseLeftButtonUp" Handler="OnCardClick" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="CardBorder"
-                                Width="224"
-                                CornerRadius="8"
-                                Background="{DynamicResource AppElevatedBrush}"
-                                BorderBrush="{DynamicResource AppBorderBrush}"
-                                BorderThickness="1">
-                            <ContentPresenter />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource AppBorderStrongBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="PluginStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Installed plugins first, then the ones that can be installed; follows install / remove while open -->
+            <CollectionViewSource x:Key="GroupedCatalog"
+                                  Source="{Binding Catalog}"
+                                  IsLiveGroupingRequested="True"
+                                  IsLiveSortingRequested="True">
+                <CollectionViewSource.LiveGroupingProperties>
+                    <sys:String>IsInstalled</sys:String>
+                </CollectionViewSource.LiveGroupingProperties>
+                <CollectionViewSource.LiveSortingProperties>
+                    <sys:String>IsInstalled</sys:String>
+                </CollectionViewSource.LiveSortingProperties>
+                <CollectionViewSource.SortDescriptions>
+                    <scm:SortDescription PropertyName="IsInstalled" Direction="Descending" />
+                </CollectionViewSource.SortDescriptions>
+                <CollectionViewSource.GroupDescriptions>
+                    <PropertyGroupDescription PropertyName="IsInstalled" />
+                </CollectionViewSource.GroupDescriptions>
+            </CollectionViewSource>
+
+            <Style x:Key="PluginCardButtonStyle" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="CardBorder"
+                                    CornerRadius="8"
+                                    Padding="14"
+                                    Background="{DynamicResource AppElevatedBrush}"
+                                    BorderBrush="{DynamicResource AppBorderBrush}"
+                                    BorderThickness="1">
+                                <ContentPresenter />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource AppHoverBrush}" />
+                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource AppBorderStrongBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- The switch lies over the card (not inside its button), so switching never opens the popup. -->
+            <DataTemplate x:Key="PluginCardTemplate">
+                <Grid Margin="0,0,12,12">
+                    <Button Style="{StaticResource PluginCardButtonStyle}"
+                            Click="OnCardClick"
+                            AutomationProperties.Name="{Binding Name}">
+                        <StackPanel>
+                            <DockPanel>
+                                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource PluginIconTemplate}" />
+                                <StackPanel Margin="12,0,52,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding VersionText}" Style="{StaticResource PluginMutedTextStyle}" Margin="0,1,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <TextBlock Text="{Binding Description}"
+                                       Height="36"
+                                       LineHeight="18"
+                                       LineStackingStrategy="BlockLineHeight"
+                                       TextWrapping="Wrap"
+                                       TextTrimming="CharacterEllipsis"
+                                       FontSize="{StaticResource FontSizeSmall}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="0,12,0,0" />
+
+                            <DockPanel Margin="0,12,0,0">
+                                <Border DockPanel.Dock="Right"
+                                        Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVisibility}}"
+                                        Background="{DynamicResource StatusWarningSubtleBrush}"
+                                        CornerRadius="4"
+                                        Padding="6,1"
+                                        Margin="8,0,0,0">
+                                    <TextBlock Text="업데이트 있음"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource StatusWarningBrush}" />
+                                </Border>
+                                <Grid>
+                                    <DockPanel Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}">
+                                        <Ellipse Style="{StaticResource PluginStatusDotStyle}" Margin="0,0,7,0" />
+                                        <TextBlock Text="{Binding Detail}"
+                                                   ToolTip="{Binding Detail}"
+                                                   Style="{StaticResource PluginMutedTextStyle}"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding SourceName}"
+                                               Visibility="{Binding IsNotInstalled, Converter={StaticResource BoolToVisibility}}"
+                                               Style="{StaticResource PluginMutedTextStyle}"
+                                               TextWrapping="NoWrap"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </DockPanel>
+                        </StackPanel>
+                    </Button>
+                    <ui:ToggleSwitch HorizontalAlignment="Right"
+                                     VerticalAlignment="Top"
+                                     Margin="0,24,14,0"
+                                     Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibility}}"
+                                     IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                     IsEnabled="{Binding CanToggle}"
+                                     Click="OnToggleClick"
+                                     ToolTip="{Binding ToggleToolTip}"
+                                     AutomationProperties.Name="{Binding Name, StringFormat='{}{0} 켜기/끄기'}" />
+                </Grid>
+            </DataTemplate>
+
+            <Style x:Key="PluginGroupStyle" TargetType="GroupItem">
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="GroupItem">
+                            <StackPanel Margin="0,0,0,16">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <TextBlock x:Name="GroupTitle" Text="설치할 수 있음" Style="{StaticResource SectionHeaderTextStyle}" />
+                                    <TextBlock Text="{Binding ItemCount}"
+                                               Style="{StaticResource PluginMutedTextStyle}"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,0,0" />
+                                </StackPanel>
+                                <ItemsPresenter />
+                            </StackPanel>
+                            <ControlTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Name}" Value="True">
+                                    <Setter TargetName="GroupTitle" Property="Text" Value="설치됨" />
+                                </DataTrigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ResourceDictionary>
     </UserControl.Resources>
 
     <Border Background="{DynamicResource AppSurfaceBrush}"
             BorderBrush="{DynamicResource AppBorderBrush}"
             BorderThickness="1"
             CornerRadius="8">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-
+        <DockPanel>
             <!-- Header -->
-            <DockPanel Grid.Row="0" Margin="24,18,16,12">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ui:Button Content="새로고침" Margin="0,0,6,0" Command="{Binding RefreshCatalogCommand}" />
-                    <ui:Button Content="폴더 열기" Margin="0,0,6,0" Click="OnOpenFolderClick" />
-                    <ui:Button Command="{Binding CloseCatalogCommand}" ToolTip="닫기 (Esc)" AutomationProperties.Name="닫기">
-                        <ui:SymbolIcon Symbol="Dismiss20" />
-                    </ui:Button>
-                </StackPanel>
-                <StackPanel>
-                    <TextBlock Text="플러그인" FontSize="22" FontWeight="SemiBold" />
-                    <TextBlock Text="카드를 누르면 설명이 열리고, 설치하면 이 PC에 적용됩니다."
+            <Border DockPanel.Dock="Top"
+                    BorderBrush="{DynamicResource AppBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="24,14,14,14">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:Button Content="새로고침"
+                                   Icon="{ui:SymbolIcon ArrowClockwise20}"
+                                   Appearance="Transparent"
+                                   Command="{Binding RefreshCatalogCommand}" />
+                        <ui:Button Content="폴더 열기"
+                                   Icon="{ui:SymbolIcon FolderOpen20}"
+                                   Appearance="Transparent"
+                                   Margin="2,0,6,0"
+                                   Click="OnOpenFolderClick" />
+                        <ui:Button Icon="{ui:SymbolIcon Dismiss20}"
+                                   Appearance="Transparent"
+                                   Padding="8"
+                                   Command="{Binding CloseCatalogCommand}"
+                                   ToolTip="닫기 (Esc)"
+                                   AutomationProperties.Name="닫기" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="플러그인" FontSize="{StaticResource FontSizeTitle}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding CatalogStatus}"
+                                   Visibility="{Binding CatalogStatus, Converter={StaticResource StringToVisibility}}"
+                                   Style="{StaticResource PluginMutedTextStyle}"
+                                   Margin="0,2,12,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Cards keep a 12px gap on their right, so everything else in the column ends 12px early too. -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel MaxWidth="1180" Margin="24,18,12,24" SizeChanged="OnContentSizeChanged">
+                    <Border Style="{StaticResource PluginWarningStripStyle}"
+                            Margin="0,0,12,12"
+                            Visibility="{Binding IsNodeMissing, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="{Binding NodeStatusText}"
+                                   TextWrapping="Wrap"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{DynamicResource StatusWarningBrush}" />
+                    </Border>
+                    <Border Style="{StaticResource PluginDangerStripStyle}"
+                            Margin="0,0,12,12"
+                            Visibility="{Binding Message, Converter={StaticResource StringToVisibility}}">
+                        <TextBlock Text="{Binding Message}"
+                                   TextWrapping="Wrap"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{DynamicResource StatusDangerBrush}" />
+                    </Border>
+
+                    <ItemsControl ItemsSource="{Binding Source={StaticResource GroupedCatalog}}"
+                                  ItemTemplate="{StaticResource PluginCardTemplate}"
+                                  Focusable="False">
+                        <ItemsControl.GroupStyle>
+                            <GroupStyle ContainerStyle="{StaticResource PluginGroupStyle}" />
+                        </ItemsControl.GroupStyle>
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="{Binding CardColumns, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+
+                    <TextBlock Text="표시할 플러그인이 없습니다. 새로고침하거나 아래에서 소스를 추가하세요."
+                               Visibility="{Binding HasCatalog, Converter={StaticResource InverseBoolToVisibility}}"
                                Foreground="{DynamicResource TextMutedBrush}"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Margin="0,4,0,0" />
-                    <TextBlock Text="{Binding CatalogStatus}"
-                               Visibility="{Binding CatalogStatus, Converter={StaticResource StringToVisibility}}"
-                               Foreground="{DynamicResource TextMutedBrush}"
                                TextWrapping="Wrap"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Margin="0,4,0,0" />
-                    <TextBlock Text="{Binding NodeStatusText}"
-                               Visibility="{Binding IsNodeMissing, Converter={StaticResource BoolToVisibility}}"
-                               Foreground="{DynamicResource StatusWarningBrush}"
-                               TextWrapping="Wrap"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Margin="0,4,0,0" />
-                    <TextBlock Text="{Binding Message}"
-                               Visibility="{Binding Message, Converter={StaticResource StringToVisibility}}"
-                               Foreground="{DynamicResource StatusDangerBrush}"
-                               TextWrapping="Wrap"
-                               FontSize="{StaticResource FontSizeSmall}"
-                               Margin="0,4,0,0" />
+                               HorizontalAlignment="Center"
+                               Margin="0,32,12,48" />
 
                     <!-- Where plugins come from: this app's repository plus repositories the user adds (gh / glab reads them) -->
-                    <Expander Header="소스 관리" Margin="0,8,0,0" Padding="0,8,0,0" HorizontalAlignment="Left" MinWidth="420">
+                    <TextBlock Text="소스 관리" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,10" />
+                    <Border Style="{StaticResource PluginPanelStyle}" Margin="0,0,12,0">
                         <StackPanel>
-                            <ItemsControl ItemsSource="{Binding Sources}">
+                            <ItemsControl ItemsSource="{Binding Sources}" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <DockPanel Margin="0,0,0,6">
-                                            <ui:Button DockPanel.Dock="Right" Content="삭제" Padding="8,2" Margin="8,0,0,0"
+                                        <DockPanel Margin="0,0,0,12">
+                                            <ui:Button DockPanel.Dock="Right"
+                                                       Content="삭제"
+                                                       Appearance="Transparent"
+                                                       Padding="10,4"
+                                                       Margin="8,0,0,0"
+                                                       VerticalAlignment="Center"
                                                        Visibility="{Binding IsBuiltin, Converter={StaticResource InverseBoolToVisibility}}"
                                                        Command="{Binding DataContext.RemoveSourceCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                        CommandParameter="{Binding}" />
-                                            <StackPanel>
-                                                <TextBlock Text="{Binding Display}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Display}" FontSize="{StaticResource FontSizeSmall}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="기본"
+                                                               Visibility="{Binding IsBuiltin, Converter={StaticResource BoolToVisibility}}"
+                                                               Style="{StaticResource PluginMutedTextStyle}"
+                                                               VerticalAlignment="Center"
+                                                               Margin="8,0,0,0" />
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding PluginCount, StringFormat='플러그인 {0}개'}"
+                                                           Style="{StaticResource PluginMutedTextStyle}"
+                                                           Margin="0,1,0,0" />
                                                 <TextBlock Text="{Binding Error}"
                                                            Visibility="{Binding Error, Converter={StaticResource StringToVisibility}}"
-                                                           Foreground="{DynamicResource StatusWarningBrush}"
-                                                           FontSize="{StaticResource FontSizeCaption}"
-                                                           TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding PluginCount, StringFormat='플러그인 {0}개'}"
-                                                           Foreground="{DynamicResource TextMutedBrush}"
-                                                           FontSize="{StaticResource FontSizeCaption}" />
+                                                           Style="{StaticResource PluginMutedTextStyle}"
+                                                           Foreground="{DynamicResource StatusWarningBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <DockPanel Margin="0,6,0,0">
-                                <ui:Button DockPanel.Dock="Right" Content="추가" Margin="8,0,0,0" Command="{Binding AddSourceCommand}" />
+                            <DockPanel>
+                                <ui:Button DockPanel.Dock="Right" Content="추가" Margin="8,0,0,0" VerticalAlignment="Stretch" Command="{Binding AddSourceCommand}" />
                                 <ui:TextBox Text="{Binding NewSourceUrl, UpdateSourceTrigger=PropertyChanged}"
-                                            PlaceholderText="https://github.com/owner/repo  (#브랜치 가능, private은 gh/glab 로그인)" />
+                                            PlaceholderText="https://github.com/owner/repo"
+                                            AutomationProperties.Name="추가할 저장소 주소" />
                             </DockPanel>
                             <TextBlock Text="{Binding SourceMessage}"
                                        Visibility="{Binding SourceMessage, Converter={StaticResource StringToVisibility}}"
+                                       Style="{StaticResource PluginMutedTextStyle}"
                                        Foreground="{DynamicResource StatusDangerBrush}"
-                                       FontSize="{StaticResource FontSizeSmall}"
-                                       TextWrapping="Wrap" Margin="0,4,0,0" />
-                            <TextBlock Text="저장소의 plugins 폴더 안 플러그인을 보여 줍니다. 설치한 플러그인은 이 PC에서 코드로 실행되니, 신뢰하는 저장소만 추가하세요."
+                                       Margin="0,6,0,0" />
+                            <TextBlock Text="주소 끝에 #브랜치를 붙일 수 있고, private 저장소는 gh 또는 glab 로그인이 필요합니다."
+                                       Style="{StaticResource PluginMutedTextStyle}"
+                                       Margin="0,8,0,0" />
+                            <TextBlock Text="설치한 플러그인은 이 PC에서 코드로 실행되니, 신뢰하는 저장소만 추가하세요."
+                                       Style="{StaticResource PluginMutedTextStyle}"
                                        Foreground="{DynamicResource StatusWarningBrush}"
-                                       FontSize="{StaticResource FontSizeCaption}"
-                                       TextWrapping="Wrap" Margin="0,6,0,0" />
+                                       Margin="0,2,0,0" />
                         </StackPanel>
-                    </Expander>
+                    </Border>
                 </StackPanel>
-            </DockPanel>
-
-            <Grid Grid.Row="1">
-
-                <!-- Card grid -->
-                <Grid Grid.Column="0">
-                    <ListBox ItemsSource="{Binding Catalog}"
-                             ItemContainerStyle="{StaticResource PluginCardItemStyle}"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Padding="24,4,12,12"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto">
-                        <ListBox.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel />
-                            </ItemsPanelTemplate>
-                        </ListBox.ItemsPanel>
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel>
-                                    <Grid Height="112">
-                                        <Border CornerRadius="7,7,0,0"
-                                                Visibility="{Binding HasImage, Converter={StaticResource BoolToVisibility}}">
-                                            <Border.Background>
-                                                <ImageBrush ImageSource="{Binding ImagePath}" Stretch="UniformToFill" />
-                                            </Border.Background>
-                                        </Border>
-                                        <Border CornerRadius="7,7,0,0"
-                                                Background="{DynamicResource AppHoverBrush}"
-                                                Visibility="{Binding HasNoImage, Converter={StaticResource BoolToVisibility}}">
-                                            <TextBlock Text="{Binding Initial}"
-                                                       FontSize="40"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextMutedBrush}"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                        </Border>
-                                    </Grid>
-                                    <StackPanel Margin="12,10,12,12">
-                                        <DockPanel>
-                                            <TextBlock DockPanel.Dock="Right"
-                                                       Text="{Binding InstallStateText}"
-                                                       FontSize="{StaticResource FontSizeCaption}"
-                                                       Foreground="{DynamicResource StatusSuccessBrush}"
-                                                       VerticalAlignment="Center" />
-                                            <TextBlock Text="{Binding Name}"
-                                                       FontWeight="SemiBold"
-                                                       TextTrimming="CharacterEllipsis" />
-                                        </DockPanel>
-                                        <TextBlock Text="{Binding Description}"
-                                                   Height="34"
-                                                   TextWrapping="Wrap"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   FontSize="{StaticResource FontSizeSmall}"
-                                                   Foreground="{DynamicResource TextMutedBrush}"
-                                                   Margin="0,4,0,0" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                    <TextBlock Text="설치할 수 있는 플러그인이 없습니다."
-                               Visibility="{Binding HasCatalog, Converter={StaticResource InverseBoolToVisibility}}"
-                               Foreground="{DynamicResource TextMutedBrush}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Top"
-                               Margin="0,40,0,0" />
-                </Grid>
-            </Grid>
-        </Grid>
+            </ScrollViewer>
+        </DockPanel>
     </Border>
 </UserControl>

@@ -107,6 +107,7 @@ jobs:
             --mainExe pylon.exe `
             --icon src/Pylon/Assets/pylon.ico `
             --channel win-cli `
+            --shortcuts None `
             --framework net10.0-x64-aspnetcore `
             --outputDir dist/releases/cli
 

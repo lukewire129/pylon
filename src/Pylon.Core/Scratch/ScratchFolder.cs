@@ -29,7 +29,7 @@ public static class ScratchFolder
     public static bool IsDirectlyUnder(string folder, string root)
         => WorkspacePath.IsSame(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder))), root);
 
-    public static string Create(string root, DateTimeOffset? now = null)
+    public static string Create(string root, DateTimeOffset? now = null, string? agent = null)
     {
         var stamp = now ?? DateTimeOffset.Now;
         var folder = Path.Combine(root, PylonPaths.GenerateTimestampFolderName(stamp));
@@ -40,8 +40,9 @@ public static class ScratchFolder
             folder = Path.Combine(root, PylonPaths.GenerateTimestampFolderName(stamp));
         }
 
+        var normalizedAgent = string.IsNullOrWhiteSpace(agent) ? "claude" : agent.Trim().ToLowerInvariant();
         Directory.CreateDirectory(Path.Combine(folder, MemoryDirectoryName));
-        WriteInfo(folder, new ScratchBotInfo(null, false, "claude", stamp));
+        WriteInfo(folder, new ScratchBotInfo(null, false, normalizedAgent, stamp));
         WriteHarness(folder);
         return folder;
     }

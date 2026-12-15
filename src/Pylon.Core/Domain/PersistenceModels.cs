@@ -37,7 +37,9 @@ public sealed record AppUiState(
     string? ActiveTabKey,
     string? SplitTabKey = null,
     string? SplitOrientation = null,
-    string? ScratchRootPath = null);
+    string? ScratchRootPath = null,
+    string? DefaultAgent = null,
+    List<string>? DisabledQuotaAgents = null);
 
 public sealed record AppPersistedState(
     int SchemaVersion,

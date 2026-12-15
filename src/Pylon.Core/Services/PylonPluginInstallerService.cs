@@ -38,7 +38,6 @@ public interface IPylonPluginInstallerService
 public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
 {
     private const string PylonMarker = "pylon-hook.ps1";
-    private const string LegacyStatusLineMarker = "pylon-statusline.ps1";
     private const string CodexManagedBegin = "# >>> pylon-managed hook >>>";
     private const string CodexManagedEnd = "# <<< pylon-managed hook <<<";
 
@@ -49,7 +48,6 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
     public string ClaudeSettingsPath => Path.Combine(_userProfileDir, ".claude", "settings.json");
     public string CodexConfigPath => Path.Combine(_userProfileDir, ".codex", "config.toml");
     public string AgyHookConfigPath => Path.Combine(_userProfileDir, ".gemini", "config", "hooks.json");
-    private string LegacyAgyHookConfigPath => Path.Combine(_userProfileDir, ".gemini", "antigravity-cli", "hooks", "pylon.json");
 
     public PylonPluginInstallerService(string? userProfileOverride = null, string? hooksDirectoryOverride = null)
     {
@@ -223,12 +221,6 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             UpsertClaudeHook(hooks, "Notification", BuildHookCommand("claude", "notification"));
             UpsertClaudeHook(hooks, "Stop", BuildHookCommand("claude", "stop"));
 
-            // Clean up any previously installed pylon-statusline.ps1 entry
-            if (root["statusLine"]?.ToJsonString().Contains(LegacyStatusLineMarker, StringComparison.OrdinalIgnoreCase) == true)
-            {
-                root.Remove("statusLine");
-            }
-
             SaveJsonObject(ClaudeSettingsPath, root);
             return new PylonPluginInstallResult(true, "claude", ClaudeSettingsPath, HookScriptPath, "Claude Code Pylon 훅 설치 완료");
         }
@@ -256,11 +248,6 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
                 }
             }
 
-            if (root["statusLine"]?.ToJsonString().Contains(LegacyStatusLineMarker, StringComparison.OrdinalIgnoreCase) == true)
-            {
-                root.Remove("statusLine");
-            }
-
             SaveJsonObject(ClaudeSettingsPath, root);
             return new PylonPluginInstallResult(true, "claude", ClaudeSettingsPath, HookScriptPath, "Claude Code Pylon 훅 제거 완료");
         }
@@ -283,7 +270,17 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             var existing = File.Exists(CodexConfigPath)
                 ? File.ReadAllText(CodexConfigPath, Encoding.UTF8)
                 : string.Empty;
-            var cleaned = StripManagedBlock(existing, CodexManagedBegin, CodexManagedEnd).TrimEnd();
+            var cleaned = StripManagedBlock(existing, CodexManagedBegin, CodexManagedEnd);
+
+            if (HasRootNotifyKey(cleaned))
+            {
+                return new PylonPluginInstallResult(
+                    false,
+                    "codex",
+                    CodexConfigPath,
+                    HookScriptPath,
+                    "Codex config.toml에 이미 다른 notify 설정이 있어 Pylon 훅을 자동 추가하지 않았습니다. 기존 notify 설정을 정리한 뒤 다시 시도하세요.");
+            }
 
             var escapedScript = HookScriptPath.Replace("\\", "\\\\");
             var block = string.Join(Environment.NewLine,
@@ -291,9 +288,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
                 $"notify = [\"powershell.exe\", \"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{escapedScript}\", \"-Agent\", \"codex\", \"-Event\", \"turn_complete\"]",
                 CodexManagedEnd);
 
-            var next = string.IsNullOrWhiteSpace(cleaned)
-                ? block + Environment.NewLine
-                : cleaned + Environment.NewLine + Environment.NewLine + block + Environment.NewLine;
+            var next = InsertCodexManagedBlockAtRoot(cleaned, block);
 
             File.WriteAllText(CodexConfigPath, next, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             return new PylonPluginInstallResult(true, "codex", CodexConfigPath, HookScriptPath, "Codex CLI Pylon 훅 설치 완료");
@@ -348,7 +343,6 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             };
 
             SaveJsonObject(AgyHookConfigPath, root);
-            TryDeleteFile(LegacyAgyHookConfigPath);
             return new PylonPluginInstallResult(true, "agy", AgyHookConfigPath, HookScriptPath, "Antigravity CLI(agy) Pylon 훅 설치 완료");
         }
         catch (Exception ex)
@@ -368,27 +362,11 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
                 SaveJsonObject(AgyHookConfigPath, root);
             }
 
-            TryDeleteFile(LegacyAgyHookConfigPath);
             return new PylonPluginInstallResult(true, "agy", AgyHookConfigPath, HookScriptPath, "Antigravity CLI(agy) Pylon 훅 제거 완료");
         }
         catch (Exception ex)
         {
             return new PylonPluginInstallResult(false, "agy", AgyHookConfigPath, HookScriptPath, $"Antigravity CLI 훅 제거 실패: {ex.Message}");
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch
-        {
-            // Best-effort legacy cleanup
         }
     }
 
@@ -468,6 +446,137 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
         File.WriteAllText(path, json + Environment.NewLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
+    /// <summary>
+    /// Best-effort hook cleanup invoked during Velopack app/CLI uninstallation.
+    /// Removes hooks from Claude/Codex/agy configs and deletes the managed hook script
+    /// only when the sibling Pylon package (App vs CLI) is not installed.
+    /// </summary>
+    public static bool UninstallHooksIfNoSiblingInstalled(
+        string uninstallingPackId,
+        string? localAppDataOverride = null,
+        string? userProfileOverride = null,
+        string? hooksDirectoryOverride = null)
+    {
+        try
+        {
+            var localAppData = string.IsNullOrWhiteSpace(localAppDataOverride)
+                ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
+                : localAppDataOverride;
+
+            if (!string.IsNullOrWhiteSpace(localAppData))
+            {
+                var siblingExe = string.Equals(uninstallingPackId, PylonUpdateChannels.AppPackId, StringComparison.OrdinalIgnoreCase)
+                    ? Path.Combine(localAppData, PylonUpdateChannels.CliPackId, "current", "pylon.exe")
+                    : string.Equals(uninstallingPackId, PylonUpdateChannels.CliPackId, StringComparison.OrdinalIgnoreCase)
+                        ? Path.Combine(localAppData, PylonUpdateChannels.AppPackId, "current", "Pylon.exe")
+                        : null;
+
+                if (!string.IsNullOrWhiteSpace(siblingExe) && File.Exists(siblingExe))
+                {
+                    return false;
+                }
+            }
+
+            var installer = new PylonPluginInstallerService(userProfileOverride, hooksDirectoryOverride);
+            installer.Uninstall("all");
+
+            if (File.Exists(installer.HookScriptPath))
+            {
+                try
+                {
+                    File.Delete(installer.HookScriptPath);
+                }
+                catch
+                {
+                    // Best-effort script cleanup
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            // Never fail Velopack uninstallation due to hook cleanup
+            return false;
+        }
+    }
+
+    private static bool HasRootNotifyKey(string toml)
+    {
+        if (string.IsNullOrWhiteSpace(toml))
+        {
+            return false;
+        }
+
+        foreach (var rawLine in toml.Replace("\r\n", "\n").Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            // Reached the first TOML [table] or [[array_table]] header; root section ends here.
+            if (line.StartsWith('['))
+            {
+                return false;
+            }
+
+            var eqIndex = line.IndexOf('=');
+            if (eqIndex <= 0)
+            {
+                continue;
+            }
+
+            var key = line[..eqIndex].Trim().Trim('"', '\'');
+            if (string.Equals(key, "notify", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string InsertCodexManagedBlockAtRoot(string toml, string block)
+    {
+        if (string.IsNullOrWhiteSpace(toml))
+        {
+            return block + Environment.NewLine;
+        }
+
+        var lines = toml.Replace("\r\n", "\n").Split('\n');
+        var firstTableIndex = -1;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (lines[i].TrimStart().StartsWith('['))
+            {
+                firstTableIndex = i;
+                break;
+            }
+        }
+
+        if (firstTableIndex < 0)
+        {
+            var rootOnly = string.Join(Environment.NewLine, lines).TrimEnd();
+            return rootOnly + Environment.NewLine + Environment.NewLine + block + Environment.NewLine;
+        }
+
+        var tablePart = string.Join(Environment.NewLine, lines[firstTableIndex..]).TrimEnd();
+        if (firstTableIndex == 0)
+        {
+            return block + Environment.NewLine + Environment.NewLine + tablePart + Environment.NewLine;
+        }
+
+        var rootPart = string.Join(Environment.NewLine, lines[..firstTableIndex]).TrimEnd();
+        if (string.IsNullOrWhiteSpace(rootPart))
+        {
+            return block + Environment.NewLine + Environment.NewLine + tablePart + Environment.NewLine;
+        }
+
+        return rootPart + Environment.NewLine + Environment.NewLine + block + Environment.NewLine + Environment.NewLine + tablePart + Environment.NewLine;
+    }
+
     private static string StripManagedBlock(string text, string beginMarker, string endMarker)
     {
         var startIdx = text.IndexOf(beginMarker, StringComparison.Ordinal);
@@ -479,11 +588,24 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
         var endIdx = text.IndexOf(endMarker, startIdx, StringComparison.Ordinal);
         if (endIdx < 0)
         {
-            return text[..startIdx];
+            return text[..startIdx].TrimEnd();
         }
 
         var afterEnd = endIdx + endMarker.Length;
-        return (text[..startIdx] + text[afterEnd..]).Trim();
+        var before = text[..startIdx].TrimEnd('\r', '\n');
+        var after = text[afterEnd..].TrimStart('\r', '\n');
+
+        if (string.IsNullOrEmpty(before))
+        {
+            return after.TrimEnd();
+        }
+
+        if (string.IsNullOrEmpty(after))
+        {
+            return before.TrimEnd();
+        }
+
+        return before + Environment.NewLine + Environment.NewLine + after.TrimEnd();
     }
 
     private static bool FileContainsMarker(string path) => FileContainsText(path, PylonMarker);

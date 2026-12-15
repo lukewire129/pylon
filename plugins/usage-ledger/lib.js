@@ -5,7 +5,7 @@
 const path = require('node:path');
 
 const SUPPORTED_VERSION = 1;
-const AGENTS = new Set(['claude', 'codex', 'agy']);
+const AGENTS = new Set(['claude', 'codex', 'agy', 'grok']);
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 /**

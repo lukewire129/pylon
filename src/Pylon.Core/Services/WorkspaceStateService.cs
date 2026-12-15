@@ -6,6 +6,9 @@ namespace Pylon.Core.Services;
 /// <summary>A workspace (project) removed from the list, with the worktrees that went with it.</summary>
 public sealed record ProjectDeletedEventArgs(ProjectModel Project, IReadOnlyList<WorktreeModel> Worktrees);
 
+/// <summary>Raised when an agent finishes a turn or session via hook, so file/git views can reload.</summary>
+public sealed record AgentHookCompletedEventArgs(string TargetId, string TargetPath, string EventName);
+
 public interface IWorkspaceStateService
 {
     event EventHandler? StateChanged;
@@ -15,6 +18,9 @@ public interface IWorkspaceStateService
 
     /// <summary>Raised after <see cref="DeleteWorktree"/> forgets a worktree, so per-worktree leftovers can be cleaned.</summary>
     event EventHandler<WorktreeModel>? WorktreeDeleted;
+
+    /// <summary>Raised when an agent hook signals completion/failure/session end for a project or worktree.</summary>
+    event EventHandler<AgentHookCompletedEventArgs>? AgentHookCompleted;
 
     AppUiState? InitialUiState { get; }
     bool HasLoadedPersistedState { get; }
@@ -167,6 +173,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     public event EventHandler? StateChanged;
     public event EventHandler<ProjectDeletedEventArgs>? ProjectDeleted;
     public event EventHandler<WorktreeModel>? WorktreeDeleted;
+    public event EventHandler<AgentHookCompletedEventArgs>? AgentHookCompleted;
 
     public AppUiState? InitialUiState { get; }
     public bool HasLoadedPersistedState { get; }
@@ -2168,6 +2175,11 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             NoteThenAnnounce(() => TryNoteWorktree(updated, facts));
         }
 
+        if (IsHookCompletionEvent(facts.Event))
+        {
+            AgentHookCompleted?.Invoke(this, new AgentHookCompletedEventArgs(updated.Id, updated.Path, facts.Event));
+        }
+
         return updated;
     }
 
@@ -2194,6 +2206,11 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             NoteThenAnnounce(() => TryNoteProject(updated, facts));
         }
 
+        if (IsHookCompletionEvent(facts.Event))
+        {
+            AgentHookCompleted?.Invoke(this, new AgentHookCompletedEventArgs(updated.Id, updated.RootPath, facts.Event));
+        }
+
         return updated;
     }
 
@@ -2214,6 +2231,9 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
     }
+
+    private static bool IsHookCompletionEvent(string? eventName) =>
+        eventName is "stop" or "turn_complete" or "completed" or "failed" or "error" or "session_end";
 
     // Best-effort. A disk error here must not fail the hook that already updated the run.
     private void TryNoteWorktree(WorktreeModel worktree, AgentHookFacts facts)

@@ -1441,6 +1441,7 @@
                                            Padding="10,4"
                                            Margin="6,0,0,0"
                                            FontSize="{StaticResource FontSizeCaption}"
+                                           ToolTip="{Binding CommitButtonToolTip}"
                                            Command="{Binding CommitActiveTargetCommand}"
                                            AutomationProperties.AutomationId="SourceControlCommitButton" />
                             </Grid>
@@ -1556,38 +1557,78 @@
                                               Visibility="{Binding HasUnifiedWorkChanges, Converter={StaticResource BoolToVisibility}}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Button Style="{StaticResource SidebarItemButtonStyle}"
-                                                    Padding="7,5"
-                                                    Margin="0,0,0,3"
-                                                    Command="{Binding DataContext.OpenUnifiedChangeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}"
-                                                    ToolTip="{Binding Change.FullPath}">
-                                                <DockPanel>
-                                                    <Border DockPanel.Dock="Left"
-                                                            Style="{StaticResource AgentBadgeBorderStyle}"
-                                                            Margin="0,0,6,0"
-                                                            Padding="5,1">
-                                                        <TextBlock Text="{Binding ProjectName}"
+                                            <Grid Margin="0,0,0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0"
+                                                        Style="{StaticResource SidebarItemButtonStyle}"
+                                                        Padding="7,5"
+                                                        Command="{Binding DataContext.OpenUnifiedChangeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip="{Binding Change.FullPath}">
+                                                    <DockPanel>
+                                                        <Border DockPanel.Dock="Left"
+                                                                Style="{StaticResource AgentBadgeBorderStyle}"
+                                                                Margin="0,0,6,0"
+                                                                Padding="5,1">
+                                                            <TextBlock Text="{Binding ProjectName}"
+                                                                       FontSize="11"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                        </Border>
+                                                        <Border DockPanel.Dock="Left"
+                                                                Visibility="{Binding Change.IsStaged, Converter={StaticResource BoolToVisibility}}"
+                                                                Background="{DynamicResource AccentSubtleBrush}"
+                                                                BorderBrush="{DynamicResource AccentPrimaryBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                Padding="4,1"
+                                                                Margin="0,0,6,0"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="Staged"
+                                                                       FontSize="10"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                        </Border>
+                                                        <TextBlock DockPanel.Dock="Right"
+                                                                   Text="{Binding Change.StatusCode}"
+                                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                                    FontSize="11"
                                                                    FontWeight="SemiBold"
-                                                                   Foreground="{DynamicResource AccentPrimaryBrush}" />
-                                                    </Border>
-                                                    <TextBlock DockPanel.Dock="Right"
-                                                               Text="{Binding Change.StatusCode}"
-                                                               FontFamily="{DynamicResource MonoFontFamily}"
-                                                               FontSize="11"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource TextMutedBrush}"
-                                                               Margin="6,0,0,0"
-                                                               VerticalAlignment="Center" />
-                                                    <TextBlock Text="{Binding Change.RelativePath}"
-                                                               FontFamily="{DynamicResource MonoFontFamily}"
-                                                               FontSize="{StaticResource FontSizeCaption}"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               VerticalAlignment="Center" />
-                                                </DockPanel>
-                                            </Button>
+                                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                                   Margin="6,0,0,0"
+                                                                   VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding Change.RelativePath}"
+                                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center" />
+                                                    </DockPanel>
+                                                </Button>
+                                                <ui:Button Grid.Column="1"
+                                                           Visibility="{Binding Change.IsStaged, Converter={StaticResource BoolToVisibility}}"
+                                                           Icon="{ui:SymbolIcon Subtract16}"
+                                                           Appearance="Transparent"
+                                                           Padding="5,3"
+                                                           Margin="2,0,0,0"
+                                                           VerticalAlignment="Center"
+                                                           ToolTip="스테이징 해제 (git diff로 되돌리기)"
+                                                           Command="{Binding DataContext.UnstageUnifiedChangeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           CommandParameter="{Binding}" />
+                                                <ui:Button Grid.Column="1"
+                                                           Visibility="{Binding Change.IsStaged, Converter={StaticResource InverseBoolToVisibility}}"
+                                                           Icon="{ui:SymbolIcon Add16}"
+                                                           Appearance="Transparent"
+                                                           Padding="5,3"
+                                                           Margin="2,0,0,0"
+                                                           VerticalAlignment="Center"
+                                                           ToolTip="스테이징"
+                                                           Command="{Binding DataContext.StageUnifiedChangeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           CommandParameter="{Binding}" />
+                                            </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
@@ -1595,65 +1636,155 @@
                         </ScrollViewer>
                     </Grid>
 
-                    <!-- All-Scope Single Project Changed Files -->
+                    <!-- All-Scope Single Project Changed Files (Staged + Changes) -->
                     <Grid Visibility="{Binding IsAllScope, Converter={StaticResource BoolToVisibility}}">
-                        <ListBox ItemsSource="{Binding ChangedFiles}"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 Padding="8,8"
-                                 VirtualizingPanel.IsVirtualizing="True"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                            <ListBox.Resources>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Padding="8,8">
+                            <ScrollViewer.Resources>
                                 <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
-                            </ListBox.Resources>
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem">
-                                    <Setter Property="AutomationProperties.Name" Value="{Binding RelativePath}" />
-                                    <Setter Property="Padding" Value="0" />
-                                    <Setter Property="Margin" Value="0,0,0,2" />
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                    <Setter Property="Template">
-                                        <Setter.Value>
-                                            <ControlTemplate TargetType="ListBoxItem">
-                                                <ContentPresenter />
-                                            </ControlTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </Style>
-                            </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <Button Style="{StaticResource SidebarItemButtonStyle}"
-                                            Padding="8,4"
-                                            Command="{Binding DataContext.OpenChangedFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding}"
-                                            AutomationProperties.Name="{Binding RelativePath}">
-                                        <DockPanel>
-                                            <Border DockPanel.Dock="Right"
-                                                    Style="{StaticResource AgentBadgeBorderStyle}"
-                                                    Margin="8,0,0,0">
-                                                <TextBlock Text="{Binding StatusCode}"
-                                                           FontFamily="{DynamicResource MonoFontFamily}"
-                                                           FontSize="{StaticResource FontSizeCaption}"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource AccentPrimaryBrush}" />
-                                            </Border>
-                                            <TextBlock Text="{Binding RelativePath}"
-                                                       FontFamily="{DynamicResource MonoFontFamily}"
-                                                       FontSize="{StaticResource FontSizeSmall}"
-                                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       VerticalAlignment="Center" />
-                                        </DockPanel>
-                                    </Button>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                        <TextBlock Visibility="{Binding HasNoChanges, Converter={StaticResource BoolToVisibility}}"
-                                   Text="변경된 파일이 없습니다."
-                                   FontSize="{StaticResource FontSizeSmall}"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   Margin="12,10" />
+                            </ScrollViewer.Resources>
+                            <StackPanel>
+                                <!-- Staged Changes Section -->
+                                <StackPanel Visibility="{Binding HasStagedFiles, Converter={StaticResource BoolToVisibility}}"
+                                            Margin="0,0,0,10">
+                                    <DockPanel Margin="4,0,2,4">
+                                        <ui:Button DockPanel.Dock="Right"
+                                                   Content="모두 해제"
+                                                   Icon="{ui:SymbolIcon Subtract16}"
+                                                   Appearance="Transparent"
+                                                   Padding="6,2"
+                                                   FontSize="11"
+                                                   ToolTip="모든 스테이징 해제 (git diff로 되돌리기)"
+                                                   Command="{Binding UnstageAllCommand}"
+                                                   AutomationProperties.AutomationId="SourceControlUnstageAllButton" />
+                                        <TextBlock Text="{Binding StagedFilesHeader}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentPrimaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <ItemsControl ItemsSource="{Binding StagedFiles}"
+                                                  AutomationProperties.AutomationId="SourceControlStagedList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,0,0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button Grid.Column="0"
+                                                            Style="{StaticResource SidebarItemButtonStyle}"
+                                                            Padding="8,4"
+                                                            Command="{Binding DataContext.OpenChangedFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{Binding RelativePath}">
+                                                        <DockPanel>
+                                                            <Border DockPanel.Dock="Right"
+                                                                    Style="{StaticResource AgentBadgeBorderStyle}"
+                                                                    Margin="8,0,0,0">
+                                                                <TextBlock Text="{Binding StatusCode}"
+                                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                            </Border>
+                                                            <TextBlock Text="{Binding RelativePath}"
+                                                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                                                       FontSize="{StaticResource FontSizeSmall}"
+                                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" />
+                                                        </DockPanel>
+                                                    </Button>
+                                                    <ui:Button Grid.Column="1"
+                                                               Icon="{ui:SymbolIcon Subtract16}"
+                                                               Appearance="Transparent"
+                                                               Padding="5,3"
+                                                               Margin="2,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               ToolTip="스테이징 해제 (git diff로 되돌리기)"
+                                                               Command="{Binding DataContext.UnstageFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                               CommandParameter="{Binding}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <!-- Unstaged Working Tree Changes Section -->
+                                <StackPanel Visibility="{Binding HasUnstagedFiles, Converter={StaticResource BoolToVisibility}}">
+                                    <DockPanel Margin="4,0,2,4">
+                                        <ui:Button DockPanel.Dock="Right"
+                                                   Content="모두 스테이징"
+                                                   Icon="{ui:SymbolIcon Add16}"
+                                                   Appearance="Transparent"
+                                                   Padding="6,2"
+                                                   FontSize="11"
+                                                   ToolTip="모든 변경 파일 스테이징"
+                                                   Command="{Binding StageAllCommand}"
+                                                   AutomationProperties.AutomationId="SourceControlStageAllButton" />
+                                        <TextBlock Text="{Binding UnstagedFilesHeader}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <ItemsControl ItemsSource="{Binding UnstagedFiles}"
+                                                  AutomationProperties.AutomationId="SourceControlUnstagedList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,0,0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button Grid.Column="0"
+                                                            Style="{StaticResource SidebarItemButtonStyle}"
+                                                            Padding="8,4"
+                                                            Command="{Binding DataContext.OpenChangedFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{Binding RelativePath}">
+                                                        <DockPanel>
+                                                            <Border DockPanel.Dock="Right"
+                                                                    Style="{StaticResource AgentBadgeBorderStyle}"
+                                                                    Margin="8,0,0,0">
+                                                                <TextBlock Text="{Binding StatusCode}"
+                                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                            </Border>
+                                                            <TextBlock Text="{Binding RelativePath}"
+                                                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                                                       FontSize="{StaticResource FontSizeSmall}"
+                                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" />
+                                                        </DockPanel>
+                                                    </Button>
+                                                    <ui:Button Grid.Column="1"
+                                                               Icon="{ui:SymbolIcon Add16}"
+                                                               Appearance="Transparent"
+                                                               Padding="5,3"
+                                                               Margin="2,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               ToolTip="스테이징"
+                                                               Command="{Binding DataContext.StageFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                               CommandParameter="{Binding}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <TextBlock Visibility="{Binding HasNoChanges, Converter={StaticResource BoolToVisibility}}"
+                                           Text="변경된 파일이 없습니다."
+                                           FontSize="{StaticResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="4,2" />
+                            </StackPanel>
+                        </ScrollViewer>
                     </Grid>
                     </Grid>
                 </Grid>

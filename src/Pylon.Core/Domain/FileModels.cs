@@ -22,7 +22,8 @@ public sealed record GitFileChange(
     int Additions,
     int Deletions,
     bool IsVirtual,
-    string WorktreeId);
+    string WorktreeId,
+    bool IsStaged = false);
 
 public enum DiffLineKind
 {
