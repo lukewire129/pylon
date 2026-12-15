@@ -7,6 +7,21 @@ namespace Pylon.Core.Plugins.AgentStart;
 public interface IAgentTerminalOpener
 {
     void StartAgent(string worktreeId, AgentType agentType, string launchCommand);
+
+    /// <summary>
+    /// Runs the agent command in the project's own folder, which has no worktree record.
+    /// Only the PR traffic start uses it, when the PR's branch is checked out there.
+    /// </summary>
+    void StartAgentInProject(string projectId, AgentType agentType, string launchCommand) =>
+        throw new NotSupportedException("프로젝트 폴더에서는 에이전트를 시작할 수 없습니다.");
+
+    /// <summary>
+    /// True when a terminal is already open or still running in this folder. A workspace folder has one live
+    /// terminal, so starting there would only bring that terminal forward and the new agent would never run.
+    /// The PR traffic start asks first and says so instead.
+    /// </summary>
+    Task<bool> IsFolderBusyAsync(string folderPath, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
 }
 
 /// <summary>
@@ -26,7 +41,7 @@ public interface IAgentStartService
         CancellationToken cancellationToken = default);
 }
 
-public sealed class AgentStartService : IAgentStartService
+public sealed partial class AgentStartService : IAgentStartService
 {
     private readonly IWorkspaceStateService _workspace;
     private readonly IGitService _git;
@@ -52,6 +67,12 @@ public sealed class AgentStartService : IAgentStartService
 
     public async Task<AgentStartPlan> PrepareAsync(AgentStartItem item, CancellationToken cancellationToken = default)
     {
+        if (IsPrBranchFix(item))
+        {
+            // A CI fix for my own PR has to land on the PR's branch. See AgentStartService.PrBranch.cs.
+            return await PreparePrBranchAsync(item, cancellationToken);
+        }
+
         var isPr = item.Kind == AgentStartKind.PullRequest;
         var prefix = item.IsGitLab ? "mr" : "pr";
         var branch = isPr
@@ -152,6 +173,11 @@ public sealed class AgentStartService : IAgentStartService
         if (TerminalOpener is null)
         {
             return new AgentStartResult(false, "터미널을 열 수 없는 상태입니다.");
+        }
+
+        if (plan.OnPrBranch)
+        {
+            return await StartOnPrBranchAsync(plan, project, agent, contextMarkdown, workSelection, cancellationToken);
         }
 
         // The briefing file lives outside the repository so it never shows up in the worktree's git status.

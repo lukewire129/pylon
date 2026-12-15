@@ -842,11 +842,34 @@ public class PrTrafficTests
             Assert.Equal(PrTrafficPaths.PluginId, item!.PluginId);
             Assert.DoesNotContain("LEAK-THIS-BODY", item.Body, StringComparison.Ordinal);
             Assert.Contains("단언을 느슨하게 하지 마세요", item.Body, StringComparison.Ordinal);
-            var text = AgentStartContext.Build(item, new ProjectModel("proj-abcd1234", "pylon", "C:\\p", "main", "", true),
-                "review/pr-9", "C:\\w\\pr-9", "refs/pylon/pr/9", false);
+            Assert.Equal("feature", item.Branch);
+            var project = new ProjectModel("proj-abcd1234", "pylon", "C:\\p", "main", "", true);
+            var text = AgentStartContext.BuildPrBranchFix(item, project, item.Branch, "origin", "C:\\w\\pr-9-fix", reusesFolder: false);
             Assert.Contains("단언을 느슨하게", text);
             Assert.Contains("<<<외부 내용 시작>>>", text);
             Assert.DoesNotContain("리뷰 의견 초안", text);
+
+            // The briefing says where the agent really is: the PR's own branch, not a review copy.
+            Assert.Contains("- 작업 폴더: C:\\w\\pr-9-fix (이 작업을 위해 새로 만든 워크트리)", text);
+            Assert.Contains("- 브랜치: `feature` (이 PR의 브랜치 자체, 원격은 `origin/feature`)", text);
+            Assert.Contains("여기서 한 커밋은 곧 이 PR 브랜치의 커밋", text);
+            Assert.DoesNotContain("review/", text);
+            Assert.DoesNotContain("refs/pylon", text);
+            Assert.DoesNotContain("반영되지 않습니다", text);
+
+            // Pushing stays the user's decision: commit, stop, report.
+            Assert.Contains("푸시는 하지 마세요", text);
+            Assert.Contains("커밋하고 멈추세요", text);
+            Assert.DoesNotContain("푸시하세요", text);
+            Assert.DoesNotContain("git push", text);
+
+            var reused = AgentStartContext.BuildPrBranchFix(item, project, item.Branch, "origin", "C:\\p", reusesFolder: true);
+            Assert.Contains("- 작업 폴더: C:\\p (이 브랜치가 이미 체크아웃되어 있던 폴더, 새로 만들지 않음)", reused);
+            Assert.Contains("커밋하지 않은 변경이 있거나", reused);
+
+            // The review briefing of repo-watch no longer has a traffic-card variant: it is one text for every PR.
+            var review = AgentStartContext.Build(item, project, "review/pr-9", "C:\\w\\pr-9", "refs/pylon/pr/9", false);
+            Assert.Contains("리뷰 의견 초안", review);
         }
         finally
         {

@@ -111,6 +111,15 @@ public interface IGitService
         string remote,
         string refspec,
         CancellationToken cancellationToken = default) => Task.FromResult(new GitOperationResult(false, "fetch가 지원되지 않습니다."));
+    /// <summary>
+    /// `git branch --set-upstream-to=&lt;remote&gt;/&lt;branch&gt; &lt;branch&gt;`: makes the local branch track the
+    /// remote branch of the same name. Only writes branch configuration.
+    /// </summary>
+    Task<GitOperationResult> SetBranchUpstreamAsync(
+        string workingDirectory,
+        string branchName,
+        string remote,
+        CancellationToken cancellationToken = default) => Task.FromResult(new GitOperationResult(false, "원격 추적 설정이 지원되지 않습니다."));
     IReadOnlyList<string> DiscoverExternalReferencedGitRepos(string workingDirectory) => [];
     Task<int> GetUnpushedCommitCountAsync(
         string workingDirectory,
@@ -828,6 +837,37 @@ public sealed class GitService : IGitService
         return result.ExitCode == 0
             ? new GitOperationResult(true, $"{remote}에서 {refspec}을(를) 가져왔습니다.")
             : new GitOperationResult(false, FormatGitFailureMessage("Git fetch에 실패했습니다", result.StdErr, result.StdOut));
+    }
+
+    public async Task<GitOperationResult> SetBranchUpstreamAsync(
+        string workingDirectory,
+        string branchName,
+        string remote,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+        {
+            return new GitOperationResult(false, "작업 폴더를 찾을 수 없습니다.");
+        }
+
+        if (!IsSafeRemoteName(remote))
+        {
+            return new GitOperationResult(false, "원격 이름이 올바르지 않습니다.");
+        }
+
+        if (!TryValidateBranchName(branchName, allowHead: false, out var branch, out var branchError))
+        {
+            return new GitOperationResult(false, branchError);
+        }
+
+        var result = await RunGitAsync(
+            workingDirectory,
+            ["branch", $"--set-upstream-to={remote}/{branch}", branch],
+            GitWriteTimeoutMs,
+            cancellationToken);
+        return result.ExitCode == 0
+            ? new GitOperationResult(true, $"{branch} 브랜치가 {remote}/{branch}를 추적합니다.", BranchName: branch)
+            : new GitOperationResult(false, FormatGitFailureMessage("원격 추적을 설정하지 못했습니다", result.StdErr, result.StdOut));
     }
 
     public static bool IsSafeRemoteName(string? remote)

@@ -49,9 +49,15 @@ public sealed record AgentStartPlan(
     string? RemoteName,
     string BranchName,
     string WorktreeName,
-    /// <summary>Refspec fetched before creating the worktree (PR/MR head into refs/pylon/...); null for issues.</summary>
+    /// <summary>
+    /// Refspec fetched before creating the worktree (PR/MR head into refs/pylon/...); null for issues.
+    /// With <see cref="OnPrBranch"/> it brings the PR's branch into its remote-tracking ref.
+    /// </summary>
     string? FetchRefspec,
-    /// <summary>What the new branch is cut from: the PR head ref, or the default branch.</summary>
+    /// <summary>
+    /// What the new branch is cut from: the PR head ref, or the default branch.
+    /// With <see cref="OnPrBranch"/> it is the remote-tracking ref of the PR's branch (e.g. origin/feature).
+    /// </summary>
     string BaseRef,
     string? ExistingWorktreeId,
     string TargetPathPreview,
@@ -61,14 +67,24 @@ public sealed record AgentStartPlan(
     string? BlockReason,
     IReadOnlyList<WorkModel>? AvailableWorks = null,
     string? ExistingWorkId = null,
-    string? WorksRoot = null)
+    string? WorksRoot = null,
+    /// <summary>
+    /// The agent works on the PR's own head branch (a start from the PR traffic card), not on a new review
+    /// branch: <see cref="BranchName"/> is that branch and commits made there are commits on the PR.
+    /// </summary>
+    bool OnPrBranch = false,
+    /// <summary>The branch is already checked out in the project's own folder. The agent starts there and no worktree is involved.</summary>
+    bool InProjectRoot = false)
 {
     public bool CanStart => BlockReason is null && Project is not null && Agents.Count > 0;
     public IReadOnlyList<WorkModel> Works => AvailableWorks ?? [];
 
+    /// <summary>The agent starts in a folder that already exists (a registered worktree or the project folder). Nothing is created.</summary>
+    public bool ReusesFolder => ExistingWorktreeId is not null || InProjectRoot;
+
     public string PreviewPathFor(WorkModel? work)
     {
-        if (ExistingWorktreeId is not null)
+        if (ReusesFolder)
         {
             return TargetPathPreview;
         }
