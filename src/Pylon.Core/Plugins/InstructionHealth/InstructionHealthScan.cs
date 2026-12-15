@@ -136,9 +136,18 @@ public static class InstructionHealthScanner
         "venv", "__pycache__", ".wt", ".svn", ".hg", "target", "out", ".gradle", ".cache"
     };
 
-    public static async Task<IReadOnlyList<InstructionHealthTree>> ScanAsync(
+    /// <summary>
+    /// Always runs on the thread pool. The directory walk is synchronous, so without the hop it would run on
+    /// the caller's thread (the UI thread at startup and when the card opens) until the first git call.
+    /// </summary>
+    public static Task<IReadOnlyList<InstructionHealthTree>> ScanAsync(
         IReadOnlyList<InstructionHealthRoot> roots,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => ScanRootsAsync(roots, cancellationToken), cancellationToken);
+
+    private static async Task<IReadOnlyList<InstructionHealthTree>> ScanRootsAsync(
+        IReadOnlyList<InstructionHealthRoot> roots,
+        CancellationToken cancellationToken)
     {
         var trees = new List<InstructionHealthTree>();
         foreach (var root in roots)

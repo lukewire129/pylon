@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -236,6 +238,28 @@ public class InstructionHealthTests
     }
 
     [Fact]
+    public void The_scan_leaves_the_callers_thread_before_it_reads_any_folder()
+    {
+        using var dir = Temp();
+        File.WriteAllText(Path.Combine(dir.Path, "AGENTS.md"), "Keep answers short.\n");
+        var roots = new RecordingRoots([new InstructionHealthRoot("proj-thread", "pylon", dir.Path, null)]);
+        var callerThread = 0;
+        IReadOnlyList<InstructionHealthTree>? trees = null;
+        // A thread of its own, like the UI thread: the pool can never give its id to the scan.
+        var caller = new Thread(() =>
+        {
+            callerThread = Environment.CurrentManagedThreadId;
+            trees = InstructionHealthScanner.ScanAsync(roots).GetAwaiter().GetResult();
+        });
+        caller.Start();
+        caller.Join();
+
+        Assert.Single(trees!);
+        Assert.NotEmpty(roots.ReadOn);
+        Assert.DoesNotContain(callerThread, roots.ReadOn);
+    }
+
+    [Fact]
     public async Task Publish_writes_a_validated_summary_the_plugin_can_read()
     {
         using var dir = Temp();
@@ -396,6 +420,31 @@ public class InstructionHealthTests
             null,
             null,
             scripts ?? new InstructionScriptInfo(true, false, new HashSet<string>(StringComparer.Ordinal) { "lint" }));
+    }
+
+    /// <summary>Remembers which threads asked for the roots, which is where the scan starts reading.</summary>
+    private sealed class RecordingRoots(IReadOnlyList<InstructionHealthRoot> inner) : IReadOnlyList<InstructionHealthRoot>
+    {
+        public ConcurrentBag<int> ReadOn { get; } = [];
+
+        public int Count => inner.Count;
+
+        public InstructionHealthRoot this[int index]
+        {
+            get
+            {
+                ReadOn.Add(Environment.CurrentManagedThreadId);
+                return inner[index];
+            }
+        }
+
+        public IEnumerator<InstructionHealthRoot> GetEnumerator()
+        {
+            ReadOn.Add(Environment.CurrentManagedThreadId);
+            return inner.GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     private static TempDir Temp() => new();
