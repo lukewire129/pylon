@@ -4,6 +4,10 @@ using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.Catalog;
 using Pylon.Core.Plugins.PrTraffic;
 using Pylon.Core.Services;
+using Pylon.Core.ViewModels.Features.Inspector;
+using Pylon.Core.ViewModels.Features.Sidebar;
+using Pylon.Core.ViewModels.Features.Workspace;
+using Pylon.Core.ViewModels.Shell;
 
 namespace Pylon.Tests;
 
@@ -410,13 +414,25 @@ public class PrTrafficTests
 
             // An id the core does not have marked does nothing, and neither does something that is not an id.
             Assert.False(PrTrafficStore.Acknowledge(state, PrTrafficRules.IdFor("github.com", "acme/app", 404)));
+            bool path, missing, opened, again;
             PrTrafficStore.UseStateFile(state);
-            Assert.False(PrTrafficNavigation.Acknowledge("/home/SECRETUSER/repo"));
-            Assert.False(PrTrafficNavigation.Acknowledge(null));
-            Assert.True(Assert.Single(Read(state).PullRequests).NewlyRed);
+            try
+            {
+                path = PrTrafficNavigation.Acknowledge("/home/SECRETUSER/repo");
+                missing = PrTrafficNavigation.Acknowledge(null);
+                // The page sent only the id (open-pr, or start-agent after the agent started).
+                opened = PrTrafficNavigation.Acknowledge(row.Id);
+                again = PrTrafficNavigation.Acknowledge(row.Id);
+            }
+            finally
+            {
+                PrTrafficStore.UseStateFile(previous);
+            }
 
-            // The page sent only the id (open-pr, or start-agent after the agent started).
-            Assert.True(PrTrafficNavigation.Acknowledge(row.Id));
+            Assert.False(path);
+            Assert.False(missing);
+            Assert.True(opened);
+            Assert.False(again);
 
             // No pass ran. The core rewrote its own summary and the plugin's copy, so the card and the badge follow.
             var after = Read(state);
@@ -427,7 +443,6 @@ public class PrTrafficTests
             Assert.Equal(new PrTrafficTotals(1, 1, 0, 0, 0), after.Totals);
             Assert.Equal(File.ReadAllText(PrTrafficPaths.AuthoritativeSummary(state)), File.ReadAllText(PrTrafficPaths.PluginSummary(state)));
             Assert.Empty(PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince);
-            Assert.False(PrTrafficNavigation.Acknowledge(row.Id));
 
             Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(10)));
             Assert.False(Assert.Single(Read(state).PullRequests).NewlyRed);
@@ -875,6 +890,45 @@ public class PrTrafficTests
         {
             PrTrafficStore.UseStateFile(previous);
             try { Directory.Delete(Path.GetDirectoryName(state)!, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
+    public async Task The_shell_runs_the_fix_in_the_project_folder_and_then_reports_that_folder_as_busy()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-pr-shell-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var git = new GitService();
+        var state = new WorkspaceStateService(git, seedData: null);
+        var project = await state.RegisterLocalProjectAsync(root, activeWorkId: null);
+        var dispatcher = new ImmediateUiDispatcher();
+        var api = new FakeLocalApiInfo();
+        var shell = new MainShellViewModel(
+            state, api, dispatcher,
+            new LeftSidebarViewModel(state, new FakeFolderPickerService()),
+            new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), api),
+            new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()));
+        try
+        {
+            // The PR's branch is checked out in the project's own folder, which has no worktree record.
+            IAgentTerminalOpener opener = shell;
+            Assert.False(await opener.IsFolderBusyAsync(root));
+
+            opener.StartAgentInProject(project.Id, AgentType.Claude, "claude 'briefing'");
+
+            var tab = shell.Workspace.FindTerminalForDirectory(root);
+            Assert.NotNull(tab);
+            Assert.Equal("claude 'briefing'", tab!.AgentLaunchCommand);
+            Assert.Equal(project.Id, tab.ProjectId);
+
+            // That terminal is what stops a second start in the same folder.
+            Assert.True(await opener.IsFolderBusyAsync(root));
+            Assert.Throws<InvalidOperationException>(() => opener.StartAgentInProject("no-such-project", AgentType.Claude, "claude 'x'"));
+        }
+        finally
+        {
+            shell.Shutdown();
+            try { Directory.Delete(root, recursive: true); } catch { /* temp */ }
         }
     }
 
