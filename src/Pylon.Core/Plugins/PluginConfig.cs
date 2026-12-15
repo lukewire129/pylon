@@ -20,7 +20,12 @@ public static class PluginConfig
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var field in manifest.ConfigFields)
         {
-            values[field.Key] = field.Type == PluginConfigFieldType.List ? "[]" : field.Default ?? string.Empty;
+            values[field.Key] = field.Type switch
+            {
+                PluginConfigFieldType.List => "[]",
+                PluginConfigFieldType.Boolean => string.Equals(field.Default, "true", StringComparison.OrdinalIgnoreCase) ? "true" : "false",
+                _ => field.Default ?? string.Empty
+            };
         }
 
         var path = FilePath(dataDirectory, manifest.Id);
@@ -58,6 +63,8 @@ public static class PluginConfig
                 {
                     JsonValueKind.String => el.GetString() ?? string.Empty,
                     JsonValueKind.Number => el.GetRawText(),
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
                     JsonValueKind.Array => string.Join('\n', el.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString())),
                     _ => values[field.Key]
                 };
@@ -109,6 +116,8 @@ public static class PluginConfig
                 {
                     JsonValueKind.String => prop.Value.GetString() ?? string.Empty,
                     JsonValueKind.Number => prop.Value.GetRawText(),
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
                     JsonValueKind.Array => string.Join('\n', prop.Value.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString())),
                     _ => string.Empty
                 };
@@ -148,6 +157,8 @@ public static class PluginConfig
         {
             case PluginConfigFieldType.Number:
                 return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? JsonValue.Create(n) : null;
+            case PluginConfigFieldType.Boolean:
+                return JsonValue.Create(string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase));
             case PluginConfigFieldType.Lines:
                 var lines = new JsonArray();
                 foreach (var line in raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -238,6 +249,14 @@ public static class PluginConfig
                     break;
                 case PluginConfigFieldType.Select:
                     if (!field.Options.Contains(raw, StringComparer.Ordinal))
+                    {
+                        errors[errorKey] = $"{field.Label}의 값이 올바르지 않습니다.";
+                    }
+
+                    break;
+                case PluginConfigFieldType.Boolean:
+                    if (!string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase))
                     {
                         errors[errorKey] = $"{field.Label}의 값이 올바르지 않습니다.";
                     }
