@@ -277,7 +277,36 @@
                             </ItemsControl>
                         </Border>
 
-                        <!-- Section 2: Scratch folder -->
+                        <!-- Section 2: Default agent -->
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,10"
+                                Margin="0,0,0,12">
+                            <DockPanel>
+                                <ComboBox DockPanel.Dock="Right"
+                                          Width="170"
+                                          VerticalAlignment="Center"
+                                          ItemsSource="{Binding DefaultAgentOptions}"
+                                          SelectedItem="{Binding SelectedDefaultAgentOption, Mode=TwoWay}"
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.AutomationId="SettingsDefaultAgentComboBox" />
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="기본 에이전트"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="낙서장을 열 때 사용할 기본 에이전트입니다. '매번 선택'이면 열 때마다 고를 수 있습니다."
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,3,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Section 3: Scratch folder -->
                         <Border Background="{DynamicResource AppCanvasBrush}"
                                 BorderBrush="{DynamicResource AppBorderBrush}"
                                 BorderThickness="1"

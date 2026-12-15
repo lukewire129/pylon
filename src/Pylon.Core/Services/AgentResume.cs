@@ -22,20 +22,53 @@ public static class AgentResume
 
     public static Launch For(ProjectModel project, IWorktreeContextService contexts, string? userProfile = null) =>
         ScratchFolder.IsScratch(project.RootPath)
-            ? ForScratch(project.RootPath, userProfile)
+            ? ForScratch(project, contexts, userProfile)
             : Decide(project.RunEnded, project.RunAgentType, project.ResumableSessionId, $"proj-{project.Id}", contexts);
 
     /// <summary>
-    /// A scratch pad is a place to talk, so it always starts the agent: the folder's most recently touched Claude
-    /// conversation (the chat card and the terminal share it) is resumed, a fresh one starts when there is none.
+    /// A scratch pad is a place to talk, so it starts its configured agent (stored in .memory/bot.json):
+    /// for Claude, the folder's most recently touched conversation is resumed or a fresh one starts;
+    /// for Codex/Agy/Copilot, a recorded Pylon session is resumed if available or a fresh one starts;
+    /// for "shell", a plain terminal opens.
     /// Only for Pylon-made scratch folders; a code folder never picks up "the latest conversation" (see Decide).
     /// </summary>
-    private static Launch ForScratch(string folder, string? userProfile)
+    private static Launch ForScratch(ProjectModel project, IWorktreeContextService contexts, string? userProfile)
     {
-        var latest = ClaudeSessionCatalog.List(folder, userProfile, max: 1).FirstOrDefault();
-        return latest is null
-            ? new Launch(AgentTypeMetadata.GetDefaultLaunchCommand(AgentType.Claude, "scratch"), null)
-            : new Launch(AgentTypeMetadata.GetResumeLaunchCommand(AgentType.Claude, latest.Id), latest.Id);
+        var folder = project.RootPath;
+        var configuredAgent = ScratchFolder.ReadInfo(folder)?.Agent?.Trim();
+        if (CardOpenRules.IsShell(configuredAgent))
+        {
+            return Launch.PlainTerminal;
+        }
+
+        if (!AgentTypeMetadata.TryParseAgentType(configuredAgent, out var agentType))
+        {
+            agentType = AgentType.Claude;
+        }
+
+        if (agentType == AgentType.ScriptOnly)
+        {
+            return Launch.PlainTerminal;
+        }
+
+        if (agentType == AgentType.Claude)
+        {
+            var latest = ClaudeSessionCatalog.List(folder, userProfile, max: 1).FirstOrDefault();
+            return latest is null
+                ? new Launch(AgentTypeMetadata.GetDefaultLaunchCommand(AgentType.Claude, "scratch"), null)
+                : new Launch(AgentTypeMetadata.GetResumeLaunchCommand(AgentType.Claude, latest.Id), latest.Id);
+        }
+
+        if (!project.RunEnded && !string.IsNullOrWhiteSpace(project.ResumableSessionId))
+        {
+            var resumable = AgentSessionLocator.ResolveResumable(agentType, project.ResumableSessionId, $"proj-{project.Id}", contexts);
+            if (resumable is not null)
+            {
+                return new Launch(AgentTypeMetadata.GetResumeLaunchCommand(agentType, resumable), resumable);
+            }
+        }
+
+        return new Launch(AgentTypeMetadata.GetDefaultLaunchCommand(agentType, "scratch"), null);
     }
 
     private static Launch Decide(bool ended, AgentType? agent, string? recordedSessionId, string contextKey, IWorktreeContextService contexts)

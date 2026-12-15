@@ -1703,7 +1703,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 Workspace.ActiveTab?.TabKey,
                 Workspace.HasSplitTab ? Workspace.SplitTab?.TabKey : null,
                 Workspace.HasSplitTab ? Workspace.SplitOrientation.ToString() : null,
-                _scratchRootPath);
+                _scratchRootPath,
+                _defaultAgent);
 
             _workspaceState.PersistState(uiState);
         }

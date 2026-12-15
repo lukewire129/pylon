@@ -94,6 +94,13 @@ public partial class MainWindow : FluentWindow
                 System.Windows.MessageBoxButton.YesNo,
                 System.Windows.MessageBoxImage.Question,
                 System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
+        _viewModel.PickAgentForScratch = () =>
+        {
+            var dialog = new AgentPickerDialogWindow(this);
+            return dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.SelectedAgentKey)
+                ? (dialog.SelectedAgentKey, dialog.RememberAsDefault)
+                : null;
+        };
         if (App.Automations is { } automations)
         {
             // Asked from the automation loop's thread, or from the sidebar menu on this one.
