@@ -426,6 +426,55 @@ public class UsageLedgerTests
         }
     }
 
+    [Fact]
+    public async Task Publishes_run_one_at_a_time_and_the_newest_request_runs_last()
+    {
+        var gate = new UsageLedgerPublishGate();
+        var ran = new List<int>();
+        var overlapped = false;
+        var active = 0;
+        using var firstStarted = new ManualResetEventSlim(false);
+        using var releaseFirst = new ManualResetEventSlim(false);
+        var wait = TimeSpan.FromSeconds(10);
+
+        void Record(int number)
+        {
+            if (Interlocked.Increment(ref active) != 1)
+            {
+                overlapped = true;
+            }
+
+            lock (ran)
+            {
+                ran.Add(number);
+            }
+
+            Interlocked.Decrement(ref active);
+        }
+
+        _ = gate.Request(() =>
+        {
+            firstStarted.Set();
+            releaseFirst.Wait(wait);
+            Record(1);
+        });
+        Assert.True(firstStarted.Wait(wait));
+
+        // Three more arrive while the first is still reading. Only the newest of them is worth running.
+        _ = gate.Request(() => Record(2));
+        _ = gate.Request(() => Record(3));
+        var drained = gate.Request(() => Record(4));
+        releaseFirst.Set();
+        await drained.WaitAsync(wait);
+        Assert.Equal(new[] { 1, 4 }, ran);
+
+        // A pass that throws does not block the next one, and the gate runs again once it is idle.
+        await gate.Request(() => throw new InvalidOperationException("scan failed")).WaitAsync(wait);
+        await gate.Request(() => Record(5)).WaitAsync(wait);
+        Assert.Equal(new[] { 1, 4, 5 }, ran);
+        Assert.False(overlapped);
+    }
+
     private static string Response(string timestamp, string messageId, string requestId, long input, long output) =>
         "{\"timestamp\":\"" + timestamp + "\",\"requestId\":\"" + requestId + "\",\"message\":{\"id\":\"" + messageId +
         "\",\"usage\":{\"input_tokens\":" + input + ",\"output_tokens\":" + output + "}}}";

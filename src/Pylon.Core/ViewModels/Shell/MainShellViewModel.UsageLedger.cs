@@ -5,6 +5,8 @@ namespace Pylon.Core.ViewModels.Shell;
 
 public sealed partial class MainShellViewModel
 {
+    private readonly UsageLedgerPublishGate _usageLedgerPublishes = new();
+
     /// <summary>
     /// Refreshes the summary the usage card reads. Quota numbers are copied from snapshots the app
     /// already holds. This does not read credential files and does not call a usage endpoint.
@@ -27,7 +29,8 @@ public sealed partial class MainShellViewModel
                 string.IsNullOrWhiteSpace(snapshot.PlanName) ? null : snapshot.PlanName.Trim()))
             .ToList();
         var places = CaptureUsageLedgerPlaces();
-        _ = Task.Run(() =>
+        // One scan at a time. The gate keeps only the newest waiting request, so the last quota numbers win.
+        _ = _usageLedgerPublishes.Request(() =>
         {
             try
             {
