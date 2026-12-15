@@ -1,9 +1,11 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Windows;
 using Pylon.Core.ViewModels.Features.Sidebar;
@@ -304,6 +306,7 @@ public partial class LeftSidebarView : UserControl
             var unpinItem = new MenuItem { Header = "고정 해제" };
             unpinItem.Click += (_, _) => sidebar.RequestScratchPinChange(project, null);
             menu.Items.Add(unpinItem);
+            AddAutomationItems(menu, project);
             return;
         }
 
@@ -317,6 +320,101 @@ public partial class LeftSidebarView : UserControl
             }
         };
         menu.Items.Add(pinItem);
+    }
+
+    // A pinned pad is a bot: its automations (files in its automations folder) are listed here.
+    private static void AddAutomationItems(ContextMenu menu, ProjectModel bot)
+    {
+        if (App.Automations is not { } automations)
+        {
+            return;
+        }
+
+        IReadOnlyList<AutomationInfo> list;
+        try
+        {
+            list = automations.List(bot.RootPath);
+        }
+        catch
+        {
+            return; // the menu must open even when the folder cannot be read
+        }
+
+        menu.Items.Add(new Separator());
+        var root = new MenuItem { Header = list.Count == 0 ? "자동화" : $"자동화 ({list.Count})" };
+        if (list.Count == 0)
+        {
+            root.Items.Add(new MenuItem { Header = "아직 없습니다. 봇에게 \"매일 9시에 …해 줘\"라고 말해 보세요.", IsEnabled = false });
+        }
+
+        foreach (var info in list)
+        {
+            var definition = info.Definition;
+            var item = new MenuItem { Header = $"{definition.Name} · {info.StatusText}" };
+            if (!definition.IsValid)
+            {
+                item.IsEnabled = false;
+                root.Items.Add(item);
+                continue;
+            }
+
+            item.Items.Add(new MenuItem { Header = $"{definition.Schedule.Describe()} · {definition.PermissionText}", IsEnabled = false });
+
+            var runNow = new MenuItem { Header = "지금 실행", IsEnabled = !info.IsRunning };
+            runNow.Click += (_, _) => _ = Task.Run(() => automations.RunNowAsync(bot, definition.Name));
+            item.Items.Add(runNow);
+
+            if (info.IsApproved)
+            {
+                var off = new MenuItem { Header = "끄기" };
+                off.Click += (_, _) => automations.Disable(definition);
+                item.Items.Add(off);
+            }
+            else
+            {
+                var on = new MenuItem { Header = "켜기…" };
+                on.Click += (_, _) => automations.RequestApproval(bot, definition);
+                item.Items.Add(on);
+            }
+
+            if (info.LastRunFile is { } runFile)
+            {
+                var when = info.LastRunAt?.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture);
+                var last = new MenuItem { Header = $"최근 결과 열기 ({info.LastResult} · {when})" };
+                last.Click += (_, _) => OpenWithShell(runFile);
+                item.Items.Add(last);
+            }
+
+            root.Items.Add(item);
+        }
+
+        root.Items.Add(new Separator());
+        var openFolder = new MenuItem { Header = "자동화 폴더 열기" };
+        openFolder.Click += (_, _) =>
+        {
+            try
+            {
+                OpenWithShell(Directory.CreateDirectory(AutomationFiles.FolderOf(bot.RootPath)).FullName);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Nothing to open.
+            }
+        };
+        root.Items.Add(openFolder);
+        menu.Items.Add(root);
+    }
+
+    private static void OpenWithShell(string path)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch
+        {
+            // No program for it, or the file is gone.
+        }
     }
 
     private void OnProjectButtonContextMenuOpening(object sender, ContextMenuEventArgs e)

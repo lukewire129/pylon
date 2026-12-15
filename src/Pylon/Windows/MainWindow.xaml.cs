@@ -74,6 +74,16 @@ public partial class MainWindow : FluentWindow
                 System.Windows.MessageBoxButton.YesNo,
                 System.Windows.MessageBoxImage.Question,
                 System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
+        if (App.Automations is { } automations)
+        {
+            // Asked from the automation loop's thread, or from the sidebar menu on this one.
+            automations.ConfirmApproval = (title, message) => Dispatcher.Invoke(() =>
+                System.Windows.MessageBox.Show(this, message, title,
+                    System.Windows.MessageBoxButton.YesNo,
+                    System.Windows.MessageBoxImage.Question,
+                    System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes);
+        }
+
         _viewModel.NotifyWorkspaceCleanup = (title, message) =>
             System.Windows.MessageBox.Show(this, message, title,
                 System.Windows.MessageBoxButton.OK,

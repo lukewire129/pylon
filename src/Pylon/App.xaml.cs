@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Threading;
 using Pylon.Adapters;
+using Pylon.Core.Automation;
 using Pylon.Windows;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
@@ -54,6 +55,10 @@ public partial class App : Application
     public static PluginSidebarViewModel? PluginSidebar { get; private set; }
     public static IAgentStartService? AgentStart { get; private set; }
     public static IPluginService? Plugins { get; private set; }
+
+    /// <summary>Bot automations (scheduled unattended runs of pinned scratch pads). Null in a smoke test.</summary>
+    public static BotAutomationService? Automations { get; private set; }
+    private readonly CancellationTokenSource _automationCts = new();
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -129,6 +134,33 @@ public partial class App : Application
                 });
             }
 
+            if (!isSmokeTest)
+            {
+                var automations = _host.Services.GetRequiredService<BotAutomationService>();
+                Automations = automations;
+                var stop = _automationCts.Token;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        // Twice a minute is fine for schedules given to the minute; the first look waits for startup to settle.
+                        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+                        while (await timer.WaitForNextTickAsync(stop))
+                        {
+                            await automations.TickAsync(stop);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // App is closing.
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"Automation loop stopped: {ex.Message}");
+                    }
+                });
+            }
+
             try
             {
                 (_host.Services.GetRequiredService<IPylonPluginInstallerService>() as PylonPluginInstallerService)?.EnsureHookScript();
@@ -191,6 +223,8 @@ public partial class App : Application
 
     protected override async void OnExit(ExitEventArgs e)
     {
+        try { _automationCts.Cancel(); } catch { /* already disposed */ }
+
         if (_host is not null)
         {
             try
@@ -289,6 +323,9 @@ public partial class App : Application
             stateFilePath: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins.json"),
             devPluginsDirectory: devPluginsDir));
         services.AddSingleton<PluginSidebarViewModel>();
+        services.AddSingleton(sp => new BotAutomationService(
+            sp.GetRequiredService<IWorkspaceStateService>(),
+            new AutomationStore(pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "automations.json"))));
         services.AddSingleton<IAgentStartService>(sp => new AgentStartService(
             sp.GetRequiredService<IWorkspaceStateService>(),
             sp.GetRequiredService<IGitService>(),
