@@ -226,10 +226,20 @@ public static class AttentionQueueSchema
                 group => group.OrderBy(record => record.At).ToList(),
                 StringComparer.Ordinal);
 
+        // Several terminals can run agents in one folder, and the folder's status is the most urgent of them.
+        // So a wait is read from every hook of the folder, not only from the session that reported last.
+        var byPlace = records
+            .Where(record => PlaceKey(record.WorktreeId, record.ProjectId).Length > 0)
+            .GroupBy(record => PlaceKey(record.WorktreeId, record.ProjectId), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => group.OrderBy(record => record.At).ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
         var drafts = new List<Draft>();
         foreach (var run in runs)
         {
-            if (TryDraft(run, byKey, out var draft))
+            if (TryDraft(run, byKey, byPlace, out var draft))
             {
                 drafts.Add(draft);
             }
@@ -262,36 +272,66 @@ public static class AttentionQueueSchema
     }
 
     /// <summary>
-    /// The current waiting stretch for one session: the event that is still in force, and when that stretch started.
-    /// A later running, finished, or idle hook ends the stretch. An older <c>blocked</c> does not keep labeling a new wait.
+    /// The wait that is still in force in one folder: the waiting hook that labels it, and when that wait started.
+    /// <paramref name="ordered"/> holds every hook of the folder, oldest first. A record's status is the folder's
+    /// status after that hook, which is the most urgent of its terminals. So a session that asked and has not
+    /// reported since is still waiting, even when another session in the same folder reported later.
+    /// A hook that leaves the folder running, finished, or idle ends every wait. An older <c>blocked</c> does not
+    /// keep labeling a new wait. With two sessions waiting, a <c>blocked</c> one wins, then the older one.
     /// </summary>
-    public static (string? Event, DateTimeOffset? Since) CurrentWait(IReadOnlyList<HookTrackingRecord> ordered)
+    public static (HookTrackingRecord? Hook, DateTimeOffset? Since) CurrentWait(IReadOnlyList<HookTrackingRecord> ordered)
     {
-        string? evt = null;
-        DateTimeOffset? since = null;
+        var waiters = new Dictionary<string, (HookTrackingRecord Hook, DateTimeOffset Since)>(StringComparer.Ordinal);
         foreach (var record in ordered)
         {
             if (record.Status == SessionJournalSchema.StatusWaiting)
             {
-                since ??= record.At;
-                evt = record.Event;
+                if (IsWaitEvent(record.Event))
+                {
+                    var since = waiters.TryGetValue(record.SessionKey, out var earlier) ? earlier.Since : record.At;
+                    waiters[record.SessionKey] = (record, since);
+                }
+                else
+                {
+                    // This session moved on. The folder is still waiting because of another one.
+                    waiters.Remove(record.SessionKey);
+                }
             }
             else if (record.Status is SessionJournalSchema.StatusRunning
                 or SessionJournalSchema.StatusCompleted
                 or SessionJournalSchema.StatusFailed
                 or SessionJournalSchema.StatusIdle)
             {
-                since = null;
-                evt = null;
+                waiters.Clear();
             }
         }
 
-        return (evt, since);
+        if (waiters.Count == 0)
+        {
+            return (null, null);
+        }
+
+        var first = waiters.Values
+            .OrderBy(waiter => IsBlocked(waiter.Hook.Event) ? 0 : 1)
+            .ThenBy(waiter => waiter.Since)
+            .First();
+        return (first.Hook, first.Since);
     }
+
+    private static bool IsWaitEvent(string? evt) =>
+        AgentRunRules.NextStatus(AgentRunRules.NormalizeEvent(evt), WorktreeRunStatus.Idle) == WorktreeRunStatus.Waiting;
+
+    private static bool IsBlocked(string? evt) => string.Equals(evt, "blocked", StringComparison.OrdinalIgnoreCase);
+
+    private static string PlaceKey(string? worktreeId, string? projectId) =>
+        !string.IsNullOrWhiteSpace(worktreeId) ? "w:" + worktreeId.Trim()
+        : !string.IsNullOrWhiteSpace(projectId) ? "p:" + projectId.Trim()
+        : "";
 
     private static bool TryDraft(
         AttentionQueueSource run,
         Dictionary<string, List<HookTrackingRecord>> byKey,
+        Dictionary<string, List<HookTrackingRecord>> byPlace,
         out Draft draft)
     {
         draft = null!;
@@ -313,16 +353,25 @@ public static class AttentionQueueSchema
 
         byKey.TryGetValue(key, out var history);
         history ??= [];
-        var (evt, waitSince) = CurrentWait(history);
         string kind;
         DateTimeOffset? since;
+        var liveSummary = run.Summary;
         var failed = run.Status == WorktreeRunStatus.Failed;
         if (run.Status == WorktreeRunStatus.Waiting)
         {
-            kind = string.Equals(evt, "blocked", StringComparison.OrdinalIgnoreCase)
+            byPlace.TryGetValue(PlaceKey(run.WorktreeId, run.ProjectId), out var placeHistory);
+            var (hook, waitSince) = CurrentWait(placeHistory ?? []);
+            kind = IsBlocked(hook?.Event)
                 ? AttentionQueueKinds.Permission
                 : AttentionQueueKinds.Input;
             since = waitSince;
+            if (hook is not null && !string.Equals(hook.SessionKey, key, StringComparison.Ordinal))
+            {
+                // Another terminal in the folder reported after the one that is waiting.
+                // The line shown is the waiting session's own, not the later one.
+                liveSummary = hook.Summary;
+                history = byKey.TryGetValue(hook.SessionKey, out var waiterHistory) ? waiterHistory : [];
+            }
         }
         else if (run.NeedsReview && AgentReviewRules.IsDone(run.Status))
         {
@@ -335,7 +384,7 @@ public static class AttentionQueueSchema
             return false;
         }
 
-        var rawSummary = FirstSummary(run.Summary, history);
+        var rawSummary = FirstSummary(liveSummary, history);
         draft = new Draft(
             key,
             NullIfBlank(run.WorktreeId),

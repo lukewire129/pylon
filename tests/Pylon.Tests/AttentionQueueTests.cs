@@ -39,6 +39,55 @@ public class AttentionQueueTests
     }
 
     [Fact]
+    public void Another_terminal_in_the_same_folder_does_not_relabel_the_wait()
+    {
+        // Two terminals run agents in one worktree. The worktree keeps the most urgent status,
+        // and its session id and summary follow whichever terminal reported last.
+        var worktree = new WorktreeModel(
+            "wt-feature", "proj-1", "work-1", "feature", "feature", "", "", "", WorkStatus.InProgress, 0, 0, true);
+        var records = new List<HookTrackingRecord>();
+        void Hook(string evt, string session, int minutes, string? summary = null)
+        {
+            var facts = AgentHookFacts.From(evt, "claude", session, null, summary, Noon.AddMinutes(minutes), "term-" + session);
+            var updated = AgentRunRules.Apply(worktree, facts);
+            if (!Equals(updated, worktree))
+            {
+                worktree = updated;
+                records.Add(HookTracking.FromWorktree(worktree, "pylon", facts)!);
+            }
+        }
+
+        AttentionQueueSummary Queue() => AttentionQueueSchema.Build(
+            AttentionQueueStore.ToSources([new ProjectModel("proj-1", "pylon", "", "main", "", true)], [worktree]),
+            records,
+            Noon);
+
+        Hook("prompt_submit", "sess-a", -50);
+        Hook("prompt_submit", "sess-b", -45);
+        Hook("blocked", "sess-a", -30, "Allow the tool?");
+        Hook("stop", "sess-b", -10, "B finished its part");
+        Assert.Equal(WorktreeRunStatus.Waiting, worktree.RunStatus);
+        Assert.Equal("sess-b", worktree.RunSessionId);
+
+        var blocked = Assert.Single(Queue().Items);
+        Assert.Equal(AttentionQueueKinds.Permission, blocked.Kind);
+        Assert.Equal(Noon.AddMinutes(-30), blocked.Since);
+        Assert.Equal("Allow the tool?", blocked.Summary);
+
+        // B asks too, then A is answered. The folder still waits, now for B's question only.
+        Hook("notification", "sess-b", -8, "Which file?");
+        Hook("prompt_submit", "sess-a", -5);
+        Assert.Equal(WorktreeRunStatus.Waiting, worktree.RunStatus);
+        var asked = Assert.Single(Queue().Items);
+        Assert.Equal(AttentionQueueKinds.Input, asked.Kind);
+        Assert.Equal(Noon.AddMinutes(-8), asked.Since);
+        Assert.Equal("Which file?", asked.Summary);
+
+        Hook("prompt_submit", "sess-b", -2);
+        Assert.Empty(Queue().Items);
+    }
+
+    [Fact]
     public void Finished_runs_are_queued_only_while_they_still_need_review()
     {
         var unseen = Build(Run(WorktreeRunStatus.Completed, needsReview: true, completedAt: Noon.AddHours(-2), summary: ""));
