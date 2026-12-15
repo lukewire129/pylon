@@ -129,7 +129,21 @@ public partial class PluginCardView : UserControl
             theme.ThemeChanged -= OnThemeChanged;
         }
 
-        CardWebView.Dispose();
+        try
+        {
+            if (CardWebView.CoreWebView2 is { } core)
+            {
+                core.NavigationStarting -= OnNavigationStarting;
+                core.NewWindowRequested -= OnNewWindowRequested;
+                core.WebMessageReceived -= OnWebMessageReceived;
+            }
+
+            CardWebView.Dispose();
+        }
+        catch
+        {
+            // Ignore shutdown disposal races.
+        }
     }
 
     private void InitializeWhenShown()
@@ -199,6 +213,11 @@ public partial class PluginCardView : UserControl
 
             core.SetVirtualHostNameToFolderMapping(_hostName, _info.PluginDirectory, CoreWebView2HostResourceAccessKind.DenyCors);
             await core.AddScriptToExecuteOnDocumentCreatedAsync(BridgeScript);
+            if (_closed)
+            {
+                return;
+            }
+
             core.NavigationStarting += OnNavigationStarting;
             core.NewWindowRequested += OnNewWindowRequested;
             core.WebMessageReceived += OnWebMessageReceived;
@@ -236,7 +255,10 @@ public partial class PluginCardView : UserControl
         }
         catch (Exception ex)
         {
-            ShowError($"카드를 불러올 수 없습니다: {ex.Message}");
+            if (!_closed)
+            {
+                ShowError($"카드를 불러올 수 없습니다: {ex.Message}");
+            }
         }
     }
 

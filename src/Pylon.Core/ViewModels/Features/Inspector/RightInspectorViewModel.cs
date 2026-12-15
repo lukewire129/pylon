@@ -143,6 +143,44 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     private readonly Dictionary<string, bool> _worktreeRunExpandedStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (DateTimeOffset LoadedAt, IReadOnlyList<GitFileChange> Changes, IReadOnlyList<FileTreeNode> Tree, GitRemoteHostKind RemoteHost)> _directorySnapshotCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan DirectoryCacheTtl = TimeSpan.FromSeconds(15);
+    private const int MaxDirectorySnapshotCacheEntries = 24;
+
+    private void PruneDirectorySnapshotCache(DateTimeOffset now)
+    {
+        List<string>? expiredKeys = null;
+        foreach (var pair in _directorySnapshotCache)
+        {
+            if ((now - pair.Value.LoadedAt) > DirectoryCacheTtl)
+            {
+                expiredKeys ??= new List<string>();
+                expiredKeys.Add(pair.Key);
+            }
+        }
+
+        if (expiredKeys is not null)
+        {
+            foreach (var key in expiredKeys)
+            {
+                _directorySnapshotCache.Remove(key);
+            }
+        }
+
+        if (_directorySnapshotCache.Count <= MaxDirectorySnapshotCacheEntries)
+        {
+            return;
+        }
+
+        var overflow = _directorySnapshotCache.Count - MaxDirectorySnapshotCacheEntries;
+        var oldestKeys = _directorySnapshotCache
+            .OrderBy(pair => pair.Value.LoadedAt)
+            .Take(overflow)
+            .Select(pair => pair.Key)
+            .ToList();
+        foreach (var key in oldestKeys)
+        {
+            _directorySnapshotCache.Remove(key);
+        }
+    }
 
     private static readonly BotRolePreset[] SpecialistBotRolePresets =
     [
@@ -2117,35 +2155,39 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         bool bypassCache = false)
     {
         var cacheKey = $"{targetId}|{path}";
-        if (!bypassCache &&
-            _directorySnapshotCache.TryGetValue(cacheKey, out var cached) &&
-            (DateTimeOffset.UtcNow - cached.LoadedAt) <= DirectoryCacheTtl)
+        var now = DateTimeOffset.UtcNow;
+        if (!bypassCache && _directorySnapshotCache.TryGetValue(cacheKey, out var cached))
         {
-            CancelPendingOperations(waitTimeoutMs: 0);
-            _activeTargetId = targetId;
-            _activeTargetIsRealPath = isRealPath;
-            ActiveTargetName = name;
-            ActiveTargetBranch = branch;
-            ActiveTargetPath = path;
-            IsLoading = false;
-            ErrorMessage = null;
-
-            ChangedFiles.Clear();
-            foreach (var item in cached.Changes)
+            if ((now - cached.LoadedAt) <= DirectoryCacheTtl)
             {
-                ChangedFiles.Add(item);
+                CancelPendingOperations(waitTimeoutMs: 0);
+                _activeTargetId = targetId;
+                _activeTargetIsRealPath = isRealPath;
+                ActiveTargetName = name;
+                ActiveTargetBranch = branch;
+                ActiveTargetPath = path;
+                IsLoading = false;
+                ErrorMessage = null;
+
+                ChangedFiles.Clear();
+                foreach (var item in cached.Changes)
+                {
+                    ChangedFiles.Add(item);
+                }
+
+                FileTree.Clear();
+                foreach (var node in cached.Tree)
+                {
+                    FileTree.Add(node);
+                }
+
+                HasNoChanges = ChangedFiles.Count == 0;
+                HasNoFiles = FileTree.Count == 0;
+                ApplyRemoteHostKind(cached.RemoteHost);
+                return;
             }
 
-            FileTree.Clear();
-            foreach (var node in cached.Tree)
-            {
-                FileTree.Add(node);
-            }
-
-            HasNoChanges = ChangedFiles.Count == 0;
-            HasNoFiles = FileTree.Count == 0;
-            ApplyRemoteHostKind(cached.RemoteHost);
-            return;
+            _directorySnapshotCache.Remove(cacheKey);
         }
 
         using var cts = new CancellationTokenSource();
@@ -2236,7 +2278,9 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             {
                 _workspaceState.UpdateProjectRemoteSync(targetId, syncStatusTask.Result.AheadCount, syncStatusTask.Result.BehindCount);
             }
-            _directorySnapshotCache[cacheKey] = (DateTimeOffset.UtcNow, changesTask.Result, treeTask.Result, remoteHostTask.Result);
+            var cachedAt = DateTimeOffset.UtcNow;
+            _directorySnapshotCache[cacheKey] = (cachedAt, changesTask.Result, treeTask.Result, remoteHostTask.Result);
+            PruneDirectorySnapshotCache(cachedAt);
         }
         catch (OperationCanceledException)
         {

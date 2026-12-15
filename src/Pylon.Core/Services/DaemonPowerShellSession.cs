@@ -465,6 +465,9 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
             }
         }
 
+        NamedPipeClientStream? pipe = null;
+        StreamWriter? writer = null;
+        StreamReader? reader = null;
         try
         {
             var ready = _ensureDaemonRunning(CancellationToken.None).GetAwaiter().GetResult();
@@ -474,15 +477,15 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 return;
             }
 
-            var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             pipe.Connect(3000);
 
-            var writer = new StreamWriter(pipe, PylonTerminalDaemonProtocol.Utf8NoBom, bufferSize: 4096, leaveOpen: true)
+            writer = new StreamWriter(pipe, PylonTerminalDaemonProtocol.Utf8NoBom, bufferSize: 4096, leaveOpen: true)
             {
                 AutoFlush = true,
                 NewLine = "\n"
             };
-            var reader = new StreamReader(pipe, PylonTerminalDaemonProtocol.Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
+            reader = new StreamReader(pipe, PylonTerminalDaemonProtocol.Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
 
             var attachReq = new DaemonClientMessage(
                 "attach_or_create",
@@ -498,7 +501,10 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
             var responseLine = reader.ReadLine();
             if (string.IsNullOrWhiteSpace(responseLine))
             {
-                pipe.Dispose();
+                DisposeTransientPipe(reader, writer, pipe);
+                reader = null;
+                writer = null;
+                pipe = null;
                 StartFallbackSession();
                 return;
             }
@@ -506,23 +512,34 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
             var response = JsonSerializer.Deserialize<DaemonServerMessage>(responseLine, PylonTerminalDaemonProtocol.JsonOptions);
             if (response is null || !string.Equals(response.Type, "attached", StringComparison.OrdinalIgnoreCase))
             {
-                pipe.Dispose();
+                DisposeTransientPipe(reader, writer, pipe);
+                reader = null;
+                writer = null;
+                pipe = null;
                 StartFallbackSession();
                 return;
             }
 
+            StreamReader activeReader;
             CancellationToken readToken;
             lock (_sync)
             {
                 if (_closed)
                 {
-                    pipe.Dispose();
+                    DisposeTransientPipe(reader, writer, pipe);
+                    reader = null;
+                    writer = null;
+                    pipe = null;
                     return;
                 }
 
                 _pipe = pipe;
                 _writer = writer;
                 _reader = reader;
+                activeReader = reader;
+                pipe = null;
+                writer = null;
+                reader = null;
                 _readCts = new CancellationTokenSource();
                 readToken = _readCts.Token;
                 _isRunning = response.IsRunning ?? true;
@@ -538,7 +555,7 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 OutputReceived?.Invoke(this, response.Replay);
             }
 
-            _ = Task.Run(() => ReadLoopAsync(reader, readToken), CancellationToken.None);
+            _ = Task.Run(() => ReadLoopAsync(activeReader, readToken), CancellationToken.None);
 
             int pendingCols;
             int pendingRows;
@@ -555,8 +572,16 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
         }
         catch
         {
+            DisposeTransientPipe(reader, writer, pipe);
             StartFallbackSession();
         }
+    }
+
+    private static void DisposeTransientPipe(StreamReader? reader, StreamWriter? writer, NamedPipeClientStream? pipe)
+    {
+        try { reader?.Dispose(); } catch { }
+        try { writer?.Dispose(); } catch { }
+        try { pipe?.Dispose(); } catch { }
     }
 
     public async Task SendInputAsync(string data)

@@ -256,18 +256,37 @@ public static class WorktreeBootstrapService
                 return new WorktreeSetupRunResult(false, -1, "셋업 프로세스를 시작하지 못했습니다.");
             }
 
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            try
+            {
+                var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+                var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
 
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            var stdout = (await stdoutTask.ConfigureAwait(false)).Trim();
-            var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                var stdout = (await stdoutTask.ConfigureAwait(false)).Trim();
+                var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
 
-            var combined = string.IsNullOrWhiteSpace(stderr)
-                ? stdout
-                : (string.IsNullOrWhiteSpace(stdout) ? stderr : $"{stdout}\r\n{stderr}");
+                var combined = string.IsNullOrWhiteSpace(stderr)
+                    ? stdout
+                    : (string.IsNullOrWhiteSpace(stdout) ? stderr : $"{stdout}\r\n{stderr}");
 
-            return new WorktreeSetupRunResult(process.ExitCode == 0, process.ExitCode, combined);
+                return new WorktreeSetupRunResult(process.ExitCode == 0, process.ExitCode, combined);
+            }
+            catch
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                catch
+                {
+                    // Ignore best-effort cleanup errors.
+                }
+
+                throw;
+            }
         }
         catch (Exception ex)
         {

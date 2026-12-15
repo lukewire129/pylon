@@ -2369,6 +2369,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             var matchingTabs = Workspace.Tabs
                 .Where(t =>
                     string.Equals(t.TabKey, TerminalSessionKey.ForWorktree(worktreeId), StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(t.AreaWorktreeId, worktreeId, StringComparison.OrdinalIgnoreCase) ||
                     (t is TerminalTabViewModel term && string.Equals(term.WorktreeId, worktreeId, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
             foreach (var tab in matchingTabs)
@@ -2402,6 +2403,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         {
             var matchingTabs = Workspace.Tabs
                 .Where(t =>
+                    string.Equals(t.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) ||
+                    (t.AreaWorktreeId is { } areaWtId && worktreeIds.Contains(areaWtId)) ||
                     (t is TerminalTabViewModel term &&
                      (string.Equals(term.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) ||
                       (term.WorktreeId is { } wtId && worktreeIds.Contains(wtId)))) ||

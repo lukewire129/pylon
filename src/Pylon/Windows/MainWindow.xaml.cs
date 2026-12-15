@@ -1278,33 +1278,41 @@ public partial class MainWindow : FluentWindow
         var dockedBack = false;
         void DockBack()
         {
+            RemovePopoutWindowEntries(popout);
             if (dockedBack || Equals(popout.Tag, "skip-dockback"))
             {
                 return;
             }
 
             dockedBack = true;
-            _popoutWindows.Remove(tab);
+            var currentTab = contentHost.Content as WorkspaceTabViewModel ?? tab;
             contentHost.Content = null;
 
-            if (detachedSinglePane && tab is TerminalTabViewModel termReturn && detachedTermParent is not null)
+            if (ReferenceEquals(currentTab, tab))
             {
-                termReturn.ReattachToParentPane(detachedTermParent, detachedPaneOrientation);
-            }
-            else if (detachedSinglePane && tab is DocumentWorkspaceTabViewModel docReturn && detachedDocParent is not null)
-            {
-                docReturn.ReattachToParentPane(detachedDocParent, detachedPaneOrientation);
-            }
-            else if (_viewModel.Workspace.Tabs.Contains(tab))
-            {
-                if (wholeTileDetach is not null)
+                if (detachedSinglePane && tab is TerminalTabViewModel termReturn && detachedTermParent is not null)
                 {
-                    _viewModel.Workspace.RestoreDetachedTile(wholeTileDetach);
+                    termReturn.ReattachToParentPane(detachedTermParent, detachedPaneOrientation);
                 }
-                else
+                else if (detachedSinglePane && tab is DocumentWorkspaceTabViewModel docReturn && detachedDocParent is not null)
                 {
-                    _viewModel.Workspace.DropTileRelativeTo(null, tab, TileDropZone.Right);
+                    docReturn.ReattachToParentPane(detachedDocParent, detachedPaneOrientation);
                 }
+                else if (_viewModel.Workspace.Tabs.Contains(tab))
+                {
+                    if (wholeTileDetach is not null)
+                    {
+                        _viewModel.Workspace.RestoreDetachedTile(wholeTileDetach);
+                    }
+                    else
+                    {
+                        _viewModel.Workspace.DropTileRelativeTo(null, tab, TileDropZone.Right);
+                    }
+                }
+            }
+            else if (_viewModel.Workspace.Tabs.Contains(currentTab))
+            {
+                _viewModel.Workspace.DropTileRelativeTo(null, currentTab, TileDropZone.Right);
             }
 
             if (IsLoaded)
@@ -1317,6 +1325,27 @@ public partial class MainWindow : FluentWindow
 
         _popoutWindows[tab] = popout;
         popout.Show();
+    }
+
+    private void RemovePopoutWindowEntries(Window popWin)
+    {
+        List<WorkspaceTabViewModel>? keysToRemove = null;
+        foreach (var pair in _popoutWindows)
+        {
+            if (ReferenceEquals(pair.Value, popWin))
+            {
+                keysToRemove ??= new List<WorkspaceTabViewModel>();
+                keysToRemove.Add(pair.Key);
+            }
+        }
+
+        if (keysToRemove is not null)
+        {
+            foreach (var key in keysToRemove)
+            {
+                _popoutWindows.Remove(key);
+            }
+        }
     }
 
     private void PromotePopoutWindowRoot(Window popWin, WorkspaceTabViewModel oldRoot, WorkspaceTabViewModel newRoot)
