@@ -320,6 +320,45 @@ public class UsageLedgerTests
         }
     }
 
+    [Fact]
+    public void A_sub_agent_result_in_the_parent_transcript_is_not_counted_as_the_parents_usage()
+    {
+        // The parent's tool-result line carries the usage of the sub-agent's last turn.
+        // That turn is already in the sub-agent's own transcript.
+        const string result = """
+            {"timestamp":"2026-12-14T10:00:00Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"a1","totalTokens":1200,"usage":{"input_tokens":500,"cache_read_input_tokens":9000,"output_tokens":700}}}
+            """;
+        Assert.True(UsageLedgerRead.TryParse(result, out var parent));
+        Assert.False(parent.HasUsage);
+        Assert.Equal(0, parent.Input + parent.Output);
+
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-subagent-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dir = Path.Combine(home, ".claude", "projects", "C--repo");
+            Directory.CreateDirectory(Path.Combine(dir, "parent", "subagents"));
+            var parentFile = Path.Combine(dir, "parent.jsonl");
+            File.WriteAllText(parentFile, string.Join('\n',
+            [
+                Response("2026-12-14T09:59:00Z", "msg_p", "req_p", 10, 2),
+                result.Trim()
+            ]));
+            Touch(parentFile);
+            var agentFile = Path.Combine(dir, "parent", "subagents", "agent-a1.jsonl");
+            File.WriteAllText(agentFile, Response("2026-12-14T09:59:30Z", "msg_a", "req_a", 500, 700));
+            Touch(agentFile);
+
+            var facts = UsageLedgerScan.Collect(home, [], Now, Zone);
+            Assert.Equal(2, facts.Sessions.Count);
+            Assert.Equal(510, facts.Sessions.Sum(session => session.InputCount));
+            Assert.Equal(702, facts.Sessions.Sum(session => session.OutputCount));
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+        }
+    }
+
     private static string Response(string timestamp, string messageId, string requestId, long input, long output) =>
         "{\"timestamp\":\"" + timestamp + "\",\"requestId\":\"" + requestId + "\",\"message\":{\"id\":\"" + messageId +
         "\",\"usage\":{\"input_tokens\":" + input + ",\"output_tokens\":" + output + "}}}";

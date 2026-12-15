@@ -213,6 +213,12 @@ public static class UsageLedgerRead
 
     private static void Collect(JsonElement element, string? propertyName, List<JsonElement> totals, List<JsonElement> usages)
     {
+        if (IsName(propertyName, "toolUseResult"))
+        {
+            // A sub-agent's result repeats the usage of that agent's last turn. Its own transcript already has it.
+            return;
+        }
+
         if (element.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in element.EnumerateArray())
