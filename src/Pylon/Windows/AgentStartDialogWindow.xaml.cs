@@ -45,7 +45,14 @@ public partial class AgentStartDialogWindow : FluentWindow
         AgentBox.SelectedIndex = 0;
 
         WorkBox.DisplayMemberPath = nameof(WorkChoice.Label);
-        if (plan.ExistingWorktreeId is not null)
+        if (plan.InProjectRoot)
+        {
+            // The PR's branch is checked out in the project's own folder. No worktree is made, so there is no Work to pick.
+            WorkBox.Items.Add(new WorkChoice(AgentStartWorkSelection.None, null, "연결 안 함 (프로젝트 폴더에서 작업)"));
+            WorkBox.SelectedIndex = 0;
+            WorkBox.IsEnabled = false;
+        }
+        else if (plan.ExistingWorktreeId is not null)
         {
             var existingWork = plan.Works.FirstOrDefault(w => string.Equals(w.Id, plan.ExistingWorkId, StringComparison.OrdinalIgnoreCase));
             var label = existingWork is not null
@@ -93,10 +100,22 @@ public partial class AgentStartDialogWindow : FluentWindow
         var lines = new List<string>
         {
             $"저장소  {item.Repo} ({item.HostName})",
-            $"프로젝트  {_plan.Project?.Name}",
-            $"브랜치  {_plan.BranchName}  ←  {_plan.BaseRef}",
-            $"워크트리  {pathPreview}"
+            $"프로젝트  {_plan.Project?.Name}"
         };
+        if (_plan.OnPrBranch)
+        {
+            // A start from the PR traffic card: no new branch. The agent commits on the PR's own branch.
+            lines.Add(_plan.ReusesFolder
+                ? $"브랜치  {_plan.BranchName}  ({item.KindLabel} 브랜치, 이미 체크아웃된 폴더에서 작업)"
+                : $"브랜치  {_plan.BranchName}  ({item.KindLabel} 브랜치, {_plan.BaseRef}를 새로 받아 체크아웃)");
+            lines.Add($"작업 폴더  {pathPreview}");
+        }
+        else
+        {
+            lines.Add($"브랜치  {_plan.BranchName}  ←  {_plan.BaseRef}");
+            lines.Add($"워크트리  {pathPreview}");
+        }
+
         SummaryText.Text = string.Join(Environment.NewLine, lines);
     }
 
