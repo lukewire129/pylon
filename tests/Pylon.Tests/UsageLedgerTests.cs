@@ -359,6 +359,49 @@ public class UsageLedgerTests
         }
     }
 
+    [Fact]
+    public void A_large_transcript_with_non_ascii_text_is_read_as_head_and_tail_without_reading_the_tail_twice()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-large-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dir = Path.Combine(home, ".claude", "projects", "C--repo");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "large.jsonl");
+
+            // Each filler line is 3,009 bytes but only 1,009 characters, so the whole file is
+            // fewer characters than the head's byte budget.
+            var filler = "{\"text\":\"" + new string('한', 1000) + "\"}";
+            using (var writer = new StreamWriter(file, append: false, new System.Text.UTF8Encoding(false)))
+            {
+                writer.NewLine = "\n";
+                writer.WriteLine(Usage("2026-12-14T09:00:00Z", 1, 1));
+                long written = 0;
+                while (written <= UsageLedgerScan.HeadBytes + UsageLedgerScan.TailBytes)
+                {
+                    writer.WriteLine(filler);
+                    written += System.Text.Encoding.UTF8.GetByteCount(filler) + 1;
+                }
+
+                writer.Write(Usage("2026-12-14T10:00:00Z", 10, 2));
+            }
+
+            Assert.True(new FileInfo(file).Length > UsageLedgerScan.HeadBytes + UsageLedgerScan.TailBytes);
+            Touch(file);
+
+            var facts = UsageLedgerScan.Collect(home, [], Now, Zone);
+            Assert.True(facts.Truncated);
+            var session = Assert.Single(facts.Sessions);
+            Assert.Equal(11, session.InputCount);
+            Assert.Equal(3, session.OutputCount);
+            Assert.Equal(2, session.TurnCount);
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+        }
+    }
+
     private static string Response(string timestamp, string messageId, string requestId, long input, long output) =>
         "{\"timestamp\":\"" + timestamp + "\",\"requestId\":\"" + requestId + "\",\"message\":{\"id\":\"" + messageId +
         "\",\"usage\":{\"input_tokens\":" + input + ",\"output_tokens\":" + output + "}}}";

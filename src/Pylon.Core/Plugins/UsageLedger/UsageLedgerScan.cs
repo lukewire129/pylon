@@ -683,8 +683,8 @@ public static class UsageLedgerScan
                 return eof ? null : builder.ToString();
             }
 
-            remaining--;
             var ch = (char)next;
+            remaining -= Utf8Bytes(ch);
             if (ch == '\n')
             {
                 return builder.ToString().TrimEnd('\r');
@@ -702,4 +702,18 @@ public static class UsageLedgerScan
 
         return tooLong ? null : builder.ToString().TrimEnd('\r');
     }
+
+    /// <summary>
+    /// Bytes one decoded character took in the file. The head and tail ranges are byte ranges, so
+    /// counting characters would let the head of a file with non-ASCII text run into its tail and
+    /// read those lines twice. A surrogate is half of a four-byte character. U+FFFD usually stands
+    /// for one byte that was not valid UTF-8, and counting it low only reads a little further.
+    /// </summary>
+    private static int Utf8Bytes(char ch) => (int)ch switch
+    {
+        < 0x80 => 1,
+        < 0x800 => 2,
+        0xFFFD => 1,
+        _ => char.IsSurrogate(ch) ? 2 : 3
+    };
 }
