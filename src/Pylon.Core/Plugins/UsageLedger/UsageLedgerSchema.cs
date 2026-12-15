@@ -278,7 +278,27 @@ public static class UsageLedgerSchema
         text.Contains(".jsonl", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("bearer", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("access_token", StringComparison.OrdinalIgnoreCase) ||
-        text.Contains("sk-", StringComparison.OrdinalIgnoreCase);
+        HasKeyPrefix(text);
+
+    /// <summary>
+    /// "sk-" starts an API key only where a word starts. Inside a word it is ordinary text:
+    /// a worktree named "task-12" or "desk-app" is not a key and keeps its name on the card.
+    /// </summary>
+    private static bool HasKeyPrefix(string text)
+    {
+        var index = 0;
+        while ((index = text.IndexOf("sk-", index, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            if (index == 0 || !char.IsLetterOrDigit(text[index - 1]))
+            {
+                return true;
+            }
+
+            index += 3;
+        }
+
+        return false;
+    }
 
     private sealed record Prepared(UsageLedgerObserved Source, long[] Days, long Untimed, long Total);
 

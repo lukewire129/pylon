@@ -295,6 +295,29 @@ public class UsageLedgerTests
         }
     }
 
+    [Fact]
+    public void A_place_named_like_task_12_keeps_its_name_and_a_key_shaped_name_is_still_hidden()
+    {
+        Assert.Equal("task-12", UsageLedgerSchema.DisplayName("task-12"));
+        Assert.Equal("pylon · desk-app", UsageLedgerSchema.DisplayName("pylon · desk-app"));
+        Assert.Equal(UsageLedgerSchema.UnknownPlace, UsageLedgerSchema.DisplayName("sk-ant-api03-SECRET"));
+        Assert.Equal(UsageLedgerSchema.UnknownPlace, UsageLedgerSchema.DisplayName("notes SK-live-SECRET"));
+        Assert.Equal(UsageLedgerSchema.UnknownPlace, UsageLedgerSchema.DisplayName("pylon · sk-proj-SECRET"));
+
+        var rows = new[]
+        {
+            Observed("ul_" + new string('a', 20), 1000, 0, cacheRead: 0, place: "pylon · task-12"),
+            Observed("ul_" + new string('b', 20), 500, 0, cacheRead: 0, place: "sk-ant-api03-SECRET")
+        };
+        var built = UsageLedgerSchema.Build(new UsageLedgerFacts(true, false, rows), [], Now, Zone);
+        var json = UsageLedgerSchema.Serialize(built.Summary);
+        Assert.True(UsageLedgerSchema.TryValidate(json, out var error), error);
+        Assert.Equal("pylon · task-12", built.Summary.Sessions[0].Place);
+        Assert.Equal(UsageLedgerSchema.UnknownPlace, built.Summary.Sessions[1].Place);
+        Assert.DoesNotContain("SECRET", json, StringComparison.Ordinal);
+        Assert.False(UsageLedgerSchema.TryValidate(json.Replace(UsageLedgerSchema.UnknownPlace, "sk-ant-api03-SECRET", StringComparison.Ordinal), out _));
+    }
+
     private static string AgyStep(int index, string createdAt, long input, long output) =>
         "{\"step_index\":" + index + ",\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"" + createdAt +
         "\",\"model\":\"gemini\",\"input_tokens\":" + input + ",\"cache_read_tokens\":0,\"output_tokens\":" + output + "}";
