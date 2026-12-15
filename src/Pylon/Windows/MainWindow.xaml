@@ -698,7 +698,7 @@
                                                Padding="6,2"
                                                FontSize="12"
                                                Command="{Binding RefreshQuotasCommand}"
-                                               ToolTip="Claude OAuth · Codex app-server · agy /usage 수동 갱신" />
+                                               ToolTip="Claude OAuth · Codex app-server · agy /usage · grok usage 수동 갱신" />
                                     <TextBlock Text="에이전트 사용량 (5시간 · 7일)"
                                                FontSize="13"
                                                FontWeight="SemiBold"

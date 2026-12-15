@@ -136,6 +136,125 @@ public sealed class PylonWorkAndPluginTests
     }
 
     [Fact]
+    public void PluginInstaller_CodexInsertsNotifyBeforeFirstTableHeaderAndRejectsDuplicateRootNotify()
+    {
+        var tempHome = Path.Combine(Path.GetTempPath(), $"pylon-codex-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempHome);
+
+        try
+        {
+            var codexDir = Path.Combine(tempHome, ".codex");
+            Directory.CreateDirectory(codexDir);
+            var configPath = Path.Combine(codexDir, "config.toml");
+
+            File.WriteAllText(configPath, """
+model = "gpt-5.6-sol"
+service_tier = "default"
+[projects.'c:\users\dm']
+trust_level = "trusted"
+
+[hooks.state.'test']
+enabled = true
+""", Encoding.UTF8);
+
+            var installer = new PylonPluginInstallerService(tempHome);
+            var installResult = Assert.Single(installer.Install("codex"));
+            Assert.True(installResult.Succeeded);
+
+            var installedToml = File.ReadAllText(configPath, Encoding.UTF8);
+            var notifyIdx = installedToml.IndexOf("notify = [", StringComparison.Ordinal);
+            var firstTableIdx = installedToml.IndexOf("[projects.", StringComparison.Ordinal);
+            Assert.True(notifyIdx > 0, "notify should be inserted after existing root keys");
+            Assert.True(notifyIdx < firstTableIdx, "notify must be placed before the first TOML [table] header");
+
+            // Re-installing should remain idempotent and keep notify at root
+            var reinstallResult = Assert.Single(installer.Install("codex"));
+            Assert.True(reinstallResult.Succeeded);
+            var reinstalledToml = File.ReadAllText(configPath, Encoding.UTF8);
+            Assert.Equal(installedToml, reinstalledToml);
+
+            // Uninstalling removes the managed block cleanly while keeping root keys and tables
+            var uninstallResult = Assert.Single(installer.Uninstall("codex"));
+            Assert.True(uninstallResult.Succeeded);
+            var afterUninstall = File.ReadAllText(configPath, Encoding.UTF8);
+            Assert.DoesNotContain("pylon-managed hook", afterUninstall);
+            Assert.Contains("model = \"gpt-5.6-sol\"", afterUninstall);
+            Assert.Contains("[projects.'c:\\users\\dm']", afterUninstall);
+            Assert.Contains("[hooks.state.'test']", afterUninstall);
+
+            // If another tool already defined a root-level notify, Install("codex") refuses instead of producing duplicate keys
+            var conflictingToml = """
+model = "gpt-5.6-sol"
+notify = ["powershell.exe", "-File", "other-hook.ps1"]
+
+[projects.'c:\users\dm']
+trust_level = "trusted"
+""";
+            File.WriteAllText(configPath, conflictingToml, Encoding.UTF8);
+
+            var conflictResult = Assert.Single(installer.Install("codex"));
+            Assert.False(conflictResult.Succeeded);
+            Assert.Equal(conflictingToml, File.ReadAllText(configPath, Encoding.UTF8));
+        }
+        finally
+        {
+            if (Directory.Exists(tempHome))
+            {
+                Directory.Delete(tempHome, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void PluginInstaller_UninstallHooksIfNoSiblingInstalled_RespectsSiblingPackage()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-uninst-{Guid.NewGuid():N}");
+        var tempHome = Path.Combine(tempRoot, "home");
+        var tempLocalAppData = Path.Combine(tempRoot, "localappdata");
+        Directory.CreateDirectory(tempHome);
+        Directory.CreateDirectory(tempLocalAppData);
+
+        try
+        {
+            var installer = new PylonPluginInstallerService(tempHome);
+            Assert.All(installer.Install("all"), r => Assert.True(r.Succeeded));
+            Assert.True(File.Exists(installer.HookScriptPath));
+
+            // Create sibling CLI exe: uninstalling App must keep hooks intact
+            var cliCurrentDir = Path.Combine(tempLocalAppData, PylonUpdateChannels.CliPackId, "current");
+            Directory.CreateDirectory(cliCurrentDir);
+            var cliExePath = Path.Combine(cliCurrentDir, "pylon.exe");
+            File.WriteAllText(cliExePath, string.Empty, Encoding.UTF8);
+
+            var cleanedWithSibling = PylonPluginInstallerService.UninstallHooksIfNoSiblingInstalled(
+                PylonUpdateChannels.AppPackId,
+                localAppDataOverride: tempLocalAppData,
+                userProfileOverride: tempHome);
+            Assert.False(cleanedWithSibling);
+            Assert.All(installer.GetStatus(), s => Assert.True(s.IsInstalled));
+            Assert.True(File.Exists(installer.HookScriptPath));
+
+            // Remove sibling CLI exe: uninstalling App now removes all hooks and the hook script
+            File.Delete(cliExePath);
+
+            var cleanedWithoutSibling = PylonPluginInstallerService.UninstallHooksIfNoSiblingInstalled(
+                PylonUpdateChannels.AppPackId,
+                localAppDataOverride: tempLocalAppData,
+                userProfileOverride: tempHome);
+            Assert.True(cleanedWithoutSibling);
+            Assert.All(installer.GetStatus(), s => Assert.False(s.IsInstalled));
+            Assert.False(File.Exists(installer.HookScriptPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void AgentHooks_TracksStatusSessionAndSharesContextAcrossDifferentAgentsOnSameWorktree()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-ctx-{Guid.NewGuid():N}");
@@ -472,6 +591,56 @@ public sealed class PylonWorkAndPluginTests
                 Directory.Delete(tempRoot, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public async Task AgentQuotaService_FetchesGrokUsageJson_AndRespectsEnabledAgentFilter()
+    {
+        var futureIso = DateTimeOffset.UtcNow.AddDays(3).ToString("o");
+        var grokJson = $$"""
+        {
+          "status": "ok",
+          "plan": "Premium",
+          "period": "weekly",
+          "usedPercent": 57.49783299624386,
+          "resetsAt": "{{futureIso}}",
+          "payAsYouGo": { "mode": "unlimited", "usedCents": 0 },
+          "partialFailure": null
+        }
+        """;
+
+        var codexCalled = 0;
+        var agyCalled = 0;
+        var grokCalled = 0;
+
+        var quotaService = new AgentQuotaService(
+            cliInstalledDetector: cmd => cmd is "codex" or "agy" or "grok",
+            codexRpcRunner: _ => { codexCalled++; return Task.FromResult<string?>(null); },
+            agyUsageRunner: _ => { agyCalled++; return Task.FromResult<string?>(null); },
+            grokUsageRunner: _ => { grokCalled++; return Task.FromResult<string?>(grokJson); });
+
+        Assert.Equal(4, quotaService.GetAllAgentQuotas().Count);
+        Assert.Equal(3, quotaService.GetInstalledAgentQuotas().Count);
+
+        // Disable codex & agy -> only grok remains visible and refreshed
+        quotaService.SetEnabledAgents([AgentType.Grok]);
+        var visible = quotaService.GetInstalledAgentQuotas();
+        Assert.Single(visible);
+        Assert.Equal(AgentType.Grok, visible[0].AgentType);
+
+        await quotaService.RefreshAllAsync(includeCliCommands: true);
+
+        Assert.Equal(0, codexCalled);
+        Assert.Equal(0, agyCalled);
+        Assert.Equal(1, grokCalled);
+
+        var grok = quotaService.GetInstalledAgentQuotas().Single(q => q.AgentType == AgentType.Grok);
+        Assert.Equal("Premium", grok.PlanName);
+        Assert.Equal("--", grok.FiveHour.PercentText);
+        Assert.Equal("57%", grok.SevenDay.PercentText);
+        Assert.Equal("Grok 57%", grok.CompactChipText);
+        Assert.Equal("normal", grok.HeadlineLevel);
+        Assert.False(string.IsNullOrWhiteSpace(grok.SevenDay.ResetCountdownText));
     }
 
     [Fact]

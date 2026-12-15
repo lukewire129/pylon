@@ -260,6 +260,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Sidebar.BranchCreated += OnBranchCreated;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
         InitScratch();
+        InitQuotaAgentOptions();
 
         Inspector.WorkScopeRequested += OnWorkScopeRequested;
         Inspector.WorkOpenProjectSelected += OnWorkOpenProjectSelected;
@@ -415,6 +416,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         {
             PluginStatuses.Add(status);
         }
+
+        RebuildQuotaAgentOptions();
 
         AgentUsageSummaries.Clear();
         foreach (var summary in _worktreeContextService.GetAgentUsageSummaries())
@@ -1704,7 +1707,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 Workspace.HasSplitTab ? Workspace.SplitTab?.TabKey : null,
                 Workspace.HasSplitTab ? Workspace.SplitOrientation.ToString() : null,
                 _scratchRootPath,
-                _defaultAgent);
+                _defaultAgent,
+                GetDisabledQuotaAgentsForPersistence());
 
             _workspaceState.PersistState(uiState);
         }
