@@ -1,0 +1,166 @@
+namespace Pylon.Core.Plugins.UsageLedger;
+
+/// <summary>
+/// Week bounds, burn pace, and quota-window projection. Pure functions: no files, no network.
+/// A missing input stays missing. This does not invent a price or a limit the core does not already have.
+/// </summary>
+public static class UsageLedgerWeek
+{
+    public const int Days = 7;
+    public const int MinSessionsForSpike = 4;
+    public const int SpikeMultiple = 3;
+    public const long SpikeMinCount = 10_000;
+    public const long CacheHeavyMinCount = 20_000;
+    public const int CacheHeavyMultiple = 3;
+    public static readonly TimeSpan FiveHourWindow = TimeSpan.FromHours(5);
+    public static readonly TimeSpan SevenDayWindow = TimeSpan.FromDays(7);
+
+    /// <summary>Local Monday 00:00 of the week that contains <paramref name="now"/>.</summary>
+    public static DateTimeOffset WeekStart(DateTimeOffset now, TimeZoneInfo zone)
+    {
+        var local = TimeZoneInfo.ConvertTime(now, zone);
+        var daysFromMonday = ((int)local.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
+        var monday = DateTime.SpecifyKind(local.Date.AddDays(-daysFromMonday), DateTimeKind.Unspecified);
+        return new DateTimeOffset(monday, zone.GetUtcOffset(monday));
+    }
+
+    public static string[] WeekDates(DateTimeOffset now, TimeZoneInfo zone)
+    {
+        var monday = TimeZoneInfo.ConvertTime(WeekStart(now, zone), zone).Date;
+        var dates = new string[Days];
+        for (var i = 0; i < Days; i++)
+        {
+            dates[i] = monday.AddDays(i).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return dates;
+    }
+
+    /// <summary>0 is Monday. Null when <paramref name="at"/> is outside the week of <paramref name="now"/>.</summary>
+    public static int? DayIndex(DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        var monday = TimeZoneInfo.ConvertTime(WeekStart(now, zone), zone).Date;
+        var delta = (TimeZoneInfo.ConvertTime(at, zone).Date - monday).Days;
+        return delta is >= 0 and < Days ? delta : null;
+    }
+
+    public static bool IsBeforeWeek(DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        var monday = TimeZoneInfo.ConvertTime(WeekStart(now, zone), zone).Date;
+        return TimeZoneInfo.ConvertTime(at, zone).Date < monday;
+    }
+
+    /// <summary>
+    /// Counts per hour since Monday. Null when the week has barely started or nothing was timed:
+    /// a rate from a few minutes, or from counts we could not place on a day, would be a guess.
+    /// </summary>
+    public static long? CountsPerHour(long timedCount, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        if (timedCount <= 0)
+        {
+            return null;
+        }
+
+        var elapsed = now - WeekStart(now, zone);
+        if (elapsed < TimeSpan.FromHours(1))
+        {
+            return null;
+        }
+
+        return (long)Math.Round(timedCount / elapsed.TotalHours);
+    }
+
+    /// <summary>
+    /// When the published percent would hit 100, using only the percent and the reset time the core already has.
+    /// Null when either is missing, the window already ended, or the projection passes the reset
+    /// (that next window is not this card's to invent). The bool is true only when the projection
+    /// lands on or before the reset.
+    /// </summary>
+    public static (DateTimeOffset? At, bool Exhausts) Project(
+        double? percent,
+        DateTimeOffset? resetsAt,
+        TimeSpan window,
+        DateTimeOffset now)
+    {
+        if (percent is null || resetsAt is null || percent < 0 || percent > 100)
+        {
+            return (null, false);
+        }
+
+        if (percent >= 100)
+        {
+            return (now, true);
+        }
+
+        if (percent == 0)
+        {
+            return (null, false);
+        }
+
+        var remaining = resetsAt.Value - now;
+        if (remaining <= TimeSpan.Zero || remaining > window)
+        {
+            return (null, false);
+        }
+
+        var elapsed = window - remaining;
+        if (elapsed < TimeSpan.FromMinutes(1) || elapsed.Ticks <= 0)
+        {
+            return (null, false);
+        }
+
+        var ratePerTick = percent.Value / elapsed.Ticks;
+        if (ratePerTick <= 0)
+        {
+            return (null, false);
+        }
+
+        var ticksLeft = (100.0 - percent.Value) / ratePerTick;
+        if (double.IsNaN(ticksLeft) || double.IsInfinity(ticksLeft) || ticksLeft < 0)
+        {
+            return (null, false);
+        }
+
+        var at = now + TimeSpan.FromTicks((long)Math.Round(ticksLeft));
+        if (at > resetsAt.Value)
+        {
+            return (null, false);
+        }
+
+        return (at, true);
+    }
+
+    public static long Median(IReadOnlyList<long> values)
+    {
+        if (values.Count == 0)
+        {
+            return 0;
+        }
+
+        var sorted = values.OrderBy(value => value).ToArray();
+        var mid = sorted.Length / 2;
+        if (sorted.Length % 2 == 1)
+        {
+            return sorted[mid];
+        }
+
+        return (sorted[mid - 1] + sorted[mid]) / 2;
+    }
+
+    /// <summary>
+    /// A session is a spike only when there are enough siblings to form a median and it is both
+    /// large in absolute counts and at least <see cref="SpikeMultiple"/> times that median.
+    /// Fewer sessions means the comparison is unavailable, not that nothing spiked.
+    /// </summary>
+    public static bool IsSpike(long total, long median, int sessionCount) =>
+        sessionCount >= MinSessionsForSpike &&
+        median > 0 &&
+        total >= SpikeMinCount &&
+        total >= median * SpikeMultiple;
+
+    /// <summary>Cache re-read is large only when the transcript actually reported a cache count.</summary>
+    public static bool IsCacheHeavy(long inputCount, long? cacheReadCount) =>
+        cacheReadCount is { } cache &&
+        cache >= CacheHeavyMinCount &&
+        cache >= CacheHeavyMultiple * Math.Max(inputCount, 1);
+}

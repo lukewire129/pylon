@@ -1,0 +1,578 @@
+using Pylon.Core.Chat;
+using Pylon.Core.Plugins.UsageLedger;
+
+namespace Pylon.Tests;
+
+public class UsageLedgerTests
+{
+    private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-12-16T12:00:00Z");
+    private static readonly TimeZoneInfo Zone = TimeZoneInfo.Utc;
+
+    [Fact]
+    public void A_cumulative_counter_is_not_added_to_its_last_turn_and_missing_cache_stays_missing()
+    {
+        const string line = """
+            {"timestamp":"2026-12-14T01:00:00Z","payload":{"info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":10},"last_token_usage":{"input_tokens":9999,"cached_input_tokens":1,"output_tokens":9999}}}}
+            """;
+        Assert.True(UsageLedgerRead.TryParse(line, out var snapshot));
+        Assert.True(snapshot.Snapshot);
+        Assert.Equal(60, snapshot.Input);
+        Assert.Equal(10, snapshot.Output);
+        Assert.Equal(40, snapshot.CacheRead);
+        Assert.Null(snapshot.CacheCreate);
+
+        const string fresh = """
+            {"timestamp":"2026-12-14T02:00:00Z","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":0,"output_tokens":2}}}
+            """;
+        Assert.True(UsageLedgerRead.TryParse(fresh, out var zeroCache));
+        Assert.False(zeroCache.Snapshot);
+        Assert.Equal(0, zeroCache.CacheRead);
+
+        const string noCache = """
+            {"timestamp":"2026-12-14T03:00:00Z","message":{"usage":{"input_tokens":15,"output_tokens":3,"access_token":"SECRET-LINE"}}}
+            """;
+        Assert.True(UsageLedgerRead.TryParse(noCache, out var missing));
+        Assert.Null(missing.CacheRead);
+        Assert.Equal(15, missing.Input);
+        Assert.Equal(3, missing.Output);
+
+        const string agy = """
+            {"timestamp":"2026-12-15T08:00:00Z","type":"PLANNER_RESPONSE","model":"gemini","input_tokens":4592,"cache_read_tokens":55799,"output_tokens":472}
+            """;
+        Assert.True(UsageLedgerRead.TryParse(agy, out var agyLine));
+        Assert.Equal(4592, agyLine.Input);
+        Assert.Equal(55799, agyLine.CacheRead);
+        Assert.Equal(472, agyLine.Output);
+        Assert.False(UsageLedgerRead.TryParse("not-json", out _));
+    }
+
+    [Fact]
+    public void An_id_is_a_hash_and_a_path_shaped_id_is_rejected()
+    {
+        var home = "/home/SECRETUSER/repo/session.jsonl";
+        var id = UsageLedgerScan.IdFor("claude", home);
+        Assert.Equal(id, UsageLedgerScan.IdFor("claude", home));
+        Assert.NotEqual(id, UsageLedgerScan.IdFor("claude", home + "-other"));
+        Assert.True(UsageLedgerSchema.IsId(id));
+        Assert.DoesNotContain("SECRETUSER", id, StringComparison.Ordinal);
+        Assert.False(UsageLedgerSchema.IsId(home));
+        Assert.False(UsageLedgerSchema.IsId("../etc/passwd"));
+        Assert.Null(UsageLedgerNavigation.Find(Path.GetTempPath(), "../etc/passwd"));
+    }
+
+    [Fact]
+    public void Summary_hides_paths_and_cost_and_marks_a_spike_only_when_the_week_has_enough_sessions()
+    {
+        var rows = new[]
+        {
+            Observed("ul_" + new string('a', 20), 1000, 0, cacheRead: 0),
+            Observed("ul_" + new string('b', 20), 1000, 0, cacheRead: 0),
+            Observed("ul_" + new string('c', 20), 1000, 0, cacheRead: 0),
+            Observed("ul_" + new string('d', 20), 20000, 20000, cacheRead: 60000, place: "/home/SECRETUSER/pylon")
+        };
+        var built = UsageLedgerSchema.Build(
+            new UsageLedgerFacts(true, false, rows),
+            [
+                new UsageLedgerQuota("Claude Code", 50, null, Now.AddHours(2.5), null, "Pro"),
+                new UsageLedgerQuota("codex", null, null, null, null, "sk-secret")
+            ],
+            Now,
+            Zone);
+        var json = UsageLedgerSchema.Serialize(built.Summary);
+        Assert.True(UsageLedgerSchema.TryValidate(json, out var error), error);
+        Assert.False(built.Summary.CostAvailable);
+        Assert.DoesNotContain("SECRETUSER", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-secret", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"path\"", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("projectId", json, StringComparison.Ordinal);
+        Assert.Equal("pylon", built.Summary.Sessions.First(row => row.Id.Contains('d')).Place);
+        Assert.Equal(43000, built.Summary.Totals.TotalCount);
+        Assert.Equal(717, built.Summary.Pace.CountsPerHour);
+        Assert.True(built.Summary.Spike.Available);
+        Assert.Equal(1000, built.Summary.Spike.MedianCount);
+        var spiked = Assert.Single(built.Summary.Sessions, row => row.Spike);
+        Assert.True(spiked.CacheHeavy);
+        Assert.Equal(3, built.Summary.Sessions.Count(row => !row.Spike));
+        var claude = Assert.Single(built.Summary.Quotas, quota => quota.Agent == "claude");
+        Assert.Equal(50, claude.FiveHourPercent);
+        Assert.True(claude.FiveHourExhausts);
+        Assert.NotNull(claude.FiveHourDepletesAt);
+        Assert.Null(claude.SevenDayPercent);
+        Assert.False(claude.SevenDayExhausts);
+        var codex = Assert.Single(built.Summary.Quotas, quota => quota.Agent == "codex");
+        Assert.Null(codex.FiveHourPercent);
+        Assert.Null(codex.PlanName);
+
+        // Three sessions, and one of them is the large one: still too few to compare, so no spike.
+        var tooFew = UsageLedgerSchema.Build(
+            new UsageLedgerFacts(true, false, rows.Skip(1).ToArray()),
+            [],
+            Now,
+            Zone);
+        Assert.Equal(3, tooFew.Summary.Sessions.Count);
+        Assert.Contains(tooFew.Summary.Sessions, row => row.TotalCount == 40000);
+        Assert.False(tooFew.Summary.Spike.Available);
+        Assert.DoesNotContain(tooFew.Summary.Sessions, row => row.Spike);
+        Assert.True(UsageLedgerSchema.TryValidate(UsageLedgerSchema.Serialize(tooFew.Summary), out var tooFewError), tooFewError);
+
+        Assert.False(UsageLedgerSchema.TryValidate(json.Replace("\"costAvailable\": false", "\"costAvailable\": true", StringComparison.Ordinal), out _));
+        Assert.False(UsageLedgerSchema.TryValidate(json.Replace("\"weekStart\"", "\"accessToken\": \"x\", \"weekStart\"", StringComparison.Ordinal), out _));
+    }
+
+    [Fact]
+    public void Missing_local_sessions_stay_unavailable_and_quota_numbers_can_still_be_shown()
+    {
+        var built = UsageLedgerSchema.Build(
+            new UsageLedgerFacts(false, false, []),
+            [new UsageLedgerQuota("agy", null, 10, null, Now.AddDays(3), null)],
+            Now,
+            Zone);
+        var json = UsageLedgerSchema.Serialize(built.Summary);
+        Assert.True(UsageLedgerSchema.TryValidate(json, out var error), error);
+        Assert.False(built.Summary.UsageAvailable);
+        Assert.False(built.Summary.CostAvailable);
+        Assert.Empty(built.Summary.Sessions);
+        Assert.Equal(0, built.Summary.Totals.TotalCount);
+        Assert.Null(built.Summary.Totals.CacheReadCount);
+        Assert.False(built.Summary.Pace.Available);
+        Assert.Null(built.Summary.Quotas[0].FiveHourPercent);
+        Assert.Equal(10, built.Summary.Quotas[0].SevenDayPercent);
+        Assert.False(built.Summary.Quotas[0].SevenDayExhausts);
+    }
+
+    [Fact]
+    public void Publish_passes_only_counts_and_keeps_the_place_index_out_of_the_plugin_folder()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-" + Guid.NewGuid().ToString("N"));
+        var stateDir = Path.Combine(Path.GetTempPath(), "pylon-usage-state-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var repo = Path.GetFullPath(Path.Combine(home, "SECRETUSER", "pylon"));
+            Directory.CreateDirectory(repo);
+            var encoded = ClaudeSessionCatalog.EncodeProjectDirectory(repo);
+            var claudeDir = Path.Combine(home, ".claude", "projects", encoded);
+            Directory.CreateDirectory(claudeDir);
+            var claudeFile = Path.Combine(claudeDir, "session.jsonl");
+            File.WriteAllText(claudeFile, string.Join('\n',
+            [
+                Usage("2026-12-13T12:00:00Z", 999, 999),
+                Usage("2026-12-14T10:00:00Z", 10, 2, cacheRead: 0),
+                Usage("2026-12-14T11:00:00Z", 15, 3, secret: "SECRET-LINE")
+            ]));
+            Touch(claudeFile);
+
+            File.WriteAllText(Path.Combine(home, ".claude", ".credentials.json"), "{\"accessToken\":\"SECRET-OAUTH-VALUE\"}");
+            var codexDir = Path.Combine(home, ".codex", "sessions");
+            Directory.CreateDirectory(codexDir);
+            File.WriteAllText(Path.Combine(home, ".codex", "auth.json"), "{\"access_token\":\"SECRET-CODEX-AUTH\"}");
+            var skipped = Path.Combine(codexDir, "session-token.jsonl");
+            File.WriteAllText(skipped, Usage("2026-12-14T09:00:00Z", 777777, 1));
+            Touch(skipped);
+            var codexFile = Path.Combine(codexDir, "rollout.jsonl");
+            File.WriteAllText(codexFile, string.Join('\n',
+            [
+                Codex("2026-12-13T12:00:00Z", repo, input: 100, cached: 40, output: 10),
+                Codex("2026-12-15T12:00:00Z", repo, input: 180, cached: 70, output: 25, lastInput: 9999)
+            ]));
+            Touch(codexFile);
+
+            var stateFile = Path.Combine(stateDir, "state.json");
+            Directory.CreateDirectory(stateDir);
+            var places = new[] { new UsageLedgerPlace("proj-abc12345", null, "pylon", repo) };
+            Assert.True(UsageLedgerStore.TryPublish(stateFile, home, places, quotas: null, Now, Zone));
+
+            var pluginSummary = File.ReadAllText(UsageLedgerPaths.PluginSummary(stateFile));
+            var coreSummary = File.ReadAllText(UsageLedgerPaths.AuthoritativeSummary(stateFile));
+            Assert.Equal(coreSummary, pluginSummary);
+            Assert.True(UsageLedgerSchema.TryValidate(pluginSummary, out var error), error);
+            foreach (var secret in new[] { "SECRETUSER", "SECRET-OAUTH-VALUE", "SECRET-CODEX-AUTH", "SECRET-LINE", "777777", repo, ".credentials", "access_token", "projectId" })
+            {
+                Assert.DoesNotContain(secret, pluginSummary, StringComparison.OrdinalIgnoreCase);
+            }
+
+            using var doc = System.Text.Json.JsonDocument.Parse(pluginSummary);
+            var root = doc.RootElement;
+            Assert.False(root.GetProperty("costAvailable").GetBoolean());
+            Assert.True(root.GetProperty("usageAvailable").GetBoolean());
+            Assert.Equal(95, root.GetProperty("totals").GetProperty("totalCount").GetInt64());
+            Assert.Equal(65, root.GetProperty("totals").GetProperty("untimedCount").GetInt64());
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, root.GetProperty("totals").GetProperty("cacheReadCount").ValueKind);
+            var monday = root.GetProperty("days").EnumerateArray().First();
+            Assert.Equal("2026-12-14", monday.GetProperty("date").GetString());
+            Assert.Equal(30, monday.GetProperty("totalCount").GetInt64());
+            var sessions = root.GetProperty("sessions").EnumerateArray().ToList();
+            Assert.Equal(2, sessions.Count);
+            Assert.Contains(sessions, row => row.GetProperty("agent").GetString() == "claude" && row.GetProperty("place").GetString() == "pylon" && row.GetProperty("totalCount").GetInt64() == 30);
+            Assert.Contains(sessions, row => row.GetProperty("agent").GetString() == "codex" && row.GetProperty("inputCount").GetInt64() == 50 && row.GetProperty("outputCount").GetInt64() == 15);
+            Assert.False(root.GetProperty("spike").GetProperty("available").GetBoolean());
+
+            var pluginDir = Path.GetDirectoryName(UsageLedgerPaths.PluginSummary(stateFile))!;
+            Assert.Equal(new[] { "summary.json" }, Directory.GetFiles(pluginDir).Select(Path.GetFileName).OrderBy(name => name).ToArray());
+            Assert.True(File.Exists(UsageLedgerPaths.IndexFile(stateFile)));
+            var claudeId = sessions.Single(row => row.GetProperty("agent").GetString() == "claude").GetProperty("id").GetString();
+            var place = UsageLedgerNavigation.Find(stateFile, claudeId!);
+            Assert.NotNull(place);
+            Assert.Equal("proj-abc12345", place!.ProjectId);
+            Assert.Null(place.WorktreeId);
+            Assert.Null(UsageLedgerNavigation.Find(stateFile, "ul_" + new string('e', 20)));
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+            if (Directory.Exists(stateDir)) Directory.Delete(stateDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void An_agy_transcript_keeps_cache_reads_beside_fresh_input()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-agy-" + Guid.NewGuid().ToString("N"));
+        var stateDir = Path.Combine(Path.GetTempPath(), "pylon-usage-agy-state-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var file = Path.Combine(home, ".gemini", "antigravity-cli", "brain", "conv-1", "session.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "{\"timestamp\":\"2026-12-15T08:00:00Z\",\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":4592,\"cache_read_tokens\":55799,\"output_tokens\":472}");
+            Touch(file);
+            var stateFile = Path.Combine(stateDir, "state.json");
+            Directory.CreateDirectory(stateDir);
+            Assert.True(UsageLedgerStore.TryPublish(stateFile, home, [], quotas: null, Now, Zone));
+            var json = File.ReadAllText(UsageLedgerPaths.PluginSummary(stateFile));
+            Assert.True(UsageLedgerSchema.TryValidate(json, out var error), error);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var session = Assert.Single(doc.RootElement.GetProperty("sessions").EnumerateArray());
+            Assert.Equal("agy", session.GetProperty("agent").GetString());
+            Assert.Equal(4592, session.GetProperty("inputCount").GetInt64());
+            Assert.Equal(472, session.GetProperty("outputCount").GetInt64());
+            Assert.Equal(55799, session.GetProperty("cacheReadCount").GetInt64());
+            Assert.True(session.GetProperty("cacheHeavy").GetBoolean());
+            Assert.Equal("알 수 없는 작업", session.GetProperty("place").GetString());
+            Assert.False(session.GetProperty("spike").GetBoolean());
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+            if (Directory.Exists(stateDir)) Directory.Delete(stateDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void An_agy_conversation_kept_in_four_forms_is_counted_once()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-agy-forms-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // The layout Antigravity writes: the whole transcript, a "full" copy, and both again in chunks.
+            var logs = Path.Combine(home, ".gemini", "antigravity-cli", "brain", "conv-1", ".system_generated", "logs");
+            var first = AgyStep(0, "2026-12-15T08:00:00Z", 100, 10);
+            var second = AgyStep(1, "2026-12-15T08:01:00Z", 200, 20);
+            var files = new Dictionary<string, string>
+            {
+                [Path.Combine(logs, "transcript.jsonl")] = first + "\n" + second,
+                [Path.Combine(logs, "transcript_full.jsonl")] = first + "\n" + second,
+                [Path.Combine(logs, "chunks", "transcript", "00000000.jsonl")] = first,
+                [Path.Combine(logs, "chunks", "transcript", "00000001.jsonl")] = second,
+                [Path.Combine(logs, "chunks", "transcript_full", "00000000.jsonl")] = first + "\n" + second
+            };
+            foreach (var (path, text) in files)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, text);
+                Touch(path);
+            }
+
+            var facts = UsageLedgerScan.Collect(home, [], Now, Zone);
+            var session = Assert.Single(facts.Sessions);
+            Assert.Equal("agy", session.Agent);
+            Assert.Equal(300, session.InputCount);
+            Assert.Equal(30, session.OutputCount);
+            Assert.Equal(2, session.TurnCount);
+            Assert.False(facts.Truncated);
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_place_named_like_task_12_keeps_its_name_and_a_key_shaped_name_is_still_hidden()
+    {
+        Assert.Equal("task-12", UsageLedgerSchema.DisplayName("task-12"));
+        Assert.Equal("pylon · desk-app", UsageLedgerSchema.DisplayName("pylon · desk-app"));
+        Assert.Equal(UsageLedgerSchema.UnknownPlace, UsageLedgerSchema.DisplayName("sk-ant-api03-SECRET"));
+        Assert.Equal(UsageLedgerSchema.UnknownPlace, UsageLedgerSchema.DisplayName("notes SK-live-SECRET"));
+        Assert.Equal(UsageLedgerSchema.UnknownPlace, UsageLedgerSchema.DisplayName("pylon · sk-proj-SECRET"));
+
+        var rows = new[]
+        {
+            Observed("ul_" + new string('a', 20), 1000, 0, cacheRead: 0, place: "pylon · task-12"),
+            Observed("ul_" + new string('b', 20), 500, 0, cacheRead: 0, place: "sk-ant-api03-SECRET")
+        };
+        var built = UsageLedgerSchema.Build(new UsageLedgerFacts(true, false, rows), [], Now, Zone);
+        var json = UsageLedgerSchema.Serialize(built.Summary);
+        Assert.True(UsageLedgerSchema.TryValidate(json, out var error), error);
+        Assert.Equal("pylon · task-12", built.Summary.Sessions[0].Place);
+        Assert.Equal(UsageLedgerSchema.UnknownPlace, built.Summary.Sessions[1].Place);
+        Assert.DoesNotContain("SECRET", json, StringComparison.Ordinal);
+        Assert.False(UsageLedgerSchema.TryValidate(json.Replace(UsageLedgerSchema.UnknownPlace, "sk-ant-api03-SECRET", StringComparison.Ordinal), out _));
+    }
+
+    private static string AgyStep(int index, string createdAt, long input, long output) =>
+        "{\"step_index\":" + index + ",\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"" + createdAt +
+        "\",\"model\":\"gemini\",\"input_tokens\":" + input + ",\"cache_read_tokens\":0,\"output_tokens\":" + output + "}";
+
+    [Fact]
+    public void No_session_roots_means_the_card_is_unavailable_instead_of_zero()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-empty-" + Guid.NewGuid().ToString("N"));
+        var stateDir = Path.Combine(Path.GetTempPath(), "pylon-usage-empty-state-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(home);
+            File.WriteAllText(Path.Combine(home, ".credentials.json"), "{\"accessToken\":\"SECRET-ROOT\"}");
+            var stateFile = Path.Combine(stateDir, "state.json");
+            Directory.CreateDirectory(stateDir);
+            Assert.True(UsageLedgerStore.TryPublish(stateFile, home, [], quotas: null, Now, Zone));
+            var json = File.ReadAllText(UsageLedgerPaths.PluginSummary(stateFile));
+            Assert.True(UsageLedgerSchema.TryValidate(json, out var error), error);
+            Assert.Contains("\"usageAvailable\": false", json, StringComparison.Ordinal);
+            Assert.DoesNotContain("SECRET-ROOT", json, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+            if (Directory.Exists(stateDir)) Directory.Delete(stateDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_response_written_on_several_lines_or_copied_into_a_resumed_session_is_counted_once()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-repeat-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dir = Path.Combine(home, ".claude", "projects", "C--repo");
+            Directory.CreateDirectory(dir);
+
+            // One response with three content blocks: each line repeats the same usage.
+            // The second response has a line written mid-stream, with a smaller output count.
+            var first = Path.Combine(dir, "first.jsonl");
+            File.WriteAllText(first, string.Join('\n',
+            [
+                Response("2026-12-14T10:00:00Z", "msg_1", "req_1", 100, 50),
+                Response("2026-12-14T10:00:01Z", "msg_1", "req_1", 100, 50),
+                Response("2026-12-14T10:00:02Z", "msg_1", "req_1", 100, 50),
+                Response("2026-12-14T10:05:00Z", "msg_2", "req_2", 10, 1),
+                Response("2026-12-14T10:05:01Z", "msg_2", "req_2", 10, 5)
+            ]));
+            File.SetLastWriteTimeUtc(first, new DateTime(2026, 12, 14, 11, 0, 0, DateTimeKind.Utc));
+
+            // A resumed session starts with a copy of the first response, then adds its own.
+            var resumed = Path.Combine(dir, "resumed.jsonl");
+            File.WriteAllText(resumed, string.Join('\n',
+            [
+                Response("2026-12-14T10:00:00Z", "msg_1", "req_1", 100, 50),
+                Response("2026-12-15T09:00:00Z", "msg_3", "req_3", 1, 1)
+            ]));
+            Touch(resumed);
+
+            var facts = UsageLedgerScan.Collect(home, [], Now, Zone);
+            Assert.True(facts.UsageAvailable);
+            Assert.Equal(2, facts.Sessions.Count);
+            Assert.Equal(111, facts.Sessions.Sum(session => session.InputCount));
+            Assert.Equal(56, facts.Sessions.Sum(session => session.OutputCount));
+            Assert.Equal(3, facts.Sessions.Sum(session => session.TurnCount));
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_sub_agent_result_in_the_parent_transcript_is_not_counted_as_the_parents_usage()
+    {
+        // The parent's tool-result line carries the usage of the sub-agent's last turn.
+        // That turn is already in the sub-agent's own transcript.
+        const string result = """
+            {"timestamp":"2026-12-14T10:00:00Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"a1","totalTokens":1200,"usage":{"input_tokens":500,"cache_read_input_tokens":9000,"output_tokens":700}}}
+            """;
+        Assert.True(UsageLedgerRead.TryParse(result, out var parent));
+        Assert.False(parent.HasUsage);
+        Assert.Equal(0, parent.Input + parent.Output);
+
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-subagent-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dir = Path.Combine(home, ".claude", "projects", "C--repo");
+            Directory.CreateDirectory(Path.Combine(dir, "parent", "subagents"));
+            var parentFile = Path.Combine(dir, "parent.jsonl");
+            File.WriteAllText(parentFile, string.Join('\n',
+            [
+                Response("2026-12-14T09:59:00Z", "msg_p", "req_p", 10, 2),
+                result.Trim()
+            ]));
+            Touch(parentFile);
+            var agentFile = Path.Combine(dir, "parent", "subagents", "agent-a1.jsonl");
+            File.WriteAllText(agentFile, Response("2026-12-14T09:59:30Z", "msg_a", "req_a", 500, 700));
+            Touch(agentFile);
+
+            var facts = UsageLedgerScan.Collect(home, [], Now, Zone);
+            Assert.Equal(2, facts.Sessions.Count);
+            Assert.Equal(510, facts.Sessions.Sum(session => session.InputCount));
+            Assert.Equal(702, facts.Sessions.Sum(session => session.OutputCount));
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_large_transcript_with_non_ascii_text_is_read_as_head_and_tail_without_reading_the_tail_twice()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-large-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dir = Path.Combine(home, ".claude", "projects", "C--repo");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "large.jsonl");
+
+            // Each filler line is 3,009 bytes but only 1,009 characters, so the whole file is
+            // fewer characters than the head's byte budget.
+            var filler = "{\"text\":\"" + new string('한', 1000) + "\"}";
+            using (var writer = new StreamWriter(file, append: false, new System.Text.UTF8Encoding(false)))
+            {
+                writer.NewLine = "\n";
+                writer.WriteLine(Usage("2026-12-14T09:00:00Z", 1, 1));
+                long written = 0;
+                while (written <= UsageLedgerScan.HeadBytes + UsageLedgerScan.TailBytes)
+                {
+                    writer.WriteLine(filler);
+                    written += System.Text.Encoding.UTF8.GetByteCount(filler) + 1;
+                }
+
+                writer.Write(Usage("2026-12-14T10:00:00Z", 10, 2));
+            }
+
+            Assert.True(new FileInfo(file).Length > UsageLedgerScan.HeadBytes + UsageLedgerScan.TailBytes);
+            Touch(file);
+
+            var facts = UsageLedgerScan.Collect(home, [], Now, Zone);
+            Assert.True(facts.Truncated);
+            var session = Assert.Single(facts.Sessions);
+            Assert.Equal(11, session.InputCount);
+            Assert.Equal(3, session.OutputCount);
+            Assert.Equal(2, session.TurnCount);
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_time_zone_id_with_parentheses_still_gets_a_summary()
+    {
+        // Four Windows ids look like this one. Mexico City is among them.
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time (Mexico)");
+        var stateDir = Path.Combine(Path.GetTempPath(), "pylon-usage-zone-state-" + Guid.NewGuid().ToString("N"));
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-zone-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(home, ".claude", "projects"));
+            Directory.CreateDirectory(stateDir);
+            var stateFile = Path.Combine(stateDir, "state.json");
+            Assert.True(UsageLedgerStore.TryPublish(stateFile, home, [], quotas: null, Now, zone));
+            var json = File.ReadAllText(UsageLedgerPaths.PluginSummary(stateFile));
+            Assert.True(UsageLedgerSchema.TryValidate(json, out var error), error);
+            Assert.Contains("(Mexico)", json, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+            if (Directory.Exists(stateDir)) Directory.Delete(stateDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Publishes_run_one_at_a_time_and_the_newest_request_runs_last()
+    {
+        var gate = new UsageLedgerPublishGate();
+        var ran = new List<int>();
+        var overlapped = false;
+        var active = 0;
+        using var firstStarted = new ManualResetEventSlim(false);
+        using var releaseFirst = new ManualResetEventSlim(false);
+        var wait = TimeSpan.FromSeconds(10);
+
+        void Record(int number)
+        {
+            if (Interlocked.Increment(ref active) != 1)
+            {
+                overlapped = true;
+            }
+
+            lock (ran)
+            {
+                ran.Add(number);
+            }
+
+            Interlocked.Decrement(ref active);
+        }
+
+        _ = gate.Request(() =>
+        {
+            firstStarted.Set();
+            releaseFirst.Wait(wait);
+            Record(1);
+        });
+        Assert.True(firstStarted.Wait(wait));
+
+        // Three more arrive while the first is still reading. Only the newest of them is worth running.
+        _ = gate.Request(() => Record(2));
+        _ = gate.Request(() => Record(3));
+        var drained = gate.Request(() => Record(4));
+        releaseFirst.Set();
+        await drained.WaitAsync(wait);
+        Assert.Equal(new[] { 1, 4 }, ran);
+
+        // A pass that throws does not block the next one, and the gate runs again once it is idle.
+        await gate.Request(() => throw new InvalidOperationException("scan failed")).WaitAsync(wait);
+        await gate.Request(() => Record(5)).WaitAsync(wait);
+        Assert.Equal(new[] { 1, 4, 5 }, ran);
+        Assert.False(overlapped);
+    }
+
+    private static string Response(string timestamp, string messageId, string requestId, long input, long output) =>
+        "{\"timestamp\":\"" + timestamp + "\",\"requestId\":\"" + requestId + "\",\"message\":{\"id\":\"" + messageId +
+        "\",\"usage\":{\"input_tokens\":" + input + ",\"output_tokens\":" + output + "}}}";
+
+    private static UsageLedgerObserved Observed(string id, long input, long output, long? cacheRead, string place = "pylon")
+    {
+        var days = new long[7];
+        days[0] = input + output;
+        return new UsageLedgerObserved(id, "claude", place, "proj-test", null, input, output, cacheRead, 0, 1, Now, 0, days);
+    }
+
+    private static string Usage(string timestamp, long input, long output, long? cacheRead = null, string? secret = null)
+    {
+        var cache = cacheRead is null ? "" : ",\"cache_read_input_tokens\":" + cacheRead.Value;
+        var extra = secret is null ? "" : ",\"access_token\":\"" + secret + "\"";
+        return "{\"timestamp\":\"" + timestamp + "\",\"message\":{\"usage\":{\"input_tokens\":" + input + cache + ",\"output_tokens\":" + output + extra + "}}}";
+    }
+
+    private static string Codex(string timestamp, string cwd, long input, long cached, long output, long lastInput = 1)
+    {
+        var folder = System.Text.Json.JsonSerializer.Serialize(cwd);
+        return "{\"timestamp\":\"" + timestamp + "\",\"cwd\":" + folder +
+               ",\"payload\":{\"info\":{\"total_token_usage\":{\"input_tokens\":" + input +
+               ",\"cached_input_tokens\":" + cached + ",\"output_tokens\":" + output +
+               "},\"last_token_usage\":{\"input_tokens\":" + lastInput +
+               ",\"cached_input_tokens\":0,\"output_tokens\":" + lastInput + "}}}}";
+    }
+
+    private static void Touch(string path) =>
+        File.SetLastWriteTimeUtc(path, new DateTime(2026, 12, 16, 12, 0, 0, DateTimeKind.Utc));
+}

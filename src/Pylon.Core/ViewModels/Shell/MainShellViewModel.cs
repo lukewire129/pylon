@@ -383,6 +383,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         HasInstalledAgentQuotas = InstalledAgentQuotas.Count > 0;
         PublishSessionJournal();
+        PublishUsageLedger();
     }
 
     [RelayCommand]
@@ -1492,6 +1493,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _ = RefreshAllProjectsRemoteSyncAsync();
         _ = PublishWorktreeHygieneAsync();
         PublishAttentionQueue();
+        PublishUsageLedger();
         if (_autoRefreshQuotasOnInit)
         {
             _ = Task.Run(() => _agentQuotaService.RefreshAllAsync(includeCliCommands: true));
