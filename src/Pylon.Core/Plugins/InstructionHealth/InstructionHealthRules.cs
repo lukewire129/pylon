@@ -615,6 +615,13 @@ public static partial class InstructionHealthRules
             return null;
         }
 
+        // A table separator row ("| --- | --- |") or a horizontal rule is long and says nothing. Every file with a
+        // table has the same one, so it is not a sentence that was written twice.
+        if (!text.Any(char.IsLetter))
+        {
+            return null;
+        }
+
         if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
             text.StartsWith("```", StringComparison.Ordinal))
@@ -677,7 +684,8 @@ public static partial class InstructionHealthRules
     /// <summary>
     /// Evidence the plugin may show. Text with an absolute path in it is refused, whatever the drive or the root:
     /// "C:\Users\name", "D:/Work/Acme", "/opt/acme", "//server/share", "~/notes", a URL. So is a path that climbs
-    /// with "..". A path written from the worktree root ("src/Users/UserService.cs") is fine to show.
+    /// with "../". Dots in a sentence ("wait... then") are not a path.
+    /// A path written from the worktree root ("src/Users/UserService.cs") is fine to show.
     /// Text that looks like a credential is refused too, and this is the one place every rule's evidence goes
     /// through: a quoted line, a path, a script name.
     /// </summary>
@@ -697,7 +705,8 @@ public static partial class InstructionHealthRules
         if (clean.Contains("://", StringComparison.Ordinal) ||
             clean.Contains('\\') ||
             clean.Contains("~/", StringComparison.Ordinal) ||
-            clean.Contains("..", StringComparison.Ordinal) ||
+            clean.Contains("../", StringComparison.Ordinal) ||
+            clean.Contains("/..", StringComparison.Ordinal) ||
             DrivePathPattern().IsMatch(clean) ||
             RootedPathPattern().IsMatch(clean) ||
             LooksSecret(clean))
@@ -1286,6 +1295,12 @@ public static partial class InstructionHealthRules
 
     private static List<string> SplitLines(string text)
     {
+        // A UTF-8 file may start with a byte order mark. It is not part of line 1.
+        if (text.StartsWith('\uFEFF'))
+        {
+            text = text[1..];
+        }
+
         if (string.IsNullOrEmpty(text))
         {
             return [];

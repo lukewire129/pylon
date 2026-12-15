@@ -478,6 +478,84 @@ public class InstructionHealthTests
     }
 
     [Fact]
+    public void Table_separators_and_horizontal_rules_are_not_duplicate_sentences()
+    {
+        var separator = "| ------------------ | ------------------ | ------------------ |";
+        var aligned = "|:-------------------|:------------------:|-------------------:|";
+        var rule = new string('-', 60);
+        var stars = "* * * * * * * * * * * * * * * * * * * * * * * * *";
+        var underline = new string('=', 48);
+        var shared = "Run the full test suite before you change any public API in this repository.";
+        var body = "| Name | Use | Note |\n" + separator + "\n" + aligned + "\n\n" + rule + "\n" + stars + "\n" + underline + "\n";
+        var analysis = InstructionHealthRules.Analyze(
+            [
+                Source("AGENTS.md", body + shared + "\n"),
+                Source("CLAUDE.md", body + "- " + shared + "\n")
+            ],
+            hasSolution: true,
+            _ => InstructionPathState.Found);
+
+        // Only the sentence is reported, once in each file.
+        var duplicates = analysis.Findings.Where(finding => finding.Rule == InstructionHealthRulesCodes.Duplicate).ToList();
+        Assert.Equal(2, duplicates.Count);
+        Assert.All(duplicates, finding => Assert.Equal(8, finding.Line));
+        Assert.All(duplicates, finding => Assert.Contains("Run the full test suite", finding.Evidence, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_byte_order_mark_does_not_hide_a_duplicate_on_the_first_line()
+    {
+        var shared = "Run the full test suite before you change any public API in this repository.";
+        var analysis = InstructionHealthRules.Analyze(
+            [
+                Source("AGENTS.md", "\uFEFF" + shared + "\n"),
+                Source("CLAUDE.md", shared + "\n")
+            ],
+            hasSolution: true,
+            _ => InstructionPathState.Found);
+        var duplicates = analysis.Findings.Where(finding => finding.Rule == InstructionHealthRulesCodes.Duplicate).ToList();
+        Assert.Equal(2, duplicates.Count);
+        Assert.All(duplicates, finding => Assert.Equal(1, finding.Line));
+        Assert.All(duplicates, finding => Assert.DoesNotContain('\uFEFF', finding.Evidence));
+
+        // The same through the scan, with the mark as an editor writes it: three bytes at the start of the file.
+        using var dir = Temp();
+        File.WriteAllText(Path.Combine(dir.Path, "AGENTS.md"), shared + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        File.WriteAllText(Path.Combine(dir.Path, "CLAUDE.md"), shared + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        Assert.Equal(0xEF, File.ReadAllBytes(Path.Combine(dir.Path, "AGENTS.md"))[0]);
+        var tree = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-bom", "pylon", dir.Path, null)]));
+        Assert.Equal(2, tree.Findings.Count(finding => finding.Rule == InstructionHealthRulesCodes.Duplicate && finding.Line == 1));
+    }
+
+    [Fact]
+    public void A_duplicate_sentence_with_an_ellipsis_keeps_its_place_and_its_quote()
+    {
+        var shared = "Wait for the build to finish... then run the full test suite before you commit.";
+        var analysis = InstructionHealthRules.Analyze(
+            [
+                Source("AGENTS.md", "intro\n" + shared + "\n"),
+                Source("docs/CLAUDE.md", shared + "\n")
+            ],
+            hasSolution: true,
+            _ => InstructionPathState.Found);
+        var duplicates = analysis.Findings.Where(finding => finding.Rule == InstructionHealthRulesCodes.Duplicate).ToList();
+        Assert.Equal(2, duplicates.Count);
+        Assert.Contains(duplicates, finding => finding.RelativePath == "AGENTS.md" && finding.Evidence.Contains("(docs/CLAUDE.md:1)", StringComparison.Ordinal));
+        Assert.Contains(duplicates, finding => finding.RelativePath == "docs/CLAUDE.md" && finding.Evidence.Contains("(AGENTS.md:2)", StringComparison.Ordinal));
+        Assert.All(duplicates, finding => Assert.Contains("\"Wait for the build to finish... then run", finding.Evidence, StringComparison.Ordinal));
+
+        // Dots in a sentence are fine. A path that climbs is still refused.
+        Assert.NotNull(InstructionHealthRules.SafeEvidence("and so on... until it is done"));
+        Assert.Null(InstructionHealthRules.SafeEvidence("it sits in ../private/notes.md"));
+        Assert.Null(InstructionHealthRules.SafeEvidence("it sits in src/../../private"));
+
+        var tree = new InstructionHealthTree("proj-test", "pylon", Path.Combine(Path.GetTempPath(), "pylon-none"), null, false, analysis.Files, analysis.Findings);
+        var json = InstructionHealthSchema.Serialize(InstructionHealthSchema.Build([tree], DateTimeOffset.Parse("2026-12-14T00:00:00Z")));
+        Assert.True(InstructionHealthSchema.TryValidate(json, out var error), error);
+        Assert.Contains("finish... then", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Scan_stays_inside_the_worktree_and_publishes_only_derived_status()
     {
         using var dir = Temp();
