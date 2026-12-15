@@ -12,6 +12,8 @@ public enum PluginConfigFieldType
     String,
     Number,
     Select,
+    /// <summary>On/off toggle; stored as a JSON boolean.</summary>
+    Boolean,
     /// <summary>One value per line; stored as a JSON string array.</summary>
     Lines,
     /// <summary>A list of sub-items the user adds and removes; each item has the fields of <see cref="PluginConfigField.ItemFields"/>. Stored as a JSON array of objects.</summary>
@@ -321,13 +323,14 @@ public static partial class PluginManifestParser
                 "string" => PluginConfigFieldType.String,
                 "number" => PluginConfigFieldType.Number,
                 "select" => PluginConfigFieldType.Select,
+                "boolean" => PluginConfigFieldType.Boolean,
                 "lines" => PluginConfigFieldType.Lines,
                 "list" when allowList => PluginConfigFieldType.List,
                 _ => (PluginConfigFieldType?)null
             };
             if (type is null)
             {
-                return $"config '{key}'의 type은 string, number, select, lines{(allowList ? ", list" : "")} 중 하나여야 합니다.";
+                return $"config '{key}'의 type은 string, number, select, boolean, lines{(allowList ? ", list" : "")} 중 하나여야 합니다.";
             }
 
             var options = new List<string>();
@@ -369,6 +372,8 @@ public static partial class PluginManifestParser
                 {
                     JsonValueKind.String => defEl.GetString(),
                     JsonValueKind.Number => defEl.GetRawText(),
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
                     _ => null
                 };
             }

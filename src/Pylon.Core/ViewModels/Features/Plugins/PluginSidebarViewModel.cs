@@ -210,9 +210,11 @@ public sealed partial class PluginConfigFieldViewModel : ObservableObject
     public bool HasDescription => !string.IsNullOrWhiteSpace(Field.Description);
     public IReadOnlyList<string> Options => Field.Options;
     public bool IsSelect => Field.Type == PluginConfigFieldType.Select;
+    public bool IsBoolean => Field.Type == PluginConfigFieldType.Boolean;
     public bool IsLines => Field.Type == PluginConfigFieldType.Lines;
     public bool IsList => Field.Type == PluginConfigFieldType.List;
-    public bool IsPlainText => !IsSelect && !IsLines && !IsList;
+    public bool IsPlainText => !IsSelect && !IsBoolean && !IsLines && !IsList;
+    public bool ShowTopLabel => !IsBoolean;
     public string AddLabel => string.IsNullOrWhiteSpace(Field.AddLabel) ? "추가" : Field.AddLabel;
 
     /// <summary>List field: the sub-items (each with its own fields). Empty for every other type.</summary>
@@ -222,6 +224,21 @@ public sealed partial class PluginConfigFieldViewModel : ObservableObject
     [ObservableProperty] private string _value = "";
     [ObservableProperty] private string _error = "";
     [ObservableProperty] private bool _isVisible = true;
+
+    public bool BoolValue
+    {
+        get => string.Equals(Value, "true", StringComparison.OrdinalIgnoreCase);
+        set
+        {
+            var next = value ? "true" : "false";
+            if (!string.Equals(Value, next, StringComparison.OrdinalIgnoreCase))
+            {
+                Value = next;
+            }
+        }
+    }
+
+    partial void OnValueChanged(string value) => OnPropertyChanged(nameof(BoolValue));
 
     public bool HasError => !string.IsNullOrEmpty(Error);
 
