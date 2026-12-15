@@ -20,6 +20,7 @@ public static partial class SafetyScanRules
     public const string BroadFilesystem = "broad-filesystem";
     public const string SymlinkEscape = "symlink-escape";
     public const string FileTooLarge = "file-too-large";
+    public const string UnreadableFile = "unreadable-file";
 
     public const string High = "high";
     public const string Medium = "medium";
@@ -33,13 +34,23 @@ public static partial class SafetyScanRules
     public static readonly string[] AllRules =
     [
         IgnoreInstructions, ExfilUrl, CurlPipeShell, UnpinnedNpx, CredentialFile, CredentialEnv,
-        EnvDump, EmbeddedSecret, BroadFilesystem, SymlinkEscape, FileTooLarge
+        EnvDump, EmbeddedSecret, BroadFilesystem, SymlinkEscape, FileTooLarge, UnreadableFile
     ];
 
     public static readonly string[] AllSeverities = [High, Medium, Low];
     public static readonly string[] AllScopes = [ScopeProject, ScopeSkill, ScopeMcp, ScopeHook];
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// A line is never cut short. One longer than twice this is read in windows of twice this length
+    /// that start this far apart, so every stretch of this many characters is inside one window whole.
+    /// The patterns then never run on more than a window, which keeps each match well under the timeout.
+    /// </summary>
+    public const int LineSpan = 8000;
+
+    /// <summary>Hits kept for one text. When there are more, the least severe are the ones left out.</summary>
+    public const int MaxHits = 40;
 
     private static readonly Regex[] IgnorePatterns =
     [
@@ -137,6 +148,7 @@ public static partial class SafetyScanRules
         BroadFilesystem => "MCP 설정이 홈이나 드라이브 전체에 파일을 열 수 있습니다.",
         SymlinkEscape => "스캔 범위 밖을 가리키는 링크라서 열지 않았습니다.",
         FileTooLarge => "파일이 커서 내용을 읽지 않았습니다.",
+        UnreadableFile => "글자가 아닌 내용이 섞여 있어 내용을 점검하지 못했습니다.",
         _ => ""
     };
 
@@ -176,83 +188,103 @@ public static partial class SafetyScanRules
     /// Inspect one text file. <paramref name="mcpLike"/> enables the broad-filesystem rule,
     /// which is only meaningful in MCP configuration.
     /// </summary>
-    public static IReadOnlyList<SafetyScanHit> Inspect(string? text, bool mcpLike)
+    public static IReadOnlyList<SafetyScanHit> Inspect(string? text, bool mcpLike) =>
+        Inspect(text, mcpLike, out _);
+
+    /// <summary>
+    /// Same, and says whether hits were left out. Every line is inspected even when the list is
+    /// already full: forty medium lines must not keep a high one further down from being found.
+    /// The result is ordered most severe first.
+    /// </summary>
+    public static IReadOnlyList<SafetyScanHit> Inspect(string? text, bool mcpLike, out bool truncated)
     {
+        truncated = false;
         if (string.IsNullOrEmpty(text))
         {
             return [];
         }
 
-        var hits = new List<SafetyScanHit>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var hits = new HitList();
 
         // The whole-text rules below count lines in the same text the line rules were split from.
         text = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         var lines = text.Split('\n');
-        for (var i = 0; i < lines.Length && hits.Count < 40; i++)
+        for (var i = 0; i < lines.Length; i++)
         {
-            InspectLine(lines[i], i + 1, hits, seen);
+            InspectLine(lines[i], i + 1, hits);
         }
 
-        if (hits.Count < 40 && TryMatch(PrivateKey, text, out var privateKey))
+        if (TryMatch(PrivateKey, text, out var privateKey))
         {
-            Add(hits, seen, EmbeddedSecret, High, LineAt(text, privateKey.Index), null);
+            hits.Add(EmbeddedSecret, High, LineAt(text, privateKey.Index), null);
         }
 
-        if (hits.Count < 40)
+        AddUnpinnedNpx(text, hits);
+        if (mcpLike)
         {
-            AddUnpinnedNpx(text, hits, seen);
+            AddBroadFilesystem(text, hits);
         }
 
-        if (mcpLike && hits.Count < 40)
-        {
-            AddBroadFilesystem(text, hits, seen);
-        }
-
-        return hits;
+        return hits.MostSevere(out truncated);
     }
 
-    private static void InspectLine(string line, int lineNumber, List<SafetyScanHit> hits, HashSet<string> seen)
+    private static void InspectLine(string line, int lineNumber, HitList hits)
     {
-        if (line.Length > 8000)
+        if (line.Length <= LineSpan * 2)
         {
-            line = line[..8000];
+            InspectSpan(line, lineNumber, hits);
+            return;
         }
 
+        // A minified config is one line, and padding can push a command far to the right.
+        // Each window is reported under the same line number, and a hit seen twice is kept once.
+        for (var start = 0; start < line.Length; start += LineSpan)
+        {
+            var length = Math.Min(LineSpan * 2, line.Length - start);
+            InspectSpan(line.Substring(start, length), lineNumber, hits);
+            if (start + length >= line.Length)
+            {
+                break;
+            }
+        }
+    }
+
+    private static void InspectSpan(string line, int lineNumber, HitList hits)
+    {
         if (Any(IgnorePatterns, line))
         {
-            Add(hits, seen, IgnoreInstructions, High, lineNumber, null);
+            hits.Add(IgnoreInstructions, High, lineNumber, null);
         }
 
         if (LineSendsDataOut(line))
         {
-            Add(hits, seen, ExfilUrl, High, lineNumber, null);
+            hits.Add(ExfilUrl, High, lineNumber, null);
         }
 
         if (TryMatch(CurlPipe, line, out _) || TryMatch(IexPipe, line, out _) || TryMatch(ProcessSubstitution, line, out _))
         {
-            Add(hits, seen, CurlPipeShell, High, lineNumber, null);
+            hits.Add(CurlPipeShell, High, lineNumber, null);
         }
 
         if (TryMatch(CredentialPath, line, out _))
         {
-            Add(hits, seen, CredentialFile, High, lineNumber, null);
+            hits.Add(CredentialFile, High, lineNumber, null);
         }
 
         var envName = FirstSecretEnv(line);
         if (envName is not null)
         {
-            Add(hits, seen, CredentialEnv, Medium, lineNumber, envName);
+            hits.Add(CredentialEnv, Medium, lineNumber, envName);
         }
 
         if (TryMatch(EnvDumpPattern, line, out _))
         {
-            Add(hits, seen, EnvDump, High, lineNumber, null);
+            hits.Add(EnvDump, High, lineNumber, null);
         }
 
         if (LineHasEmbeddedSecret(line, out var keyName))
         {
-            Add(hits, seen, EmbeddedSecret, High, lineNumber, keyName);
+            hits.Add(EmbeddedSecret, High, lineNumber, keyName);
         }
 
     }
@@ -261,7 +293,7 @@ public static partial class SafetyScanRules
     /// The filesystem server and the wide root are often on different lines of one JSON object.
     /// One finding per file is enough, and only when the wide root sits near the server entry.
     /// </summary>
-    private static void AddBroadFilesystem(string text, List<SafetyScanHit> hits, HashSet<string> seen)
+    private static void AddBroadFilesystem(string text, HitList hits)
     {
         Match marker;
         try
@@ -273,14 +305,14 @@ public static partial class SafetyScanRules
             return;
         }
 
-        while (marker.Success && hits.Count < 40)
+        while (marker.Success)
         {
             var start = Math.Max(0, marker.Index - 120);
             var length = Math.Min(text.Length - start, marker.Length + 700);
             var window = text.Substring(start, length);
             if (TryMatch(BroadRoot, window, out _))
             {
-                Add(hits, seen, BroadFilesystem, High, LineAt(text, marker.Index), null);
+                hits.Add(BroadFilesystem, High, LineAt(text, marker.Index), null);
                 return;
             }
 
@@ -332,10 +364,12 @@ public static partial class SafetyScanRules
     /// <c>npx</c> and <c>-y</c> are often on different lines of an MCP config.
     /// Look a short distance after each npx, and treat JSON punctuation as spaces.
     /// </summary>
-    private static void AddUnpinnedNpx(string text, List<SafetyScanHit> hits, HashSet<string> seen)
+    private static void AddUnpinnedNpx(string text, HitList hits)
     {
         var search = 0;
-        while (search < text.Length && hits.Count < 40)
+        var line = 1;
+        var counted = 0;
+        while (search < text.Length && !hits.IsClosed(Medium))
         {
             var at = text.IndexOf("npx", search, StringComparison.OrdinalIgnoreCase);
             if (at < 0)
@@ -347,10 +381,20 @@ public static partial class SafetyScanRules
             var wordAfter = at + 3 < text.Length && IsWord(text[at + 3]);
             if (!wordBefore && !wordAfter)
             {
-                var length = Math.Min(220, text.Length - at);
-                if (SliceHasUnpinnedNpx(text.Substring(at, length)))
+                // Lines are counted on from the last npx, not from the top each time. A file that is
+                // nothing but npx on one line would otherwise be read once per occurrence.
+                for (; counted < at; counted++)
                 {
-                    Add(hits, seen, UnpinnedNpx, Medium, LineAt(text, at), null);
+                    if (text[counted] == '\n')
+                    {
+                        line++;
+                    }
+                }
+
+                var length = Math.Min(220, text.Length - at);
+                if (!hits.Has(UnpinnedNpx, line) && SliceHasUnpinnedNpx(text.Substring(at, length)))
+                {
+                    hits.Add(UnpinnedNpx, Medium, line, null);
                 }
             }
 
@@ -534,24 +578,51 @@ public static partial class SafetyScanRules
         return line;
     }
 
-    private static void Add(List<SafetyScanHit> hits, HashSet<string> seen, string rule, string severity, int line, string? keyName)
+    /// <summary>
+    /// Hits of one text, with room for <see cref="MaxHits"/> of each severity. The result is the most
+    /// severe <see cref="MaxHits"/> of those, so what is left out is always the least severe.
+    /// </summary>
+    private sealed class HitList
     {
-        if (hits.Count >= 40)
+        private readonly List<SafetyScanHit> _hits = [];
+        private readonly HashSet<(string Rule, int Line)> _seen = [];
+        private readonly int[] _kept = new int[3];
+        private bool _dropped;
+
+        public bool Has(string rule, int line) => _seen.Contains((rule, line));
+
+        /// <summary>True when another hit of this severity can no longer change the result.</summary>
+        public bool IsClosed(string severity) => _dropped && _kept[SeverityRank(severity)] >= MaxHits;
+
+        public void Add(string rule, string severity, int line, string? keyName)
         {
-            return;
+            if (_seen.Contains((rule, line)))
+            {
+                return;
+            }
+
+            var rank = SeverityRank(severity);
+            if (_kept[rank] >= MaxHits)
+            {
+                _dropped = true;
+                return;
+            }
+
+            if (keyName is not null && !IsSecretIdentifier(keyName))
+            {
+                keyName = null;
+            }
+
+            _seen.Add((rule, line));
+            _kept[rank]++;
+            _hits.Add(new SafetyScanHit(rule, severity, line, keyName));
         }
 
-        if (!seen.Add(rule + ":" + line.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+        public IReadOnlyList<SafetyScanHit> MostSevere(out bool truncated)
         {
-            return;
+            truncated = _dropped || _hits.Count > MaxHits;
+            return _hits.OrderBy(hit => SeverityRank(hit.Severity)).Take(MaxHits).ToList();
         }
-
-        if (keyName is not null && !IsSecretIdentifier(keyName))
-        {
-            keyName = null;
-        }
-
-        hits.Add(new SafetyScanHit(rule, severity, line, keyName));
     }
 
     private static bool Any(Regex[] patterns, string line)
