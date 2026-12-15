@@ -322,9 +322,10 @@ public static partial class SafetyScanRules
         return false;
     }
 
+    // Windows configs often name the launcher file. It is the command, not the package it runs.
     private static readonly HashSet<string> NpxNoise = new(StringComparer.OrdinalIgnoreCase)
     {
-        "args", "arg", "command", "npx", "true", "false", "null", "mcp", "mcpServers"
+        "args", "arg", "command", "npx", "npx.cmd", "npx.exe", "npx.ps1", "true", "false", "null", "mcp", "mcpServers"
     };
 
     /// <summary>

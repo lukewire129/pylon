@@ -499,6 +499,15 @@ public class SafetyScanTests
         Assert.Equal("v1.v2", SafetyScanSchema.DisplayName("v1....v2"));
     }
 
+    [Fact]
+    public void The_windows_npx_launcher_name_is_not_taken_for_the_package()
+    {
+        AssertNoHit("{ \"command\": \"npx.cmd\", \"args\": [\"-y\", \"some-tool@1.2.3\"] }", SafetyScanRules.UnpinnedNpx);
+        AssertNoHit("{ \"command\": \"C:\\\\Program Files\\\\nodejs\\\\npx.cmd\", \"args\": [\"-y\", \"@scope/tool@1.2.3\"] }", SafetyScanRules.UnpinnedNpx);
+        AssertHit("{ \"command\": \"npx.cmd\", \"args\": [\"-y\", \"some-tool\"] }", SafetyScanRules.UnpinnedNpx);
+        AssertHit("{ \"command\": \"cmd\", \"args\": [\"/c\", \"npx.exe\", \"-y\", \"some-tool@latest\"] }", SafetyScanRules.UnpinnedNpx);
+    }
+
     private static void AssertHit(string text, string rule)
     {
         var hits = SafetyScanRules.Inspect(text, mcpLike: false);
