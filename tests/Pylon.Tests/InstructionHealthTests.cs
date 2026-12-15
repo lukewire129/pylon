@@ -136,6 +136,30 @@ public class InstructionHealthTests
     }
 
     [Fact]
+    public void A_line_with_a_github_token_or_a_longer_secret_name_is_not_quoted()
+    {
+        Assert.True(InstructionHealthRules.LooksSecret("use ghp_16C7e42F292c6912E7710c838347Ae178B4a for gh"));
+        Assert.True(InstructionHealthRules.LooksSecret("gho_16C7e42F292c6912E7710c838347Ae178B4a"));
+        Assert.True(InstructionHealthRules.LooksSecret("github_pat_11ABCDEFG0abcdefghijkl_xyz"));
+        Assert.True(InstructionHealthRules.LooksSecret("sk-ant-api03-abcdefgh12345678"));
+        Assert.True(InstructionHealthRules.LooksSecret("xoxb-1234567890-abcdefgh"));
+        Assert.True(InstructionHealthRules.LooksSecret("AWS_SECRET_ACCESS_KEY=abc"));
+        Assert.True(InstructionHealthRules.LooksSecret("GITHUB_TOKEN_VALUE: abc"));
+        Assert.False(InstructionHealthRules.LooksSecret("Run the full test suite before you change any public API."));
+        Assert.False(InstructionHealthRules.LooksSecret("Keep the task-runner scripts and the ghp prefix notes short."));
+
+        var line = "Always call the API with ghp_16C7e42F292c6912E7710c838347Ae178B4a when you test.";
+        var analysis = InstructionHealthRules.Analyze(
+            [Source("AGENTS.md", line + "\n"), Source("CLAUDE.md", line + "\n")],
+            hasSolution: true,
+            (_, _) => InstructionPathState.Found);
+        var duplicates = analysis.Findings.Where(finding => finding.Rule == InstructionHealthRulesCodes.Duplicate).ToList();
+        Assert.Equal(2, duplicates.Count);
+        Assert.All(duplicates, finding => Assert.DoesNotContain("ghp_", finding.Evidence));
+        Assert.Contains(duplicates, finding => finding.Evidence.Contains("CLAUDE.md:1", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Duplicate_lines_are_reported_once_per_file_and_the_rest_of_the_file_is_not()
     {
         var shared = "Run the full test suite before you change any public API in this repository.";

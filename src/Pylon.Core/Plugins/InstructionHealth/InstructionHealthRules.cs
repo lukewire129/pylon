@@ -162,10 +162,12 @@ public static partial class InstructionHealthRules
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex WhitespacePattern();
 
-    [GeneratedRegex(@"(token|secret|password|passwd|credential|authorization|api[-_]?key)\s*[:=]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    // The name may go on after the word, as in AWS_SECRET_ACCESS_KEY= or GITHUB_TOKEN_VALUE:.
+    [GeneratedRegex(@"(token|secret|password|passwd|credential|authorization|api[-_]?key)[A-Za-z0-9_-]*\s*[:=]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SecretAssignmentPattern();
 
-    [GeneratedRegex(@"\b(?:sk|ghp|github_pat|xox[baprs])-[A-Za-z0-9_\-]{8,}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    // GitHub tokens join the prefix with an underscore (ghp_, gho_, github_pat_), the others with a hyphen.
+    [GeneratedRegex(@"\b(?:sk-|xox[baprs]-|gh[pousr]_|github_pat_)[A-Za-z0-9_\-]{8,}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SecretPrefixPattern();
 
     public static bool IsFileId(string? id) => id is not null && FileIdPattern().IsMatch(id);
