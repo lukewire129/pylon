@@ -110,7 +110,7 @@ public static class AgentActivityBoard
             return null;
         }
 
-        return create(bucket, hasLive ? liveAgent : runAgentType, ResolveStatusColorKey(bucket, status));
+        return create(bucket, hasLive ? liveAgent : runAgentType, AgentStatusKeys.For(status, needsReview));
     }
 
     /// <summary>
@@ -171,22 +171,6 @@ public static class AgentActivityBoard
             .OrderByDescending(p => WorkspacePath.Normalize(p.RootPath).Length)
             .FirstOrDefault();
         return project is null ? null : ProjectKey(project.Id);
-    }
-
-    private static string ResolveStatusColorKey(AgentActivityBucket bucket, WorktreeRunStatus status)
-    {
-        if (status == WorktreeRunStatus.Failed)
-        {
-            return "failed";
-        }
-
-        return bucket switch
-        {
-            AgentActivityBucket.WaitingForUser => "waiting",
-            AgentActivityBucket.NeedsReview => "review",
-            AgentActivityBucket.Running => "running",
-            _ => "idle"
-        };
     }
 
     private static void Add(

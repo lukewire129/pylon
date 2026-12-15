@@ -251,7 +251,7 @@ public sealed class AgentHookProcessor
     }
 
     private static AgentHookFacts ToFacts(AgentHookEventRequest payload) =>
-        AgentHookFacts.From(payload.Event, payload.AgentType, payload.SessionId, payload.TranscriptPath, payload.Summary, DateTimeOffset.Now);
+        AgentHookFacts.From(payload.Event, payload.AgentType, payload.SessionId, payload.TranscriptPath, payload.Summary, DateTimeOffset.Now, payload.TerminalKey);
 }
 
 /// <summary>

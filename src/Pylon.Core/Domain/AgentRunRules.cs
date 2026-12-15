@@ -7,10 +7,12 @@ public sealed record AgentHookFacts(
     string? SessionId,
     string? TranscriptPath,
     string? Summary,
-    DateTimeOffset At)
+    DateTimeOffset At,
+    // The Pylon terminal the agent runs in (PYLON_TERMINAL_KEY). Null from hook scripts installed before it was sent.
+    string? TerminalKey = null)
 {
-    public static AgentHookFacts From(string? rawEvent, string? rawAgent, string? sessionId, string? transcriptPath, string? summary, DateTimeOffset at) =>
-        new(AgentRunRules.NormalizeEvent(rawEvent), AgentRunRules.ParseAgent(rawAgent), sessionId, transcriptPath, summary, at);
+    public static AgentHookFacts From(string? rawEvent, string? rawAgent, string? sessionId, string? transcriptPath, string? summary, DateTimeOffset at, string? terminalKey = null) =>
+        new(AgentRunRules.NormalizeEvent(rawEvent), AgentRunRules.ParseAgent(rawAgent), sessionId, transcriptPath, summary, at, terminalKey);
 }
 
 /// <summary>
@@ -52,7 +54,8 @@ public static class AgentRunRules
 
     public static WorktreeModel Apply(WorktreeModel worktree, AgentHookFacts facts)
     {
-        if (NextStatus(facts.Event, worktree.RunStatus) is not { } status)
+        // Several terminals can run agents here: the worktree shows whichever needs the user soonest.
+        if (AgentLiveRuns.Next(facts, worktree.RunStatus, worktree.RunLive) is not var (status, live))
         {
             return worktree;
         }
@@ -72,6 +75,7 @@ public static class AgentRunRules
         return worktree with
         {
             RunStatus = status,
+            RunLive = live,
             RunNeedsReview = AgentReviewRules.Next(worktree.RunNeedsReview, worktree.RunStatus, status),
             // Agent type and session id move together, so a resume never pairs one agent with another's id.
             // A just-started agent has no conversation yet: the last real one stays the resume target.
@@ -95,7 +99,7 @@ public static class AgentRunRules
 
     public static ProjectModel Apply(ProjectModel project, AgentHookFacts facts)
     {
-        if (NextStatus(facts.Event, project.RunStatus) is not { } status)
+        if (AgentLiveRuns.Next(facts, project.RunStatus, project.RunLive) is not var (status, live))
         {
             return project;
         }
@@ -105,6 +109,7 @@ public static class AgentRunRules
         return project with
         {
             RunStatus = status,
+            RunLive = live,
             RunNeedsReview = AgentReviewRules.Next(project.RunNeedsReview, project.RunStatus, status),
             RunAgentType = isStart ? project.RunAgentType : facts.Agent ?? project.RunAgentType ?? AgentType.Claude,
             RunSessionId = sessionId ?? project.RunSessionId,

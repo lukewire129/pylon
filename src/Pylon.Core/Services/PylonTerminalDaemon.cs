@@ -580,7 +580,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             inner,
             _replayBufferMaxChars,
             onSessionExited: OnManagedSessionExited,
-            onAgentEnded: ReportAgentEnded,
+            onAgentEnded: (dir, agent) => ReportAgentEnded(dir, agent, sessionKey),
             initialCols: options.InitialCols,
             initialRows: options.InitialRows);
         created.NoteLaunchCommand(request.StartupCommand);
@@ -617,7 +617,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             // A client killed it: the user closed its terminal, which ends the agent running there.
             if (session.ActiveAgent is { } agent)
             {
-                ReportAgentEnded(session.WorkingDirectory, agent);
+                ReportAgentEnded(session.WorkingDirectory, agent, sessionKey);
             }
 
             session.Dispose();
@@ -632,7 +632,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
     /// or the app just stops: an agent cut off that way is resumed. Delivered like a hook: to the running app,
     /// which owns state.json, otherwise buffered here and written to state.json.
     /// </summary>
-    private void ReportAgentEnded(string workingDirectory, AgentType agent)
+    private void ReportAgentEnded(string workingDirectory, AgentType agent, string terminalKey)
     {
         _ = Task.Run(async () =>
         {
@@ -645,7 +645,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 return;
             }
 
-            if (await AgentReviewNotifier.SendToAppAsync(AgentRunRules.SessionEndEvent, worktree?.Id, project?.Id, null).ConfigureAwait(false) is not null)
+            var request = new AgentHookEventRequest(AgentRunRules.SessionEndEvent,
+                WorktreeId: worktree?.Id, ProjectId: project?.Id, TerminalKey: terminalKey);
+            if (await AgentReviewNotifier.SendRequestToAppAsync(request).ConfigureAwait(false) is not null)
             {
                 return;
             }
@@ -656,7 +658,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 agentType = AgentTypeMetadata.ToBadgeText(agent),
                 worktreeId = worktree?.Id,
                 projectId = project?.Id,
-                cwd = workingDirectory
+                cwd = workingDirectory,
+                terminalKey
             });
             _bufferedHooks.Enqueue(raw);
             TrackBufferedHookState(raw);
@@ -807,6 +810,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             string? sessionId = null;
             string? summary = null;
             string? transcriptPath = null;
+            string? terminalKey = null;
             foreach (var prop in root.EnumerateObject())
             {
                 if (prop.Value.ValueKind != JsonValueKind.String)
@@ -846,6 +850,10 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 {
                     transcriptPath = prop.Value.GetString();
                 }
+                else if (string.Equals(prop.Name, "terminalKey", StringComparison.OrdinalIgnoreCase))
+                {
+                    terminalKey = prop.Value.GetString();
+                }
             }
 
             var evt = (evtRaw ?? string.Empty).Trim().ToLowerInvariant();
@@ -860,7 +868,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 _runningHookTargets[targetKey] = false;
             }
 
-            ApplyHookToPersistedState(evt, wtId, projId, cwd, agentTypeRaw, sessionId, summary, transcriptPath);
+            ApplyHookToPersistedState(evt, wtId, projId, cwd, agentTypeRaw, sessionId, summary, transcriptPath, terminalKey);
         }
         catch
         {
@@ -876,7 +884,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         string? agentTypeRaw,
         string? sessionId,
         string? summary,
-        string? transcriptPath)
+        string? transcriptPath,
+        string? terminalKey = null)
     {
         if (_stateStore is null || string.IsNullOrWhiteSpace(evt))
         {
@@ -934,7 +943,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             return;
         }
 
-        var facts = AgentHookFacts.From(evt, agentTypeRaw, sessionId, transcriptPath, summary, DateTimeOffset.Now);
+        var facts = AgentHookFacts.From(evt, agentTypeRaw, sessionId, transcriptPath, summary, DateTimeOffset.Now, terminalKey);
         HookTrackingRecord? noted = null;
         var changed = _stateStore.Update(state =>
         {

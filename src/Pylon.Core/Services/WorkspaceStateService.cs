@@ -198,6 +198,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                 .Select(p => p with
                 {
                     RunStatus = IsStaleLive(p.RunStatus) ? WorktreeRunStatus.Idle : p.RunStatus,
+                    RunLive = string.Empty,
                     RemoteAheadCount = 0,
                     RemoteBehindCount = 0
                 })
@@ -2058,6 +2059,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             updated = current with
             {
                 RunStatus = runStatus,
+                RunLive = string.Empty, // set from outside the hooks: whatever the terminals reported no longer holds
                 RunNeedsReview = AgentReviewRules.Next(current.RunNeedsReview, current.RunStatus, runStatus),
                 RunAgentType = runAgentType ?? current.RunAgentType,
                 RunSessionId = !string.IsNullOrWhiteSpace(runSessionId) ? runSessionId.Trim() : current.RunSessionId,
@@ -2116,6 +2118,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             updated = current with
             {
                 RunStatus = runStatus,
+                RunLive = string.Empty, // set from outside the hooks: whatever the terminals reported no longer holds
                 RunNeedsReview = AgentReviewRules.Next(current.RunNeedsReview, current.RunStatus, runStatus),
                 RunAgentType = runAgentType ?? current.RunAgentType,
                 RunSessionId = hasNewSession ? runSessionId!.Trim() : current.RunSessionId,

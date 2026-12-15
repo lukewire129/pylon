@@ -148,7 +148,8 @@
                                                    TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center" />
                                         <Ellipse Grid.Column="2"
-                                                 Style="{StaticResource ProjectRunStatusDotStyle}"
+                                                 Style="{StaticResource AgentStatusDotStyle}"
+                                                 Tag="{Binding Project.StatusColorKey}"
                                                  Visibility="{Binding Project.ShowAgentStatusIndicator, Converter={StaticResource BoolToVisibility}}"
                                                  ToolTip="{Binding Project.AgentStatusTooltip}"
                                                  Margin="6,0,2,0"
@@ -411,9 +412,10 @@
                                                                                    FontWeight="SemiBold"
                                                                                    Foreground="{DynamicResource StatusInfoBrush}" />
                                                                     </Border>
-                                                                    <Ellipse Style="{StaticResource ProjectRunStatusDotStyle}"
-                                                                             Visibility="{Binding Project.ShowAgentStatusIndicator, Converter={StaticResource BoolToVisibility}}"
-                                                                             ToolTip="{Binding Project.AgentStatusTooltip}"
+                                                                    <Ellipse Style="{StaticResource AgentStatusDotStyle}"
+                                                                             Tag="{Binding StatusColorKey}"
+                                                                             Visibility="{Binding ShowAgentStatusIndicator, Converter={StaticResource BoolToVisibility}}"
+                                                                             ToolTip="{Binding AgentStatusTooltip}"
                                                                              Margin="6,0,2,0"
                                                                              VerticalAlignment="Center" />
                                                                 </StackPanel>
@@ -466,7 +468,9 @@
                                                                                     <ColumnDefinition Width="Auto" />
                                                                                 </Grid.ColumnDefinitions>
                                                                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                                                    <Ellipse Style="{StaticResource WorkStatusDotStyle}"
+                                                                                    <Ellipse Style="{StaticResource AgentStatusDotStyle}"
+                                                                                             Tag="{Binding StatusColorKey}"
+                                                                                             ToolTip="{Binding AgentStatusTooltip}"
                                                                                              Margin="0,0,7,0" />
                                                                                     <TextBlock Text="{Binding SidebarPrimaryTitle}"
                                                                                                FontSize="{StaticResource FontSizeSmall}"
@@ -474,12 +478,6 @@
                                                                                                Foreground="{DynamicResource TextPrimaryBrush}"
                                                                                                TextTrimming="CharacterEllipsis" />
                                                                                 </StackPanel>
-                                                                                <Ellipse Grid.Column="1"
-                                                                                         Style="{StaticResource WorktreeRunStatusDotStyle}"
-                                                                                         Visibility="{Binding ShowAgentStatusIndicator, Converter={StaticResource BoolToVisibility}}"
-                                                                                         ToolTip="{Binding AgentStatusTooltip}"
-                                                                                         Margin="6,0,2,0"
-                                                                                         VerticalAlignment="Center" />
                                                                             </Grid>
                                                                             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="14,3,0,0" VerticalAlignment="Center">
                                                                                 <ui:SymbolIcon Symbol="BranchFork20"
@@ -678,30 +676,10 @@
 
                                                             <!-- Status Color Dot -->
                                                             <Ellipse DockPanel.Dock="Left"
-                                                                     Width="7"
-                                                                     Height="7"
+                                                                     Style="{StaticResource AgentStatusDotStyle}"
+                                                                     Tag="{Binding StatusColorKey}"
                                                                      Margin="0,0,7,0"
-                                                                     VerticalAlignment="Center">
-                                                                <Ellipse.Style>
-                                                                    <Style TargetType="Ellipse">
-                                                                        <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding StatusColorKey}" Value="waiting">
-                                                                                <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StatusColorKey}" Value="review">
-                                                                                <Setter Property="Fill" Value="{DynamicResource AccentPrimaryBrush}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StatusColorKey}" Value="failed">
-                                                                                <Setter Property="Fill" Value="{DynamicResource StatusDangerBrush}" />
-                                                                            </DataTrigger>
-                                                                            <DataTrigger Binding="{Binding StatusColorKey}" Value="running">
-                                                                                <Setter Property="Fill" Value="{DynamicResource StatusSuccessBrush}" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Ellipse.Style>
-                                                            </Ellipse>
+                                                                     VerticalAlignment="Center" />
 
                                                             <!-- Agent Brand Logo -->
                                                             <Viewbox DockPanel.Dock="Left"

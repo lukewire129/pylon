@@ -1641,7 +1641,15 @@ internal static class PylonTuiApp
                     var norm = NormalizePath(p.RootPath);
                     var (key, ds) = ResolveSessionForDir(norm);
                     var boardKey = AgentActivityBoard.ProjectKey(p.Id);
-                    var (glyph, color) = WorkspaceDot(statusByKey.GetValueOrDefault(boardKey), liveAgents.ContainsKey(boardKey));
+                    // The project row speaks for its worktrees too (same rule as the desktop sidebar).
+                    var projectWorktreeKeys = worktrees
+                        .Where(w => string.Equals(w.ProjectId, p.Id, StringComparison.OrdinalIgnoreCase))
+                        .Select(w => AgentActivityBoard.WorktreeKey(w.Id))
+                        .Append(boardKey)
+                        .ToList();
+                    var rolledUp = AgentStatusKeys.MostUrgent(
+                        projectWorktreeKeys.Select(k => statusByKey.GetValueOrDefault(k) ?? AgentStatusKeys.Idle));
+                    var (glyph, color) = WorkspaceDot(rolledUp, projectWorktreeKeys.Any(liveAgents.ContainsKey));
                     next.Add(new SidebarEntry("ws", p.Name, glyph, color, key, norm, p.RunStatus, IsHeader: false,
                         ResumeCommand: AgentResume.For(p, resumeContexts).Command, BoardKey: boardKey));
                     // Same column as the name ("▸ ● name" → text starts at col 4); worktrees show only their name.

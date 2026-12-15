@@ -407,7 +407,9 @@ public sealed record ProjectModel(
     bool RunEnded = false,
     // SHA-256 hex of the .pylon/setup.ps1 bytes the user approved for this project.
     // Any other hash has to be confirmed again before that script runs.
-    string ApprovedSetupScriptHash = "")
+    string ApprovedSetupScriptHash = "",
+    // Agents working or waiting here, one per terminal (see AgentLiveRuns). RunStatus is the most urgent of them.
+    string RunLive = "")
 {
     /// <summary>
     /// The session Pylon may offer to resume for this project folder. Only ids recorded by the
@@ -416,7 +418,8 @@ public sealed record ProjectModel(
     /// </summary>
     public string? ResumableSessionId => RunSessionFromPylon && !string.IsNullOrWhiteSpace(RunSessionId) ? RunSessionId : null;
 
-    public bool ShowAgentStatusIndicator => RunStatus != WorktreeRunStatus.Idle;
+    public string StatusColorKey => AgentStatusKeys.For(RunStatus, RunNeedsReview);
+    public bool ShowAgentStatusIndicator => StatusColorKey != AgentStatusKeys.Idle;
     public string AgentStatusTooltip => RunAgentType.HasValue
         ? $"{AgentTypeMetadata.ToBadgeText(RunAgentType.Value)} · {WorktreeRunStatusMetadata.ToDisplayText(RunStatus)}"
         : WorktreeRunStatusMetadata.ToDisplayText(RunStatus);
@@ -462,7 +465,9 @@ public sealed record WorktreeModel(
     string? RunTranscriptPath = null,
     bool RunNeedsReview = false,
     // The user ended the agent (quit it, or closed its terminal): open a plain terminal next time, don't resume.
-    bool RunEnded = false)
+    bool RunEnded = false,
+    // Agents working or waiting here, one per terminal (see AgentLiveRuns). RunStatus is the most urgent of them.
+    string RunLive = "")
 {
     public string StatusText => WorkStatusMetadata.ToDisplayText(Status);
     public string RunStatusText => WorktreeRunStatusMetadata.ToDisplayText(RunStatus);
@@ -472,7 +477,8 @@ public sealed record WorktreeModel(
     public bool HasRunSummary => !string.IsNullOrWhiteSpace(RunSummary);
     public bool HasRunActivity => RunStatus != WorktreeRunStatus.Idle || HasRunSummary || HasRunSessionId;
     public bool IsRunActive => RunStatus is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting;
-    public bool ShowAgentStatusIndicator => RunStatus != WorktreeRunStatus.Idle;
+    public string StatusColorKey => AgentStatusKeys.For(RunStatus, RunNeedsReview);
+    public bool ShowAgentStatusIndicator => StatusColorKey != AgentStatusKeys.Idle;
     public string AgentStatusTooltip => RunAgentType.HasValue
         ? $"{AgentTypeMetadata.ToBadgeText(RunAgentType.Value)} · {WorktreeRunStatusMetadata.ToDisplayText(RunStatus)}"
         : WorktreeRunStatusMetadata.ToDisplayText(RunStatus);
@@ -691,6 +697,27 @@ public sealed record SidebarProjectGroup(
     bool ShowWorktrees)
 {
     public bool IsGitRepository => HasGitMetadata(Project.RootPath);
+
+    // The project row speaks for its worktrees too: it shows whichever status needs the user soonest.
+    private object? MostUrgentRun
+    {
+        get
+        {
+            var key = StatusColorKey;
+            if (key == AgentStatusKeys.Idle) return null;
+            if (Project.StatusColorKey == key) return Project;
+            return Worktrees.FirstOrDefault(w => w.StatusColorKey == key);
+        }
+    }
+
+    public string StatusColorKey =>
+        AgentStatusKeys.MostUrgent(Worktrees.Select(w => w.StatusColorKey).Prepend(Project.StatusColorKey));
+    public bool ShowAgentStatusIndicator => StatusColorKey != AgentStatusKeys.Idle;
+    public string AgentStatusTooltip => MostUrgentRun switch
+    {
+        WorktreeModel w => $"{w.Name} · {w.AgentStatusTooltip}",
+        _ => Project.AgentStatusTooltip
+    };
     public bool ShowEmptyWorktreesHint => ShowWorktrees && Worktrees.Count == 0 && IsGitRepository;
     public string WorktreeCountBadgeText => Worktrees.Count == 0 ? "워크트리 없음" : $"워크트리 {Worktrees.Count}";
 
@@ -753,7 +780,9 @@ public sealed record AgentHookEventRequest(
     string? BranchName = null,
     string? Direction = null,
     string? OriginKey = null,
-    string? HandoffFile = null);
+    string? HandoffFile = null,
+    // The Pylon terminal the event came from (PYLON_TERMINAL_KEY).
+    string? TerminalKey = null);
 
 public sealed record AgentHookEventResponse(
     bool Matched,

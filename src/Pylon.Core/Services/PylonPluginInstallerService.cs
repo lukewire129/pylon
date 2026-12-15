@@ -593,6 +593,7 @@ $body = @{
     event = $Event
     agentType = $Agent
     worktreeId = $env:PYLON_WORKTREE_ID
+    terminalKey = $env:PYLON_TERMINAL_KEY
     cwd = $cwd
     sessionId = $sessionId
     transcriptPath = $transcriptPath

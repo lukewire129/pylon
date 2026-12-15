@@ -294,43 +294,24 @@
     </Style>
 
     <!-- Theme-reactive WorktreeRunStatus Dot & Text Styles -->
-    <Style x:Key="WorktreeRunStatusDotStyle" TargetType="Ellipse">
-        <Setter Property="Width" Value="6" />
-        <Setter Property="Height" Value="6" />
-        <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
-        <Style.Triggers>
-            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Running}">
-                <Setter Property="Fill" Value="{DynamicResource StatusInfoBrush}" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Waiting}">
-                <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Completed}">
-                <Setter Property="Fill" Value="{DynamicResource StatusSuccessBrush}" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Failed}">
-                <Setter Property="Fill" Value="{DynamicResource StatusDangerBrush}" />
-            </DataTrigger>
-        </Style.Triggers>
-    </Style>
-
-    <Style x:Key="ProjectRunStatusDotStyle" TargetType="Ellipse">
+    <!-- The one agent status dot. Set Tag to a key from AgentStatusKeys (Pylon.Core); the TUI colours by the same keys. -->
+    <Style x:Key="AgentStatusDotStyle" TargetType="Ellipse">
         <Setter Property="Width" Value="7" />
         <Setter Property="Height" Value="7" />
         <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
         <Style.Triggers>
-            <DataTrigger Binding="{Binding Project.RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Running}">
-                <Setter Property="Fill" Value="{DynamicResource StatusInfoBrush}" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding Project.RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Waiting}">
-                <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding Project.RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Completed}">
+            <Trigger Property="Tag" Value="running">
                 <Setter Property="Fill" Value="{DynamicResource StatusSuccessBrush}" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding Project.RunStatus}" Value="{x:Static domain:WorktreeRunStatus.Failed}">
+            </Trigger>
+            <Trigger Property="Tag" Value="waiting">
+                <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
+            </Trigger>
+            <Trigger Property="Tag" Value="review">
+                <Setter Property="Fill" Value="{DynamicResource StatusInfoBrush}" />
+            </Trigger>
+            <Trigger Property="Tag" Value="failed">
                 <Setter Property="Fill" Value="{DynamicResource StatusDangerBrush}" />
-            </DataTrigger>
+            </Trigger>
         </Style.Triggers>
     </Style>
 
