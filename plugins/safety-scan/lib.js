@@ -29,6 +29,7 @@ const RULES = {
   'broad-filesystem': '넓은 파일 접근',
   'symlink-escape': '범위 밖 링크',
   'file-too-large': '큰 파일',
+  'unreadable-file': '읽을 수 없는 파일',
 };
 
 const REASONS = {
@@ -43,6 +44,7 @@ const REASONS = {
   'broad-filesystem': 'MCP 설정이 홈이나 드라이브 전체에 파일을 열 수 있습니다.',
   'symlink-escape': '스캔 범위 밖을 가리키는 링크라서 열지 않았습니다.',
   'file-too-large': '파일이 커서 내용을 읽지 않았습니다.',
+  'unreadable-file': '글자가 아닌 내용이 섞여 있어 내용을 점검하지 못했습니다.',
 };
 
 const SEVERITY_LABELS = { high: '높음', medium: '중간', low: '낮음' };

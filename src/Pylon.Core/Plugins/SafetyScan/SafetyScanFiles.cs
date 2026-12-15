@@ -6,6 +6,7 @@ namespace Pylon.Core.Plugins.SafetyScan;
 /// <summary>
 /// Reads scan targets without executing them and without following a link that leaves the root.
 /// A file over the size cap is not opened. A file whose name is a credential is not opened either.
+/// A file that is not text is opened but not inspected, and the caller is told so.
 /// </summary>
 public static class SafetyScanFiles
 {
@@ -216,13 +217,14 @@ public static class SafetyScanFiles
                 return SafetyScanOpen.TooLarge();
             }
 
+            var stamp = Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, read))).ToLowerInvariant();
             var text = Decode(buffer, read);
             if (text is null)
             {
-                return SafetyScanOpen.Missing();
+                // One zero byte added to a skill would otherwise take the whole file out of the report.
+                return SafetyScanOpen.NotText(realPath, stamp);
             }
 
-            var stamp = Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, read))).ToLowerInvariant();
             return SafetyScanOpen.Read(realPath, text, stamp);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -250,9 +252,10 @@ public static class SafetyScanFiles
     }
 
     /// <summary>
-    /// Text of a scan target, or null for a binary file. Windows PowerShell writes UTF-16 with a byte
-    /// order mark by default, and half the bytes of such a script are zero, so the mark is read
-    /// before a zero byte is taken to mean "binary".
+    /// Text of a scan target, or null when it holds a zero character and so cannot be read as text.
+    /// The caller reports that file. Windows PowerShell writes UTF-16 with a byte order mark by
+    /// default, and half the bytes of such a script are zero, so the mark is read before a zero byte
+    /// is taken to mean "not text".
     /// </summary>
     private static string? Decode(byte[] buffer, int count)
     {
@@ -296,7 +299,8 @@ public enum SafetyScanOpenKind
     TooLarge,
     Escape,
     Outside,
-    SecretName
+    SecretName,
+    NotText
 }
 
 public sealed record SafetyScanOpen(SafetyScanOpenKind Kind, string? RealPath, string? Text, string ContentStamp)
@@ -309,4 +313,5 @@ public sealed record SafetyScanOpen(SafetyScanOpenKind Kind, string? RealPath, s
     public static SafetyScanOpen Escape() => new(SafetyScanOpenKind.Escape, null, null, "escape");
     public static SafetyScanOpen Outside() => new(SafetyScanOpenKind.Outside, null, null, "outside");
     public static SafetyScanOpen SecretName(string realPath) => new(SafetyScanOpenKind.SecretName, realPath, null, "name");
+    public static SafetyScanOpen NotText(string realPath, string stamp) => new(SafetyScanOpenKind.NotText, realPath, null, stamp);
 }

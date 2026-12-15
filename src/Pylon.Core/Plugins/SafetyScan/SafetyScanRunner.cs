@@ -271,6 +271,15 @@ public static class SafetyScanRunner
             case SafetyScanOpenKind.SecretName:
                 Add(findings, lexicalPath, "name", SafetyScanRules.CredentialFile, SafetyScanRules.High, 1, target, relative);
                 return;
+            case SafetyScanOpenKind.NotText:
+                // Listed once, under the first name that reaches it, and not counted as a file that was read.
+                if (string.IsNullOrEmpty(opened.RealPath) || !seenFiles.Add(SafetyScanFiles.Normalize(opened.RealPath)))
+                {
+                    return;
+                }
+
+                Add(findings, opened.RealPath, opened.ContentStamp, SafetyScanRules.UnreadableFile, SafetyScanRules.Medium, 1, target, relative);
+                return;
             case SafetyScanOpenKind.Read:
                 if (string.IsNullOrEmpty(opened.RealPath) || !seenFiles.Add(SafetyScanFiles.Normalize(opened.RealPath)))
                 {

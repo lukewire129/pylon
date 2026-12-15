@@ -133,6 +133,19 @@ test('an unknown rule and a bad id are not shown', () => {
   assert.equal(JSON.stringify(card).includes('token'), false);
 });
 
+test('a file that could not be read as text gets a row of its own', () => {
+  const card = lib.buildCard(summary([
+    finding('ss_' + '2'.repeat(20), { severity: 'medium', rule: 'unreadable-file', location: 'claude/skills/demo/SKILL.md:1' }),
+  ]));
+  assert.equal(card.items.length, 1);
+  assert.equal(card.items[0].ruleLabel, '읽을 수 없는 파일');
+  assert.match(card.items[0].reason, /글자가 아닌 내용/);
+  assert.equal(card.items[0].severityLabel, '중간');
+  assert.equal(card.badgeCount, 1);
+  assert.equal(card.totals.mediumCount, 1);
+  assert.equal(card.status, 'ok');
+});
+
 test('data files must stay inside the plugin data directory', () => {
   const dir = path.join('/tmp', 'plugin-data', 'safety-scan');
   assert.equal(lib.isInsideDataDir(dir, path.join(dir, 'summary.json')), true);

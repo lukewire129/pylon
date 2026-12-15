@@ -20,6 +20,7 @@ public static partial class SafetyScanRules
     public const string BroadFilesystem = "broad-filesystem";
     public const string SymlinkEscape = "symlink-escape";
     public const string FileTooLarge = "file-too-large";
+    public const string UnreadableFile = "unreadable-file";
 
     public const string High = "high";
     public const string Medium = "medium";
@@ -33,7 +34,7 @@ public static partial class SafetyScanRules
     public static readonly string[] AllRules =
     [
         IgnoreInstructions, ExfilUrl, CurlPipeShell, UnpinnedNpx, CredentialFile, CredentialEnv,
-        EnvDump, EmbeddedSecret, BroadFilesystem, SymlinkEscape, FileTooLarge
+        EnvDump, EmbeddedSecret, BroadFilesystem, SymlinkEscape, FileTooLarge, UnreadableFile
     ];
 
     public static readonly string[] AllSeverities = [High, Medium, Low];
@@ -137,6 +138,7 @@ public static partial class SafetyScanRules
         BroadFilesystem => "MCP 설정이 홈이나 드라이브 전체에 파일을 열 수 있습니다.",
         SymlinkEscape => "스캔 범위 밖을 가리키는 링크라서 열지 않았습니다.",
         FileTooLarge => "파일이 커서 내용을 읽지 않았습니다.",
+        UnreadableFile => "글자가 아닌 내용이 섞여 있어 내용을 점검하지 못했습니다.",
         _ => ""
     };
 
