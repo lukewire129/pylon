@@ -8,6 +8,7 @@ using Pylon.Adapters;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AgentStart;
+using Pylon.Core.Plugins.AttentionQueue;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Microsoft.Web.WebView2.Core;
@@ -18,8 +19,8 @@ namespace Pylon.Windows;
 /// <summary>
 /// Shows a plugin's card page in its own window. The page is sandboxed: it is served from a virtual host that maps
 /// only the plugin folder, it cannot navigate away, and it talks to Pylon through a few messages
-/// (data in, open a link, start an agent, open a briefing row, propose a worktree cleanup).
-/// Pylon API tokens never reach the page. A cleanup message carries only an item id.
+/// (data in, open a link, start an agent, open a briefing row, propose a worktree cleanup, open a waiting row).
+/// Pylon API tokens never reach the page. A cleanup or queue message carries only an item id.
 /// </summary>
 public partial class PluginCardWindow : FluentWindow
 {
@@ -134,6 +135,10 @@ public partial class PluginCardWindow : FluentWindow
             {
                 WorktreeHygieneNavigation.RequestRefresh();
             }
+            else if (string.Equals(_info.PluginId, AttentionQueuePaths.PluginId, StringComparison.Ordinal))
+            {
+                AttentionQueueNavigation.RequestRefresh();
+            }
 
             var theme = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";
             core.Navigate($"https://{_hostName}/{entry}?theme={theme}");
@@ -206,6 +211,11 @@ public partial class PluginCardWindow : FluentWindow
                     // Only the id is taken from the page. The core reads git again and asks before deleting.
                     _ = RemoveWorktreeAsync(removeId.GetString());
                     break;
+                case "open-queue" when string.Equals(_info.PluginId, AttentionQueuePaths.PluginId, StringComparison.Ordinal)
+                    && root.TryGetProperty("id", out var queueId):
+                    // Only the id is taken from the page. The core looks the place up and asks before launching a terminal.
+                    _ = OpenAttentionQueueAsync(queueId.GetString());
+                    break;
             }
         }
         catch
@@ -227,6 +237,46 @@ public partial class PluginCardWindow : FluentWindow
 
     private bool _startBusy;
     private bool _removeBusy;
+    private bool _queueBusy;
+
+    private async Task OpenAttentionQueueAsync(string? itemId)
+    {
+        if (_queueBusy || _closed)
+        {
+            return;
+        }
+
+        _queueBusy = true;
+        try
+        {
+            var result = await AttentionQueueNavigation.OpenAsync(itemId);
+            if (result.ShowedTerminal)
+            {
+                Application.Current?.MainWindow?.Activate();
+            }
+
+            if (result.Kind is AttentionQueueOpenKind.Focused or AttentionQueueOpenKind.Attached)
+            {
+                return;
+            }
+
+            var level = result.Kind switch
+            {
+                AttentionQueueOpenKind.Opened => "info",
+                AttentionQueueOpenKind.Declined => "info",
+                _ => "warn"
+            };
+            PostNotice(level, result.Message);
+        }
+        catch (Exception ex)
+        {
+            PostNotice("error", "대기 항목으로 이동하지 못했습니다: " + ex.Message);
+        }
+        finally
+        {
+            _queueBusy = false;
+        }
+    }
 
     private async Task RemoveWorktreeAsync(string? itemId)
     {

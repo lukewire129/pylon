@@ -69,6 +69,12 @@ public partial class MainWindow : FluentWindow
                 System.Windows.MessageBoxImage.Warning,
                 prompt.DefaultIsYes ? System.Windows.MessageBoxResult.Yes : System.Windows.MessageBoxResult.No)
             == System.Windows.MessageBoxResult.Yes;
+        _viewModel.ConfirmAttentionQueue = prompt =>
+            System.Windows.MessageBox.Show(this, prompt.Message, prompt.Title,
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Question,
+                prompt.DefaultIsYes ? System.Windows.MessageBoxResult.Yes : System.Windows.MessageBoxResult.No)
+            == System.Windows.MessageBoxResult.Yes;
         _viewModel.ConfirmWorkspaceCleanup = (title, message) =>
             System.Windows.MessageBox.Show(this, message, title,
                 System.Windows.MessageBoxButton.YesNo,
