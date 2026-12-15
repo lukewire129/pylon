@@ -24,7 +24,8 @@ public static class UsageLedgerSchema
     private static readonly string[] Agents = ["claude", "codex", "agy"];
     private static readonly Regex SafeId = new("^[A-Za-z0-9_-]{1,80}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex SafePlan = new("^[A-Za-z0-9 ._-]{1,40}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex SafeZone = new("^[A-Za-z0-9 _+./-]{1,80}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    // Parentheses are in real Windows ids, such as "Central Standard Time (Mexico)".
+    private static readonly Regex SafeZone = new("^[A-Za-z0-9 _+./()-]{1,80}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {

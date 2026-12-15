@@ -402,6 +402,30 @@ public class UsageLedgerTests
         }
     }
 
+    [Fact]
+    public void A_time_zone_id_with_parentheses_still_gets_a_summary()
+    {
+        // Four Windows ids look like this one. Mexico City is among them.
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time (Mexico)");
+        var stateDir = Path.Combine(Path.GetTempPath(), "pylon-usage-zone-state-" + Guid.NewGuid().ToString("N"));
+        var home = Path.Combine(Path.GetTempPath(), "pylon-usage-zone-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(home, ".claude", "projects"));
+            Directory.CreateDirectory(stateDir);
+            var stateFile = Path.Combine(stateDir, "state.json");
+            Assert.True(UsageLedgerStore.TryPublish(stateFile, home, [], quotas: null, Now, zone));
+            var json = File.ReadAllText(UsageLedgerPaths.PluginSummary(stateFile));
+            Assert.True(UsageLedgerSchema.TryValidate(json, out var error), error);
+            Assert.Contains("(Mexico)", json, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+            if (Directory.Exists(stateDir)) Directory.Delete(stateDir, recursive: true);
+        }
+    }
+
     private static string Response(string timestamp, string messageId, string requestId, long input, long output) =>
         "{\"timestamp\":\"" + timestamp + "\",\"requestId\":\"" + requestId + "\",\"message\":{\"id\":\"" + messageId +
         "\",\"usage\":{\"input_tokens\":" + input + ",\"output_tokens\":" + output + "}}}";
