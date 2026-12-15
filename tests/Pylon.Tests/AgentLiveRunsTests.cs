@@ -1,4 +1,10 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
 using Pylon.Core.Domain;
+using Pylon.Core.Services;
+using Pylon.Core.Workers;
 using Xunit;
 
 namespace Pylon.Tests;
@@ -219,6 +225,101 @@ public sealed class AgentLiveRunsTests
 
         Assert.Equal("wt:abc#2", envelope.TerminalKey);
         Assert.Equal("wt:abc#2", envelope.ToRequest().TerminalKey);
+    }
+
+    /// <summary>
+    /// Runs the real pylon-hook.ps1 the way Claude Code runs its Notification hook (the hook input on stdin)
+    /// and reads the line it writes to the app's pipe. The daemon is sent that same line when the app is closed.
+    /// </summary>
+    [Theory]
+    [InlineData("permission_prompt", "blocked")]
+    [InlineData("idle_prompt", "idle_prompt")]
+    [InlineData("elicitation_dialog", "notification")]
+    [InlineData(null, "notification")] // a Claude Code version that does not send the field
+    public async Task HookScript_NamesClaudesNotificationByItsType(string? notificationType, string expectedEvent)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-hook-notice-" + Guid.NewGuid().ToString("N"));
+        var pipeName = "pylon-test-hook-notice-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            var installer = new PylonPluginInstallerService(root, Path.Combine(root, "hooks"));
+            installer.EnsureHookScript();
+
+            var input = new Dictionary<string, string>
+            {
+                ["session_id"] = "abc123",
+                ["cwd"] = root,
+                ["hook_event_name"] = "Notification",
+                ["message"] = "Claude needs your permission"
+            };
+            if (notificationType is not null)
+            {
+                input["notification_type"] = notificationType;
+            }
+
+            var start = new ProcessStartInfo("powershell.exe")
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = root
+            };
+            foreach (var arg in new[]
+                     {
+                         "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installer.HookScriptPath,
+                         "-Agent", "claude", "-Event", "notification"
+                     })
+            {
+                start.ArgumentList.Add(arg);
+            }
+
+            start.Environment["PYLON_PIPE_NAME"] = pipeName;
+            start.Environment["PYLON_API_TOKEN"] = "test-token";
+            start.Environment["PYLON_TERMINAL_KEY"] = "wt:abc#2";
+            start.Environment.Remove("PYLON_WORKTREE_ID");
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using var server = new NamedPipeServerStream(
+                pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            using var process = Process.Start(start)!;
+            try
+            {
+                await process.StandardInput.WriteAsync(JsonSerializer.Serialize(input));
+                process.StandardInput.Close();
+
+                await server.WaitForConnectionAsync(timeout.Token);
+                var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+                using var reader = new StreamReader(server, utf8, detectEncodingFromByteOrderMarks: false, 4096, leaveOpen: true);
+                var line = await reader.ReadLineAsync(timeout.Token);
+                await using (var writer = new StreamWriter(server, utf8, 4096, leaveOpen: true))
+                {
+                    await writer.WriteLineAsync("{}");
+                }
+
+                await process.WaitForExitAsync(timeout.Token);
+
+                var envelope = JsonSerializer.Deserialize<PipeHookEnvelope>(
+                    line!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                Assert.Equal(expectedEvent, envelope.Event);
+                Assert.Equal("claude", envelope.AgentType);
+                Assert.Equal("abc123", envelope.SessionId);
+                Assert.Equal("wt:abc#2", envelope.TerminalKey);
+                Assert.Equal("test-token", envelope.Token);
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 
     [Fact]
