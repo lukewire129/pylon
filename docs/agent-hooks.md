@@ -18,6 +18,31 @@ dotnet run --project src/Pylon.Cli -- uninstall all
 
 Pylon 터미널 세션(`PYLON_API_URL`, `PYLON_API_TOKEN`)에서 실행된 에이전트의 `session_id`, `transcript_path`, 실시간 상태(`Running` / `Waiting` / `Completed`)를 `/api/hooks/agent`로 자동 보고합니다.
 
+## 훅 이벤트
+
+훅 스크립트(`~/.pylon/hooks/pylon-hook.ps1`)는 에이전트의 훅을 아래 이벤트 이름으로 바꿔 Pylon에 보냅니다. 앱이 켜져 있으면 앱의 파이프로, 꺼져 있으면 터미널 데몬으로 같은 내용을 보내고, 둘 다 같은 규칙(`AgentRunRules`)으로 실행 상태를 바꿉니다.
+
+| 에이전트 | 훅 | 이벤트 | 실행 상태 |
+| --- | --- | --- | --- |
+| Claude Code | `SessionStart` | `session_start` | 진행 중이던 차례는 그대로, 아니면 `Idle` |
+| Claude Code | `UserPromptSubmit` | `prompt_submit` | `Running` |
+| Claude Code | `Notification` | 알림 종류에 따라 정해짐 (아래 표) | |
+| Claude Code | `Stop` | `stop` | `Completed` |
+| Codex CLI | `notify` | `turn_complete` | `Completed` |
+| Antigravity CLI | `SessionStart` / `PreInvocation` / `Stop` | `session_start` / `prompt_submit` / `stop` | 위와 같음 |
+
+Claude Code는 `Notification` 훅 입력의 `notification_type`으로 어떤 알림인지 알려 줍니다. 훅 스크립트는 그 값으로 이벤트 이름을 정합니다. 알림 문구(`message`)로 짐작하지 않습니다.
+
+| `notification_type` | 이벤트 | 실행 상태 |
+| --- | --- | --- |
+| `permission_prompt` (도구 사용 허락 요청. 허락 창이 뜨고 약 6초 동안 입력이 없을 때 옵니다) | `blocked` | `Waiting`. 입력 대기 큐에는 권한 대기로 나옵니다. |
+| `idle_prompt` (차례를 마친 뒤 약 1분 동안 입력이 없음) | `idle_prompt` | 끝났고 아직 열어 보지 않은 실행이면 바꾸지 않습니다. 그 밖에는 `Waiting`. |
+| 그 밖의 값, 또는 값이 없음(이 필드를 보내지 않는 Claude Code 버전) | `notification` | `Waiting` |
+
+- 끝난 실행은 열어 볼 때까지 아직 보지 않은 것으로 남습니다(사이드바의 검토 요청, 입력 대기 큐의 완료·미확인). `idle_prompt`가 그 표시를 지우지 않게 하려고 따로 구분합니다. 열어 본 뒤에 오면 입력 대기가 됩니다.
+- `PreToolUse` / `PostToolUse`처럼 도구 호출마다 도는 훅은 등록하지 않습니다. 훅 한 번이 PowerShell 실행이라 도구 호출이 모두 느려지기 때문입니다. 그래서 권한을 허락한 뒤에도 그 차례가 끝날 때(`stop`)까지 상태는 `Waiting`으로 남습니다.
+- 훅 스크립트 파일은 데스크톱 앱을 시작할 때 새로 씁니다. 훅 등록(`install`)은 다시 하지 않아도 됩니다.
+
 ## 크로스-에이전트 컨텍스트 이어받기
 
 - `--resume` 시에는 추가 토큰 없이 네이티브 세션을 복구합니다.
