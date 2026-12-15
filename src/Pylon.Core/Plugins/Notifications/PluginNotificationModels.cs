@@ -92,7 +92,7 @@ public sealed record PluginNotificationSettings(
             return false;
         }
 
-        var now = TimeOnly.FromDateTime(localTime.LocalDateTime);
+        var now = TimeOnly.FromTimeSpan(localTime.TimeOfDay);
         return start < end
             ? now >= start && now < end
             : now >= start || now < end;

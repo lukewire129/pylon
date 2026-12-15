@@ -260,6 +260,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Sidebar.BranchCreated += OnBranchCreated;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
         InitScratch();
+        InitQuotaAgentOptions();
 
         Inspector.WorkScopeRequested += OnWorkScopeRequested;
         Inspector.WorkOpenProjectSelected += OnWorkOpenProjectSelected;
@@ -290,6 +291,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         _workspaceState.StateChanged += OnWorkspaceStateChanged;
         _workspaceState.ProjectDeleted += OnProjectDeleted;
+        _workspaceState.AgentHookCompleted += OnAgentHookCompleted;
         _worktreeContextService.UsageChanged += OnUsageChanged;
         _agentQuotaService.QuotasChanged += OnQuotasChanged;
         _gitHeadWatcher.BranchChanged += OnGitHeadBranchChanged;
@@ -415,6 +417,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         {
             PluginStatuses.Add(status);
         }
+
+        RebuildQuotaAgentOptions();
 
         AgentUsageSummaries.Clear();
         foreach (var summary in _worktreeContextService.GetAgentUsageSummaries())
@@ -1703,7 +1707,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 Workspace.ActiveTab?.TabKey,
                 Workspace.HasSplitTab ? Workspace.SplitTab?.TabKey : null,
                 Workspace.HasSplitTab ? Workspace.SplitOrientation.ToString() : null,
-                _scratchRootPath);
+                _scratchRootPath,
+                _defaultAgent,
+                GetDisabledQuotaAgentsForPersistence());
 
             _workspaceState.PersistState(uiState);
         }
@@ -2369,6 +2375,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             var matchingTabs = Workspace.Tabs
                 .Where(t =>
                     string.Equals(t.TabKey, TerminalSessionKey.ForWorktree(worktreeId), StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(t.AreaWorktreeId, worktreeId, StringComparison.OrdinalIgnoreCase) ||
                     (t is TerminalTabViewModel term && string.Equals(term.WorktreeId, worktreeId, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
             foreach (var tab in matchingTabs)
@@ -2384,6 +2391,16 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     /// A workspace was removed from the list: close its terminals (and its worktrees' terminals),
     /// then end whatever is still left for it in the terminal daemon (detached agents, other windows).
     /// </summary>
+    private void OnAgentHookCompleted(object? sender, AgentHookCompletedEventArgs args)
+    {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        _dispatcher.Invoke(() => _ = Inspector.RefreshAfterAgentHookAsync(args.TargetPath));
+    }
+
     private void OnProjectDeleted(object? sender, ProjectDeletedEventArgs args)
     {
         if (_isShuttingDown)
@@ -2402,6 +2419,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         {
             var matchingTabs = Workspace.Tabs
                 .Where(t =>
+                    string.Equals(t.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) ||
+                    (t.AreaWorktreeId is { } areaWtId && worktreeIds.Contains(areaWtId)) ||
                     (t is TerminalTabViewModel term &&
                      (string.Equals(term.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) ||
                       (term.WorktreeId is { } wtId && worktreeIds.Contains(wtId)))) ||

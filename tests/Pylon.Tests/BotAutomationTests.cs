@@ -144,7 +144,23 @@ public sealed class BotAutomationTests : IDisposable
             AutomationRunner.BuildArguments("Claude", AutomationPermission.Read));
         Assert.Equal(["-p", "--output-format", "text", "--dangerously-skip-permissions"],
             AutomationRunner.BuildArguments(null, AutomationPermission.Full));
-        Assert.Null(AutomationRunner.BuildArguments("codex", AutomationPermission.Edit));
+
+        Assert.Equal(["exec", "--skip-git-repo-check", "--ephemeral", "--color", "never", "--sandbox", "read-only", "-"],
+            AutomationRunner.BuildArguments("codex", AutomationPermission.Read));
+        Assert.Equal(["exec", "--skip-git-repo-check", "--ephemeral", "--color", "never", "--sandbox", "workspace-write", "-"],
+            AutomationRunner.BuildArguments("Codex", AutomationPermission.Edit));
+        Assert.Equal(["exec", "--skip-git-repo-check", "--ephemeral", "--color", "never", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            AutomationRunner.BuildArguments("codex", AutomationPermission.Full));
+
+        Assert.Equal(["-p", "--output-format", "text", "--mode", "plan"],
+            AutomationRunner.BuildArguments("agy", AutomationPermission.Read));
+        Assert.Equal(["-p", "--output-format", "text", "--mode", "accept-edits"],
+            AutomationRunner.BuildArguments("antigravity", AutomationPermission.Edit));
+        Assert.Equal(["-p", "--output-format", "text", "--dangerously-skip-permissions"],
+            AutomationRunner.BuildArguments("agy", AutomationPermission.Full));
+
+        Assert.Null(AutomationRunner.BuildArguments("copilot", AutomationPermission.Edit));
+        Assert.Null(AutomationRunner.BuildArguments("shell", AutomationPermission.Edit));
 
         var prompt = AutomationRunner.BuildPrompt(Parse("할 일 \"따옴표\" & 기호 | 포함"));
         Assert.Contains("daily-report", prompt);

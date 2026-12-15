@@ -251,6 +251,9 @@ public partial class TerminalTabView : UserControl
                 return;
             }
 
+            // Keep browser shortcuts (Escape/Stop, Ctrl+W, Ctrl+R, F5, etc.) from intercepting terminal keys.
+            TerminalWebView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
+
             TerminalWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 VirtualHostName,
                 xtermDir,
@@ -316,17 +319,22 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
+        var hadPreviousVm = _boundVm is not null;
         DetachViewModel();
         _boundVm = vm;
         if (_boundVm is not null)
         {
             _boundVm.OutputChunkReceived += OnOutputChunkReceived;
             _boundVm.PropertyChanged += OnBoundVmPropertyChanged;
-            _boundVm.ClearTerminalRequested += OnClearTerminalRequested;
             _boundVm.FocusTerminalRequested += OnFocusTerminalRequested;
             UpdateInTabSplitLayout();
             if (_isTerminalReady)
             {
+                if (hadPreviousVm)
+                {
+                    PostControlMessage("reset");
+                }
+
                 PushPaneState();
                 FlushInitialOutput();
             }
@@ -335,31 +343,20 @@ public partial class TerminalTabView : UserControl
 
     private void DetachViewModel()
     {
+        lock (_outputBatchSync)
+        {
+            _outputBatchBuffer.Clear();
+            _outputFlushScheduled = false;
+        }
+
         if (_boundVm is not null)
         {
             _boundVm.OutputChunkReceived -= OnOutputChunkReceived;
             _boundVm.PropertyChanged -= OnBoundVmPropertyChanged;
-            _boundVm.ClearTerminalRequested -= OnClearTerminalRequested;
             _boundVm.FocusTerminalRequested -= OnFocusTerminalRequested;
             _boundVm.DetachRenderer();
             _boundVm = null;
         }
-    }
-
-    private void OnClearTerminalRequested(object? sender, EventArgs e)
-    {
-        if (_isDisposed || !_isTerminalReady)
-        {
-            return;
-        }
-
-        Dispatcher.InvokeAsync(() =>
-        {
-            if (!_isDisposed && _isTerminalReady)
-            {
-                PostControlMessage("clear");
-            }
-        });
     }
 
     private void OnFocusTerminalRequested(object? sender, EventArgs e)
@@ -668,23 +665,10 @@ public partial class TerminalTabView : UserControl
                 return;
             }
 
-            // Use the latest settled viewport dimensions (not stale early ready dims).
+            // Use the latest settled viewport dimensions (not stale early ready dims) without
+            // shrinking ConPTY independently of xterm.js, which desyncs their column counts.
             var cols = _lastFitCols > 0 ? _lastFitCols : 120;
             var rows = _lastFitRows > 0 ? _lastFitRows : 30;
-
-            if (cols > 41)
-            {
-                _boundVm.ResizeTerminal(cols - 1, rows);
-                await Task.Delay(40);
-            }
-
-            if (_isDisposed || !_isTerminalReady || _boundVm is null)
-            {
-                return;
-            }
-
-            cols = _lastFitCols > 0 ? _lastFitCols : cols;
-            rows = _lastFitRows > 0 ? _lastFitRows : rows;
             _boundVm.ResizeTerminal(cols, rows);
             await Dispatcher.InvokeAsync(() =>
             {

@@ -137,7 +137,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public event EventHandler<string>? WorkingDirectoryChanged;
     public event EventHandler<string>? SessionTitleChanged;
     public event EventHandler? SplitPaneChanged;
-    public event EventHandler? ClearTerminalRequested;
     public event EventHandler? FocusTerminalRequested;
     public event EventHandler<string>? NavigationRequested;
     public event EventHandler<TerminalTabViewModel>? PromoteChildToRootRequested;
@@ -331,38 +330,13 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             return;
         }
 
-        var wasAgentActive = ActiveAgentType.HasValue;
         _dispatcher.Invoke(() =>
         {
             if (!_closed)
             {
                 ActiveAgentType = agentType;
-                // Agent start must NOT clear xterm locally: ConPTY keeps its own cursor/screen model,
-                // so a renderer-only clear desyncs the two and garbles the agent TUI's redraws.
-                // Exit is safe because Ctrl+L makes PSReadLine clear through ConPTY as well.
-                if (wasAgentActive && !agentType.HasValue)
-                {
-                    RequestAutoClearAfterAgentExit();
-                }
             }
         });
-    }
-
-    private void RequestAutoClearAfterAgentExit()
-    {
-        if (_closed)
-        {
-            return;
-        }
-
-        lock (_streamSync)
-        {
-            _replay.Clear();
-        }
-
-        ClearTerminalRequested?.Invoke(this, EventArgs.Empty);
-        // Send Ctrl+L directly to ConPTY so PSReadLine redraws a clean prompt at the top without stealing focus.
-        _ = _session.SendInputAsync("\x0c");
     }
 
     private static AgentType? DetectInitialAgentType(BotModel? bot, string? badgeOverride, string? launchCommand)
@@ -999,12 +973,24 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
                 var isRunning = _session.IsRunning;
                 var shellName = _session.ShellDisplayName;
+                AgentType? daemonActiveAgent = null;
+                if (_session is DaemonPowerShellSession { InitialActiveAgent: { } agentName } &&
+                    AgentTypeMetadata.TryParseAgentType(agentName, out var parsedAgent))
+                {
+                    daemonActiveAgent = parsedAgent;
+                }
+
                 _dispatcher.Invoke(() =>
                 {
                     if (!_closed)
                     {
                         IsSessionRunning = isRunning;
                         ShellName = shellName;
+                        if (daemonActiveAgent.HasValue && !ActiveAgentType.HasValue)
+                        {
+                            _lastAgentActivatedAt = DateTimeOffset.UtcNow;
+                            ActiveAgentType = daemonActiveAgent.Value;
+                        }
                     }
                 });
 
@@ -1111,7 +1097,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             _replay.Append(chunk);
             if (_replay.Length > ReplayMaxChars)
             {
-                _replay.Remove(0, _replay.Length - ReplayMaxChars * 3 / 4);
+                TrimReplayLocked(_replay, ReplayMaxChars * 3 / 4);
             }
 
             shouldEmitLive = _isRendererAttached;
@@ -1128,6 +1114,54 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         if (shouldEmitLive)
         {
             OutputChunkReceived?.Invoke(this, chunk);
+        }
+    }
+
+    private static void TrimReplayLocked(StringBuilder buffer, int targetChars)
+    {
+        var cut = buffer.Length - targetChars;
+        if (cut <= 0)
+        {
+            return;
+        }
+
+        // Advance to the next newline (up to 4KB ahead) so we never slice mid-ANSI sequence or mid-line.
+        var searchLimit = Math.Min(buffer.Length, cut + 4096);
+        var newlineIdx = -1;
+        for (var i = cut; i < searchLimit; i++)
+        {
+            if (buffer[i] == '\n')
+            {
+                newlineIdx = i + 1;
+                break;
+            }
+        }
+
+        if (newlineIdx > cut && newlineIdx < buffer.Length)
+        {
+            cut = newlineIdx;
+        }
+        else
+        {
+            var escLimit = Math.Min(buffer.Length, cut + 64);
+            for (var i = cut; i < escLimit; i++)
+            {
+                if (buffer[i] == '\x1b')
+                {
+                    cut = i;
+                    break;
+                }
+            }
+        }
+
+        if (cut < buffer.Length && char.IsLowSurrogate(buffer[cut]))
+        {
+            cut++;
+        }
+
+        if (cut > 0 && cut <= buffer.Length)
+        {
+            buffer.Remove(0, cut);
         }
     }
 }
