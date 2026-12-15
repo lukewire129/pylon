@@ -1,4 +1,5 @@
 {
+  "pylon": 1,
   "id": "safety-scan",
   "name": "설정 안전 점검",
   "version": "1.0.0",
