@@ -37,6 +37,7 @@
 | `repo-watch` | GitHub/GitLab 열린 이슈·PR/MR 감시 (여러 서버 동시 지원) |
 | `session-journal` | 에이전트 세션 브리핑 — 종료되지 않은 작업·질문 대기·완료 요약 (읽기 전용) |
 | `worktree-hygiene` | 정리해도 되는 워크트리와 디스크 사용량 (읽기 전용) |
+| `safety-scan` | 스킬·MCP·훅 설정에서 찾은 수상한 패턴 (읽기 전용) |
 
 ### 레포지토리 알림: 서버별 하위 항목
 
@@ -51,3 +52,7 @@
 ### 워크트리 정리
 
 코어가 등록된 저장소의 `git worktree list`로 요약(`version` 1)을 만들어 `plugin-data/worktree-hygiene/summary.json`에 넣습니다. 경로, 토큰, 변경 본문은 넣지 않습니다. 플러그인은 그 파일만 읽고 `items.json`으로 카드를 그립니다. 네트워크 호출은 없습니다. 행의 정리 제안은 id만 보내고, 확인(기본 버튼은 아니오)과 삭제는 코어가 합니다. 메인 워크트리와 열려 있거나 실행 중인 에이전트의 워크트리는 목록을 만들 때와 삭제 직전에 모두 거부합니다.
+
+### 설정 안전 점검
+
+코어가 정해진 경로만 읽어 요약(`version` 1)을 만들어 `plugin-data/safety-scan/summary.json`에 넣습니다. 읽는 곳은 선택한 프로젝트의 `.mcp.json`, `.cursor/mcp.json`, `.claude/settings.json`, `.claude/settings.local.json`과 스킬 폴더(`.agents/skills`, `.claude/skills`, `.cursor/skills`, `.codex/skills`), 사용자 폴더에 있는 에이전트별 스킬 폴더와 MCP·훅 설정 파일, Pylon의 `pylon-hook.ps1`입니다. 프로젝트 전체를 훑지 않고, 스크립트나 훅을 실행하지 않습니다. 범위 밖을 가리키는 링크, 256KiB가 넘는 파일, 이름이 자격 증명인 파일(`id_rsa`, `.env` 등)은 열지 않고 그런 파일이 있다는 것만 표시합니다. 요약에는 규칙, 범위 안에서의 상대 위치와 줄 번호, 키 이름만 넣고, 파일 내용, 비밀값, 절대 경로는 넣지 않습니다. 플러그인은 그 파일만 읽고 `items.json`으로 카드를 그립니다. 네트워크 호출은 없고, 카드에는 고치거나 지우는 버튼이 없습니다. 점검은 앱을 시작할 때와 카드를 열 때 합니다. 표시된 항목은 수상한 패턴이고, 항목이 없다는 것이 안전하다는 뜻은 아닙니다.
