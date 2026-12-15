@@ -202,6 +202,75 @@ public class PrTrafficTests
     }
 
     [Fact]
+    public void A_gitlab_pipeline_failure_is_read_from_the_single_merge_request()
+    {
+        var cli = new ScriptedCli(call =>
+        {
+            if (call.Args.Contains("user"))
+            {
+                return new CliResult(0, """{"username":"me"}"""u8.ToArray(), "");
+            }
+
+            return call.Args.Contains("list")
+                ? new CliResult(0, System.Text.Encoding.UTF8.GetBytes(GitLabListJson(1)), "")
+                : new CliResult(0, """
+                    {
+                      "id": 501, "iid": 1, "title": "mr 1", "description": "LEAK-THIS-DESCRIPTION",
+                      "detailed_merge_status": "mergeable", "merge_status": "can_be_merged", "has_conflicts": false,
+                      "head_pipeline": { "id": 9001, "status": "failed" }
+                    }
+                    """u8.ToArray(), "");
+        });
+
+        var summary = PrTrafficScanner.Scan(GitLabTargets(), [], cli, PrTrafficSeen.Fresh(), Noon);
+
+        var row = Assert.Single(summary.PullRequests);
+        Assert.Equal(PrTrafficCi.Failure, row.Ci);
+        Assert.Equal(PrTrafficLights.Red, row.Light);
+        Assert.Equal([PrTrafficReasons.CiFailed], row.Reasons);
+        var json = PrTrafficSchema.Serialize(summary);
+        Assert.DoesNotContain("LEAK-THIS-DESCRIPTION", json, StringComparison.Ordinal);
+        Assert.True(PrTrafficSchema.TryValidate(json, out var error), error);
+        var read = Assert.Single(cli.Calls, IsPipelineRead);
+        Assert.Equal("glab", read.Exe);
+        Assert.Equal("projects/acme%2Fapp/merge_requests/1", read.Args[1]);
+        Assert.Equal("gitlab.com", read.Env["GITLAB_HOST"]);
+    }
+
+    [Fact]
+    public void Gitlab_pipeline_reads_are_capped_and_a_failed_read_keeps_the_listed_row()
+    {
+        var many = PrTrafficFetch.GitLabPipelineReadLimit + 5;
+        ScriptedCli Cli(Func<ScriptedCli.Call, CliResult> single) => new(call =>
+        {
+            if (call.Args.Contains("user"))
+            {
+                return new CliResult(0, """{"username":"me"}"""u8.ToArray(), "");
+            }
+
+            return call.Args.Contains("list")
+                ? new CliResult(0, System.Text.Encoding.UTF8.GetBytes(GitLabListJson(many)), "")
+                : single(call);
+        });
+
+        var refused = Cli(_ => new CliResult(1, [], "404 Not Found"));
+        var listed = PrTrafficScanner.Scan(GitLabTargets(), [], refused, PrTrafficSeen.Fresh(), Noon);
+        Assert.Equal(many, listed.PullRequests.Count);
+        Assert.All(listed.PullRequests, row => Assert.Equal(PrTrafficLights.Green, row.Light));
+        Assert.Equal(PrTrafficFetch.GitLabPipelineReadLimit, refused.Calls.Count(IsPipelineRead));
+
+        var slow = Cli(_ => new CliResult(-1, [], "glab 응답이 30초 안에 오지 않았습니다."));
+        var kept = PrTrafficScanner.Scan(GitLabTargets(), [], slow, PrTrafficSeen.Fresh(), Noon);
+        Assert.Equal(many, kept.PullRequests.Count);
+        Assert.Equal(1, slow.Calls.Count(IsPipelineRead));
+
+        // A document for another merge request is not used.
+        var other = Cli(_ => new CliResult(0, """{ "iid": 999, "head_pipeline": { "status": "failed" } }"""u8.ToArray(), ""));
+        var unchanged = PrTrafficScanner.Scan(GitLabTargets(), [], other, PrTrafficSeen.Fresh(), Noon);
+        Assert.All(unchanged.PullRequests, row => Assert.Equal(PrTrafficLights.Green, row.Light));
+    }
+
+    [Fact]
     public void Scan_keeps_only_my_prs_links_a_worktree_and_does_not_pass_a_token()
     {
         var cli = new ScriptedCli();
@@ -506,6 +575,25 @@ public class PrTrafficTests
 
         return row;
     }
+
+    private static PrTrafficRepoTarget[] GitLabTargets() =>
+        [new PrTrafficRepoTarget("proj-abcd1234", "app", PrTrafficHosts.GitLab, "gitlab.com", "acme/app")];
+
+    private static bool IsPipelineRead(ScriptedCli.Call call) =>
+        call.Args.Length == 2 && call.Args[0] == "api" && call.Args[1].Contains("/merge_requests/", StringComparison.Ordinal);
+
+    /// <summary>The fields `glab mr list -F json` prints. It has no head_pipeline and no merge_status.</summary>
+    private static string GitLabListJson(int count) =>
+        "[" + string.Join(",", Enumerable.Range(1, count).Select(iid => $$"""
+            {
+              "id": {{500 + iid}}, "iid": {{iid}}, "title": "mr {{iid}}", "description": "LEAK-THIS-DESCRIPTION",
+              "state": "opened", "web_url": "https://gitlab.com/acme/app/-/merge_requests/{{iid}}",
+              "author": { "id": 7, "username": "me" },
+              "source_branch": "feature-{{iid}}", "target_branch": "main", "draft": false,
+              "detailed_merge_status": "mergeable", "has_conflicts": false,
+              "updated_at": "2026-12-14T11:00:00Z", "source_project_id": 1, "target_project_id": 1
+            }
+            """)) + "]";
 
     private static string GreenPullJson() => """
         [{

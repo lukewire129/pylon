@@ -32,6 +32,12 @@ public static class PrTrafficFetch
     internal const int UserByteLimit = 64 * 1024;
     internal const int ListByteLimit = 2 * 1024 * 1024;
 
+    /// <summary>
+    /// How many single merge requests one refresh may read for their pipeline state.
+    /// glab's list output has no pipeline, so each open merge request of mine costs one more glab call.
+    /// </summary>
+    public const int GitLabPipelineReadLimit = 20;
+
     internal const string GitHubFields =
         "number,title,url,author,updatedAt,headRefName,isDraft,isCrossRepository,reviewDecision,statusCheckRollup,mergeable,mergeStateStatus";
 
@@ -66,6 +72,36 @@ public static class PrTrafficFetch
 
     public static bool TryParseGitLab(string json, out IReadOnlyList<PrTrafficParsed> items, out string? error) =>
         TryParseList(json, ParseGitLabItem, out items, out error);
+
+    /// <summary>
+    /// Pipeline state of one merge request, from <c>glab api projects/:id/merge_requests/:iid</c>.
+    /// The list endpoint leaves <c>head_pipeline</c> out, so this is the only place a failed pipeline shows.
+    /// False when the document is not that merge request. <see cref="PrTrafficCi.None"/> when it has no pipeline.
+    /// </summary>
+    public static bool TryReadGitLabPipeline(string json, int number, out string ci)
+    {
+        ci = PrTrafficCi.None;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !TryNumber(root, "iid", out var iid) || iid != number)
+            {
+                return false;
+            }
+
+            if (root.TryGetProperty("head_pipeline", out var pipeline) && pipeline.ValueKind == JsonValueKind.Object)
+            {
+                ci = PrTrafficRules.SummarizePipeline(FirstString(pipeline, "status"));
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     public static string ClassifyFailure(CliResult result)
     {
@@ -389,6 +425,7 @@ public static class PrTrafficScanner
         var repos = new List<PrTrafficRepoStatus>();
         var snapshots = new List<PrTrafficSnapshot>();
         var logins = new Dictionary<string, (string? Login, string? Error)>(StringComparer.OrdinalIgnoreCase);
+        var pipelineReads = PrTrafficFetch.GitLabPipelineReadLimit;
         foreach (var group in groups)
         {
             var (login, loginError) = LoginFor(group, cli, logins);
@@ -414,7 +451,10 @@ public static class PrTrafficScanner
                     continue;
                 }
 
-                snapshots.Add(ToSnapshot(group, pr, worktrees));
+                var mine = group.HostKind == PrTrafficHosts.GitLab
+                    ? WithGitLabPipeline(group, pr, cli, ref pipelineReads)
+                    : pr;
+                snapshots.Add(ToSnapshot(group, mine, worktrees));
             }
         }
 
@@ -466,6 +506,45 @@ public static class PrTrafficScanner
             ? PrTrafficFetch.TryParseGitLab(json, out items, out error)
             : PrTrafficFetch.TryParseGitHub(json, out items, out error);
         return parsed ? (items, null) : ([], error ?? "failed");
+    }
+
+    /// <summary>
+    /// Adds the pipeline state the list could not give. A failed pipeline always wins. Any other state only
+    /// fills an empty one, so what the list already said (for example "still running") stays as it was.
+    /// When the read fails the row is kept as listed.
+    /// </summary>
+    private static PrTrafficParsed WithGitLabPipeline(RepoGroup group, PrTrafficParsed pr, ICliRunner cli, ref int readsLeft)
+    {
+        if (readsLeft <= 0 || pr.Ci == PrTrafficCi.Failure)
+        {
+            return pr;
+        }
+
+        readsLeft--;
+        var endpoint = "projects/" + Uri.EscapeDataString(group.Repo) + "/merge_requests/" + pr.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var result = cli.Run(Executable(group), ["api", endpoint], Env(group), PrTrafficFetch.CommandTimeout, PrTrafficFetch.ListByteLimit);
+        if (result.ExitCode != 0)
+        {
+            if (PrTrafficFetch.ClassifyFailure(result) is "timeout" or "missing")
+            {
+                // Do not wait out the timeout again for every remaining merge request in this pass.
+                readsLeft = 0;
+            }
+
+            return pr;
+        }
+
+        if (!PrTrafficFetch.TryReadGitLabPipeline(Encoding.UTF8.GetString(result.Output), pr.Number, out var ci))
+        {
+            return pr;
+        }
+
+        if (ci == PrTrafficCi.Failure || (pr.Ci == PrTrafficCi.None && ci != PrTrafficCi.None))
+        {
+            return pr with { Ci = ci };
+        }
+
+        return pr;
     }
 
     private static PrTrafficSnapshot ToSnapshot(RepoGroup group, PrTrafficParsed pr, IReadOnlyList<PrTrafficWorktreeLink> worktrees)
