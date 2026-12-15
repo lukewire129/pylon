@@ -263,6 +263,7 @@ public static partial class InstructionHealthRules
         foreach (var source in kept)
         {
             var lines = SplitLines(source.Binary ? "" : source.Text);
+            var fenced = FenceMap(lines);
             var analyzedBytes = source.Binary ? 0 : Encoding.UTF8.GetByteCount(source.Text);
             var (heaviestShare, heaviestLine, heaviestTokens, heaviestText) = Heaviest(lines, analyzedBytes);
             var lineCount = source.Binary ? 0 : lines.Count;
@@ -301,16 +302,16 @@ public static partial class InstructionHealthRules
             }
 
             AddStale(findings, source);
-            truncated |= AddPaths(findings, source, lines, lookup);
-            AddScripts(findings, source, lines);
-            if (!hasSolution && MentionsDotnet(lines))
+            truncated |= AddPaths(findings, source, lines, fenced, lookup);
+            AddScripts(findings, source, lines, fenced);
+            if (!hasSolution && MentionsDotnet(lines, fenced))
             {
-                Add(findings, source, InstructionHealthRulesCodes.NoSolution, InstructionHealthSeverities.Warning, FirstDotnetLine(lines), null,
+                Add(findings, source, InstructionHealthRulesCodes.NoSolution, InstructionHealthSeverities.Warning, FirstDotnetLine(lines, fenced), null,
                     "dotnet test/build/run을 안내하지만, 워크트리 루트와 바로 아래 폴더에서 솔루션이나 프로젝트를 찾지 못했습니다.",
                     "dotnet");
             }
 
-            CollectDuplicateLines(source.RelativePath, lines, lineIndex);
+            CollectDuplicateLines(source.RelativePath, lines, fenced, lineIndex);
         }
 
         truncated |= AddDuplicates(findings, kept, lineIndex);
@@ -334,6 +335,7 @@ public static partial class InstructionHealthRules
         List<InstructionHealthFinding> findings,
         InstructionHealthSource source,
         List<string> lines,
+        bool[] fenced,
         Func<string, string, InstructionPathState> lookup)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -341,7 +343,7 @@ public static partial class InstructionHealthRules
         var overflow = false;
         for (var i = 0; i < lines.Count; i++)
         {
-            if (InFence(lines, i))
+            if (fenced[i])
             {
                 continue;
             }
@@ -401,7 +403,7 @@ public static partial class InstructionHealthRules
         return overflow;
     }
 
-    private static void AddScripts(List<InstructionHealthFinding> findings, InstructionHealthSource source, List<string> lines)
+    private static void AddScripts(List<InstructionHealthFinding> findings, InstructionHealthSource source, List<string> lines, bool[] fenced)
     {
         if (source.Scripts.Unreadable)
         {
@@ -411,7 +413,7 @@ public static partial class InstructionHealthRules
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < lines.Count; i++)
         {
-            if (InFence(lines, i))
+            if (fenced[i])
             {
                 continue;
             }
@@ -500,11 +502,12 @@ public static partial class InstructionHealthRules
     private static void CollectDuplicateLines(
         string relativePath,
         List<string> lines,
+        bool[] fenced,
         List<(string Normalized, string RelativePath, int Line, string Excerpt)> sink)
     {
         for (var i = 0; i < lines.Count; i++)
         {
-            if (InFence(lines, i))
+            if (fenced[i])
             {
                 continue;
             }
@@ -698,11 +701,11 @@ public static partial class InstructionHealthRules
         return (share, bestLine, EstimateTokens(bestBytes), bestText);
     }
 
-    private static bool MentionsDotnet(List<string> lines)
+    private static bool MentionsDotnet(List<string> lines, bool[] fenced)
     {
         for (var i = 0; i < lines.Count; i++)
         {
-            if (!InFence(lines, i) && DotnetPattern().IsMatch(StripUrls(lines[i])))
+            if (!fenced[i] && DotnetPattern().IsMatch(StripUrls(lines[i])))
             {
                 return true;
             }
@@ -711,11 +714,11 @@ public static partial class InstructionHealthRules
         return false;
     }
 
-    private static int FirstDotnetLine(List<string> lines)
+    private static int FirstDotnetLine(List<string> lines, bool[] fenced)
     {
         for (var i = 0; i < lines.Count; i++)
         {
-            if (!InFence(lines, i) && DotnetPattern().IsMatch(StripUrls(lines[i])))
+            if (!fenced[i] && DotnetPattern().IsMatch(StripUrls(lines[i])))
             {
                 return i + 1;
             }
@@ -724,23 +727,59 @@ public static partial class InstructionHealthRules
         return 1;
     }
 
-    private static bool InFence(List<string> lines, int index)
+    /// <summary>
+    /// Which lines belong to a fenced code block, the fence lines included. One pass over the file.
+    /// A block opens with three or more backticks or tildes. It closes only on a line of the same character,
+    /// at least as long, with nothing after it, so a longer fence can hold a shorter one and a line such as
+    /// "```bash" inside an open block is content. A block that never closes runs to the end of the file.
+    /// </summary>
+    private static bool[] FenceMap(List<string> lines)
     {
-        var open = false;
-        for (var i = 0; i <= index && i < lines.Count; i++)
+        var fenced = new bool[lines.Count];
+        var open = '\0';
+        var openLength = 0;
+        for (var i = 0; i < lines.Count; i++)
         {
-            if (lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal))
+            var text = lines[i].AsSpan().TrimStart();
+            var run = FenceRun(text);
+            if (open == '\0')
             {
-                if (i == index)
+                // The info string of a backtick fence cannot hold a backtick: "```code``` text" is inline code.
+                if (run > 0 && (text[0] == '~' || text[run..].IndexOf('`') < 0))
                 {
-                    return true;
+                    open = text[0];
+                    openLength = run;
+                    fenced[i] = true;
                 }
 
-                open = !open;
+                continue;
+            }
+
+            fenced[i] = true;
+            if (run >= openLength && text[0] == open && text[run..].IsWhiteSpace())
+            {
+                open = '\0';
             }
         }
 
-        return open;
+        return fenced;
+    }
+
+    /// <summary>Length of the run of backticks or tildes a line starts with, or 0 when it is shorter than three.</summary>
+    private static int FenceRun(ReadOnlySpan<char> text)
+    {
+        if (text.Length < 3 || text[0] is not ('`' or '~'))
+        {
+            return 0;
+        }
+
+        var length = 1;
+        while (length < text.Length && text[length] == text[0])
+        {
+            length++;
+        }
+
+        return length >= 3 ? length : 0;
     }
 
     private static IEnumerable<string> TokensOnLine(string line)

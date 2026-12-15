@@ -82,6 +82,46 @@ public class InstructionHealthTests
     }
 
     [Fact]
+    public void Code_fences_follow_markdown_rules_for_length_tildes_and_inline_code()
+    {
+        static List<InstructionHealthFinding> Check(string text) => InstructionHealthRules.Analyze(
+            [Source("AGENTS.md", text)], hasSolution: true, (_, _) => InstructionPathState.Missing).Findings.ToList();
+
+        // A four-backtick block holds a three-backtick block. Nothing inside either one is prose.
+        var nested = Check("````markdown\n```bash\nnpm run inner\n```\nSee `src/inside/Outer.cs`.\n````\nRead `src/real/Gone.cs`.\n");
+        Assert.DoesNotContain(nested, finding => finding.Evidence.Contains("inner", StringComparison.Ordinal) || finding.Evidence.Contains("Outer.cs", StringComparison.Ordinal));
+        Assert.Contains(nested, finding => finding.Rule == InstructionHealthRulesCodes.MissingPath && finding.Line == 7);
+
+        // A fence line with an info string does not close the block it is in.
+        var info = Check("```text\n```bash\nnpm run shown\n```\nRun npm run after and read `src/real/Gone.cs`.\n");
+        Assert.DoesNotContain(info, finding => finding.Evidence.Contains("shown", StringComparison.Ordinal));
+        Assert.Contains(info, finding => finding.Rule == InstructionHealthRulesCodes.UnknownScript && finding.Line == 5);
+        Assert.Contains(info, finding => finding.Rule == InstructionHealthRulesCodes.MissingPath && finding.Line == 5);
+
+        // Tilde fences are code too.
+        var tilde = Check("~~~\nnpm run tilde\n`src/in/Tilde.cs`\n~~~\nRead `src/real/Gone.cs`.\n");
+        Assert.Equal(5, Assert.Single(tilde).Line);
+
+        // Inline code written with three backticks does not open a block that swallows the rest of the file.
+        var inline = Check("```npm run lint``` is the command.\nRead `src/real/Gone.cs`.\n");
+        Assert.Equal(2, Assert.Single(inline).Line);
+
+        // A block that never closes runs to the end of the file.
+        var unclosed = Check("Read `src/a/One.cs`.\n```\nnpm run unclosed\n`src/b/Two.cs`\n");
+        Assert.Equal(1, Assert.Single(unclosed).Line);
+    }
+
+    [Fact]
+    public void A_file_of_many_short_lines_is_analyzed_in_one_pass()
+    {
+        var text = string.Concat(Enumerable.Repeat("x\n", 120_000));
+        var watch = Stopwatch.StartNew();
+        InstructionHealthRules.Analyze([Source("AGENTS.md", text)], hasSolution: true, (_, _) => InstructionPathState.Found);
+        // The fence state used to be worked out again from the first line for every line: about two minutes here.
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), watch.Elapsed.ToString());
+    }
+
+    [Fact]
     public void A_heavy_or_secret_line_does_not_copy_the_line_into_evidence()
     {
         var secretLine = "API_TOKEN=supersecretvalue " + new string('x', 400);
