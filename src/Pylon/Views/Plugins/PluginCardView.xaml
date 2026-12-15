@@ -1,0 +1,40 @@
+<UserControl x:Class="Pylon.Views.Plugins.PluginCardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Above the page, not over it: WebView2 is an HWND and would cover a banner drawn on top of itself. -->
+        <Border x:Name="DataErrorBanner"
+                Grid.Row="0"
+                Visibility="Collapsed"
+                Margin="12,8,12,0"
+                Padding="10,8"
+                CornerRadius="6"
+                Background="{DynamicResource StatusDangerSubtleBrush}"
+                BorderBrush="{DynamicResource StatusDangerBrush}"
+                BorderThickness="1">
+            <TextBlock x:Name="DataErrorText"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource StatusDangerBrush}" />
+        </Border>
+
+        <wv2:WebView2 x:Name="CardWebView" Grid.Row="1" />
+
+        <TextBlock x:Name="ErrorText"
+                   Grid.Row="0"
+                   Grid.RowSpan="2"
+                   Visibility="Collapsed"
+                   TextWrapping="Wrap"
+                   TextAlignment="Center"
+                   MaxWidth="520"
+                   Foreground="{DynamicResource StatusDangerBrush}"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Margin="24" />
+    </Grid>
+</UserControl>
