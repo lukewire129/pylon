@@ -98,6 +98,80 @@ public sealed class AgentLiveRunsTests
     }
 
     [Fact]
+    public void IdleNotice_AfterATurnNobodyLookedAt_KeepsAskingForALook()
+    {
+        var done = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("stop", "t1"));
+        Assert.Equal(WorktreeRunStatus.Completed, done.RunStatus);
+        Assert.True(done.RunNeedsReview);
+
+        // About a minute later Claude says it is idle. Nothing changes: the finished run still asks for a look.
+        var idle = Apply(done, Hook("idle_prompt", "t1"));
+        Assert.Equal(done, idle);
+        Assert.Equal("review", idle.StatusColorKey);
+
+        // A run that failed and was not looked at is kept the same way.
+        var failed = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("failed", "t1"));
+        Assert.True(failed.RunNeedsReview);
+        Assert.Equal(failed, Apply(failed, Hook("idle_prompt", "t1")));
+
+        // Once somebody looked, the same notice means the agent waits for the next prompt.
+        var looked = Apply(done with { RunNeedsReview = false }, Hook("idle_prompt", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, looked.RunStatus);
+        Assert.Equal("waiting", looked.StatusColorKey);
+        Assert.Equal(WorkStatus.PendingApproval, looked.Status);
+
+        // The project root follows the same rule.
+        var project = new[] { Hook("prompt_submit", "t1"), Hook("stop", "t1") }.Aggregate(Project(), AgentRunRules.Apply);
+        Assert.True(project.RunNeedsReview);
+        Assert.Equal(project, AgentRunRules.Apply(project, Hook("idle_prompt", "t1")));
+        Assert.Equal(
+            WorktreeRunStatus.Waiting,
+            AgentRunRules.Apply(project with { RunNeedsReview = false }, Hook("idle_prompt", "t1")).RunStatus);
+    }
+
+    [Fact]
+    public void IdleNotice_FromEitherOfTwoFinishedAgents_KeepsTheAreaAskingForALook()
+    {
+        var done = Apply(Worktree(),
+            Hook("prompt_submit", "t1"), Hook("prompt_submit", "t2"), Hook("stop", "t1"), Hook("stop", "t2"));
+        Assert.True(done.RunNeedsReview);
+
+        Assert.Equal(done, Apply(done, Hook("idle_prompt", "t1"), Hook("idle_prompt", "t2")));
+    }
+
+    [Fact]
+    public void IdleNotice_WhileAnotherAgentStillWorks_WaitsAsANotificationDoes()
+    {
+        // The area is not asking for a look yet (another agent is working), so there is no mark to keep.
+        var wt = Apply(Worktree(),
+            Hook("prompt_submit", "t1"), Hook("prompt_submit", "t2"), Hook("stop", "t1"), Hook("idle_prompt", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+
+        // A turn whose stop never arrived is still marked running: the notice is the first word that it ended.
+        wt = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("idle_prompt", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+    }
+
+    [Fact]
+    public void PermissionRequest_Waits_AndThePlainNotificationBehavesAsBefore()
+    {
+        // Claude's permission prompt arrives as "blocked".
+        var wt = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("blocked", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+        Assert.Equal("waiting", wt.StatusColorKey);
+
+        wt = Apply(wt, Hook("stop", "t1"));
+        Assert.Equal(WorktreeRunStatus.Completed, wt.RunStatus);
+        Assert.True(wt.RunNeedsReview);
+
+        // A Claude Code version that does not say which notice fired still sends "notification",
+        // and that is handled as it always was: the finished run turns into a wait.
+        wt = Apply(wt, Hook("notification", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+        Assert.False(wt.RunNeedsReview);
+    }
+
+    [Fact]
     public void OlderHookScript_WithoutTerminalKey_TellsAgentsApartBySessionId()
     {
         var wt = Apply(Worktree(),

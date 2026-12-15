@@ -1,8 +1,10 @@
+using System.Text.Json;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AttentionQueue;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Services;
+using Pylon.Core.Workers;
 
 namespace Pylon.Tests;
 
@@ -373,6 +375,86 @@ public class AttentionQueueTests
             Assert.Contains("third", json, StringComparison.Ordinal);
             Assert.DoesNotContain("first", json, StringComparison.Ordinal);
             Assert.Equal(json, File.ReadAllText(AttentionQueuePaths.AuthoritativeSummary(stateFile)));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover temp folder does not change the assertion above.
+            }
+        }
+    }
+
+    [Fact]
+    public void Hooks_from_the_app_pipe_label_a_permission_wait_and_keep_an_unseen_run_unseen()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-attention-hooks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var stateFile = Path.Combine(root, "state.json");
+        try
+        {
+            var state = new WorkspaceStateService(
+                new GitService(),
+                SampleWorkspaceSeed.Create(botsRootDirectory: Path.Combine(root, "bots")),
+                new BotHarnessService(Path.Combine(root, "bots")),
+                new JsonAppStateStore(stateFile));
+            var project = state.GetAllProjects().First();
+            var worktree = state.AddWorktree(new WorktreeCreateRequest(project.Id, "feat-queue", "feat/queue", Path: root));
+            var hooks = new AgentHookProcessor(state, new WorktreeContextService(Path.Combine(root, "contexts")));
+
+            // The line pylon-hook.ps1 writes to the app's pipe, read the way the pipe server reads it.
+            WorktreeModel Send(string evt)
+            {
+                var line = JsonSerializer.Serialize(new
+                {
+                    token = "t",
+                    @event = evt,
+                    agentType = "claude",
+                    worktreeId = worktree.Id,
+                    terminalKey = "wt:queue#1",
+                    cwd = root,
+                    sessionId = "sess-queue"
+                });
+                var envelope = JsonSerializer.Deserialize<PipeHookEnvelope>(line, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                Assert.True(hooks.Handle(envelope.ToRequest()).Matched);
+                return state.GetWorktree(worktree.Id)!;
+            }
+
+            string? QueuedKind()
+            {
+                Assert.True(AttentionQueueStore.TryPublish(stateFile, state.GetAllProjects(), state.GetAllWorktrees(), DateTimeOffset.Now));
+                var summary = JsonSerializer.Deserialize<AttentionQueueSummary>(
+                    File.ReadAllText(AttentionQueuePaths.PluginSummary(stateFile)), AttentionQueueSchema.JsonOptions)!;
+                return summary.Items.SingleOrDefault(item => item.WorktreeId == worktree.Id)?.Kind;
+            }
+
+            Assert.Equal(WorktreeRunStatus.Running, Send("prompt_submit").RunStatus);
+            Assert.Null(QueuedKind());
+
+            // Claude's permission prompt.
+            Assert.Equal(WorktreeRunStatus.Waiting, Send("blocked").RunStatus);
+            Assert.Equal(AttentionQueueKinds.Permission, QueuedKind());
+
+            var done = Send("stop");
+            Assert.Equal(WorktreeRunStatus.Completed, done.RunStatus);
+            Assert.True(done.RunNeedsReview);
+            Assert.Equal(AttentionQueueKinds.Unseen, QueuedKind());
+
+            // Claude's idle notice, a minute after the turn ended. Nobody looked yet, so the row stays "unseen".
+            var idle = Send("idle_prompt");
+            Assert.Equal(WorktreeRunStatus.Completed, idle.RunStatus);
+            Assert.True(idle.RunNeedsReview);
+            Assert.Equal(AttentionQueueKinds.Unseen, QueuedKind());
+
+            // After a look the run leaves the queue, and the next idle notice is a plain wait for input.
+            Assert.True(state.MarkAgentRunReviewed(worktree.Id, null));
+            Assert.Null(QueuedKind());
+            Assert.Equal(WorktreeRunStatus.Waiting, Send("idle_prompt").RunStatus);
+            Assert.Equal(AttentionQueueKinds.Input, QueuedKind());
         }
         finally
         {

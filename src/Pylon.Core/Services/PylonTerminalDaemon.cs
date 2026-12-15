@@ -863,7 +863,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             {
                 _runningHookTargets[targetKey] = true;
             }
-            else if (evt is "stop" or "turn_complete" or "completed" or "failed" or "error" or "notification" or "waiting" or "blocked")
+            else if (evt is "stop" or "turn_complete" or "completed" or "failed" or "error" or "notification" or "waiting"
+                     or AgentRunRules.BlockedEvent or AgentRunRules.IdlePromptEvent)
             {
                 _runningHookTargets[targetKey] = false;
             }

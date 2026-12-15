@@ -27,6 +27,18 @@ public static class AgentRunRules
     /// <summary>The user ended the agent (quit it, or closed its terminal). Sent by Pylon, not by the agents.</summary>
     public const string SessionEndEvent = "session_end";
 
+    /// <summary>
+    /// The agent stopped to ask for permission. The hook script sends this for Claude Code's Notification hook
+    /// when its <c>notification_type</c> is <c>permission_prompt</c>.
+    /// </summary>
+    public const string BlockedEvent = "blocked";
+
+    /// <summary>
+    /// Claude Code's notice that it has sat idle since its turn ended (<c>notification_type</c>
+    /// <c>idle_prompt</c>, about a minute after the last answer). The hook script sends it under this name.
+    /// </summary>
+    public const string IdlePromptEvent = "idle_prompt";
+
     public static string NormalizeEvent(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant();
 
     public static AgentType? ParseAgent(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant() switch
@@ -38,11 +50,17 @@ public static class AgentRunRules
         _ => null
     };
 
-    /// <summary>The run status after <paramref name="evt"/>, or null when the event doesn't change the run.</summary>
-    public static WorktreeRunStatus? NextStatus(string evt, WorktreeRunStatus current) => evt switch
+    /// <summary>
+    /// The run status after <paramref name="evt"/>, or null when the event doesn't change the run.
+    /// <paramref name="needsReview"/> is whether the run finished and nobody has looked at it yet.
+    /// </summary>
+    public static WorktreeRunStatus? NextStatus(string evt, WorktreeRunStatus current, bool needsReview = false) => evt switch
     {
         "prompt_submit" or "user_prompt_submit" or "running" => WorktreeRunStatus.Running,
-        "notification" or "waiting" or "blocked" => WorktreeRunStatus.Waiting,
+        "notification" or "waiting" or BlockedEvent => WorktreeRunStatus.Waiting,
+        // The turn already ended. While nobody has looked at that result, it keeps asking for a look:
+        // "waiting" would drop that mark. Once it was looked at, the same notice means it waits for input.
+        IdlePromptEvent => needsReview && AgentReviewRules.IsDone(current) ? null : WorktreeRunStatus.Waiting,
         "stop" or "turn_complete" or "completed" => WorktreeRunStatus.Completed,
         "failed" or "error" => WorktreeRunStatus.Failed,
         // A new session doesn't end a turn still marked running (resume while working).
@@ -55,7 +73,7 @@ public static class AgentRunRules
     public static WorktreeModel Apply(WorktreeModel worktree, AgentHookFacts facts)
     {
         // Several terminals can run agents here: the worktree shows whichever needs the user soonest.
-        if (AgentLiveRuns.Next(facts, worktree.RunStatus, worktree.RunLive) is not var (status, live))
+        if (AgentLiveRuns.Next(facts, worktree.RunStatus, worktree.RunLive, worktree.RunNeedsReview) is not var (status, live))
         {
             return worktree;
         }
@@ -99,7 +117,7 @@ public static class AgentRunRules
 
     public static ProjectModel Apply(ProjectModel project, AgentHookFacts facts)
     {
-        if (AgentLiveRuns.Next(facts, project.RunStatus, project.RunLive) is not var (status, live))
+        if (AgentLiveRuns.Next(facts, project.RunStatus, project.RunLive, project.RunNeedsReview) is not var (status, live))
         {
             return project;
         }
