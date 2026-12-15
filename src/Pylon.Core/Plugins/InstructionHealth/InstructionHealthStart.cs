@@ -127,13 +127,20 @@ public static class InstructionHealthStart
             return Refuse("확인하는 동안 항목이 바뀌어 시작하지 않았습니다.");
         }
 
+        // The agent gets exactly the briefing the person read. The same rule on the same line keeps its id while
+        // its evidence (a quoted line, a size) follows the file, so the text is compared, not only the place.
+        var brief = BuildBrief(after.Value.Tree, after.Value.Finding);
+        if (!string.Equals(brief, BuildBrief(before.Value.Tree, before.Value.Finding), StringComparison.Ordinal))
+        {
+            return Refuse("확인하는 동안 항목이 바뀌어 시작하지 않았습니다.");
+        }
+
         if (!FolderIsReadable(after.Value.Tree.RootPath) ||
             await isDirectoryBusy(after.Value.Tree.RootPath, cancellationToken).ConfigureAwait(false))
         {
             return Refuse("확인하는 동안 폴더 상태가 바뀌어 시작하지 않았습니다.");
         }
 
-        var brief = BuildBrief(after.Value.Tree, after.Value.Finding);
         if (!TryWriteBrief(contextRoot, findingId!, brief, out var contextPath))
         {
             return Refuse("안내문을 저장하지 못했습니다.");
