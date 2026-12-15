@@ -441,6 +441,10 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         RefreshActiveTileRoot();
         OnPropertyChanged(nameof(HasSplitTab));
         TabsChanged?.Invoke(this, EventArgs.Empty);
+        if (ActiveTab is TerminalTabViewModel restoredTerminal)
+        {
+            (restoredTerminal.FocusedPane ?? restoredTerminal).RequestTerminalFocus();
+        }
     }
 
     private bool _isRedirectingActiveTab;
@@ -463,6 +467,10 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         }
 
         TabsChanged?.Invoke(this, EventArgs.Empty);
+        if (value is TerminalTabViewModel activeTerminal)
+        {
+            (activeTerminal.FocusedPane ?? activeTerminal).RequestTerminalFocus();
+        }
     }
 
     public GroupChatTabViewModel OpenOrFocusGroupChat(
@@ -928,7 +936,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             .FirstOrDefault();
     }
 
-    public void FocusTerminal(TerminalTabViewModel tab) => FocusExistingOrRestoreVisible(tab);
+    public void FocusTerminal(TerminalTabViewModel tab)
+    {
+        FocusExistingOrRestoreVisible(tab);
+        (tab.FocusedPane ?? tab).RequestTerminalFocus();
+    }
 
     /// <summary>
     /// Opens a tab on a terminal session that already runs in the daemon (e.g. started from the TUI),

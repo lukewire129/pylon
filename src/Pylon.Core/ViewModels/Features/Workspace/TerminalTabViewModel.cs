@@ -523,9 +523,30 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         RootTab.SetFocusedPane(this);
     }
 
+    private bool _pendingFocusRequest;
+
     public void RequestTerminalFocus()
     {
-        FocusTerminalRequested?.Invoke(this, EventArgs.Empty);
+        if (FocusTerminalRequested is { } handler)
+        {
+            _pendingFocusRequest = false;
+            handler.Invoke(this, EventArgs.Empty);
+        }
+        else
+        {
+            _pendingFocusRequest = true;
+        }
+    }
+
+    public bool ConsumePendingFocusRequest()
+    {
+        if (!_pendingFocusRequest)
+        {
+            return false;
+        }
+
+        _pendingFocusRequest = false;
+        return true;
     }
 
     public void RequestTabNavigation(string action)
