@@ -255,6 +255,112 @@ trust_level = "trusted"
     }
 
     [Fact]
+    public void PluginInstaller_InstallAndUninstall_CleansUpLegacyGroveHooks()
+    {
+        var tempHome = Path.Combine(Path.GetTempPath(), $"pylon-legacy-grove-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempHome);
+
+        try
+        {
+            var claudeDir = Path.Combine(tempHome, ".claude");
+            Directory.CreateDirectory(claudeDir);
+            var claudeSeed = """
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"C:\\Users\\dm\\.grove\\hooks\\grove-hook.ps1\" -Agent claude -Event session_start" }] },
+      { "hooks": [{ "type": "command", "command": "other-tool.exe" }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"C:\\Users\\dm\\.grove\\hooks\\grove-hook.ps1\" -Agent claude -Event prompt_submit" }] }
+    ],
+    "Notification": [
+      { "hooks": [{ "type": "command", "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"C:\\Users\\dm\\.grove\\hooks\\grove-hook.ps1\" -Agent claude -Event notification" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"C:\\Users\\dm\\.grove\\hooks\\grove-hook.ps1\" -Agent claude -Event stop" }] }
+    ]
+  }
+}
+""";
+            File.WriteAllText(Path.Combine(claudeDir, "settings.json"), claudeSeed, Encoding.UTF8);
+
+            var codexDir = Path.Combine(tempHome, ".codex");
+            Directory.CreateDirectory(codexDir);
+            var codexSeed = """
+model = "gpt-5.6-sol"
+
+# >>> grove-managed hook >>>
+notify = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\dm\\.grove\\hooks\\grove-hook.ps1", "-Agent", "codex", "-Event", "turn_complete"]
+# <<< grove-managed hook <<<
+
+[projects.'c:\users\dm']
+trust_level = "trusted"
+""";
+            File.WriteAllText(Path.Combine(codexDir, "config.toml"), codexSeed, Encoding.UTF8);
+
+            var agyConfigDir = Path.Combine(tempHome, ".gemini", "config");
+            Directory.CreateDirectory(agyConfigDir);
+            var agySeed = """
+{
+  "other-hook": { "Stop": [] },
+  "grove": {
+    "SessionStart": [{ "type": "command", "command": "powershell.exe -File \"C:\\Users\\dm\\.grove\\hooks\\grove-hook.ps1\" -Agent agy -Event session_start" }],
+    "Stop": [{ "type": "command", "command": "powershell.exe -File \"C:\\Users\\dm\\.grove\\hooks\\grove-hook.ps1\" -Agent agy -Event stop" }]
+  }
+}
+""";
+            File.WriteAllText(Path.Combine(agyConfigDir, "hooks.json"), agySeed, Encoding.UTF8);
+
+            var installer = new PylonPluginInstallerService(tempHome);
+
+            // Legacy Grove hooks should not count as Pylon being installed
+            Assert.All(installer.GetStatus(), s => Assert.False(s.IsInstalled));
+
+            // Install("all") replaces legacy Grove entries across all three agents
+            var installResults = installer.Install("all");
+            Assert.All(installResults, r => Assert.True(r.Succeeded, r.Message));
+
+            var claudeAfterInstall = File.ReadAllText(installer.ClaudeSettingsPath, Encoding.UTF8);
+            Assert.DoesNotContain("grove-hook.ps1", claudeAfterInstall);
+            Assert.Contains("pylon-hook.ps1", claudeAfterInstall);
+            Assert.Contains("other-tool.exe", claudeAfterInstall);
+
+            var codexAfterInstall = File.ReadAllText(installer.CodexConfigPath, Encoding.UTF8);
+            Assert.DoesNotContain("grove-hook.ps1", codexAfterInstall);
+            Assert.DoesNotContain("grove-managed hook", codexAfterInstall);
+            Assert.Contains("pylon-hook.ps1", codexAfterInstall);
+            Assert.Contains("pylon-managed hook", codexAfterInstall);
+
+            var agyAfterInstall = File.ReadAllText(installer.AgyHookConfigPath, Encoding.UTF8);
+            Assert.DoesNotContain("grove-hook.ps1", agyAfterInstall);
+            Assert.DoesNotContain("\"grove\"", agyAfterInstall);
+            Assert.Contains("\"pylon\"", agyAfterInstall);
+            Assert.Contains("\"other-hook\"", agyAfterInstall);
+
+            // Re-seed legacy Grove entries and verify Uninstall("all") also cleans them up
+            File.WriteAllText(installer.ClaudeSettingsPath, claudeSeed, Encoding.UTF8);
+            File.WriteAllText(installer.CodexConfigPath, codexSeed, Encoding.UTF8);
+            File.WriteAllText(installer.AgyHookConfigPath, agySeed, Encoding.UTF8);
+
+            var uninstallResults = installer.Uninstall("all");
+            Assert.All(uninstallResults, r => Assert.True(r.Succeeded, r.Message));
+            Assert.DoesNotContain("grove-hook.ps1", File.ReadAllText(installer.ClaudeSettingsPath, Encoding.UTF8));
+            Assert.Contains("other-tool.exe", File.ReadAllText(installer.ClaudeSettingsPath, Encoding.UTF8));
+            Assert.DoesNotContain("grove-hook.ps1", File.ReadAllText(installer.CodexConfigPath, Encoding.UTF8));
+            Assert.DoesNotContain("\"grove\"", File.ReadAllText(installer.AgyHookConfigPath, Encoding.UTF8));
+            Assert.Contains("\"other-hook\"", File.ReadAllText(installer.AgyHookConfigPath, Encoding.UTF8));
+        }
+        finally
+        {
+            if (Directory.Exists(tempHome))
+            {
+                Directory.Delete(tempHome, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void AgentHooks_TracksStatusSessionAndSharesContextAcrossDifferentAgentsOnSameWorktree()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-ctx-{Guid.NewGuid():N}");
