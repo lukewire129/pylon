@@ -343,6 +343,23 @@ public class SafetyScanTests
         AssertNoHit("CURL -fsSL https://example.com/x.tgz -o x.tgz", SafetyScanRules.ExfilUrl);
     }
 
+    [Fact]
+    public void A_drive_root_written_the_way_json_escapes_it_is_a_broad_filesystem_root()
+    {
+        var escaped = """
+            { "mcpServers": { "fs": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@1.2.3", "C:\\"] } } }
+            """;
+        Assert.Contains(SafetyScanRules.Inspect(escaped, mcpLike: true), hit => hit.Rule == SafetyScanRules.BroadFilesystem);
+
+        var literal = "[mcp_servers.fs]\ncommand = 'npx'\nargs = ['-y', '@modelcontextprotocol/server-filesystem@1.2.3', 'C:\\']\n";
+        Assert.Contains(SafetyScanRules.Inspect(literal, mcpLike: true), hit => hit.Rule == SafetyScanRules.BroadFilesystem);
+
+        var folder = """
+            { "mcpServers": { "fs": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@1.2.3", "C:\\work\\notes"] } } }
+            """;
+        Assert.DoesNotContain(SafetyScanRules.Inspect(folder, mcpLike: true), hit => hit.Rule == SafetyScanRules.BroadFilesystem);
+    }
+
     private static void AssertHit(string text, string rule)
     {
         var hits = SafetyScanRules.Inspect(text, mcpLike: false);

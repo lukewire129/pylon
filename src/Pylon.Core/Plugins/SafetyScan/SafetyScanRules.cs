@@ -93,8 +93,9 @@ public static partial class SafetyScanRules
     private static readonly Regex FilesystemServer = Compile(
         @"server-filesystem|['""]filesystem['""]");
 
+    // JSON writes the drive root as "C:\\" (two backslashes in the file). TOML literal strings keep one.
     private static readonly Regex BroadRoot = Compile(
-        @"['""](?:/|~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOME%|C:\\|C:/|/home|/Users|/root)['""]");
+        @"['""](?:/|~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOME%|C:\\{1,2}|C:/|/home|/Users|/root)['""]");
 
     // curl flags are case-sensitive: -F uploads a form and -d sends a body, while -f and -D do neither.
     private static readonly Regex CurlUpload = Compile(
