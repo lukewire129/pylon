@@ -207,6 +207,34 @@ test('a week with no marked place has an empty badge, and too few places says so
   assert.equal(lib.buildCard(summary([place(null)])).message, '');
 });
 
+test('a grok quota and a grok session are drawn like the other agents', () => {
+  const card = lib.buildCard(summary([
+    place(id('a'), {
+      agents: ['claude', 'grok'],
+      sessions: [session({ agent: 'grok', totalCount: 900, inputCount: 800, outputCount: 100 }), session({ totalCount: 350, inputCount: 200, outputCount: 150 })],
+    }),
+  ], {
+    quotas: [{
+      agent: 'grok',
+      fiveHourPercent: 12,
+      sevenDayPercent: 30,
+      fiveHourResetsAt: '2026-12-16T15:00:00+00:00',
+      sevenDayResetsAt: null,
+      planName: 'SuperGrok',
+      fiveHourDepletesAt: null,
+      sevenDayDepletesAt: null,
+      fiveHourExhausts: false,
+      sevenDayExhausts: false,
+    }],
+  }));
+  assert.equal(card.quotas.length, 1);
+  assert.equal(card.quotas[0].agent, 'grok');
+  assert.match(card.quotas[0].fiveHourLabel, /^5시간 12%/);
+  assert.match(card.quotas[0].sevenDayLabel, /^7일 30%/);
+  assert.equal(card.items[0].agentLabel, 'claude · grok');
+  assert.deepEqual(card.items[0].sessions.map((row) => row.agent), ['grok', 'claude']);
+});
+
 test('a place lists at most ten sessions and says how many are left out', () => {
   const sessions = [];
   for (let i = 0; i < 15; i += 1) sessions.push(session({ totalCount: 100 + i, inputCount: 100 + i, outputCount: 0 }));

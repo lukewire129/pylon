@@ -277,6 +277,37 @@ public class UsageLedgerTests
     }
 
     [Fact]
+    public void A_grok_quota_and_a_grok_session_keep_their_place_in_the_grouped_summary()
+    {
+        var rows = new[]
+        {
+            Observed(Id('a'), 1_000, 200, cacheRead: null, cacheCreate: null, place: "pylon", projectId: "proj-a", agent: "grok"),
+            Observed(Id('b'), 500, 100, cacheRead: 0, place: "pylon", projectId: "proj-a")
+        };
+        var built = UsageLedgerSchema.Build(
+            new UsageLedgerFacts(true, false, rows),
+            [new UsageLedgerQuota("Grok Build", 12, 30, Now.AddHours(3), Now.AddDays(4), "SuperGrok")],
+            Now,
+            Zone);
+        var json = UsageLedgerSchema.Serialize(built.Summary);
+        Assert.True(UsageLedgerSchema.TryValidate(json, out var error), error);
+        var quota = Assert.Single(built.Summary.Quotas);
+        Assert.Equal("grok", quota.Agent);
+        Assert.Equal(12, quota.FiveHourPercent);
+        Assert.Equal(30, quota.SevenDayPercent);
+        Assert.Equal("SuperGrok", quota.PlanName);
+
+        // Both agents worked in one place: one row, both agents named, each session under its own agent.
+        var place = Assert.Single(built.Summary.Places);
+        Assert.Equal(new[] { "claude", "grok" }, place.Agents);
+        Assert.Equal(1_800, place.TotalCount);
+        Assert.Equal("grok", place.Sessions[0].Agent);
+        Assert.Equal(1_200, place.Sessions[0].TotalCount);
+        Assert.Null(place.Sessions[0].CacheReadCount);
+        Assert.Equal("claude", place.Sessions[1].Agent);
+    }
+
+    [Fact]
     public void Missing_local_sessions_stay_unavailable_and_quota_numbers_can_still_be_shown()
     {
         var built = UsageLedgerSchema.Build(
