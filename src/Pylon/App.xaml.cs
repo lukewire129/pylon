@@ -49,6 +49,8 @@ public partial class App : Application
                 {
                     // Best-effort daemon shutdown on uninstall.
                 }
+
+                PylonPluginInstallerService.UninstallHooksIfNoSiblingInstalled(PylonUpdateChannels.AppPackId);
             })
             .Run();
 

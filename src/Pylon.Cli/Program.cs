@@ -24,6 +24,7 @@ if (OperatingSystem.IsWindows())
             }
 
             PylonPathEnvironmentHelper.RemoveCurrentAppDirectoryFromUserPath();
+            PylonPluginInstallerService.UninstallHooksIfNoSiblingInstalled(PylonUpdateChannels.CliPackId);
         });
 }
 
