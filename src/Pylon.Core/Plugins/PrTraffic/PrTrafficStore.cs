@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -6,9 +7,9 @@ using Pylon.Core.Plugins.Catalog;
 namespace Pylon.Core.Plugins.PrTraffic;
 
 /// <summary>
-/// Where the pull-request summary lives. The previous-light file stays next to the authoritative copy
-/// and is not copied into the plugin folder. The summary is validated, then written for the core and
-/// again into the plugin data folder.
+/// Where the pull-request summary lives. The previous-light file (with the "newly red" marks) stays next to
+/// the authoritative copy and is not copied into the plugin folder. The summary is validated, then written
+/// for the core and again into the plugin data folder.
 /// </summary>
 public static class PrTrafficPaths
 {
@@ -52,30 +53,115 @@ public static class PrTrafficStore
         ICliRunner cli,
         DateTimeOffset now)
     {
-        var seen = LoadSeen(SeenFile(stateFilePath));
-        PrTrafficSummary summary;
+        PrTrafficScan scan;
         try
         {
-            summary = PrTrafficScanner.Scan(targets, worktrees, cli, seen, now);
+            scan = PrTrafficScanner.Collect(targets, worktrees, cli);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return false;
         }
 
-        var json = PrTrafficSchema.Serialize(summary);
-        if (!PrTrafficSchema.TryValidate(json, out _))
-        {
-            return false;
-        }
-
         return WithLock(stateFilePath, () =>
         {
+            // The previous lights are read here, after gh / glab returned. A "newly red" mark the user
+            // cleared while the pass was on the network must not come back with this write.
+            var seen = LoadSeen(SeenFile(stateFilePath));
+            var summary = PrTrafficSchema.Build(scan.Snapshots, scan.Repos, seen, now);
+            var json = PrTrafficSchema.Serialize(summary);
+            if (!PrTrafficSchema.TryValidate(json, out _))
+            {
+                return false;
+            }
+
             WriteAtomic(PrTrafficPaths.AuthoritativeSummary(stateFilePath), json);
             WriteAtomic(PrTrafficPaths.PluginSummary(stateFilePath), json);
-            SaveSeen(PrTrafficPaths.SeenFile(stateFilePath), seen, summary);
+            // Stamped after the plugin's copy is in place: a card list written later than this was made
+            // from a summary that already had the new marks (see AcknowledgeShown).
+            SaveSeen(PrTrafficPaths.SeenFile(stateFilePath), seen, summary, DateTimeOffset.UtcNow);
             return true;
         });
+    }
+
+    /// <summary>
+    /// The user opened this row or started an agent from it, so it stops being "newly red".
+    /// The summary is rewritten at once (no network) so the card and the badge follow.
+    /// True when a mark was cleared.
+    /// </summary>
+    public static bool Acknowledge(string stateFilePath, string id) =>
+        ClearNewlyRed(stateFilePath, (candidate, _) => string.Equals(candidate, id, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The card window was closed. <paramref name="shownUpTo"/> is when the last list that window put on
+    /// screen was written. Only rows the core had marked by then are cleared: a row that turned red after
+    /// that list was written was never on screen, so it stays "newly red".
+    /// </summary>
+    public static bool AcknowledgeShown(string stateFilePath, DateTimeOffset shownUpTo) =>
+        ClearNewlyRed(stateFilePath, (_, since) => since <= shownUpTo);
+
+    private static bool ClearNewlyRed(string stateFilePath, Func<string, DateTimeOffset, bool> isCleared)
+    {
+        return WithLock(stateFilePath, () =>
+        {
+            var seenPath = SeenFile(stateFilePath);
+            var seen = LoadSeen(seenPath);
+            var cleared = seen.NewlyRedSince
+                .Where(pair => isCleared(pair.Key, pair.Value))
+                .Select(pair => pair.Key)
+                .ToHashSet(StringComparer.Ordinal);
+            if (cleared.Count == 0)
+            {
+                return false;
+            }
+
+            // The marks go first. If the summary cannot be rewritten, the next pass writes one from them.
+            WriteSeen(
+                seenPath,
+                seen.Lights,
+                seen.NewlyRedSince.Where(pair => !cleared.Contains(pair.Key)));
+            try
+            {
+                ClearInSummary(stateFilePath, cleared);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The card keeps the highlight until the next pass.
+            }
+
+            return true;
+        });
+    }
+
+    private static void ClearInSummary(string stateFilePath, HashSet<string> cleared)
+    {
+        var path = PrTrafficPaths.AuthoritativeSummary(stateFilePath);
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        var json = File.ReadAllText(path);
+        if (!PrTrafficSchema.TryValidate(json, out _) || PrTrafficSchema.Deserialize(json) is not { } summary)
+        {
+            return;
+        }
+
+        var rows = summary.PullRequests
+            .Select(row => row.NewlyRed && cleared.Contains(row.Id) ? row with { NewlyRed = false } : row)
+            .ToList();
+        var updated = PrTrafficSchema.Serialize(summary with
+        {
+            PullRequests = rows,
+            Totals = summary.Totals with { NewlyRedCount = rows.Count(row => row.NewlyRed) }
+        });
+        if (!PrTrafficSchema.TryValidate(updated, out _))
+        {
+            return;
+        }
+
+        WriteAtomic(path, updated);
+        WriteAtomic(PrTrafficPaths.PluginSummary(stateFilePath), updated);
     }
 
     public static PrTrafficSeen LoadSeen(string path)
@@ -106,7 +192,21 @@ public static class PrTrafficStore
                 }
             }
 
-            return new PrTrafficSeen(initialized.GetBoolean(), map);
+            // Written since the "newly red" mark outlives a pass. A file from before that has no such field.
+            var since = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+            if (root.TryGetProperty("newlyRed", out var newlyRed) && newlyRed.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var pair in newlyRed.EnumerateObject())
+                {
+                    if (pair.Value.ValueKind == JsonValueKind.String &&
+                        DateTimeOffset.TryParse(pair.Value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at))
+                    {
+                        since[pair.Name] = at;
+                    }
+                }
+            }
+
+            return new PrTrafficSeen(initialized.GetBoolean(), map, since);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -115,13 +215,13 @@ public static class PrTrafficStore
     }
 
     /// <summary>
-    /// Remembers the lights of this pass for the next comparison.
+    /// Remembers the lights of this pass for the next comparison, and which red rows are still "newly red".
     /// A pass that read no repository (CLI missing, logged out, timed out, nothing registered) says nothing about
     /// any pull request, so it is not a baseline and it does not erase what was known.
-    /// A pass that missed some rows (a repository failed, or the list was cut) keeps their last light,
-    /// so a red row is not called newly red again when it comes back.
+    /// A pass that missed some rows (a repository failed, or the list was cut) keeps their last light and their
+    /// mark, so a red row is not called newly red again when it comes back, and a marked one is not forgotten.
     /// </summary>
-    private static void SaveSeen(string path, PrTrafficSeen previous, PrTrafficSummary summary)
+    private static void SaveSeen(string path, PrTrafficSeen previous, PrTrafficSummary summary, DateTimeOffset writtenAt)
     {
         if (!summary.Repos.Any(repo => repo.Ok))
         {
@@ -129,6 +229,16 @@ public static class PrTrafficStore
         }
 
         var lights = new Dictionary<string, string>(previous.LightsFor(summary.PullRequests), StringComparer.Ordinal);
+        var since = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        foreach (var row in summary.PullRequests)
+        {
+            if (row.NewlyRed)
+            {
+                // A row keeps the time of the pass that first marked it. A later pass does not renew it.
+                since[row.Id] = previous.NewlyRedSince.TryGetValue(row.Id, out var first) ? first : writtenAt;
+            }
+        }
+
         if (summary.Truncated || summary.Repos.Any(repo => !repo.Ok))
         {
             foreach (var pair in previous.Lights)
@@ -138,15 +248,30 @@ public static class PrTrafficStore
                     break;
                 }
 
-                lights.TryAdd(pair.Key, pair.Value);
+                if (lights.TryAdd(pair.Key, pair.Value) && previous.NewlyRedSince.TryGetValue(pair.Key, out var first))
+                {
+                    since[pair.Key] = first;
+                }
             }
         }
 
+        WriteSeen(path, lights, since);
+    }
+
+    private static void WriteSeen(
+        string path,
+        IReadOnlyDictionary<string, string> lights,
+        IEnumerable<KeyValuePair<string, DateTimeOffset>> newlyRedSince)
+    {
         var payload = new Dictionary<string, object?>
         {
             ["version"] = PrTrafficSchema.Version,
             ["initialized"] = true,
-            ["lights"] = lights
+            ["lights"] = lights,
+            ["newlyRed"] = newlyRedSince.ToDictionary(
+                pair => pair.Key,
+                pair => pair.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                StringComparer.Ordinal)
         };
         WriteAtomic(path, JsonSerializer.Serialize(payload, PrTrafficSchema.JsonOptions));
     }

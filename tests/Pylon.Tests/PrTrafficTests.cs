@@ -347,7 +347,7 @@ public class PrTrafficTests
     }
 
     [Fact]
-    public void A_pull_request_that_turns_red_is_marked_only_after_the_baseline()
+    public void A_pull_request_that_turns_red_is_marked_after_the_baseline_and_a_refresh_does_not_unmark_it()
     {
         var state = Path.Combine(Path.GetTempPath(), "pylon-pr-traffic-" + Guid.NewGuid().ToString("N"), "state.json");
         Directory.CreateDirectory(Path.GetDirectoryName(state)!);
@@ -377,6 +377,95 @@ public class PrTrafficTests
             Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(5)));
             var second = Read(state);
             Assert.True(Assert.Single(second.PullRequests).NewlyRed);
+            var marked = PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince[second.PullRequests[0].Id];
+
+            // Opening the card starts a pass, and the timer starts more. None of them is the user dealing with the row.
+            for (var minutes = 10; minutes <= 18; minutes += 4)
+            {
+                Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(minutes)));
+                var again = Read(state);
+                Assert.True(Assert.Single(again.PullRequests).NewlyRed);
+                Assert.Equal(1, again.Totals.NewlyRedCount);
+            }
+
+            // The mark keeps the time of the pass that made it, and it stays out of the plugin folder.
+            Assert.Equal(marked, PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince[second.PullRequests[0].Id]);
+            Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(PrTrafficPaths.PluginSummary(state))!, "seen.json")));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(state)!, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
+    public void Opening_the_row_clears_newly_red_at_once_and_a_later_pass_does_not_bring_it_back()
+    {
+        var (state, targets, cli, setMode) = GreenThenRed("pylon-pr-open-row-");
+        var previous = PrTrafficStore.ConfiguredStateFile;
+        try
+        {
+            var row = Assert.Single(Read(state).PullRequests);
+            Assert.True(row.NewlyRed);
+
+            // An id the core does not have marked does nothing, and neither does something that is not an id.
+            Assert.False(PrTrafficStore.Acknowledge(state, PrTrafficRules.IdFor("github.com", "acme/app", 404)));
+            PrTrafficStore.UseStateFile(state);
+            Assert.False(PrTrafficNavigation.Acknowledge("/home/SECRETUSER/repo"));
+            Assert.False(PrTrafficNavigation.Acknowledge(null));
+            Assert.True(Assert.Single(Read(state).PullRequests).NewlyRed);
+
+            // The page sent only the id (open-pr, or start-agent after the agent started).
+            Assert.True(PrTrafficNavigation.Acknowledge(row.Id));
+
+            // No pass ran. The core rewrote its own summary and the plugin's copy, so the card and the badge follow.
+            var after = Read(state);
+            var cleared = Assert.Single(after.PullRequests);
+            Assert.False(cleared.NewlyRed);
+            Assert.Equal(PrTrafficLights.Red, cleared.Light);
+            Assert.Equal(PrTrafficActions.Fix, cleared.Action);
+            Assert.Equal(new PrTrafficTotals(1, 1, 0, 0, 0), after.Totals);
+            Assert.Equal(File.ReadAllText(PrTrafficPaths.AuthoritativeSummary(state)), File.ReadAllText(PrTrafficPaths.PluginSummary(state)));
+            Assert.Empty(PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince);
+            Assert.False(PrTrafficNavigation.Acknowledge(row.Id));
+
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(10)));
+            Assert.False(Assert.Single(Read(state).PullRequests).NewlyRed);
+
+            // Fixed, then broken again: that is a new failure.
+            setMode("green");
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(14)));
+            setMode("red");
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(18)));
+            Assert.True(Assert.Single(Read(state).PullRequests).NewlyRed);
+        }
+        finally
+        {
+            PrTrafficStore.UseStateFile(previous);
+            try { Directory.Delete(Path.GetDirectoryName(state)!, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
+    public void Closing_the_card_clears_only_rows_that_were_on_screen()
+    {
+        // The list the window showed was written before the row turned red.
+        var writtenBefore = DateTimeOffset.UtcNow.AddSeconds(-5);
+        var (state, targets, cli, _) = GreenThenRed("pylon-pr-close-");
+        try
+        {
+            var row = Assert.Single(Read(state).PullRequests);
+            Assert.True(row.NewlyRed);
+
+            Assert.False(PrTrafficStore.AcknowledgeShown(state, writtenBefore));
+            Assert.True(Assert.Single(Read(state).PullRequests).NewlyRed);
+
+            // A list written after the core published the mark had the row highlighted.
+            Assert.True(PrTrafficStore.AcknowledgeShown(state, DateTimeOffset.UtcNow.AddSeconds(5)));
+            var after = Read(state);
+            Assert.False(Assert.Single(after.PullRequests).NewlyRed);
+            Assert.Equal(0, after.Totals.NewlyRedCount);
+            Assert.Equal(1, after.Totals.RedCount);
 
             Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(10)));
             Assert.False(Assert.Single(Read(state).PullRequests).NewlyRed);
@@ -384,6 +473,162 @@ public class PrTrafficTests
         finally
         {
             try { Directory.Delete(Path.GetDirectoryName(state)!, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
+    public void A_pull_request_that_is_no_longer_red_is_no_longer_newly_red()
+    {
+        var (state, targets, cli, setMode) = GreenThenRed("pylon-pr-fixed-");
+        try
+        {
+            var id = Assert.Single(Read(state).PullRequests).Id;
+            Assert.True(PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince.ContainsKey(id));
+
+            setMode("green");
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(10)));
+            var fixedRow = Assert.Single(Read(state).PullRequests);
+            Assert.Equal(PrTrafficLights.Green, fixedRow.Light);
+            Assert.False(fixedRow.NewlyRed);
+            Assert.Empty(PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince);
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(state)!, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
+    public void A_row_opened_while_a_pass_is_on_the_network_stays_cleared()
+    {
+        var (state, targets, _, _) = GreenThenRed("pylon-pr-race-");
+        try
+        {
+            var id = Assert.Single(Read(state).PullRequests).Id;
+            var opened = false;
+            var slow = new ScriptedCli(call =>
+            {
+                if (call.Args.Contains("user"))
+                {
+                    return new CliResult(0, """{"login":"me"}"""u8.ToArray(), "");
+                }
+
+                // gh is still answering when the user opens the row.
+                opened = PrTrafficStore.Acknowledge(state, id);
+                return new CliResult(0, System.Text.Encoding.UTF8.GetBytes(RedPullJson()), "");
+            });
+
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], slow, Noon.AddMinutes(10)));
+
+            Assert.True(opened);
+            Assert.False(Assert.Single(Read(state).PullRequests).NewlyRed);
+            Assert.Empty(PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince);
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(state)!, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
+    public void A_pass_that_cannot_see_a_newly_red_row_neither_forgets_nor_renews_its_mark()
+    {
+        var state = Path.Combine(Path.GetTempPath(), "pylon-pr-keep-mark-" + Guid.NewGuid().ToString("N"), "state.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(state)!);
+        var app = "green";
+        var cli = new ScriptedCli(call =>
+        {
+            if (app == "missing")
+            {
+                return new CliResult(-1, [], "gh을(를) 실행할 수 없습니다.");
+            }
+
+            if (call.Args.Contains("user"))
+            {
+                return new CliResult(0, """{"login":"me"}"""u8.ToArray(), "");
+            }
+
+            if (call.Args.Contains("acme/app"))
+            {
+                return app == "down"
+                    ? new CliResult(-1, [], "gh 응답이 30초 안에 오지 않았습니다.")
+                    : new CliResult(0, System.Text.Encoding.UTF8.GetBytes(app == "green" ? GreenPullJson() : RedPullJson()), "");
+            }
+
+            return new CliResult(0, "[]"u8.ToArray(), "");
+        });
+        var targets = new[]
+        {
+            new PrTrafficRepoTarget("proj-abcd1234", "pylon", PrTrafficHosts.GitHub, "github.com", "acme/app"),
+            new PrTrafficRepoTarget("proj-cccc3333", "notes", PrTrafficHosts.GitHub, "github.com", "acme/notes")
+        };
+        try
+        {
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon));
+            app = "red";
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(4)));
+            var row = Assert.Single(Read(state).PullRequests);
+            Assert.True(row.NewlyRed);
+            var marked = PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince[row.Id];
+
+            // One repository times out: its row is missing from this pass, but its mark is kept.
+            app = "down";
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(8)));
+            Assert.Equal("partial", Read(state).Status);
+            Assert.Empty(Read(state).PullRequests);
+            Assert.Equal(marked, PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince[row.Id]);
+
+            // Nothing could be read at all: still not a reason to forget it.
+            app = "missing";
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(12)));
+            Assert.Equal("error", Read(state).Status);
+            Assert.Equal(marked, PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince[row.Id]);
+
+            // Back again: still the same unseen failure, with the time it was first published.
+            app = "red";
+            Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(16)));
+            Assert.True(Assert.Single(Read(state).PullRequests).NewlyRed);
+            Assert.Equal(marked, PrTrafficStore.LoadSeen(PrTrafficPaths.SeenFile(state)).NewlyRedSince[row.Id]);
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(state)!, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
+    public void A_seen_file_from_before_the_marks_still_loads_and_a_mark_needs_a_red_light()
+    {
+        var red = PrTrafficRules.IdFor("github.com", "acme/app", 9);
+        var green = PrTrafficRules.IdFor("github.com", "acme/app", 8);
+        var dir = Path.Combine(Path.GetTempPath(), "pylon-pr-seen-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var old = Path.Combine(dir, "old.json");
+            File.WriteAllText(old, "{\"version\":1,\"initialized\":true,\"lights\":{\"" + red + "\":\"red\"}}");
+            var loaded = PrTrafficStore.LoadSeen(old);
+            Assert.True(loaded.Initialized);
+            Assert.Empty(loaded.NewlyRedSince);
+            Assert.False(loaded.IsNewlyRed(red, PrTrafficLights.Red));
+
+            // A mark for a row whose last light was green, for a row with no light at all, and for something
+            // that is not an id: none of them is a row waiting for the user.
+            const string at = "\"2026-12-14T12:00:00.0000000+00:00\"";
+            var unknown = PrTrafficRules.IdFor("github.com", "acme/app", 7);
+            var edited = Path.Combine(dir, "edited.json");
+            File.WriteAllText(edited,
+                "{\"version\":1,\"initialized\":true," +
+                "\"lights\":{\"" + red + "\":\"red\",\"" + green + "\":\"green\"}," +
+                "\"newlyRed\":{\"" + red + "\":" + at + ",\"" + green + "\":" + at + ",\"not-an-id\":\"x\",\"" + unknown + "\":" + at + "}}");
+            var marks = PrTrafficStore.LoadSeen(edited);
+            Assert.Equal([red], marks.NewlyRedSince.Keys);
+            Assert.True(marks.IsNewlyRed(red, PrTrafficLights.Red));
+            Assert.False(marks.IsNewlyRed(red, PrTrafficLights.Yellow));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* temp */ }
         }
     }
 
@@ -651,6 +896,25 @@ public class PrTrafficTests
         Assert.Equal("missing", Assert.Single(missing.Repos).Error);
         Assert.Contains("gh", missing.Message, StringComparison.Ordinal);
         Assert.Empty(missing.PullRequests);
+    }
+
+    /// <summary>
+    /// One repository with one pull request of mine: a green baseline pass, then a pass where its CI failed.
+    /// The row is newly red when this returns. The caller deletes the folder of <c>State</c>.
+    /// </summary>
+    private static (string State, PrTrafficRepoTarget[] Targets, ScriptedCli Cli, Action<string> SetMode) GreenThenRed(string prefix)
+    {
+        var state = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"), "state.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(state)!);
+        var mode = "green";
+        var cli = new ScriptedCli(call => call.Args.Contains("user")
+            ? new CliResult(0, """{"login":"me"}"""u8.ToArray(), "")
+            : new CliResult(0, System.Text.Encoding.UTF8.GetBytes(mode == "green" ? GreenPullJson() : RedPullJson()), ""));
+        var targets = new[] { new PrTrafficRepoTarget("proj-abcd1234", "pylon", PrTrafficHosts.GitHub, "github.com", "acme/app") };
+        Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon));
+        mode = "red";
+        Assert.True(PrTrafficStore.TryPublish(state, targets, [], cli, Noon.AddMinutes(5)));
+        return (state, targets, cli, value => mode = value);
     }
 
     private static PrTrafficSummary Read(string stateFile)
