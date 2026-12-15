@@ -4,8 +4,15 @@
 
 const path = require('node:path');
 
-const SUPPORTED_VERSION = 1;
+// The summary format this plugin reads. The app and the plugin are updated separately, so an
+// older or a newer summary can be in the folder for a while. Neither is drawn: it gets a message.
+const SUPPORTED_VERSION = 2;
 const AGENTS = new Set(['claude', 'codex', 'agy']);
+const UNKNOWN_PLACE = '알 수 없는 작업';
+// The core lists at most this many places, and this many sessions inside one. Held again here
+// so a summary that ignores the caps still cannot grow the card.
+const MAX_PLACES = 20;
+const MAX_SESSIONS_PER_PLACE = 10;
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 /**
@@ -47,6 +54,11 @@ function weekday(date) {
   return WEEKDAYS[new Date(utc).getUTCDay()] || '';
 }
 
+function percent(part, whole) {
+  if (typeof part !== 'number' || typeof whole !== 'number' || !(whole > 0) || !(part >= 0)) return null;
+  return Math.round((part / whole) * 100);
+}
+
 function emptyCard(message, status) {
   return {
     version: SUPPORTED_VERSION,
@@ -73,6 +85,7 @@ function emptyTotals() {
     cacheCreateCount: null,
     totalCount: 0,
     sessionCount: 0,
+    placeCount: 0,
     untimedCount: 0,
     inputLabel: '0',
     outputLabel: '0',
@@ -95,6 +108,7 @@ function pickTotals(raw) {
     cacheCreateCount: countOrNull(totals.cacheCreateCount),
     totalCount,
     sessionCount: Number.isInteger(totals.sessionCount) ? totals.sessionCount : 0,
+    placeCount: Number.isInteger(totals.placeCount) ? totals.placeCount : 0,
     untimedCount,
     inputLabel: formatCount(inputCount),
     outputLabel: formatCount(outputCount),
@@ -168,27 +182,108 @@ function pickQuotas(raw, generatedAt) {
   return rows;
 }
 
-function pickItem(raw) {
-  if (!raw || !isUsageId(raw.id) || !AGENTS.has(raw.agent)) return null;
+function cacheLabel(cacheReadCount) {
+  return cacheReadCount == null ? '캐시 알 수 없음' : `캐시 읽기 ${formatCount(cacheReadCount)}`;
+}
+
+/** A session inside a place. It has no id and no name: only its agent, its counts and when it last ran. */
+function pickSession(raw) {
+  if (!raw || !AGENTS.has(raw.agent)) return null;
   const inputCount = countOrNull(raw.inputCount);
   const outputCount = countOrNull(raw.outputCount);
   const totalCount = countOrNull(raw.totalCount);
   if (inputCount == null || outputCount == null || totalCount == null) return null;
-  const cacheReadCount = countOrNull(raw.cacheReadCount);
-  const place = typeof raw.place === 'string' && raw.place && !raw.place.includes('/') && !raw.place.includes('\\')
-    ? raw.place
-    : '알 수 없는 작업';
+  const subagentCount = countOrNull(raw.subagentCount) ?? 0;
+  const lastAt = typeof raw.lastAt === 'string' && Number.isFinite(Date.parse(raw.lastAt)) ? raw.lastAt : null;
   return {
-    id: raw.id,
     agent: raw.agent,
-    place,
     totalCount,
     totalLabel: formatCount(totalCount),
     detail: `입력 ${formatCount(inputCount)} · 출력 ${formatCount(outputCount)}`,
-    cacheLabel: cacheReadCount == null ? '캐시 알 수 없음' : `캐시 읽기 ${formatCount(cacheReadCount)}`,
-    spike: raw.spike === true,
-    cacheHeavy: raw.cacheHeavy === true,
+    cacheLabel: cacheLabel(countOrNull(raw.cacheReadCount)),
+    subagentLabel: subagentCount > 0 ? `하위 에이전트 ${formatCount(subagentCount)}개 포함` : '',
+    lastAt,
   };
+}
+
+/** The seven day bars of one place, scaled to that place's own busiest day. */
+function pickPlaceDays(dayCounts, weekDays) {
+  if (!Array.isArray(dayCounts) || dayCounts.length !== weekDays.length) return [];
+  const counts = dayCounts.map((value) => countOrNull(value) ?? 0);
+  const max = counts.reduce((peak, value) => Math.max(peak, value), 0);
+  return counts.map((totalCount, index) => ({
+    label: weekDays[index].label,
+    totalCount,
+    totalLabel: formatCount(totalCount),
+    height: max > 0 && totalCount > 0 ? Math.max(4, Math.round((totalCount / max) * 100)) : 0,
+  }));
+}
+
+/**
+ * One row of the card: a work place. The core decides the two marks and validates them before it
+ * writes the summary. This only says in words what each mark was measured against.
+ */
+function pickItem(raw, basis) {
+  if (!raw || (raw.id !== null && !isUsageId(raw.id))) return null;
+  const inputCount = countOrNull(raw.inputCount);
+  const outputCount = countOrNull(raw.outputCount);
+  const totalCount = countOrNull(raw.totalCount);
+  if (inputCount == null || outputCount == null || totalCount == null) return null;
+  // No id means the row for usage that matched no registered place. It has nothing to open.
+  const registered = raw.id !== null;
+  const place = registered && typeof raw.place === 'string' && raw.place && !raw.place.includes('/') && !raw.place.includes('\\')
+    ? raw.place
+    : UNKNOWN_PLACE;
+  const cacheReadCount = countOrNull(raw.cacheReadCount);
+  const cacheCreateCount = countOrNull(raw.cacheCreateCount);
+  const sessions = (Array.isArray(raw.sessions) ? raw.sessions : [])
+    .map(pickSession)
+    .filter(Boolean)
+    .sort((a, b) => b.totalCount - a.totalCount)
+    .slice(0, MAX_SESSIONS_PER_PLACE);
+  const sessionCount = Math.max(Number.isInteger(raw.sessionCount) ? raw.sessionCount : 0, sessions.length);
+  const agents = Array.isArray(raw.agents) ? raw.agents.filter((agent) => AGENTS.has(agent)) : [];
+  const spike = registered && raw.spike === true;
+  const cacheHeavy = registered && raw.cacheHeavy === true;
+  const notes = [];
+  if (spike) {
+    const share = percent(totalCount, basis.weekTotal);
+    const multiple = basis.median > 0 ? Math.floor(totalCount / basis.median) : null;
+    notes.push([
+      share == null ? '이번 주 사용량의 큰 몫을 썼습니다' : `이번 주 사용량의 ${share}%를 썼습니다`,
+      multiple == null ? '' : `등록된 작업 중앙값의 ${formatCount(multiple)}배`,
+    ].filter(Boolean).join(' · '));
+  }
+  if (cacheHeavy) {
+    const sent = inputCount + (cacheCreateCount ?? 0) + (cacheReadCount ?? 0);
+    const reread = percent(cacheReadCount, sent);
+    const share = percent(cacheReadCount, basis.weekCacheRead);
+    notes.push([
+      reread == null ? '보낸 입력의 대부분이 캐시 다시 읽기입니다' : `보낸 입력의 ${reread}%가 캐시 다시 읽기입니다`,
+      share == null ? '' : `이번 주 캐시 읽기의 ${share}%`,
+    ].filter(Boolean).join(' · '));
+  }
+  return {
+    id: raw.id,
+    place,
+    agentLabel: agents.join(' · '),
+    totalCount,
+    totalLabel: formatCount(totalCount),
+    detail: `입력 ${formatCount(inputCount)} · 출력 ${formatCount(outputCount)}`,
+    cacheLabel: cacheLabel(cacheReadCount),
+    sessionCount,
+    sessionLabel: `세션 ${formatCount(sessionCount)}개`,
+    spike,
+    cacheHeavy,
+    notes,
+    days: pickPlaceDays(raw.dayCounts, basis.days),
+    sessions,
+    moreSessions: sessionCount - sessions.length,
+  };
+}
+
+function isMarked(item) {
+  return item.spike || item.cacheHeavy;
 }
 
 function limitCard(card, maxBytes) {
@@ -204,27 +299,50 @@ function limitCard(card, maxBytes) {
   return {
     ...card,
     items,
-    badgeCount: items.filter((item) => item.spike || item.cacheHeavy).length,
+    badgeCount: items.filter(isMarked).length,
     status: 'truncated',
     message: card.message ? `${card.message} ${note}` : note,
   };
 }
 
 /**
+ * The app wrote a format this plugin does not draw. Which side is behind decides what to tell the user.
+ */
+function versionMessage(version) {
+  if (!Number.isInteger(version)) return '이 플러그인이 읽지 못하는 요약 형식입니다.';
+  return version < SUPPORTED_VERSION
+    ? '요약이 이전 형식입니다. Pylon이 새 요약을 만들면 표시됩니다. 이 문구가 계속 보이면 Pylon을 업데이트해 주세요.'
+    : '요약이 이 플러그인보다 새 형식입니다. 플러그인을 업데이트하면 표시됩니다.';
+}
+
+/**
  * Card payload for items.json. Unknown fields (paths, credentials, prices) are dropped.
- * The card sends only item.id back.
+ * A row is a place, and the card sends only item.id back. Sessions inside a row have no id.
  * @param {object|null} summary
  * @param {{ maxBytes?: number }} [options]
  */
 function buildCard(summary, options = {}) {
   if (summary == null) return emptyCard('사용량 요약을 기다리는 중입니다.');
   if (summary.unreadable) return emptyCard('요약을 읽지 못했습니다.');
-  if (summary.version !== SUPPORTED_VERSION || !Array.isArray(summary.sessions) || !Array.isArray(summary.days)) {
-    return emptyCard('이 플러그인이 읽지 못하는 요약 형식입니다.');
+  if (summary.version !== SUPPORTED_VERSION) return emptyCard(versionMessage(summary.version), 'unsupported');
+  if (!Array.isArray(summary.places) || !Array.isArray(summary.days)) {
+    return emptyCard('이 플러그인이 읽지 못하는 요약 형식입니다.', 'unsupported');
   }
 
   const totals = pickTotals(summary.totals);
-  const items = summary.sessions.map(pickItem).filter(Boolean).sort((a, b) => b.totalCount - a.totalCount);
+  const days = pickDays(summary.days);
+  const spikeBasis = summary.spike && typeof summary.spike === 'object' ? summary.spike : {};
+  const basis = {
+    days,
+    weekTotal: totals.totalCount,
+    median: countOrNull(spikeBasis.medianCount),
+    weekCacheRead: countOrNull(summary.cache && summary.cache.readCount),
+  };
+  const items = summary.places
+    .map((place) => pickItem(place, basis))
+    .filter(Boolean)
+    .sort((a, b) => b.totalCount - a.totalCount)
+    .slice(0, MAX_PLACES);
   const quotas = pickQuotas(summary.quotas, summary.generatedAt);
   let message = '';
   let status = 'ok';
@@ -236,21 +354,23 @@ function buildCard(summary, options = {}) {
     message = '이번 주 집계된 사용량이 없습니다.';
   } else if (summary.truncated) {
     status = 'truncated';
-    message = '세션이 많아 일부만 표시합니다.';
+    message = totals.placeCount > items.length
+      ? `작업이 많아 사용량이 큰 ${items.length}곳만 표시합니다. 합계는 전체입니다.`
+      : '세션 기록이 많거나 커서 일부만 읽었습니다. 합계가 실제보다 적을 수 있습니다.';
   }
   if (totals.untimedCount > 0) {
     const note = `날짜를 나누지 못한 사용량 ${formatCount(totals.untimedCount)}이 합계에만 포함됩니다.`;
     message = message ? `${message} ${note}` : note;
   }
-  const alerts = items.filter((item) => item.spike || item.cacheHeavy).length;
-  if (summary.spike && summary.spike.available === false && totals.sessionCount > 0 && totals.sessionCount < 4) {
-    const note = '비교할 세션이 부족해 급증은 표시하지 않습니다.';
+  const compared = countOrNull(spikeBasis.comparedCount) ?? 0;
+  if (spikeBasis.available === false && compared > 0) {
+    const note = `등록된 작업이 ${compared}곳뿐이라 급증은 비교하지 않습니다.`;
     message = message ? `${message} ${note}` : note;
   }
 
   const card = {
     version: SUPPORTED_VERSION,
-    badgeCount: alerts,
+    badgeCount: items.filter(isMarked).length,
     updatedAt: typeof summary.generatedAt === 'string' ? summary.generatedAt : null,
     status,
     message,
@@ -258,7 +378,7 @@ function buildCard(summary, options = {}) {
     weekStart: typeof summary.weekStart === 'string' ? summary.weekStart : null,
     totals,
     pace: pickPace(summary.pace),
-    days: pickDays(summary.days),
+    days,
     quotas,
     quotaMessage: quotas.length === 0 ? '한도 정보를 아직 받지 못했습니다.' : '',
     items,

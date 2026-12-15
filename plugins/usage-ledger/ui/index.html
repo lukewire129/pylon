@@ -37,16 +37,27 @@
   .bar em { color: var(--muted); font-style: normal; font-size: 11px; margin-top: 4px; }
   h2 { margin: 14px 0 6px; font-size: 13px; font-weight: 650; }
   .quota { color: var(--muted); font-size: 12px; margin: 2px 0; }
-  .row { display: flex; gap: 10px; padding: 10px 4px; border-top: 1px solid var(--border); align-items: flex-start; }
-  .mark { flex: none; min-width: 52px; text-align: center; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; margin-top: 2px; background: var(--elevated); }
-  .mark.alert { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
-  .body { min-width: 0; flex: 1; }
-  .title { font-weight: 600; word-break: break-all; }
-  .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
-  .warn { color: var(--warn); font-size: 12px; margin-top: 3px; }
-  button { flex: none; margin-top: 2px; border: 1px solid var(--border); background: var(--elevated); color: var(--text); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
-  button:hover { background: var(--hover); }
+  .place { border-top: 1px solid var(--border); }
+  .row { display: flex; gap: 8px; padding: 4px 0; align-items: flex-start; }
+  button { font: inherit; color: var(--text); cursor: pointer; border-radius: 6px; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .toggle { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: flex-start; text-align: left; background: transparent; border: 0; padding: 6px 4px; }
+  .toggle:hover { background: var(--hover); }
+  .chev { flex: none; width: 14px; color: var(--muted); transition: transform .12s ease; }
+  .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .body { min-width: 0; flex: 1; display: block; }
+  .title { display: block; font-weight: 600; word-break: break-all; }
+  .mark { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; vertical-align: 1px; background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .meta { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .warn { display: block; color: var(--warn); font-size: 12px; margin-top: 3px; }
+  .open { flex: none; margin-top: 6px; border: 1px solid var(--border); background: var(--elevated); padding: 6px 10px; }
+  .open:hover { background: var(--hover); }
+  .detail { margin: 0 0 10px 24px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+  .bars.mini { height: 44px; margin: 2px 0 8px; }
+  .session { padding: 6px 0; border-top: 1px solid var(--border); }
+  .session b { font-weight: 600; }
+  .more { color: var(--muted); font-size: 12px; padding-top: 6px; border-top: 1px solid var(--border); }
+  @media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
   .empty { color: var(--muted); text-align: center; padding: 32px 16px; }
 </style>
 </head>
@@ -69,6 +80,97 @@
     return node;
   }
 
+  // Which places are expanded. Kept here so a refreshed summary does not fold them again.
+  var expanded = {};
+
+  function bars(days, cls) {
+    var box = el('div', cls);
+    var spoken = [];
+    days.forEach(function (day) {
+      var bar = el('div', 'bar');
+      var mark = el('i');
+      mark.style.height = (day.height || 0) + '%';
+      mark.title = (day.label || '') + ' ' + (day.totalLabel || '0');
+      bar.appendChild(mark);
+      bar.appendChild(el('em', '', day.label || ''));
+      box.appendChild(bar);
+      spoken.push((day.label || '') + ' ' + (day.totalLabel || '0'));
+    });
+    box.setAttribute('role', 'img');
+    box.setAttribute('aria-label', '요일별 사용량: ' + spoken.join(', '));
+    return box;
+  }
+
+  function when(iso) {
+    var date = iso ? new Date(iso) : null;
+    if (!date || isNaN(date.getTime())) return '';
+    var two = function (n) { return (n < 10 ? '0' : '') + n; };
+    return (date.getMonth() + 1) + '/' + date.getDate() + ' ' + two(date.getHours()) + ':' + two(date.getMinutes());
+  }
+
+  function sessions(item, id) {
+    var box = el('div', 'detail');
+    box.id = id;
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', (item.place || '알 수 없는 작업') + ' 세션');
+    if (item.days && item.days.length) box.appendChild(bars(item.days, 'bars mini'));
+    (item.sessions || []).forEach(function (session) {
+      var row = el('div', 'session');
+      row.appendChild(el('b', '', session.agent + ' · ' + (session.totalLabel || '0')));
+      var parts = [when(session.lastAt), session.detail, session.cacheLabel, session.subagentLabel].filter(function (part) { return !!part; });
+      row.appendChild(el('div', 'meta', parts.join(' · ')));
+      box.appendChild(row);
+    });
+    if (item.moreSessions > 0) {
+      box.appendChild(el('div', 'more', '외 ' + item.moreSessions + '개 세션은 이 작업의 합계에만 들어 있습니다.'));
+    }
+    return box;
+  }
+
+  function place(item, index) {
+    var key = item.id || 'unmatched';
+    var id = 'place-' + index;
+    var wrap = el('div', 'place');
+    var row = el('div', 'row');
+
+    var toggle = el('button', 'toggle');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-controls', id);
+    toggle.appendChild(el('span', 'chev', '▸')).setAttribute('aria-hidden', 'true');
+    var body = el('span', 'body');
+    var title = el('span', 'title', (item.place || '알 수 없는 작업') + ' · ' + item.totalLabel);
+    if (item.spike) title.appendChild(el('span', 'mark', '급증'));
+    if (item.cacheHeavy) title.appendChild(el('span', 'mark', '캐시'));
+    body.appendChild(title);
+    var parts = [item.agentLabel, item.sessionLabel, item.detail, item.cacheLabel].filter(function (part) { return !!part; });
+    body.appendChild(el('span', 'meta', parts.join(' · ')));
+    (item.notes || []).forEach(function (note) { body.appendChild(el('span', 'warn', note)); });
+    toggle.appendChild(body);
+    row.appendChild(toggle);
+
+    // The row for usage that matched no registered place has no id, so it has nothing to open.
+    if (item.id) {
+      var open = el('button', 'open', '작업 열기');
+      open.type = 'button';
+      open.addEventListener('click', function () {
+        if (window.pylon) window.pylon.send({ type: 'open-usage', id: item.id });
+      });
+      row.appendChild(open);
+    }
+    wrap.appendChild(row);
+
+    var detail = sessions(item, id);
+    var show = function (on) {
+      expanded[key] = on;
+      detail.hidden = !on;
+      toggle.setAttribute('aria-expanded', on ? 'true' : 'false');
+    };
+    toggle.addEventListener('click', function () { show(detail.hidden); });
+    show(expanded[key] === true);
+    wrap.appendChild(detail);
+    return wrap;
+  }
+
   function showNotice(level, text) {
     var banner = document.getElementById('banner');
     banner.textContent = '';
@@ -77,12 +179,24 @@
     banner.appendChild(el('div', 'banner ' + cls, text));
   }
 
+  // True while the banner shows the summary's own message. A later summary without one clears it,
+  // and leaves a notice the app sent (such as "could not open") alone.
+  var summaryNotice = false;
+
+  function showSummaryMessage(text) {
+    if (text) showNotice('warn', text);
+    else if (summaryNotice) showNotice('', '');
+    summaryNotice = !!text;
+  }
+
   function render(data) {
     var sub = document.getElementById('sub');
     var list = document.getElementById('list');
     list.textContent = '';
-    if (!data || !data.totals) {
-      sub.textContent = '요약을 기다리는 중';
+    if (!data || !data.totals || data.status === 'unsupported') {
+      // No numbers to draw. An unsupported format gets its message, not a week of zeros.
+      sub.textContent = data && data.status === 'unsupported' ? '요약을 표시할 수 없습니다' : '요약을 기다리는 중';
+      showSummaryMessage('');
       list.appendChild(el('div', 'empty', (data && data.message) || '사용량 요약을 기다리는 중입니다.'));
       return;
     }
@@ -90,7 +204,7 @@
     var totals = data.totals;
     sub.textContent = '이번 주 합계 ' + (totals.totalLabel || '0') + ' · ' + (data.costLabel || '추정 비용 없음')
       + (data.weekStart ? ' · ' + data.weekStart + ' 주' : '');
-    if (data.message) showNotice(data.status === 'ok' ? '' : 'warn', data.message);
+    showSummaryMessage(data.message || '');
 
     var stats = el('div', 'stats');
     [['입력', totals.inputLabel], ['출력', totals.outputLabel], ['캐시 읽기', totals.cacheLabel], ['속도', (data.pace && data.pace.label) || '']].forEach(function (pair) {
@@ -101,19 +215,7 @@
     });
     list.appendChild(stats);
 
-    if (data.days && data.days.length) {
-      var bars = el('div', 'bars');
-      data.days.forEach(function (day) {
-        var bar = el('div', 'bar');
-        var mark = el('i');
-        mark.style.height = (day.height || 0) + '%';
-        mark.title = (day.label || '') + ' ' + (day.totalLabel || '0');
-        bar.appendChild(mark);
-        bar.appendChild(el('em', '', day.label || ''));
-        bars.appendChild(bar);
-      });
-      list.appendChild(bars);
-    }
+    if (data.days && data.days.length) list.appendChild(bars(data.days, 'bars'));
 
     list.appendChild(el('h2', '', '한도'));
     if (!data.quotas || !data.quotas.length) {
@@ -127,33 +229,19 @@
 
     list.appendChild(el('h2', '', '많이 쓴 작업'));
     if (!data.items || !data.items.length) {
-      list.appendChild(el('div', 'empty', data.message || '표시할 세션이 없습니다.'));
+      list.appendChild(el('div', 'empty', data.message || '표시할 작업이 없습니다.'));
       return;
     }
 
-    data.items.slice(0, 5).concat(data.items.slice(5).filter(function (item) { return item.spike || item.cacheHeavy; })).forEach(function (item) {
-      var row = el('div', 'row');
-      var flag = item.spike ? '급증' : item.cacheHeavy ? '캐시' : item.agent;
-      row.appendChild(el('div', 'mark' + (item.spike || item.cacheHeavy ? ' alert' : ''), flag));
-      var body = el('div', 'body');
-      body.appendChild(el('div', 'title', (item.place || '알 수 없는 작업') + ' · ' + item.totalLabel));
-      body.appendChild(el('div', 'meta', item.agent + ' · ' + (item.detail || '') + ' · ' + (item.cacheLabel || '')));
-      if (item.spike) body.appendChild(el('div', 'warn', '이번 주 다른 세션의 중앙값보다 많이 썼습니다.'));
-      if (item.cacheHeavy) body.appendChild(el('div', 'warn', '캐시 읽기가 새 입력보다 큽니다.'));
-      row.appendChild(body);
-      var button = el('button', '', '작업 열기');
-      button.type = 'button';
-      button.addEventListener('click', function () {
-        if (window.pylon) window.pylon.send({ type: 'open-usage', id: item.id });
-      });
-      row.appendChild(button);
-      list.appendChild(row);
-    });
+    data.items.forEach(function (item, index) { list.appendChild(place(item, index)); });
   }
 
   if (window.pylon && window.pylon.onMessage) {
     window.pylon.onMessage(function (message) {
-      if (message && message.type === 'notice') showNotice(message.level, message.text);
+      if (message && message.type === 'notice') {
+        summaryNotice = false;
+        showNotice(message.level, message.text);
+      }
     });
   }
   if (window.pylon) window.pylon.onData(render);
