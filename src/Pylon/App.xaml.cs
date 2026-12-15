@@ -7,6 +7,7 @@ using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.Catalog;
 using Pylon.Core.Plugins.AgentStart;
+using Pylon.Core.Plugins.Notifications;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Plugins.InstructionHealth;
 using Pylon.Core.Plugins.WorktreeHygiene;
@@ -54,6 +55,7 @@ public partial class App : Application
     public static IThemeService? ThemeService { get; private set; }
     public static WpfThemeAdapter? ThemeAdapter { get; private set; }
     public static PluginSidebarViewModel? PluginSidebar { get; private set; }
+    public static NotificationQueueViewModel? Notifications { get; private set; }
     public static IAgentStartService? AgentStart { get; private set; }
     public static IPluginService? Plugins { get; private set; }
 
@@ -114,6 +116,9 @@ public partial class App : Application
             WireContextCleanup(workspaceState, _host.Services.GetRequiredService<IWorktreeContextService>());
 
             PluginSidebar = _host.Services.GetRequiredService<PluginSidebarViewModel>();
+            Notifications = _host.Services.GetRequiredService<NotificationQueueViewModel>();
+            var notificationService = _host.Services.GetRequiredService<IPluginNotificationService>();
+            notificationService.NavigateRequested += OnNotificationNavigateRequested;
             if (!isSmokeTest)
             {
                 // Node detection spawns a process, so keep it off the UI thread.
@@ -256,6 +261,19 @@ public partial class App : Application
         base.OnExit(e);
     }
 
+    private void OnNotificationNavigateRequested(string pluginId, string? itemId)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (Plugins?.GetCard(pluginId) is not { } card)
+            {
+                return;
+            }
+
+            PluginCardWindow.ShowFor(MainWindow, card, itemId);
+        });
+    }
+
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         _hasUnhandledException = true;
@@ -326,7 +344,13 @@ public partial class App : Application
             dataDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-data"),
             stateFilePath: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugins.json"),
             devPluginsDirectory: devPluginsDir));
+        services.AddSingleton<IWindowsToastNotifier, WindowsToastNotifier>();
+        services.AddSingleton<IPluginNotificationService>(sp => new PluginNotificationService(
+            toastNotifier: sp.GetRequiredService<IWindowsToastNotifier>(),
+            dataDirectory: pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "plugin-data"),
+            pluginService: sp.GetRequiredService<IPluginService>()));
         services.AddSingleton<PluginSidebarViewModel>();
+        services.AddSingleton<NotificationQueueViewModel>();
         services.AddSingleton(sp => new BotAutomationService(
             sp.GetRequiredService<IWorkspaceStateService>(),
             new AutomationStore(pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "automations.json"))));

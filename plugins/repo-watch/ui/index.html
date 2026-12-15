@@ -91,9 +91,10 @@
   select, input:not([type="checkbox"]) { background: var(--elevated); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font: inherit; }
   input:not([type="checkbox"]) { flex: 1; min-width: 140px; }
   main { flex: 1; overflow-y: auto; padding: 6px 10px 16px; }
-  .row { display: flex; gap: 10px; padding: 9px 8px; border-radius: 7px; cursor: pointer; align-items: flex-start; }
+  .row { display: flex; gap: 10px; padding: 9px 8px; border-radius: 7px; cursor: pointer; align-items: flex-start; transition: background .25s ease, box-shadow .25s ease; }
   .row:hover { background: var(--hover); }
   .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .row.focused { background: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: inset 0 0 0 1.5px var(--accent); }
   .kind { flex: none; width: 34px; text-align: center; font-size: 10.5px; font-weight: 700; padding: 2px 0; border-radius: 4px; margin-top: 2px; letter-spacing: .02em; }
   .kind.pr { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
   .kind.issue { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
@@ -184,7 +185,7 @@
   var DEFAULT_KINDS = 'all';
   var DEFAULT_INTERVAL = 240;
   var MIN_INTERVAL = 60;
-  var state = { data: null, kind: 'all', repo: '', q: '', sources: null, src: -1, editing: -1, edRepos: [], fetching: false, ackComments: {} };
+  var state = { data: null, kind: 'all', repo: '', q: '', sources: null, src: -1, editing: -1, edRepos: [], fetching: false, ackComments: {}, pendingFocusId: '', focusedId: '', focusTimer: null };
   var NEW_WINDOW_MS = 24 * 3600 * 1000;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -293,7 +294,7 @@
 
     var now = Date.now();
     shown.forEach(function (i) {
-      var row = el('div', 'row'); row.tabIndex = 0; row.setAttribute('role', 'link');
+      var row = el('div', 'row' + (state.focusedId === i.id ? ' focused' : '')); row.tabIndex = 0; row.setAttribute('role', 'link'); row.dataset.itemId = i.id;
       row.appendChild(el('div', 'kind ' + i.kind, i.kind === 'pr' ? ((i.host || d.host) === 'gitlab' ? 'MR' : 'PR') : '이슈'));
       var body = el('div', 'body');
       body.appendChild(el('div', 'title', i.title));
@@ -660,12 +661,59 @@
   $('repo').addEventListener('change', function (e) { state.repo = e.target.value; render(); });
   $('q').addEventListener('input', function (e) { state.q = e.target.value; render(); });
 
+  function focusItem(itemId) {
+    if (!itemId) return;
+    if (!state.data || !Array.isArray(state.data.items)) {
+      state.pendingFocusId = itemId;
+      return;
+    }
+    var target = state.data.items.find(function (i) { return i.id === itemId; });
+    if (!target) {
+      state.pendingFocusId = itemId;
+      return;
+    }
+    state.pendingFocusId = '';
+    closeEditor();
+    if (state.kind !== 'all' && target.kind !== state.kind) {
+      state.kind = 'all';
+      document.querySelectorAll('.tab').forEach(function (t) { t.setAttribute('aria-pressed', String(t.dataset.kind === 'all')); });
+    }
+    if (state.repo && (target.repoKey || target.repo) !== state.repo) {
+      state.repo = '';
+      $('repo').value = '';
+    }
+    if (state.src >= 0 && state.sources && state.sources[state.src] && !inSource(target, state.sources[state.src])) {
+      state.src = -1;
+    }
+    if (state.q) {
+      state.q = '';
+      $('q').value = '';
+    }
+    state.focusedId = itemId;
+    if (state.focusTimer) clearTimeout(state.focusTimer);
+    render();
+    var rows = $('list').querySelectorAll('.row');
+    for (var idx = 0; idx < rows.length; idx++) {
+      if (rows[idx].dataset.itemId === itemId) {
+        rows[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+        rows[idx].focus({ preventScroll: true });
+        break;
+      }
+    }
+    state.focusTimer = setTimeout(function () {
+      state.focusedId = '';
+      var active = $('list').querySelector('.row.focused');
+      if (active) active.classList.remove('focused');
+    }, 3500);
+  }
+
   // Pylon injects window.pylon: onData(cb) delivers items.json, open(url) opens an http(s) link in the browser.
   if (window.pylon) {
     window.pylon.onData(function (data) {
       state.data = data;
       state.fetching = Boolean(data && data.fetching);
       render();
+      if (state.pendingFocusId) focusItem(state.pendingFocusId);
     });
     // Pylon answers a start request with a notice (started / refused / failed).
     window.pylon.onMessage(function (m) {
@@ -673,6 +721,7 @@
       if (m.type === 'config') { onConfig(m.config || {}); return; }
       if (m.type === 'config-saved') { onSaved(m); return; }
       if (m.type === 'discover-result') { onDiscovered(m); return; }
+      if (m.type === 'focus-item' && m.id) { focusItem(String(m.id)); return; }
       if (m.type !== 'notice') return;
       var box = $('notice');
       box.textContent = '';
