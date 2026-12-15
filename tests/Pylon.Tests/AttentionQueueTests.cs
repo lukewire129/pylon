@@ -323,6 +323,70 @@ public class AttentionQueueTests
     }
 
     [Fact]
+    public async Task Publishes_run_one_at_a_time_and_the_last_one_reads_the_newest_state()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-attention-gate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var stateFile = Path.Combine(root, "state.json");
+        var wait = TimeSpan.FromSeconds(10);
+        try
+        {
+            IReadOnlyList<ProjectModel> projects = [new ProjectModel("proj-1", "pylon", "", "main", "", true)];
+            IReadOnlyList<WorktreeModel> current = [WaitingWorktree("first")];
+            var reads = 0;
+            using var firstStarted = new ManualResetEventSlim(false);
+            using var releaseFirst = new ManualResetEventSlim(false);
+
+            (IReadOnlyList<ProjectModel>, IReadOnlyList<WorktreeModel>) ReadState()
+            {
+                var seen = Volatile.Read(ref current);
+                if (Interlocked.Increment(ref reads) == 1)
+                {
+                    // The first pass is held here, still working with the oldest state.
+                    firstStarted.Set();
+                    releaseFirst.Wait(wait);
+                }
+
+                return (projects, seen);
+            }
+
+            var publisher = new AttentionQueuePublisher();
+            _ = publisher.Request(stateFile, ReadState);
+            Assert.True(firstStarted.Wait(wait));
+
+            // Two more hooks land while the first pass is still writing.
+            Volatile.Write(ref current, [WaitingWorktree("second")]);
+            _ = publisher.Request(stateFile, ReadState);
+            Volatile.Write(ref current, [WaitingWorktree("third")]);
+            var drained = publisher.Request(stateFile, ReadState);
+
+            // Nothing runs beside the first pass, and a waiting request has not taken its snapshot yet.
+            Assert.Equal(1, Volatile.Read(ref reads));
+            releaseFirst.Set();
+            await drained.WaitAsync(wait);
+
+            // The two waiting requests became one pass. It read the state when it started, so it wrote last
+            // and wrote the newest state.
+            Assert.Equal(2, Volatile.Read(ref reads));
+            var json = File.ReadAllText(AttentionQueuePaths.PluginSummary(stateFile));
+            Assert.Contains("third", json, StringComparison.Ordinal);
+            Assert.DoesNotContain("first", json, StringComparison.Ordinal);
+            Assert.Equal(json, File.ReadAllText(AttentionQueuePaths.AuthoritativeSummary(stateFile)));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover temp folder does not change the assertion above.
+            }
+        }
+    }
+
+    [Fact]
     public void The_bundled_plugin_is_a_card_with_no_external_tool()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -346,6 +410,14 @@ public class AttentionQueueTests
 
     private static AttentionQueueSummary Build(AttentionQueueSource run, params HookTrackingRecord[] records) =>
         AttentionQueueSchema.Build([run], records, Noon);
+
+    private static WorktreeModel WaitingWorktree(string summary) =>
+        new(
+            "wt-feature", "proj-1", "work-1", "feature", "feature", "", "", "", WorkStatus.PendingApproval, 0, 0, true,
+            RunStatus: WorktreeRunStatus.Waiting,
+            RunAgentType: AgentType.Claude,
+            RunSessionId: "sess-feature",
+            RunSummary: summary);
 
     private static AttentionQueueSource WaitingRun(
         string worktreeId = "wt-feature",

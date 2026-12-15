@@ -15,6 +15,8 @@ public sealed partial class MainShellViewModel
     /// </summary>
     public Func<AttentionQueuePrompt, bool>? ConfirmAttentionQueue { get; set; }
 
+    private readonly AttentionQueuePublisher _attentionQueuePublishes = new();
+
     /// <summary>Refreshes the summary the card reads. No-op until <see cref="AttentionQueueStore.UseStateFile"/>.</summary>
     public void PublishAttentionQueue()
     {
@@ -23,25 +25,17 @@ public sealed partial class MainShellViewModel
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(AttentionQueueStore.ConfiguredStateFile))
+        var stateFile = AttentionQueueStore.ConfiguredStateFile;
+        if (string.IsNullOrWhiteSpace(stateFile))
         {
             return;
         }
 
-        var stateFile = AttentionQueueStore.ConfiguredStateFile;
-        var projects = _workspaceState.GetAllProjects().ToList();
-        var worktrees = _workspaceState.GetAllWorktrees().ToList();
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                AttentionQueueStore.TryPublish(stateFile, projects, worktrees, DateTimeOffset.Now);
-            }
-            catch (Exception)
-            {
-                // The card keeps the previous summary when this pass cannot write one.
-            }
-        });
+        // Called on every workspace change. One pass runs at a time and reads the state when it starts,
+        // so two hooks a few milliseconds apart cannot leave the older state in the file.
+        _ = _attentionQueuePublishes.Request(
+            stateFile,
+            () => (_workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees()));
     }
 
     /// <summary>
