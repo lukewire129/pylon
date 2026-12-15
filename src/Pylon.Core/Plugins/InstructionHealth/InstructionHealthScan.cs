@@ -217,7 +217,21 @@ public static class InstructionHealthScanner
             }
         }
 
-        var analysis = InstructionHealthRules.Analyze(sources, hasSolution, (instruction, mention) => LookupMention(directory.FullName, instruction, mention));
+        // The rules ask about the same folders again and again (the first folder of every path), so each answer
+        // is kept for the rest of this scan.
+        var states = new Dictionary<string, InstructionPathState>(StringComparer.Ordinal);
+        InstructionPathState LookupOnce(string relativePath)
+        {
+            if (!states.TryGetValue(relativePath, out var state))
+            {
+                state = InstructionHealthFiles.Lookup(directory.FullName, relativePath);
+                states[relativePath] = state;
+            }
+
+            return state;
+        }
+
+        var analysis = InstructionHealthRules.Analyze(sources, hasSolution, LookupOnce);
         return new InstructionHealthTree(
             root.ProjectId,
             InstructionHealthRules.DisplayName(root.ProjectName),
@@ -226,41 +240,6 @@ public static class InstructionHealthScanner
             truncated || analysis.Truncated,
             analysis.Files,
             analysis.Findings);
-    }
-
-    private static InstructionPathState LookupMention(string root, string instructionRelative, string mention)
-    {
-        var atRoot = InstructionHealthFiles.Lookup(root, mention);
-        if (atRoot == InstructionPathState.Found)
-        {
-            return InstructionPathState.Found;
-        }
-
-        var parent = ParentRelative(instructionRelative);
-        var beside = string.IsNullOrEmpty(parent) ? mention : parent + "/" + mention;
-        if (beside.Contains("..", StringComparison.Ordinal) || beside.Length > InstructionHealthRules.MaxRelativeChars)
-        {
-            return atRoot;
-        }
-
-        var atFile = InstructionHealthFiles.Lookup(root, beside);
-        if (atFile == InstructionPathState.Found)
-        {
-            return InstructionPathState.Found;
-        }
-
-        if (atRoot == InstructionPathState.Linked || atFile == InstructionPathState.Linked)
-        {
-            return InstructionPathState.Linked;
-        }
-
-        return InstructionPathState.Missing;
-    }
-
-    private static string ParentRelative(string relativePath)
-    {
-        var slash = relativePath.LastIndexOf('/');
-        return slash <= 0 ? "" : relativePath[..slash];
     }
 
     private static void Walk(

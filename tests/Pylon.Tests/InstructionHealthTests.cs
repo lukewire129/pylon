@@ -28,18 +28,8 @@ public class InstructionHealthTests
     [Fact]
     public void Rules_flag_missing_paths_scripts_bloat_and_not_contradictions()
     {
-        var outsideAsked = false;
-        InstructionPathState Lookup(string _, string mention)
-        {
-            Assert.DoesNotContain("..", mention);
-            Assert.False(mention.StartsWith('/'));
-            if (mention is "/etc/passwd" or "src/old/Foo.cs")
-            {
-                outsideAsked = mention == "/etc/passwd";
-            }
-
-            return mention == "README.md" ? InstructionPathState.Found : InstructionPathState.Missing;
-        }
+        // The pretend worktree refuses any question that is not about a path inside it.
+        var lookup = Tree("src/", "README.md");
 
         var oppositeA = "Always format this repository with tabs and never with spaces when you edit C# files.";
         var oppositeB = "Always format this repository with spaces and never with tabs when you edit C# files.";
@@ -59,9 +49,8 @@ public class InstructionHealthTests
                 Source("docs/CLAUDE.md", oppositeB + "\n")
             ],
             hasSolution: true,
-            Lookup);
+            lookup);
 
-        Assert.False(outsideAsked);
         Assert.Contains(analysis.Findings, finding => finding.Rule == InstructionHealthRulesCodes.MissingPath && finding.Evidence.Contains("src/old/Foo.cs", StringComparison.Ordinal));
         Assert.DoesNotContain(analysis.Findings, finding => finding.Evidence.Contains("README.md", StringComparison.Ordinal) && finding.Rule == InstructionHealthRulesCodes.MissingPath);
         Assert.Contains(analysis.Findings, finding => finding.Rule == InstructionHealthRulesCodes.OutsidePath);
@@ -76,16 +65,175 @@ public class InstructionHealthTests
         var withScripts = InstructionHealthRules.Analyze(
             [Source("AGENTS.md", "Run npm run lint and npm run missing.\nAlso run dotnet test.\n", scripts)],
             hasSolution: false,
-            (_, _) => InstructionPathState.Found);
+            _ => InstructionPathState.Found);
         Assert.DoesNotContain(withScripts.Findings, finding => finding.Evidence.Contains("lint", StringComparison.Ordinal) && finding.Rule == InstructionHealthRulesCodes.UnknownScript);
         Assert.Contains(withScripts.Findings, finding => finding.Rule == InstructionHealthRulesCodes.NoSolution);
+    }
+
+    [Theory]
+    // The reviewed false positives: a git ref, a media type, a branch, two words, host:port, an SSH remote,
+    // a slash command, and a link from the repository root.
+    [InlineData("`origin/main`")]
+    [InlineData("`application/json`")]
+    [InlineData("`feature/foo`")]
+    [InlineData("`and/or`")]
+    [InlineData("`localhost:5173/api`")]
+    [InlineData("`git@github.com:owner/repo.git`")]
+    [InlineData("`/compact`")]
+    [InlineData("[x](/docs/a.md)")]
+    // The same kinds, written another way.
+    [InlineData("`refs/heads/main`")]
+    [InlineData("`upstream/release-2`")]
+    [InlineData("`fix/login-loop`")]
+    [InlineData("`text/html`")]
+    [InlineData("`image/svg+xml`")]
+    [InlineData("`10.0.0.1:8080/health`")]
+    [InlineData("`https://example.com/docs/a.md`")]
+    [InlineData("`//cdn.example.com/lib/x.js`")]
+    [InlineData("`example.com/docs/index.html`")]
+    [InlineData("`@scope/package`")]
+    [InlineData("`/api/users`")]
+    [InlineData("[issue](../../issues/12)")]
+    [InlineData("[setup](#setup)")]
+    [InlineData("[guide](docs/a.md#setup)")]
+    [InlineData("[mail](mailto:someone@example.com)")]
+    [InlineData("`handlers[name](event/data)`")]
+    [InlineData(@"`\\d+\\s+`")]
+    // Doubtful ones are left out on purpose: a bare file name can live anywhere, a placeholder is not a path,
+    // two real folders side by side read as "this or that", and build output comes and goes.
+    [InlineData("`plugin.json`")]
+    [InlineData("`path/to/file.cs`")]
+    [InlineData("`src/.../Foo.cs`")]
+    [InlineData("`src/<name>/index.ts`")]
+    [InlineData("`src/*.cs`")]
+    [InlineData("`client/server`")]
+    [InlineData("`AGENTS.md/CLAUDE.md`")]
+    [InlineData("`src/bin/Debug/app.dll`")]
+    [InlineData("`node_modules/.bin/tsc`")]
+    [InlineData("`src/new-skill/SKILL.md`")]
+    [InlineData("`src/app/MyComponent.tsx`")]
+    [InlineData("`docs/example.md`")]
+    [InlineData("`docs/adr/NNNN-title.md`")]
+    // Real paths that exist.
+    [InlineData("`src/app/Program.cs`")]
+    [InlineData("`src/app/Program.cs:12`")]
+    [InlineData("`docs/`")]
+    [InlineData("`./README.md`")]
+    [InlineData("`/README.md`")]
+    public void Text_that_is_not_a_missing_file_or_folder_is_not_reported(string text)
+    {
+        // The worktree even has folders named like the first part of a ref, a media type and a branch.
+        var lookup = Tree("origin/", "application/", "feature/", "fix/", "text/", "image/", "upstream/", "refs/",
+            "src/app/Program.cs", "src/bin/", "node_modules/", "docs/a.md", "client/", "server/", "README.md",
+            "AGENTS.md", "CLAUDE.md");
+        var analysis = InstructionHealthRules.Analyze(
+            [Source("AGENTS.md", "Before you start, see " + text + " for the details.\n")], hasSolution: true, lookup);
+        Assert.Empty(analysis.Findings);
+    }
+
+    [Theory]
+    [InlineData("`src/old/Foo.cs`", InstructionHealthRulesCodes.MissingPath, "src/old/Foo.cs")]
+    [InlineData("`src/old/Foo.cs:42`", InstructionHealthRulesCodes.MissingPath, "src/old/Foo.cs")]
+    [InlineData(@"`src\old\Foo.cs`", InstructionHealthRulesCodes.MissingPath, "src/old/Foo.cs")]
+    [InlineData("`docs/gone.md`", InstructionHealthRulesCodes.MissingPath, "docs/gone.md")]
+    [InlineData("`src/RemovedFolder`", InstructionHealthRulesCodes.MissingPath, "src/RemovedFolder")]
+    [InlineData("`src/README.md`", InstructionHealthRulesCodes.MissingPath, "src/README.md")]
+    [InlineData("`docs/examples/basic.md`", InstructionHealthRulesCodes.MissingPath, "docs/examples/basic.md")]
+    [InlineData("`src/app/NewsFeed.cs`", InstructionHealthRulesCodes.MissingPath, "src/app/NewsFeed.cs")]
+    [InlineData("`/docs/gone.md`", InstructionHealthRulesCodes.MissingPath, "docs/gone.md")]
+    [InlineData("[x](/docs/gone.md)", InstructionHealthRulesCodes.MissingPath, "docs/gone.md")]
+    [InlineData("[broken](nowhere/page.md)", InstructionHealthRulesCodes.MissingPath, "nowhere/page.md")]
+    [InlineData("[broken](CONTRIBUTING.md#rules)", InstructionHealthRulesCodes.MissingPath, "CONTRIBUTING.md")]
+    [InlineData("`./scripts/build.sh`", InstructionHealthRulesCodes.MissingPath, "scripts/build.sh")]
+    [InlineData("`src/app/[id]/page.tsx`", InstructionHealthRulesCodes.MissingPath, "src/app/[id]/page.tsx")]
+    [InlineData("`/etc/passwd`", InstructionHealthRulesCodes.OutsidePath, null)]
+    [InlineData("`/home/someone/notes.md`", InstructionHealthRulesCodes.OutsidePath, null)]
+    [InlineData("`../other-repo/README.md`", InstructionHealthRulesCodes.OutsidePath, null)]
+    [InlineData("[up](../README.md)", InstructionHealthRulesCodes.OutsidePath, null)]
+    [InlineData(@"`C:\Users\someone\notes.txt`", InstructionHealthRulesCodes.OutsidePath, null)]
+    [InlineData("`D:/Work/notes.txt`", InstructionHealthRulesCodes.OutsidePath, null)]
+    [InlineData("`~/.ssh/config`", InstructionHealthRulesCodes.OutsidePath, null)]
+    [InlineData(@"`\\fileserver\share\notes.txt`", InstructionHealthRulesCodes.OutsidePath, null)]
+    public void A_path_of_this_repository_that_is_gone_or_points_outside_is_reported(string text, string rule, string? shown)
+    {
+        var lookup = Tree("src/app/Program.cs", "docs/a.md", "README.md");
+        var analysis = InstructionHealthRules.Analyze(
+            [Source("AGENTS.md", "Before you start, see " + text + " for the details.\n")], hasSolution: true, lookup);
+        var finding = Assert.Single(analysis.Findings);
+        Assert.Equal(rule, finding.Rule);
+        Assert.Equal(InstructionHealthSeverities.High, finding.Severity);
+        Assert.Equal(1, finding.Line);
+        if (shown is null)
+        {
+            // Where an outside path points is never quoted.
+            Assert.Equal("이 줄의 경로가 워크트리 밖을 가리킵니다.", finding.Evidence);
+        }
+        else
+        {
+            Assert.Equal("`" + shown + "` 경로가 워크트리 안에 없습니다.", finding.Evidence);
+        }
+    }
+
+    [Fact]
+    public void A_path_in_a_nested_instruction_file_is_read_from_its_folder_and_from_the_root()
+    {
+        var lookup = Tree("README.md", "src/app/Program.cs", "docs/Guide.md", "docs/sub/");
+        List<InstructionHealthFinding> Check(string text) => InstructionHealthRules.Analyze(
+            [Source("docs/AGENTS.md", "Before you start, see " + text + " for the details.\n")], hasSolution: true, lookup).Findings.ToList();
+
+        // "../README.md" is the README of the worktree, not a path outside it.
+        Assert.Empty(Check("`../README.md`"));
+        Assert.Empty(Check("[readme](../README.md)"));
+        Assert.Empty(Check("`Guide.md`"));
+        Assert.Empty(Check("`src/app/Program.cs`"));
+        Assert.Empty(Check("`../src/app/Program.cs`"));
+        Assert.Empty(Check("`sub/..`"));
+
+        var gone = Assert.Single(Check("`../gone.md`"));
+        Assert.Equal(InstructionHealthRulesCodes.MissingPath, gone.Rule);
+        Assert.Contains("`gone.md`", gone.Evidence, StringComparison.Ordinal);
+
+        var beside = Assert.Single(Check("`sub/gone.md`"));
+        Assert.Contains("`docs/sub/gone.md`", beside.Evidence, StringComparison.Ordinal);
+
+        var fromRoot = Assert.Single(Check("`src/old/Foo.cs`"));
+        Assert.Contains("`src/old/Foo.cs`", fromRoot.Evidence, StringComparison.Ordinal);
+
+        // Only a path that climbs past the worktree root is outside.
+        Assert.Equal(InstructionHealthRulesCodes.OutsidePath, Assert.Single(Check("`../../README.md`")).Rule);
+        Assert.Equal(InstructionHealthRulesCodes.OutsidePath, Assert.Single(Check("`../../../etc/hosts`")).Rule);
+    }
+
+    [Fact]
+    public async Task The_scan_does_not_report_refs_urls_commands_or_a_parent_path_that_is_inside_the_worktree()
+    {
+        using var dir = Temp();
+        Directory.CreateDirectory(Path.Combine(dir.Path, "docs"));
+        Directory.CreateDirectory(Path.Combine(dir.Path, "src"));
+        File.WriteAllText(Path.Combine(dir.Path, "README.md"), "readme\n");
+        File.WriteAllText(Path.Combine(dir.Path, "docs", "a.md"), "a\n");
+        File.WriteAllText(Path.Combine(dir.Path, "AGENTS.md"), """
+            Rebase on `origin/main` and name the branch `feature/foo`.
+            The API answers `application/json` at `localhost:5173/api`, and/or `and/or`.
+            Clone `git@github.com:owner/repo.git`, then run `/compact` when the context is long.
+            The guide is [x](/docs/a.md).
+            The old entry point was `src/old/Foo.cs`.
+            """);
+        File.WriteAllText(Path.Combine(dir.Path, "docs", "AGENTS.md"), "Start with `../README.md` and [the guide](a.md).\n");
+
+        var tree = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-paths", "pylon", dir.Path, null)]));
+        var finding = Assert.Single(tree.Findings);
+        Assert.Equal(InstructionHealthRulesCodes.MissingPath, finding.Rule);
+        Assert.Equal("AGENTS.md", finding.RelativePath);
+        Assert.Equal(5, finding.Line);
+        Assert.Contains("src/old/Foo.cs", finding.Evidence, StringComparison.Ordinal);
     }
 
     [Fact]
     public void Code_fences_follow_markdown_rules_for_length_tildes_and_inline_code()
     {
         static List<InstructionHealthFinding> Check(string text) => InstructionHealthRules.Analyze(
-            [Source("AGENTS.md", text)], hasSolution: true, (_, _) => InstructionPathState.Missing).Findings.ToList();
+            [Source("AGENTS.md", text)], hasSolution: true, Tree("src/")).Findings.ToList();
 
         // A four-backtick block holds a three-backtick block. Nothing inside either one is prose.
         var nested = Check("````markdown\n```bash\nnpm run inner\n```\nSee `src/inside/Outer.cs`.\n````\nRead `src/real/Gone.cs`.\n");
@@ -116,7 +264,7 @@ public class InstructionHealthTests
     {
         var text = string.Concat(Enumerable.Repeat("x\n", 120_000));
         var watch = Stopwatch.StartNew();
-        InstructionHealthRules.Analyze([Source("AGENTS.md", text)], hasSolution: true, (_, _) => InstructionPathState.Found);
+        InstructionHealthRules.Analyze([Source("AGENTS.md", text)], hasSolution: true, _ => InstructionPathState.Found);
         // The fence state used to be worked out again from the first line for every line: about two minutes here.
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), watch.Elapsed.ToString());
     }
@@ -128,7 +276,7 @@ public class InstructionHealthTests
         var analysis = InstructionHealthRules.Analyze(
             [Source("AGENTS.md", "short\n" + secretLine + "\n")],
             hasSolution: true,
-            (_, _) => InstructionPathState.Found);
+            _ => InstructionPathState.Found);
         var heavy = Assert.Single(analysis.Findings, finding => finding.Rule == InstructionHealthRulesCodes.HeavyLine);
         Assert.DoesNotContain("supersecretvalue", heavy.Evidence);
         Assert.True(heavy.SharePercent >= InstructionHealthRules.HeavySharePercent);
@@ -152,7 +300,7 @@ public class InstructionHealthTests
         var analysis = InstructionHealthRules.Analyze(
             [Source("AGENTS.md", line + "\n"), Source("CLAUDE.md", line + "\n")],
             hasSolution: true,
-            (_, _) => InstructionPathState.Found);
+            _ => InstructionPathState.Found);
         var duplicates = analysis.Findings.Where(finding => finding.Rule == InstructionHealthRulesCodes.Duplicate).ToList();
         Assert.Equal(2, duplicates.Count);
         Assert.All(duplicates, finding => Assert.DoesNotContain("ghp_", finding.Evidence));
@@ -169,7 +317,7 @@ public class InstructionHealthTests
                 Source("CLAUDE.md", "- " + shared + "\n")
             ],
             hasSolution: true,
-            (_, _) => InstructionPathState.Found);
+            _ => InstructionPathState.Found);
         var duplicates = analysis.Findings.Where(finding => finding.Rule == InstructionHealthRulesCodes.Duplicate).ToList();
         Assert.Equal(2, duplicates.Count);
         Assert.All(duplicates, finding => Assert.DoesNotContain(BodySecret, finding.Evidence));
@@ -548,6 +696,32 @@ public class InstructionHealthTests
             null,
             null,
             scripts ?? new InstructionScriptInfo(true, false, new HashSet<string>(StringComparer.Ordinal) { "lint" }));
+    }
+
+    /// <summary>
+    /// A pretend worktree for the rules: the listed paths exist, and so does every folder above them.
+    /// It fails the test when the rules ask about anything that is not a plain path inside the worktree.
+    /// </summary>
+    private static Func<string, InstructionPathState> Tree(params string[] paths)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in paths)
+        {
+            var parts = path.Trim('/').Split('/');
+            for (var i = 1; i <= parts.Length; i++)
+            {
+                found.Add(string.Join('/', parts[..i]));
+            }
+        }
+
+        return asked =>
+        {
+            Assert.False(
+                asked.Length == 0 || asked.StartsWith('/') || asked.Contains("..", StringComparison.Ordinal) ||
+                asked.Contains(':') || asked.Contains('\\') || asked.Split('/').Contains("."),
+                "asked about: " + asked);
+            return found.Contains(asked) ? InstructionPathState.Found : InstructionPathState.Missing;
+        };
     }
 
     /// <summary>Remembers which threads asked for the roots, which is where the scan starts reading.</summary>

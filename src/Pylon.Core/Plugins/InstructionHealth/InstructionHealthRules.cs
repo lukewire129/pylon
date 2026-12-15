@@ -138,6 +138,50 @@ public static partial class InstructionHealthRules
         ".xaml", ".fs", ".vb", ".cpp", ".h", ".hpp", ".c", ".rb", ".php", ".gradle"
     };
 
+    // Characters a file or folder name in an instruction file does not carry: globs, variables, placeholders,
+    // assignments, lists, quotes. A token with one of them is a command or an expression, not a path.
+    private static readonly char[] NotInPaths =
+        ['*', '?', '$', '{', '}', '|', '<', '>', '=', ',', ';', '&', '!', '^', '%', '#', '"', '\'', '`'];
+
+    // "application/json" and its kind: a media type, unless the second part is a file name.
+    private static readonly HashSet<string> MediaTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "application", "audio", "font", "image", "message", "model", "multipart", "text", "video"
+    };
+
+    // "origin/main", "refs/heads/main": a git ref.
+    private static readonly HashSet<string> RefRoots = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "origin", "upstream", "refs", "remotes"
+    };
+
+    // "feature/foo", "fix/login": a branch name when it is two parts and the second is not a file name.
+    private static readonly HashSet<string> BranchPrefixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "feature", "feat", "fix", "bugfix", "hotfix", "chore"
+    };
+
+    // Folders a build or a tool makes. A path through one exists or not depending on what was run last.
+    private static readonly HashSet<string> GeneratedFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", "node_modules", "bin", "obj", "dist", "build", "out", "target", "coverage", "TestResults",
+        "artifacts", ".next", ".venv", "venv", "__pycache__", ".cache", ".gradle"
+    };
+
+    // First folder of an absolute path on Linux or macOS. Only used when the worktree has no such folder.
+    private static readonly HashSet<string> SystemRoots = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bin", "boot", "dev", "etc", "home", "lib", "lib64", "mnt", "opt", "proc", "root", "run", "sbin",
+        "srv", "sys", "tmp", "usr", "var", "Users", "Volumes", "Library", "Applications", "System", "private"
+    };
+
+    // "[issue](../../issues/12)" climbs out of the file tree on purpose: it is a link to a page of the hosting site.
+    private static readonly HashSet<string> HostingPages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "issues", "pull", "pulls", "wiki", "actions", "releases", "discussions", "tree", "blob", "compare",
+        "commit", "commits"
+    };
+
     [GeneratedRegex("^doc_[0-9a-f]{20}$", RegexOptions.CultureInvariant)]
     private static partial Regex FileIdPattern();
 
@@ -161,6 +205,14 @@ public static partial class InstructionHealthRules
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex WhitespacePattern();
+
+    // A name that stands for "the file you are about to make": new-skill, my_app, your-module, example.ts, NNNN-title.
+    [GeneratedRegex(@"^(?:(?:new|my|your|some)[-_]|(?:example|sample|placeholder|filename)(?:$|[-_.])|x{3,}|n{3,})", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex PlaceholderNamePattern();
+
+    // The same in CamelCase: MyComponent.tsx, YourService.cs.
+    [GeneratedRegex(@"^(?:My|Your)[A-Z]", RegexOptions.CultureInvariant)]
+    private static partial Regex PlaceholderTypePattern();
 
     // The name may go on after the word, as in AWS_SECRET_ACCESS_KEY= or GITHUB_TOKEN_VALUE:.
     [GeneratedRegex(@"(token|secret|password|passwd|credential|authorization|api[-_]?key)[A-Za-z0-9_-]*\s*[:=]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
@@ -251,10 +303,14 @@ public static partial class InstructionHealthRules
         return trimmed;
     }
 
+    /// <summary>
+    /// <paramref name="lookup"/> answers for one path inside the worktree, written from the worktree root with
+    /// forward slashes and no "." or ".." part. The rules never ask it about anything else.
+    /// </summary>
     public static InstructionHealthAnalysis Analyze(
         IReadOnlyList<InstructionHealthSource> files,
         bool hasSolution,
-        Func<string, string, InstructionPathState> lookup)
+        Func<string, InstructionPathState> lookup)
     {
         var publishedFiles = new List<InstructionHealthFile>();
         var findings = new List<InstructionHealthFinding>();
@@ -338,9 +394,11 @@ public static partial class InstructionHealthRules
         InstructionHealthSource source,
         List<string> lines,
         bool[] fenced,
-        Func<string, string, InstructionPathState> lookup)
+        Func<string, InstructionPathState> lookup)
     {
+        var folder = source.RelativePath.Split('/', StringSplitOptions.RemoveEmptyEntries)[..^1];
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var reported = new HashSet<string>(StringComparer.Ordinal);
         var count = 0;
         var overflow = false;
         for (var i = 0; i < lines.Count; i++)
@@ -350,15 +408,9 @@ public static partial class InstructionHealthRules
                 continue;
             }
 
-            foreach (var token in TokensOnLine(lines[i]))
+            foreach (var (token, isLink) in TokensOnLine(lines[i]))
             {
-                if (!TryClassifyPath(token, out var outside, out var normalized))
-                {
-                    continue;
-                }
-
-                var key = (outside ? "out:" : "in:") + normalized;
-                if (!seen.Add(key))
+                if (!TryReadMention(token, isLink, out var mention) || !seen.Add(mention.Key))
                 {
                     continue;
                 }
@@ -371,29 +423,22 @@ public static partial class InstructionHealthRules
                 }
 
                 var line = i + 1;
-                if (outside)
+                var (verdict, shown) = Judge(mention, folder, lookup);
+                if (verdict == MentionVerdict.Outside)
                 {
                     Add(findings, source, InstructionHealthRulesCodes.OutsidePath, InstructionHealthSeverities.High, line, null,
-                        "이 줄의 경로가 워크트리 밖을 가리킵니다.", "out:" + Hash20(normalized));
-                    continue;
+                        "이 줄의 경로가 워크트리 밖을 가리킵니다.", "out:" + Hash20(mention.Key));
                 }
-
-                var state = lookup(source.RelativePath, normalized);
-                if (state == InstructionPathState.Found)
+                else if (verdict == MentionVerdict.Linked && reported.Add("link:" + shown))
                 {
-                    continue;
+                    Add(findings, source, InstructionHealthRulesCodes.Symlink, InstructionHealthSeverities.Warning, line, null,
+                        "`" + shown + "` 경로는 심볼릭 링크라 따라가지 않았습니다.", "path:" + shown);
                 }
-
-                var rule = state == InstructionPathState.Linked
-                    ? InstructionHealthRulesCodes.Symlink
-                    : InstructionHealthRulesCodes.MissingPath;
-                var severity = state == InstructionPathState.Linked
-                    ? InstructionHealthSeverities.Warning
-                    : InstructionHealthSeverities.High;
-                var evidence = state == InstructionPathState.Linked
-                    ? "`" + normalized + "` 경로는 심볼릭 링크라 따라가지 않았습니다."
-                    : "`" + normalized + "` 경로가 워크트리 안에 없습니다.";
-                Add(findings, source, rule, severity, line, null, evidence, "path:" + normalized);
+                else if (verdict == MentionVerdict.Missing && reported.Add("missing:" + shown))
+                {
+                    Add(findings, source, InstructionHealthRulesCodes.MissingPath, InstructionHealthSeverities.High, line, null,
+                        "`" + shown + "` 경로가 워크트리 안에 없습니다.", "path:" + shown);
+                }
             }
 
             if (overflow)
@@ -784,8 +829,9 @@ public static partial class InstructionHealthRules
         return length >= 3 ? length : 0;
     }
 
-    private static IEnumerable<string> TokensOnLine(string line)
+    private static IEnumerable<(string Token, bool IsLink)> TokensOnLine(string line)
     {
+        var codeSpans = new List<(int Open, int Close)>();
         var start = 0;
         while (start < line.Length)
         {
@@ -801,10 +847,11 @@ public static partial class InstructionHealthRules
                 break;
             }
 
+            codeSpans.Add((open, close));
             var token = line[(open + 1)..close];
             if (token.Length is > 0 and <= 200)
             {
-                yield return token;
+                yield return (token, false);
             }
 
             start = close + 1;
@@ -812,78 +859,321 @@ public static partial class InstructionHealthRules
 
         foreach (Match match in LinkPattern().Matches(line))
         {
-            yield return match.Groups[1].Value;
+            // "`handlers[name](event/data)`" is code that happens to look like a link.
+            if (!codeSpans.Any(span => match.Index > span.Open && match.Index < span.Close))
+            {
+                yield return (match.Groups[1].Value, true);
+            }
         }
     }
 
-    private static bool TryClassifyPath(string raw, out bool outside, out string normalized)
+    private enum MentionVerdict
     {
-        outside = false;
-        normalized = "";
+        Nothing,
+        Missing,
+        Linked,
+        Outside
+    }
+
+    /// <summary>
+    /// A token that has the shape of a file or folder path.
+    /// <see cref="Absolute"/>: a drive, a network share or the home folder, which is never inside the worktree.
+    /// <see cref="Rooted"/>: it starts with one slash, so it is read from the worktree root.
+    /// <see cref="Explicit"/>: a Markdown link target or a path written with "./" or "../", which can only be a path.
+    /// </summary>
+    private readonly record struct PathMention(
+        bool Absolute,
+        bool Rooted,
+        bool Explicit,
+        bool IsLink,
+        string[] Segments,
+        string Key);
+
+    /// <summary>
+    /// Shape only, no file system. Most backticked text is not a path: a URL, host:port, a media type, a git ref,
+    /// a slash command, an SSH remote, a package name, an option. Those are refused here, whatever the worktree holds.
+    /// </summary>
+    private static bool TryReadMention(string raw, bool isLink, out PathMention mention)
+    {
+        mention = default;
         var text = raw.Trim().Trim('"', '\'', '<', '>');
-        while (text.Length > 0 && text[^1] is ',' or ';' or ')' or ']')
+        while (text.Length > 0 && (text[^1] is ',' or ';' ||
+                                   (text[^1] == ')' && !text.Contains('(')) ||
+                                   (text[^1] == ']' && !text.Contains('['))))
         {
             text = text[..^1];
         }
 
+        if (isLink)
+        {
+            // "guide.md#setup" and "guide.md?plain=1" name the file guide.md. "#setup" alone names no file.
+            var cut = text.IndexOfAny(['#', '?']);
+            if (cut >= 0)
+            {
+                text = text[..cut];
+            }
+        }
+
         text = StripLineSuffix(text);
-        if (text.Length is < 3 or > MaxRelativeChars || text.Any(char.IsControl) || text.Any(char.IsWhiteSpace))
+        if (text.Length is < 3 or > MaxRelativeChars || text.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch)))
         {
             return false;
         }
 
-        if (text.IndexOfAny(['*', '?', '$', '{', '}', '|', '<', '>']) >= 0)
-        {
-            return false;
-        }
-
-        if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-            text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-            text.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ||
-            text.StartsWith('#'))
+        if (text.IndexOfAny(NotInPaths) >= 0 ||
+            text.Contains("://", StringComparison.Ordinal) ||
+            text.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
         var slashText = text.Replace('\\', '/');
-        if (slashText.StartsWith("~/", StringComparison.Ordinal) ||
-            slashText.StartsWith('/') ||
-            slashText.StartsWith("//", StringComparison.Ordinal) ||
-            (text.Length >= 2 && char.IsLetter(text[0]) && text[1] == ':'))
+        var key = (isLink ? "link:" : "code:") + slashText;
+        var parts = slashText.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var isDrive = slashText.Length >= 3 && char.IsAsciiLetter(slashText[0]) && slashText[1] == ':' && slashText[2] == '/';
+        // A share is \\server\name. A regular expression such as \\d+\\s starts the same way and is not one.
+        var isShare = text.StartsWith(@"\\", StringComparison.Ordinal) &&
+                      !text[2..].Contains(@"\\", StringComparison.Ordinal) &&
+                      parts.Length >= 2 && parts[0].All(IsNameChar) && parts[1].All(IsNameChar);
+        if (isDrive || isShare || slashText.StartsWith("~/", StringComparison.Ordinal))
         {
-            outside = true;
-            normalized = Hash20(text);
+            mention = new PathMention(true, false, true, isLink, [], key);
             return true;
         }
 
-        var segments = slashText.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Any(segment => segment is ".."))
-        {
-            outside = true;
-            normalized = Hash20(text);
-            return true;
-        }
-
-        if (segments.Length == 0 || segments.Any(segment => segment is "."))
+        // What is left with a colon is host:port, an scp-style remote (git@host:owner/repo.git) or a URI scheme.
+        // Two leading slashes are a protocol-relative URL or a comment marker.
+        if (slashText.Contains(':') || slashText.StartsWith("//", StringComparison.Ordinal))
         {
             return false;
         }
 
-        normalized = string.Join('/', segments);
-        if (normalized.Length is < 3 or > MaxRelativeChars)
+        var rooted = slashText[0] == '/';
+        var isExplicit = isLink;
+        var segments = new List<string>(parts.Length);
+        foreach (var part in parts)
+        {
+            if (part is "." or "..")
+            {
+                isExplicit = true;
+                if (part == "..")
+                {
+                    segments.Add(part);
+                }
+
+                continue;
+            }
+
+            // "src/.../Foo.cs" stands for something the writer left out.
+            if (part.Contains("..", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            segments.Add(part);
+        }
+
+        var names = segments.Where(segment => segment != "..").ToList();
+        if (names.Count == 0 || names[0].Contains('@'))
+        {
+            // "../" alone names no file. "@scope/package" and "user@host" are not folders of this repository.
+            return false;
+        }
+
+        // A file name used as a folder ("AGENTS.md/CLAUDE.md") is two names with a slash between them.
+        // "skills/new-skill/SKILL.md" tells the reader what to create, so it is not expected to exist.
+        if (names.Take(names.Count - 1).Any(HasKnownExtension) ||
+            names.Any(name => PlaceholderNamePattern().IsMatch(name) || PlaceholderTypePattern().IsMatch(name)))
         {
             return false;
         }
 
-        var leaf = segments[^1];
-        var extension = Path.GetExtension(leaf);
-        if (segments.Length == 1 && !Extensions.Contains(extension))
+        var leafIsFile = HasKnownExtension(names[^1]);
+        if (rooted)
         {
-            return false;
+            // "/compact" is a slash command. "/../x" is not something a person writes for a repository path.
+            if (segments.Count != names.Count || (names.Count == 1 && !leafIsFile))
+            {
+                return false;
+            }
+        }
+        else if (!isExplicit)
+        {
+            if (names.Count == 1 && !leafIsFile)
+            {
+                return false;
+            }
+
+            if (RefRoots.Contains(names[0]) ||
+                (names.Count == 2 && !leafIsFile && (MediaTypes.Contains(names[0]) || BranchPrefixes.Contains(names[0]))))
+            {
+                return false;
+            }
         }
 
+        mention = new PathMention(false, rooted, isExplicit, isLink, segments.ToArray(), key);
         return true;
     }
+
+    /// <summary>
+    /// Decides with the worktree in hand. A path is looked for beside the instruction file and from the worktree root.
+    /// "Outside" needs every reading to leave the worktree. "Missing" needs a sign that the text was meant as a
+    /// path of this repository: a link, "./" or "../", or a first folder that exists. A doubtful one is not reported.
+    /// </summary>
+    private static (MentionVerdict Verdict, string Shown) Judge(
+        PathMention mention,
+        string[] folder,
+        Func<string, InstructionPathState> lookup)
+    {
+        if (mention.Absolute)
+        {
+            return (MentionVerdict.Outside, "");
+        }
+
+        var names = mention.Segments.Where(segment => segment != "..").ToArray();
+        var generated = names.Any(GeneratedFolders.Contains);
+        if (mention.Rooted)
+        {
+            var path = string.Join('/', names);
+            var state = lookup(path);
+            if (state != InstructionPathState.Missing)
+            {
+                return (state == InstructionPathState.Linked ? MentionVerdict.Linked : MentionVerdict.Nothing, path);
+            }
+
+            if (names.Length > 1 && lookup(names[0]) != InstructionPathState.Missing)
+            {
+                return (generated ? MentionVerdict.Nothing : MentionVerdict.Missing, path);
+            }
+
+            // "/etc/passwd" is a file of the machine. "/api/users" is a route and is left alone.
+            return (SystemRoots.Contains(names[0]) ? MentionVerdict.Outside : MentionVerdict.Nothing, "");
+        }
+
+        // Beside the instruction file first, then from the worktree root. A reading that climbs out is dropped.
+        string[][] starts = folder.Length == 0 ? [folder] : [folder, []];
+        var readings = new List<(string[] Base, string[] Path)>(2);
+        var inside = false;
+        foreach (var start in starts)
+        {
+            if (!TryCombine(start, mention.Segments, out var anchor, out var combined))
+            {
+                continue;
+            }
+
+            inside = true;
+            if (combined.Length == 0)
+            {
+                // "docs/.." is the worktree root itself.
+                return (MentionVerdict.Nothing, "");
+            }
+
+            if (combined.Sum(segment => segment.Length + 1) - 1 <= MaxRelativeChars)
+            {
+                readings.Add((anchor, combined));
+            }
+        }
+
+        if (!inside)
+        {
+            return (mention.IsLink && HostingPages.Contains(names[0]) ? MentionVerdict.Nothing : MentionVerdict.Outside, "");
+        }
+
+        if (readings.Count == 0)
+        {
+            return (MentionVerdict.Nothing, "");
+        }
+
+        foreach (var reading in readings)
+        {
+            if (lookup(string.Join('/', reading.Path)) == InstructionPathState.Found)
+            {
+                return (MentionVerdict.Nothing, "");
+            }
+        }
+
+        foreach (var reading in readings)
+        {
+            var path = string.Join('/', reading.Path);
+            if (lookup(path) == InstructionPathState.Linked)
+            {
+                return (MentionVerdict.Linked, path);
+            }
+        }
+
+        if (generated)
+        {
+            return (MentionVerdict.Nothing, "");
+        }
+
+        // The start of the path is real and the rest is gone: a file that was moved, renamed or deleted.
+        if (names.Length > 1)
+        {
+            foreach (var reading in readings)
+            {
+                if (lookup(Under(reading.Base, names[0])) != InstructionPathState.Missing &&
+                    !ReadsAsAlternatives(reading.Base, names, lookup))
+                {
+                    return (MentionVerdict.Missing, string.Join('/', reading.Path));
+                }
+            }
+        }
+
+        return mention.Explicit
+            ? (MentionVerdict.Missing, string.Join('/', readings[0].Path))
+            : (MentionVerdict.Nothing, "");
+    }
+
+    /// <summary>
+    /// "client/server" where both are folders side by side reads as two names, not as a path, unless the last
+    /// part is a file name.
+    /// </summary>
+    private static bool ReadsAsAlternatives(string[] anchor, string[] names, Func<string, InstructionPathState> lookup) =>
+        !HasKnownExtension(names[^1]) &&
+        names.Skip(1).All(name => lookup(Under(anchor, name)) != InstructionPathState.Missing);
+
+    /// <summary>
+    /// Applies <paramref name="segments"/> to <paramref name="start"/>. False when ".." climbs above the worktree root.
+    /// <paramref name="anchor"/> is the folder the first real name hangs from.
+    /// </summary>
+    private static bool TryCombine(string[] start, string[] segments, out string[] anchor, out string[] combined)
+    {
+        var stack = new List<string>(start);
+        anchor = start;
+        combined = [];
+        var named = false;
+        foreach (var segment in segments)
+        {
+            if (segment != "..")
+            {
+                if (!named)
+                {
+                    anchor = stack.ToArray();
+                    named = true;
+                }
+
+                stack.Add(segment);
+                continue;
+            }
+
+            if (stack.Count == 0)
+            {
+                return false;
+            }
+
+            stack.RemoveAt(stack.Count - 1);
+        }
+
+        combined = stack.ToArray();
+        return true;
+    }
+
+    private static string Under(string[] folder, string name) =>
+        folder.Length == 0 ? name : string.Join('/', folder) + "/" + name;
+
+    private static bool HasKnownExtension(string name) => Extensions.Contains(Path.GetExtension(name));
+
+    private static bool IsNameChar(char ch) => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_';
 
     private static string StripLineSuffix(string text)
     {
