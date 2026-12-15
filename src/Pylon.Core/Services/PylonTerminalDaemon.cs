@@ -873,6 +873,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             {
                 _runningHookTargets[targetKey] = true;
             }
+            // "idle_prompt" is in neither list: Claude sends it about a minute after a turn ended, so it must not
+            // start protecting a finished session again. Once its run counts as waiting, the saved status protects it.
             else if (evt is "stop" or "turn_complete" or "completed" or "failed" or "error" or "session_end")
             {
                 _runningHookTargets[targetKey] = false;

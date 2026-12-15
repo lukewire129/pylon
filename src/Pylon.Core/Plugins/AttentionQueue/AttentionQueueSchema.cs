@@ -12,7 +12,10 @@ namespace Pylon.Core.Plugins.AttentionQueue;
 /// <summary>The three states the card shows. The plugin does not invent a fourth.</summary>
 public static class AttentionQueueKinds
 {
-    /// <summary>The latest waiting hook was <c>blocked</c>. That is the only event that means a permission stop.</summary>
+    /// <summary>
+    /// The latest waiting hook was <c>blocked</c>. That is the only event that means a permission stop.
+    /// Claude Code's permission prompt arrives under that name (see <see cref="AgentRunRules.BlockedEvent"/>).
+    /// </summary>
     public const string Permission = "permission";
 
     /// <summary>Waiting on the person, and the hook did not say <c>blocked</c>.</summary>
@@ -321,7 +324,8 @@ public static class AttentionQueueSchema
     private static bool IsWaitEvent(string? evt) =>
         AgentRunRules.NextStatus(AgentRunRules.NormalizeEvent(evt), WorktreeRunStatus.Idle) == WorktreeRunStatus.Waiting;
 
-    private static bool IsBlocked(string? evt) => string.Equals(evt, "blocked", StringComparison.OrdinalIgnoreCase);
+    private static bool IsBlocked(string? evt) =>
+        string.Equals(evt, AgentRunRules.BlockedEvent, StringComparison.OrdinalIgnoreCase);
 
     private static string PlaceKey(string? worktreeId, string? projectId) =>
         !string.IsNullOrWhiteSpace(worktreeId) ? "w:" + worktreeId.Trim()

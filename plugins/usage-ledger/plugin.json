@@ -2,7 +2,7 @@
   "pylon": 1,
   "id": "usage-ledger",
   "name": "작업별 사용량",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "이번 주에 어떤 작업이 사용량을 썼는지 숫자로 보여 줍니다. 요약은 Pylon이 만들고, 이 플러그인은 네트워크를 쓰지 않습니다.",
   "requires": { "node": ">=22" },
   "run": { "command": "node", "args": ["main.js"] },

@@ -6,13 +6,18 @@ public sealed record SafetyScanInput(
     string? ProjectRoot,
     string? ProjectName);
 
+/// <param name="SectionsOnly">
+/// True for <c>~/.claude.json</c>: it has its own size cap and only its <c>mcpServers</c> and
+/// <c>hooks</c> sections are inspected. See <see cref="SafetyScanSections"/>.
+/// </param>
 public sealed record SafetyScanTarget(
     string Scope,
     string ScopeName,
     string Label,
     string Path,
     bool IsDirectory,
-    string Boundary);
+    string Boundary,
+    bool SectionsOnly = false);
 
 /// <summary>
 /// Walks only the allow-listed skill, MCP, and hook paths. It never starts a process,
@@ -33,11 +38,13 @@ public static class SafetyScanRunner
 
         foreach (var target in ListTargets(input))
         {
-            if (fileCount >= SafetyScanFiles.MaxFiles || findings.Count >= SafetyScanSchema.MaxFindings * 2)
+            if (fileCount >= SafetyScanFiles.MaxFiles)
             {
                 truncated = true;
                 break;
             }
+
+            KeepMostSevere(findings, ref truncated);
 
             if (target.IsDirectory)
             {
@@ -88,7 +95,7 @@ public static class SafetyScanRunner
             AddDirectory(list, seen, profile, Path.Combine(".gemini", "antigravity-cli", "skills"), SafetyScanRules.ScopeSkill, "Antigravity", "agy-cli/skills");
             AddDirectory(list, seen, profile, Path.Combine(".config", "opencode", "skills"), SafetyScanRules.ScopeSkill, "OpenCode", "opencode/skills");
 
-            AddFile(list, seen, profile, ".claude.json", SafetyScanRules.ScopeMcp, "Claude", "claude.json");
+            AddFile(list, seen, profile, ".claude.json", SafetyScanRules.ScopeMcp, "Claude", "claude.json", sectionsOnly: true);
             AddFile(list, seen, profile, Path.Combine(".claude", "settings.json"), SafetyScanRules.ScopeHook, "Claude", "claude/settings.json");
             AddFile(list, seen, profile, Path.Combine(".claude", "settings.local.json"), SafetyScanRules.ScopeHook, "Claude", "claude/settings.local.json");
             AddFile(list, seen, profile, Path.Combine(".codex", "config.toml"), SafetyScanRules.ScopeHook, "Codex", "codex/config.toml");
@@ -179,11 +186,13 @@ public static class SafetyScanRunner
 
         foreach (var child in children)
         {
-            if (fileCount >= SafetyScanFiles.MaxFiles || findings.Count >= SafetyScanSchema.MaxFindings * 2)
+            if (fileCount >= SafetyScanFiles.MaxFiles)
             {
                 truncated = true;
                 return;
             }
+
+            KeepMostSevere(findings, ref truncated);
 
             var name = Path.GetFileName(child);
             if (name is "." or "..")
@@ -259,7 +268,10 @@ public static class SafetyScanRunner
             return;
         }
 
-        var opened = SafetyScanFiles.OpenInside(boundary, lexicalPath);
+        var opened = SafetyScanFiles.OpenInside(
+            boundary,
+            lexicalPath,
+            target.SectionsOnly ? SafetyScanFiles.MaxClaudeStateBytes : SafetyScanFiles.MaxFileBytes);
         switch (opened.Kind)
         {
             case SafetyScanOpenKind.Escape:
@@ -271,18 +283,46 @@ public static class SafetyScanRunner
             case SafetyScanOpenKind.SecretName:
                 Add(findings, lexicalPath, "name", SafetyScanRules.CredentialFile, SafetyScanRules.High, 1, target, relative);
                 return;
+            case SafetyScanOpenKind.NotText:
+                // Listed once, under the first name that reaches it, and not counted as a file that was read.
+                if (string.IsNullOrEmpty(opened.RealPath) || !seenFiles.Add(SafetyScanFiles.Normalize(opened.RealPath)))
+                {
+                    return;
+                }
+
+                Add(findings, opened.RealPath, opened.ContentStamp, SafetyScanRules.UnreadableFile, SafetyScanRules.Medium, 1, target, relative);
+                return;
             case SafetyScanOpenKind.Read:
                 if (string.IsNullOrEmpty(opened.RealPath) || !seenFiles.Add(SafetyScanFiles.Normalize(opened.RealPath)))
                 {
                     return;
                 }
 
-                fileCount++;
                 var text = opened.Text ?? "";
-                var found = SafetyScanRules.Inspect(text, LooksLikeMcp(lexicalPath, text));
-                if (found.Count > MaxHitsPerFile)
+                IReadOnlyList<SafetyScanHit> found;
+                bool cut;
+                if (!target.SectionsOnly)
                 {
-                    // Some of this file's hits are left out below, so the card must not read as complete.
+                    found = SafetyScanRules.Inspect(text, LooksLikeMcp(lexicalPath, text), out cut);
+                }
+                else if (!TryInspectSections(lexicalPath, text, out found, out cut))
+                {
+                    // Not a JSON object, so there is no section to pick out and no reason left for the
+                    // larger cap. The file is then treated like any other: read whole when it is small
+                    // enough, and listed as too large when it is not.
+                    if (opened.ByteCount > SafetyScanFiles.MaxFileBytes)
+                    {
+                        Add(findings, lexicalPath, "large", SafetyScanRules.FileTooLarge, SafetyScanRules.Low, 1, target, relative);
+                        return;
+                    }
+
+                    found = SafetyScanRules.Inspect(text, LooksLikeMcp(lexicalPath, text), out cut);
+                }
+
+                fileCount++;
+                if (cut || found.Count > MaxHitsPerFile)
+                {
+                    // Some of this file's hits are left out, here or by the rules, so the card must not read as complete.
                     truncated = true;
                 }
 
@@ -298,6 +338,70 @@ public static class SafetyScanRunner
             default:
                 return;
         }
+    }
+
+    /// <summary>
+    /// Hits of a file that is read by section, each with its line in the whole file.
+    /// False when the file is not a JSON object.
+    /// </summary>
+    private static bool TryInspectSections(string path, string text, out IReadOnlyList<SafetyScanHit> hits, out bool cut)
+    {
+        hits = [];
+        cut = false;
+        if (!SafetyScanSections.TryFind(text, out var sections))
+        {
+            return false;
+        }
+
+        var all = new List<SafetyScanHit>();
+        var seen = new HashSet<(string Rule, int Line)>();
+        foreach (var section in sections)
+        {
+            var found = SafetyScanRules.Inspect(section.Text, LooksLikeMcp(path, section.Text), out var sectionCut);
+            cut |= sectionCut;
+            foreach (var hit in found)
+            {
+                // In a file written on one line, two sections share a line number.
+                var line = section.Line + hit.Line - 1;
+                if (seen.Add((hit.Rule, line)))
+                {
+                    all.Add(hit with { Line = line });
+                }
+            }
+
+            if (all.Count > MaxHitsPerFile * 4)
+            {
+                // More than the file may keep anyway. The least severe go first, as everywhere else.
+                all = all.OrderBy(hit => SafetyScanRules.SeverityRank(hit.Severity)).Take(MaxHitsPerFile).ToList();
+                seen = all.Select(hit => (hit.Rule, hit.Line)).ToHashSet();
+                cut = true;
+            }
+        }
+
+        hits = all;
+        return true;
+    }
+
+    /// <summary>
+    /// A full list does not end the walk, because a file further on can hold something worse.
+    /// The least severe drafts are let go instead. The number of files read still ends the walk.
+    /// The list is cut back a block at a time, so it is not sorted again for every draft.
+    /// </summary>
+    private static void KeepMostSevere(List<SafetyScanDraft> findings, ref bool truncated)
+    {
+        var keep = SafetyScanSchema.MaxFindings * 2;
+        if (findings.Count <= keep + SafetyScanSchema.MaxFindings)
+        {
+            return;
+        }
+
+        var kept = findings
+            .OrderBy(draft => SafetyScanRules.SeverityRank(draft.Severity))
+            .Take(keep)
+            .ToList();
+        findings.Clear();
+        findings.AddRange(kept);
+        truncated = true;
     }
 
     private static void Add(
@@ -357,7 +461,8 @@ public static class SafetyScanRunner
         string relative,
         string scope,
         string scopeName,
-        string label)
+        string label,
+        bool sectionsOnly = false)
     {
         var path = Path.GetFullPath(Path.Combine(root, relative));
         if (!SafetyScanFiles.IsContained(root, path))
@@ -376,7 +481,7 @@ public static class SafetyScanRunner
             return;
         }
 
-        AddReady(list, seen, path, isDirectory: false, scope, scopeName, label, parent);
+        AddReady(list, seen, path, isDirectory: false, scope, scopeName, label, parent, sectionsOnly);
     }
 
     private static void AddDirectory(
@@ -410,7 +515,8 @@ public static class SafetyScanRunner
         string scope,
         string scopeName,
         string label,
-        string boundary)
+        string boundary,
+        bool sectionsOnly = false)
     {
         var full = SafetyScanFiles.Normalize(path);
         if (!seen.Add(full))
@@ -418,6 +524,6 @@ public static class SafetyScanRunner
             return;
         }
 
-        list.Add(new SafetyScanTarget(scope, scopeName, label, full, isDirectory, SafetyScanFiles.Normalize(boundary)));
+        list.Add(new SafetyScanTarget(scope, scopeName, label, full, isDirectory, SafetyScanFiles.Normalize(boundary), sectionsOnly));
     }
 }

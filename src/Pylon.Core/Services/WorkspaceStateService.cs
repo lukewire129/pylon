@@ -2172,8 +2172,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         {
             // Always persist: the `pylon` TUI reads run status from state.json, not from this process.
             PersistIfStoreConfigured();
-            StateChanged?.Invoke(this, EventArgs.Empty);
-            TryNoteWorktree(updated, facts);
+            NoteThenAnnounce(() => TryNoteWorktree(updated, facts));
         }
 
         if (IsHookCompletionEvent(facts.Event))
@@ -2204,8 +2203,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         if (!Equals(updated, current))
         {
             PersistIfStoreConfigured();
-            StateChanged?.Invoke(this, EventArgs.Empty);
-            TryNoteProject(updated, facts);
+            NoteThenAnnounce(() => TryNoteProject(updated, facts));
         }
 
         if (IsHookCompletionEvent(facts.Event))
@@ -2214,6 +2212,24 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         }
 
         return updated;
+    }
+
+    /// <summary>
+    /// Writes the hook to the hook log, then tells listeners the state changed. In that order: the attention
+    /// queue is rebuilt on the change and reads the state and the log together. With the log written second,
+    /// that pass could see a wait whose hook was not in the log yet, and show a permission request as a plain
+    /// wait until the next change. Listeners hear about the change even when the note fails.
+    /// </summary>
+    private void NoteThenAnnounce(Action note)
+    {
+        try
+        {
+            note();
+        }
+        finally
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private static bool IsHookCompletionEvent(string? eventName) =>

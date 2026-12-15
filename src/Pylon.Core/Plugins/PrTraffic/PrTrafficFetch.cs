@@ -412,6 +412,11 @@ public static class PrTrafficFetch
     }
 }
 
+/// <summary>What one pass read from gh / glab, before it is compared with the lights of the previous pass.</summary>
+public sealed record PrTrafficScan(
+    IReadOnlyList<PrTrafficSnapshot> Snapshots,
+    IReadOnlyList<PrTrafficRepoStatus> Repos);
+
 public static class PrTrafficScanner
 {
     public static PrTrafficSummary Scan(
@@ -420,6 +425,19 @@ public static class PrTrafficScanner
         ICliRunner cli,
         PrTrafficSeen seen,
         DateTimeOffset now)
+    {
+        var scan = Collect(targets, worktrees, cli);
+        return PrTrafficSchema.Build(scan.Snapshots, scan.Repos, seen, now);
+    }
+
+    /// <summary>
+    /// The slow part of a pass (gh / glab calls). It does not look at the previous lights, so the store can
+    /// read them afterwards, right before it writes.
+    /// </summary>
+    public static PrTrafficScan Collect(
+        IReadOnlyList<PrTrafficRepoTarget> targets,
+        IReadOnlyList<PrTrafficWorktreeLink> worktrees,
+        ICliRunner cli)
     {
         var groups = Group(targets);
         var repos = new List<PrTrafficRepoStatus>();
@@ -458,7 +476,7 @@ public static class PrTrafficScanner
             }
         }
 
-        return PrTrafficSchema.Build(snapshots, repos, seen, now);
+        return new PrTrafficScan(snapshots, repos);
     }
 
     private static (string? Login, string? Error) LoginFor(RepoGroup group, ICliRunner cli, Dictionary<string, (string? Login, string? Error)> cache)

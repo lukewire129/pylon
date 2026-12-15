@@ -58,7 +58,7 @@ function publish() {
   const card = lib.buildCard(loadSummary());
   writeJsonAtomic(ITEMS_FILE, card);
   lastStamp = stamp;
-  log(`card ${card.status} sessions=${card.items.length} badge=${card.badgeCount}`);
+  log(`card ${card.status} places=${card.items.length} badge=${card.badgeCount}`);
 }
 
 let stopping = false;

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Plugins.UsageLedger;
 
 namespace Pylon.Core.Plugins.AttentionQueue;
 
@@ -174,5 +175,35 @@ public static class AttentionQueueStore
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(stateFilePath))))[..16];
         return $"Local\\PylonAttentionQueue_{hash}";
+    }
+}
+
+/// <summary>
+/// Publishes the queue one pass at a time, off the caller's thread. Every workspace change asks for a publish,
+/// and two hooks can arrive milliseconds apart. Run side by side, the pass that holds the older state could
+/// write last, and the card would stay stale until the next change. Each pass also reads the whole hook log.
+/// Here a request that arrives while a pass runs waits, a newer request replaces the waiting one, and a pass
+/// reads the workspace state when it starts, not when it was asked for. So the last write is the newest state.
+/// </summary>
+public sealed class AttentionQueuePublisher
+{
+    // The same gate the usage card publishes through.
+    private readonly UsageLedgerPublishGate _gate = new();
+
+    /// <summary>
+    /// <paramref name="readState"/> is called by the pass itself, when it starts.
+    /// The returned task ends when nothing is running or waiting any more.
+    /// </summary>
+    public Task Request(
+        string stateFilePath,
+        Func<(IReadOnlyList<ProjectModel> Projects, IReadOnlyList<WorktreeModel> Worktrees)> readState)
+    {
+        ArgumentNullException.ThrowIfNull(readState);
+        return _gate.Request(() =>
+        {
+            var (projects, worktrees) = readState();
+            // A pass that throws or cannot write leaves the previous summary in place. The gate moves on.
+            AttentionQueueStore.TryPublish(stateFilePath, projects, worktrees, DateTimeOffset.Now);
+        });
     }
 }

@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Pylon.Core.Domain;
+using Pylon.Core.Plugins.AttentionQueue;
+using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Services;
 using Pylon.Core.Workers;
 using Pylon.Core.ViewModels.Features.Workspace;
@@ -935,6 +937,94 @@ public sealed class PylonTerminalDaemonTests
             Assert.Equal(WorktreeRunStatus.Idle, afterEnd.RunStatus);
             Assert.Equal(AgentType.Claude, afterEnd.RunAgentType);
             Assert.Equal("sess-123", afterEnd.ResumableSessionId);
+
+            await PylonTerminalDaemonClient.StopDaemonAsync(pipeName);
+            await serverTask;
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task DaemonServer_HookEnqueue_TellsAPermissionRequestFromAnIdleNotice()
+    {
+        // The app is closed, so the daemon applies the hooks itself and writes the hook log the queue reads.
+        var tempDir = Path.Combine(Path.GetTempPath(), $"pylon-daemon-notice-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var statePath = Path.Combine(tempDir, "state.json");
+        var repoPath = Path.Combine(tempDir, "repo");
+        Directory.CreateDirectory(repoPath);
+
+        try
+        {
+            var store = new JsonAppStateStore(statePath);
+            store.Save(new AppPersistedState(
+                SchemaVersion: AppPersistedState.CurrentSchemaVersion,
+                SavedAt: DateTimeOffset.UtcNow,
+                Bots: [],
+                ProjectGroups: [],
+                Projects: [new ProjectModel("proj-1", "DemoRepo", repoPath, "main", "", IsRealPath: true)],
+                Worktrees: [],
+                Subtasks: [],
+                Works: [],
+                Ui: new AppUiState(AppThemeMode.Dark, null, true, [], null)));
+
+            var pipeName = UniquePipe("notice-hook");
+            using var server = new PylonTerminalDaemonServer(
+                new FakeDaemonInnerSessionFactory(),
+                pipeName,
+                idleShutdownDelay: Timeout.InfiniteTimeSpan,
+                orphanIdleShutdownDelay: Timeout.InfiniteTimeSpan,
+                stateFilePath: statePath);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var serverTask = server.RunAsync(cts.Token);
+            await WaitForDaemonReadyAsync(pipeName);
+
+            // The line pylon-hook.ps1 sends, with the event name it gives each kind of Claude notification.
+            async Task<ProjectModel> SendAsync(string evt, string? projectId = null)
+            {
+                var hook = JsonSerializer.Serialize(new
+                {
+                    token = "stale-token",
+                    @event = evt,
+                    agentType = "claude",
+                    projectId,
+                    terminalKey = "proj:proj-1#1",
+                    cwd = repoPath,
+                    sessionId = "sess-123",
+                    isResume = false
+                });
+                Assert.True(await PylonTerminalDaemonClient.EnqueueBufferedHookAsync(hook, pipeName, timeoutMs: 5000));
+                return store.Load()!.Projects[0];
+            }
+
+            Assert.Equal(WorktreeRunStatus.Running, (await SendAsync("prompt_submit")).RunStatus);
+
+            var asking = await SendAsync("blocked");
+            Assert.Equal(WorktreeRunStatus.Waiting, asking.RunStatus);
+            Assert.True(SessionJournalStore.TryCopyRecords(statePath, out var records));
+            var queue = AttentionQueueSchema.Build(AttentionQueueStore.ToSources([asking], []), records, DateTimeOffset.Now);
+            Assert.Equal(AttentionQueueKinds.Permission, Assert.Single(queue.Items).Kind);
+
+            var done = await SendAsync("stop");
+            Assert.Equal(WorktreeRunStatus.Completed, done.RunStatus);
+            Assert.True(done.RunNeedsReview);
+
+            // The idle notice a minute later leaves the finished run asking for a look.
+            var idle = await SendAsync("idle_prompt");
+            Assert.Equal(WorktreeRunStatus.Completed, idle.RunStatus);
+            Assert.True(idle.RunNeedsReview);
+
+            // Looked at (from the TUI). Now the same notice means it waits for input.
+            Assert.False((await SendAsync(AgentReviewRules.ReviewedEvent, projectId: "proj-1")).RunNeedsReview);
+            var waiting = await SendAsync("idle_prompt");
+            Assert.Equal(WorktreeRunStatus.Waiting, waiting.RunStatus);
+            Assert.True(SessionJournalStore.TryCopyRecords(statePath, out records));
+            queue = AttentionQueueSchema.Build(AttentionQueueStore.ToSources([waiting], []), records, DateTimeOffset.Now);
+            Assert.Equal(AttentionQueueKinds.Input, Assert.Single(queue.Items).Kind);
 
             await PylonTerminalDaemonClient.StopDaemonAsync(pipeName);
             await serverTask;

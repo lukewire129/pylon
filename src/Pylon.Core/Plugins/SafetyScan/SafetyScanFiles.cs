@@ -6,10 +6,17 @@ namespace Pylon.Core.Plugins.SafetyScan;
 /// <summary>
 /// Reads scan targets without executing them and without following a link that leaves the root.
 /// A file over the size cap is not opened. A file whose name is a credential is not opened either.
+/// A file that is not text is opened but not inspected, and the caller is told so.
 /// </summary>
 public static class SafetyScanFiles
 {
     public const int MaxFileBytes = 256 * 1024;
+
+    /// <summary>
+    /// Cap for <c>~/.claude.json</c>, the one file that is read by section. Claude keeps its user-scope
+    /// MCP servers there next to a lot of unrelated state, so the file is larger than any other target.
+    /// </summary>
+    public const int MaxClaudeStateBytes = 8 * 1024 * 1024;
     public const int MaxFiles = 400;
     public const int MaxDepth = 6;
     public const int MaxLinkHops = 8;
@@ -154,8 +161,9 @@ public static class SafetyScanFiles
     /// <summary>
     /// Opens a regular file that stays inside <paramref name="boundary"/>.
     /// Links that resolve outside are reported and not read. Nothing is executed.
+    /// No more than <paramref name="maxBytes"/> and one byte are ever read.
     /// </summary>
-    public static SafetyScanOpen OpenInside(string boundary, string lexicalPath)
+    public static SafetyScanOpen OpenInside(string boundary, string lexicalPath, int maxBytes = MaxFileBytes)
     {
         string realPath;
         if (IsLink(lexicalPath))
@@ -193,12 +201,12 @@ public static class SafetyScanFiles
                 return SafetyScanOpen.Missing();
             }
 
-            if (info.Length > MaxFileBytes)
+            if (info.Length > maxBytes)
             {
                 return SafetyScanOpen.TooLarge();
             }
 
-            var buffer = new byte[MaxFileBytes + 1];
+            byte[] buffer;
             int read;
             using (var stream = new FileStream(
                 info.FullName,
@@ -208,26 +216,58 @@ public static class SafetyScanFiles
                 bufferSize: 4096,
                 FileOptions.SequentialScan))
             {
-                read = stream.Read(buffer, 0, buffer.Length);
+                buffer = ReadUpTo(stream, info.Length, maxBytes, out read);
             }
 
-            if (read > MaxFileBytes)
+            if (read > maxBytes)
             {
                 return SafetyScanOpen.TooLarge();
             }
 
+            var stamp = Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, read))).ToLowerInvariant();
             var text = Decode(buffer, read);
             if (text is null)
             {
-                return SafetyScanOpen.Missing();
+                // One zero byte added to a skill would otherwise take the whole file out of the report.
+                return SafetyScanOpen.NotText(realPath, stamp);
             }
 
-            var stamp = Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, read))).ToLowerInvariant();
-            return SafetyScanOpen.Read(realPath, text, stamp);
+            return SafetyScanOpen.Read(realPath, text, stamp, read);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return SafetyScanOpen.Missing();
+        }
+    }
+
+    /// <summary>
+    /// Reads to the end of the file or to one byte past <paramref name="maxBytes"/>, whichever comes
+    /// first. The buffer starts at the size the file had when it was measured and grows only if the
+    /// file did, so the larger cap does not cost its full size for a small file.
+    /// </summary>
+    private static byte[] ReadUpTo(FileStream stream, long expected, int maxBytes, out int count)
+    {
+        var buffer = new byte[(int)Math.Clamp(expected, 0, maxBytes) + 1];
+        count = 0;
+        while (true)
+        {
+            if (count == buffer.Length)
+            {
+                if (count > maxBytes)
+                {
+                    return buffer;
+                }
+
+                Array.Resize(ref buffer, (int)Math.Min((long)buffer.Length * 2, maxBytes + 1L));
+            }
+
+            var got = stream.Read(buffer, count, buffer.Length - count);
+            if (got <= 0)
+            {
+                return buffer;
+            }
+
+            count += got;
         }
     }
 
@@ -250,9 +290,10 @@ public static class SafetyScanFiles
     }
 
     /// <summary>
-    /// Text of a scan target, or null for a binary file. Windows PowerShell writes UTF-16 with a byte
-    /// order mark by default, and half the bytes of such a script are zero, so the mark is read
-    /// before a zero byte is taken to mean "binary".
+    /// Text of a scan target, or null when it holds a zero character and so cannot be read as text.
+    /// The caller reports that file. Windows PowerShell writes UTF-16 with a byte order mark by
+    /// default, and half the bytes of such a script are zero, so the mark is read before a zero byte
+    /// is taken to mean "not text".
     /// </summary>
     private static string? Decode(byte[] buffer, int count)
     {
@@ -296,17 +337,22 @@ public enum SafetyScanOpenKind
     TooLarge,
     Escape,
     Outside,
-    SecretName
+    SecretName,
+    NotText
 }
 
 public sealed record SafetyScanOpen(SafetyScanOpenKind Kind, string? RealPath, string? Text, string ContentStamp)
 {
-    public static SafetyScanOpen Read(string realPath, string text, string stamp) =>
-        new(SafetyScanOpenKind.Read, realPath, text, stamp);
+    /// <summary>Size of the file as it was read. Zero when it was not read.</summary>
+    public int ByteCount { get; init; }
+
+    public static SafetyScanOpen Read(string realPath, string text, string stamp, int byteCount) =>
+        new(SafetyScanOpenKind.Read, realPath, text, stamp) { ByteCount = byteCount };
 
     public static SafetyScanOpen Missing() => new(SafetyScanOpenKind.Missing, null, null, "missing");
     public static SafetyScanOpen TooLarge() => new(SafetyScanOpenKind.TooLarge, null, null, "large");
     public static SafetyScanOpen Escape() => new(SafetyScanOpenKind.Escape, null, null, "escape");
     public static SafetyScanOpen Outside() => new(SafetyScanOpenKind.Outside, null, null, "outside");
     public static SafetyScanOpen SecretName(string realPath) => new(SafetyScanOpenKind.SecretName, realPath, null, "name");
+    public static SafetyScanOpen NotText(string realPath, string stamp) => new(SafetyScanOpenKind.NotText, realPath, null, stamp);
 }

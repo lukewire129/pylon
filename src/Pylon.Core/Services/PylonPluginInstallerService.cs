@@ -686,6 +686,15 @@ if ($Agent -eq "agy" -and $Event -eq "prompt_submit" -and $null -ne $parsed -and
     exit 0
 }
 
+# Claude Code's Notification hook says which notice fired in notification_type. A permission request is
+# reported as "blocked", and the notice that Claude has sat idle since its turn ended as "idle_prompt".
+# Every other type, and a Claude Code version that does not send the field, stays "notification".
+if ($Agent -eq "claude" -and $Event -eq "notification" -and $null -ne $parsed) {
+    $notice = [string]$parsed.notification_type
+    if ($notice -eq "permission_prompt") { $Event = "blocked" }
+    elseif ($notice -eq "idle_prompt") { $Event = "idle_prompt" }
+}
+
 $sessionId = $null
 $transcriptPath = $null
 $cwd = (Get-Location).Path

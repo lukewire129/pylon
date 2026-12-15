@@ -858,11 +858,16 @@ public static class PrTrafficSchema
 public sealed class PrTrafficSeen
 {
     private readonly Dictionary<string, string> _lights;
+    private readonly Dictionary<string, DateTimeOffset> _newlyRedSince;
 
-    public PrTrafficSeen(bool initialized, IReadOnlyDictionary<string, string>? lights)
+    public PrTrafficSeen(
+        bool initialized,
+        IReadOnlyDictionary<string, string>? lights,
+        IReadOnlyDictionary<string, DateTimeOffset>? newlyRedSince = null)
     {
         Initialized = initialized;
         _lights = new Dictionary<string, string>(StringComparer.Ordinal);
+        _newlyRedSince = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         if (lights is null)
         {
             return;
@@ -875,6 +880,20 @@ public sealed class PrTrafficSeen
                 _lights[pair.Key] = pair.Value;
             }
         }
+
+        if (newlyRedSince is null)
+        {
+            return;
+        }
+
+        foreach (var pair in newlyRedSince)
+        {
+            // Only a row that was red when it was last seen can still be waiting for the user.
+            if (_lights.TryGetValue(pair.Key, out var light) && light == PrTrafficLights.Red)
+            {
+                _newlyRedSince[pair.Key] = pair.Value;
+            }
+        }
     }
 
     public static PrTrafficSeen Fresh() => new(false, null);
@@ -884,11 +903,24 @@ public sealed class PrTrafficSeen
     /// <summary>The light each pull request had at the last pass that could see it.</summary>
     public IReadOnlyDictionary<string, string> Lights => _lights;
 
+    /// <summary>
+    /// Rows that turned red and that the user has not dealt with yet, each with the time the core first
+    /// published it as newly red. A refresh pass does not remove an entry. It goes away when the row is no
+    /// longer red, or through <see cref="PrTrafficStore.Acknowledge"/> / <see cref="PrTrafficStore.AcknowledgeShown"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> NewlyRedSince => _newlyRedSince;
+
     public bool IsNewlyRed(string id, string light)
     {
         if (!Initialized || light != PrTrafficLights.Red)
         {
             return false;
+        }
+
+        if (_newlyRedSince.ContainsKey(id))
+        {
+            // Marked at an earlier pass and still waiting for the user.
+            return true;
         }
 
         return !_lights.TryGetValue(id, out var previous) || previous != PrTrafficLights.Red;

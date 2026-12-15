@@ -1,4 +1,10 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
 using Pylon.Core.Domain;
+using Pylon.Core.Services;
+using Pylon.Core.Workers;
 using Xunit;
 
 namespace Pylon.Tests;
@@ -98,6 +104,80 @@ public sealed class AgentLiveRunsTests
     }
 
     [Fact]
+    public void IdleNotice_AfterATurnNobodyLookedAt_KeepsAskingForALook()
+    {
+        var done = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("stop", "t1"));
+        Assert.Equal(WorktreeRunStatus.Completed, done.RunStatus);
+        Assert.True(done.RunNeedsReview);
+
+        // About a minute later Claude says it is idle. Nothing changes: the finished run still asks for a look.
+        var idle = Apply(done, Hook("idle_prompt", "t1"));
+        Assert.Equal(done, idle);
+        Assert.Equal("review", idle.StatusColorKey);
+
+        // A run that failed and was not looked at is kept the same way.
+        var failed = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("failed", "t1"));
+        Assert.True(failed.RunNeedsReview);
+        Assert.Equal(failed, Apply(failed, Hook("idle_prompt", "t1")));
+
+        // Once somebody looked, the same notice means the agent waits for the next prompt.
+        var looked = Apply(done with { RunNeedsReview = false }, Hook("idle_prompt", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, looked.RunStatus);
+        Assert.Equal("waiting", looked.StatusColorKey);
+        Assert.Equal(WorkStatus.PendingApproval, looked.Status);
+
+        // The project root follows the same rule.
+        var project = new[] { Hook("prompt_submit", "t1"), Hook("stop", "t1") }.Aggregate(Project(), AgentRunRules.Apply);
+        Assert.True(project.RunNeedsReview);
+        Assert.Equal(project, AgentRunRules.Apply(project, Hook("idle_prompt", "t1")));
+        Assert.Equal(
+            WorktreeRunStatus.Waiting,
+            AgentRunRules.Apply(project with { RunNeedsReview = false }, Hook("idle_prompt", "t1")).RunStatus);
+    }
+
+    [Fact]
+    public void IdleNotice_FromEitherOfTwoFinishedAgents_KeepsTheAreaAskingForALook()
+    {
+        var done = Apply(Worktree(),
+            Hook("prompt_submit", "t1"), Hook("prompt_submit", "t2"), Hook("stop", "t1"), Hook("stop", "t2"));
+        Assert.True(done.RunNeedsReview);
+
+        Assert.Equal(done, Apply(done, Hook("idle_prompt", "t1"), Hook("idle_prompt", "t2")));
+    }
+
+    [Fact]
+    public void IdleNotice_WhileAnotherAgentStillWorks_WaitsAsANotificationDoes()
+    {
+        // The area is not asking for a look yet (another agent is working), so there is no mark to keep.
+        var wt = Apply(Worktree(),
+            Hook("prompt_submit", "t1"), Hook("prompt_submit", "t2"), Hook("stop", "t1"), Hook("idle_prompt", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+
+        // A turn whose stop never arrived is still marked running: the notice is the first word that it ended.
+        wt = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("idle_prompt", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+    }
+
+    [Fact]
+    public void PermissionRequest_Waits_AndThePlainNotificationBehavesAsBefore()
+    {
+        // Claude's permission prompt arrives as "blocked".
+        var wt = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("blocked", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+        Assert.Equal("waiting", wt.StatusColorKey);
+
+        wt = Apply(wt, Hook("stop", "t1"));
+        Assert.Equal(WorktreeRunStatus.Completed, wt.RunStatus);
+        Assert.True(wt.RunNeedsReview);
+
+        // A Claude Code version that does not say which notice fired still sends "notification",
+        // and that is handled as it always was: the finished run turns into a wait.
+        wt = Apply(wt, Hook("notification", "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+        Assert.False(wt.RunNeedsReview);
+    }
+
+    [Fact]
     public void OlderHookScript_WithoutTerminalKey_TellsAgentsApartBySessionId()
     {
         var wt = Apply(Worktree(),
@@ -145,6 +225,101 @@ public sealed class AgentLiveRunsTests
 
         Assert.Equal("wt:abc#2", envelope.TerminalKey);
         Assert.Equal("wt:abc#2", envelope.ToRequest().TerminalKey);
+    }
+
+    /// <summary>
+    /// Runs the real pylon-hook.ps1 the way Claude Code runs its Notification hook (the hook input on stdin)
+    /// and reads the line it writes to the app's pipe. The daemon is sent that same line when the app is closed.
+    /// </summary>
+    [Theory]
+    [InlineData("permission_prompt", "blocked")]
+    [InlineData("idle_prompt", "idle_prompt")]
+    [InlineData("elicitation_dialog", "notification")]
+    [InlineData(null, "notification")] // a Claude Code version that does not send the field
+    public async Task HookScript_NamesClaudesNotificationByItsType(string? notificationType, string expectedEvent)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-hook-notice-" + Guid.NewGuid().ToString("N"));
+        var pipeName = "pylon-test-hook-notice-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            var installer = new PylonPluginInstallerService(root, Path.Combine(root, "hooks"));
+            installer.EnsureHookScript();
+
+            var input = new Dictionary<string, string>
+            {
+                ["session_id"] = "abc123",
+                ["cwd"] = root,
+                ["hook_event_name"] = "Notification",
+                ["message"] = "Claude needs your permission"
+            };
+            if (notificationType is not null)
+            {
+                input["notification_type"] = notificationType;
+            }
+
+            var start = new ProcessStartInfo("powershell.exe")
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = root
+            };
+            foreach (var arg in new[]
+                     {
+                         "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installer.HookScriptPath,
+                         "-Agent", "claude", "-Event", "notification"
+                     })
+            {
+                start.ArgumentList.Add(arg);
+            }
+
+            start.Environment["PYLON_PIPE_NAME"] = pipeName;
+            start.Environment["PYLON_API_TOKEN"] = "test-token";
+            start.Environment["PYLON_TERMINAL_KEY"] = "wt:abc#2";
+            start.Environment.Remove("PYLON_WORKTREE_ID");
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using var server = new NamedPipeServerStream(
+                pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            using var process = Process.Start(start)!;
+            try
+            {
+                await process.StandardInput.WriteAsync(JsonSerializer.Serialize(input));
+                process.StandardInput.Close();
+
+                await server.WaitForConnectionAsync(timeout.Token);
+                var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+                using var reader = new StreamReader(server, utf8, detectEncodingFromByteOrderMarks: false, 4096, leaveOpen: true);
+                var line = await reader.ReadLineAsync(timeout.Token);
+                await using (var writer = new StreamWriter(server, utf8, 4096, leaveOpen: true))
+                {
+                    await writer.WriteLineAsync("{}");
+                }
+
+                await process.WaitForExitAsync(timeout.Token);
+
+                var envelope = JsonSerializer.Deserialize<PipeHookEnvelope>(
+                    line!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                Assert.Equal(expectedEvent, envelope.Event);
+                Assert.Equal("claude", envelope.AgentType);
+                Assert.Equal("abc123", envelope.SessionId);
+                Assert.Equal("wt:abc#2", envelope.TerminalKey);
+                Assert.Equal("test-token", envelope.Token);
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 
     [Fact]

@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.AttentionQueue;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Services;
+using Pylon.Core.Workers;
 
 namespace Pylon.Tests;
 
@@ -323,6 +326,203 @@ public class AttentionQueueTests
     }
 
     [Fact]
+    public async Task Publishes_run_one_at_a_time_and_the_last_one_reads_the_newest_state()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-attention-gate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var stateFile = Path.Combine(root, "state.json");
+        var wait = TimeSpan.FromSeconds(10);
+        try
+        {
+            IReadOnlyList<ProjectModel> projects = [new ProjectModel("proj-1", "pylon", "", "main", "", true)];
+            IReadOnlyList<WorktreeModel> current = [WaitingWorktree("first")];
+            var reads = 0;
+            using var firstStarted = new ManualResetEventSlim(false);
+            using var releaseFirst = new ManualResetEventSlim(false);
+
+            (IReadOnlyList<ProjectModel>, IReadOnlyList<WorktreeModel>) ReadState()
+            {
+                var seen = Volatile.Read(ref current);
+                if (Interlocked.Increment(ref reads) == 1)
+                {
+                    // The first pass is held here, still working with the oldest state.
+                    firstStarted.Set();
+                    releaseFirst.Wait(wait);
+                }
+
+                return (projects, seen);
+            }
+
+            var publisher = new AttentionQueuePublisher();
+            _ = publisher.Request(stateFile, ReadState);
+            Assert.True(firstStarted.Wait(wait));
+
+            // Two more hooks land while the first pass is still writing.
+            Volatile.Write(ref current, [WaitingWorktree("second")]);
+            _ = publisher.Request(stateFile, ReadState);
+            Volatile.Write(ref current, [WaitingWorktree("third")]);
+            var drained = publisher.Request(stateFile, ReadState);
+
+            // Nothing runs beside the first pass, and a waiting request has not taken its snapshot yet.
+            Assert.Equal(1, Volatile.Read(ref reads));
+            releaseFirst.Set();
+            await drained.WaitAsync(wait);
+
+            // The two waiting requests became one pass. It read the state when it started, so it wrote last
+            // and wrote the newest state.
+            Assert.Equal(2, Volatile.Read(ref reads));
+            var json = File.ReadAllText(AttentionQueuePaths.PluginSummary(stateFile));
+            Assert.Contains("third", json, StringComparison.Ordinal);
+            Assert.DoesNotContain("first", json, StringComparison.Ordinal);
+            Assert.Equal(json, File.ReadAllText(AttentionQueuePaths.AuthoritativeSummary(stateFile)));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover temp folder does not change the assertion above.
+            }
+        }
+    }
+
+    [Fact]
+    public void Hooks_from_the_app_pipe_label_a_permission_wait_and_keep_an_unseen_run_unseen()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-attention-hooks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var stateFile = Path.Combine(root, "state.json");
+        try
+        {
+            var state = new WorkspaceStateService(
+                new GitService(),
+                SampleWorkspaceSeed.Create(botsRootDirectory: Path.Combine(root, "bots")),
+                new BotHarnessService(Path.Combine(root, "bots")),
+                new JsonAppStateStore(stateFile));
+            var project = state.GetAllProjects().First();
+            var worktree = state.AddWorktree(new WorktreeCreateRequest(project.Id, "feat-queue", "feat/queue", Path: root));
+            var hooks = new AgentHookProcessor(state, new WorktreeContextService(Path.Combine(root, "contexts")));
+
+            // The line pylon-hook.ps1 writes to the app's pipe, read the way the pipe server reads it.
+            WorktreeModel Send(string evt)
+            {
+                var line = JsonSerializer.Serialize(new
+                {
+                    token = "t",
+                    @event = evt,
+                    agentType = "claude",
+                    worktreeId = worktree.Id,
+                    terminalKey = "wt:queue#1",
+                    cwd = root,
+                    sessionId = "sess-queue"
+                });
+                var envelope = JsonSerializer.Deserialize<PipeHookEnvelope>(line, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                Assert.True(hooks.Handle(envelope.ToRequest()).Matched);
+                return state.GetWorktree(worktree.Id)!;
+            }
+
+            string? QueuedKind()
+            {
+                Assert.True(AttentionQueueStore.TryPublish(stateFile, state.GetAllProjects(), state.GetAllWorktrees(), DateTimeOffset.Now));
+                var summary = JsonSerializer.Deserialize<AttentionQueueSummary>(
+                    File.ReadAllText(AttentionQueuePaths.PluginSummary(stateFile)), AttentionQueueSchema.JsonOptions)!;
+                return summary.Items.SingleOrDefault(item => item.WorktreeId == worktree.Id)?.Kind;
+            }
+
+            Assert.Equal(WorktreeRunStatus.Running, Send("prompt_submit").RunStatus);
+            Assert.Null(QueuedKind());
+
+            // Claude's permission prompt.
+            Assert.Equal(WorktreeRunStatus.Waiting, Send("blocked").RunStatus);
+            Assert.Equal(AttentionQueueKinds.Permission, QueuedKind());
+
+            var done = Send("stop");
+            Assert.Equal(WorktreeRunStatus.Completed, done.RunStatus);
+            Assert.True(done.RunNeedsReview);
+            Assert.Equal(AttentionQueueKinds.Unseen, QueuedKind());
+
+            // Claude's idle notice, a minute after the turn ended. Nobody looked yet, so the row stays "unseen".
+            var idle = Send("idle_prompt");
+            Assert.Equal(WorktreeRunStatus.Completed, idle.RunStatus);
+            Assert.True(idle.RunNeedsReview);
+            Assert.Equal(AttentionQueueKinds.Unseen, QueuedKind());
+
+            // After a look the run leaves the queue, and the next idle notice is a plain wait for input.
+            Assert.True(state.MarkAgentRunReviewed(worktree.Id, null));
+            Assert.Null(QueuedKind());
+            Assert.Equal(WorktreeRunStatus.Waiting, Send("idle_prompt").RunStatus);
+            Assert.Equal(AttentionQueueKinds.Input, QueuedKind());
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover temp folder does not change the assertion above.
+            }
+        }
+    }
+
+    [Fact]
+    public void A_queue_built_on_a_state_change_already_sees_the_hook_that_caused_it()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-attention-order-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var stateFile = Path.Combine(root, "state.json");
+        try
+        {
+            var state = new WorkspaceStateService(
+                new GitService(),
+                SampleWorkspaceSeed.Create(botsRootDirectory: Path.Combine(root, "bots")),
+                new BotHarnessService(Path.Combine(root, "bots")),
+                new JsonAppStateStore(stateFile));
+            var project = state.GetAllProjects().First();
+            var worktree = state.AddWorktree(new WorktreeCreateRequest(project.Id, "feat-order", "feat/order", Path: root));
+
+            // The shell rebuilds the queue from this event. What it reads here is what the card shows
+            // until the next change, so the hook that caused the change must already be in the hook log.
+            var seen = new List<string>();
+            state.StateChanged += (_, _) =>
+            {
+                Assert.True(SessionJournalStore.TryCopyRecords(stateFile, out var records));
+                var queue = AttentionQueueSchema.Build(
+                    AttentionQueueStore.ToSources(state.GetAllProjects(), state.GetAllWorktrees()), records, DateTimeOffset.Now);
+                var row = queue.Items.SingleOrDefault(item =>
+                    item.WorktreeId == worktree.Id || (item.WorktreeId is null && item.ProjectId == project.Id));
+                seen.Add(row is null ? "-" : row.Kind + (row.Since is null ? " (no time)" : ""));
+            };
+
+            var at = DateTimeOffset.Now.AddMinutes(-5);
+            state.ApplyAgentHook(worktree.Id, AgentHookFacts.From("prompt_submit", "claude", "sess-order", null, null, at, "wt:order#1"));
+            state.ApplyAgentHook(worktree.Id, AgentHookFacts.From("blocked", "claude", "sess-order", null, null, at.AddMinutes(1), "wt:order#1"));
+            state.ApplyAgentHook(worktree.Id, AgentHookFacts.From("prompt_submit", "claude", "sess-order", null, null, at.AddMinutes(2), "wt:order#1"));
+            Assert.Equal(["-", AttentionQueueKinds.Permission, "-"], seen);
+
+            // The project root is noted the same way.
+            seen.Clear();
+            state.ApplyAgentHookToProject(project.Id, AgentHookFacts.From("blocked", "claude", "sess-root", null, null, at.AddMinutes(3), "proj:root#1"));
+            Assert.Equal([AttentionQueueKinds.Permission], seen);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover temp folder does not change the assertion above.
+            }
+        }
+    }
+
+    [Fact]
     public void The_bundled_plugin_is_a_card_with_no_external_tool()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -346,6 +546,14 @@ public class AttentionQueueTests
 
     private static AttentionQueueSummary Build(AttentionQueueSource run, params HookTrackingRecord[] records) =>
         AttentionQueueSchema.Build([run], records, Noon);
+
+    private static WorktreeModel WaitingWorktree(string summary) =>
+        new(
+            "wt-feature", "proj-1", "work-1", "feature", "feature", "", "", "", WorkStatus.PendingApproval, 0, 0, true,
+            RunStatus: WorktreeRunStatus.Waiting,
+            RunAgentType: AgentType.Claude,
+            RunSessionId: "sess-feature",
+            RunSummary: summary);
 
     private static AttentionQueueSource WaitingRun(
         string worktreeId = "wt-feature",

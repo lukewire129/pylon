@@ -52,8 +52,10 @@ public static class AgentLiveRuns
 
     /// <summary>
     /// The area's status and live list after <paramref name="facts"/>, or null when the event changes nothing.
+    /// <paramref name="needsReview"/> is the area's "finished, not looked at yet" mark.
     /// </summary>
-    public static (WorktreeRunStatus Status, string Live)? Next(AgentHookFacts facts, WorktreeRunStatus areaStatus, string? live)
+    public static (WorktreeRunStatus Status, string Live)? Next(
+        AgentHookFacts facts, WorktreeRunStatus areaStatus, string? live, bool needsReview = false)
     {
         var runs = Parse(live);
         var key = KeyOf(facts);
@@ -89,7 +91,9 @@ public static class AgentLiveRuns
         var own = runs.TryGetValue(key, out var listed)
             ? listed
             : runs.Count == 0 ? areaStatus : WorktreeRunStatus.Idle;
-        if (AgentRunRules.NextStatus(facts.Event, own) is not { } next)
+        // The review mark is the area's. It only matters when "own" is a finished status, and that is the
+        // area's status with nothing listed: every agent here has ended its turn.
+        if (AgentRunRules.NextStatus(facts.Event, own, needsReview) is not { } next)
         {
             return null;
         }
