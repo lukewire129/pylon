@@ -239,6 +239,30 @@ public class PrTrafficTests
     }
 
     [Fact]
+    public void Every_call_names_its_host_so_the_cli_default_host_is_not_used()
+    {
+        var cli = new ScriptedCli();
+        PrTrafficScanner.Scan(
+            [
+                new PrTrafficRepoTarget("proj-abcd1234", "app", PrTrafficHosts.GitHub, "github.com", "acme/app"),
+                new PrTrafficRepoTarget("proj-bbbb2222", "lab", PrTrafficHosts.GitLab, "gitlab.com", "acme/lab"),
+                new PrTrafficRepoTarget("proj-cccc3333", "corp", PrTrafficHosts.GitLab, "gitlab.example.com", "group/app")
+            ],
+            [],
+            cli,
+            PrTrafficSeen.Fresh(),
+            Noon);
+
+        var gh = cli.Calls.Where(call => call.Exe == "gh").ToList();
+        Assert.Equal(2, gh.Count);
+        Assert.All(gh, call => Assert.Equal("github.com", call.Env["GH_HOST"]));
+        var glab = cli.Calls.Where(call => call.Exe == "glab").ToList();
+        Assert.Equal(4, glab.Count);
+        Assert.Equal(2, glab.Count(call => call.Env["GITLAB_HOST"] == "gitlab.com"));
+        Assert.Equal(2, glab.Count(call => call.Env["GITLAB_HOST"] == "gitlab.example.com"));
+    }
+
+    [Fact]
     public void A_pull_request_that_turns_red_is_marked_only_after_the_baseline()
     {
         var state = Path.Combine(Path.GetTempPath(), "pylon-pr-traffic-" + Guid.NewGuid().ToString("N"), "state.json");
@@ -515,7 +539,7 @@ public class PrTrafficTests
 
         public CliResult Run(string executable, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, TimeSpan timeout, int maxOutputBytes)
         {
-            var call = new Call(executable, args.ToArray(), env?.Keys.ToArray() ?? []);
+            var call = new Call(executable, args.ToArray(), env?.Keys.ToArray() ?? [], env ?? new Dictionary<string, string>());
             Calls.Add(call);
             if (_handle is not null)
             {
@@ -563,6 +587,6 @@ public class PrTrafficTests
                 """u8.ToArray(), "");
         }
 
-        public sealed record Call(string Exe, string[] Args, string[] EnvKeys);
+        public sealed record Call(string Exe, string[] Args, string[] EnvKeys, IReadOnlyDictionary<string, string> Env);
     }
 }

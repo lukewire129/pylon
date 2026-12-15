@@ -552,20 +552,15 @@ public static class PrTrafficScanner
 
     private static string Executable(RepoGroup group) => group.HostKind == PrTrafficHosts.GitLab ? "glab" : "gh";
 
-    private static IReadOnlyDictionary<string, string>? Env(RepoGroup group)
-    {
-        if (group.HostKind == PrTrafficHosts.GitLab && !string.Equals(group.HostName, "gitlab.com", StringComparison.OrdinalIgnoreCase))
+    /// <summary>
+    /// The host is always named, github.com and gitlab.com included. Without GH_HOST / GITLAB_HOST the CLI
+    /// uses its own default host, which is a company server when gh or glab is set up for one.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> Env(RepoGroup group) =>
+        new Dictionary<string, string>
         {
-            return new Dictionary<string, string> { ["GITLAB_HOST"] = group.HostName };
-        }
-
-        if (group.HostKind == PrTrafficHosts.GitHub && !string.Equals(group.HostName, "github.com", StringComparison.OrdinalIgnoreCase))
-        {
-            return new Dictionary<string, string> { ["GH_HOST"] = group.HostName };
-        }
-
-        return null;
-    }
+            [group.HostKind == PrTrafficHosts.GitLab ? "GITLAB_HOST" : "GH_HOST"] = group.HostName
+        };
 
     private sealed class RepoGroup(string hostKind, string hostName, string repo)
     {
