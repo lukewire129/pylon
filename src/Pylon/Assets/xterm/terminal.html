@@ -83,6 +83,22 @@
       height: 0;
     }
 
+    /* Hide xterm's GUI scrollbar whenever a fullscreen/mouse-tracking TUI owns scrolling
+       (so wheel scrolling inside the TUI and xterm's viewport scrollbar never diverge),
+       or when the normal buffer has no scrollback yet. */
+    .xterm.tui-owns-scroll .xterm-viewport,
+    .xterm.enable-mouse-events .xterm-viewport,
+    .xterm.no-scrollback .xterm-viewport {
+      overflow-y: hidden !important;
+      scrollbar-width: none;
+    }
+
+    .xterm.tui-owns-scroll .xterm-viewport::-webkit-scrollbar,
+    .xterm.enable-mouse-events .xterm-viewport::-webkit-scrollbar,
+    .xterm.no-scrollback .xterm-viewport::-webkit-scrollbar {
+      display: none;
+    }
+
     #copy-toast {
       position: fixed;
       right: 14px;
@@ -214,6 +230,52 @@
       let lastCols = 0;
       let lastRows = 0;
       let resizeTimer = null;
+      let tuiOwnsScroll = false;
+      let noScrollback = false;
+
+      function syncScrollbarState() {
+        const el = term.element;
+        if (!el) {
+          return;
+        }
+
+        const activeBuf = term.buffer && term.buffer.active;
+        const isAlt = Boolean(activeBuf && activeBuf.type === 'alternate');
+        const mouseActive = el.classList.contains('enable-mouse-events');
+        const nextTuiOwns = isAlt || mouseActive;
+        const nextNoScrollback = !nextTuiOwns && (!activeBuf || activeBuf.baseY <= 0);
+
+        if (nextTuiOwns !== tuiOwnsScroll) {
+          tuiOwnsScroll = nextTuiOwns;
+          el.classList.toggle('tui-owns-scroll', tuiOwnsScroll);
+          if (tuiOwnsScroll) {
+            term.scrollToBottom();
+          }
+        }
+
+        if (nextNoScrollback !== noScrollback) {
+          noScrollback = nextNoScrollback;
+          el.classList.toggle('no-scrollback', noScrollback);
+        }
+      }
+
+      if (term.buffer && typeof term.buffer.onBufferChange === 'function') {
+        term.buffer.onBufferChange(syncScrollbarState);
+      }
+      if (typeof term.onWriteParsed === 'function') {
+        term.onWriteParsed(syncScrollbarState);
+      }
+      if (typeof term.onScroll === 'function') {
+        term.onScroll(syncScrollbarState);
+      }
+      if (typeof term.onResize === 'function') {
+        term.onResize(syncScrollbarState);
+      }
+      if (typeof MutationObserver !== 'undefined' && term.element) {
+        const classObserver = new MutationObserver(syncScrollbarState);
+        classObserver.observe(term.element, { attributes: true, attributeFilter: ['class'] });
+      }
+      syncScrollbarState();
 
       function postToHost(payload) {
         if (window.chrome && window.chrome.webview) {
@@ -233,7 +295,7 @@
         }
 
         const activeBuf = term.buffer && term.buffer.active;
-        const wasAtBottom = !activeBuf || activeBuf.viewportY >= activeBuf.baseY;
+        const wasAtBottom = tuiOwnsScroll || !activeBuf || activeBuf.viewportY >= activeBuf.baseY;
 
         try {
           fitAddon.fit();
@@ -852,6 +914,7 @@
 
           if (msg.type === 'reset') {
             term.reset();
+            syncScrollbarState();
             fitAndNotify(true);
             return;
           }
@@ -859,6 +922,7 @@
           if (msg.type === 'clear') {
             term.write('\x1b[2J\x1b[3J\x1b[H');
             term.clear();
+            syncScrollbarState();
             fitAndNotify(false);
           }
         });
