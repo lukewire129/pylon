@@ -520,7 +520,16 @@ public partial class TerminalTabView : UserControl
             if (string.Equals(type, "openLink", StringComparison.Ordinal))
             {
                 var target = root.TryGetProperty("target", out var targetProp) ? targetProp.GetString() : null;
-                Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
+                // Ctrl+click: web URLs -> default browser; files -> a Pylon tab; folders -> shell.
+                if (_boundVm is not null && Adapters.LinkLauncher.ResolveExistingFile(target, _boundVm.WorkingDirectory) is { } filePath)
+                {
+                    _boundVm.RequestOpenFileInPylon(filePath);
+                }
+                else
+                {
+                    Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
+                }
+
                 return;
             }
 
@@ -808,7 +817,7 @@ public partial class TerminalTabView : UserControl
             {
                 type = "paneState",
                 canClose = _boundVm?.CanCloseSelf == true,
-                agentActive = _boundVm?.ActiveAgentType.HasValue == true
+                agentActive = Pylon.Core.Terminal.TerminalKeys.UsesEscEnter(_boundVm?.ActiveAgentType)
             });
             TerminalWebView.CoreWebView2.PostWebMessageAsJson(payload);
         }

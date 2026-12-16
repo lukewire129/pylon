@@ -288,6 +288,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Inspector.StatusNotice += (_, msg) => StatusMessage = msg;
 
         Workspace.FileSaved += OnWorkspaceFileSaved;
+        Workspace.TerminalFileOpenRequested += OnTerminalFileOpenRequested;
         Workspace.TabsChanged += OnWorkspaceTabsChanged;
         Workspace.TabClosed += OnWorkspaceTabClosed;
         Workspace.TabClosedByUser += (_, tab) => _ = OfferCleanupAfterLastCardClosedAsync(tab);
@@ -2775,6 +2776,33 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             args.ReadResult.IsReadOnly,
             args.ReadResult.ReadOnlyReason);
         StatusMessage = $"문서 열기: {args.Node.RelativePath}";
+    }
+
+    private async void OnTerminalFileOpenRequested(object? sender, string fullPath)
+    {
+        try
+        {
+            var project = FindProjectContaining(fullPath);
+            var relative = project is not null && !string.IsNullOrWhiteSpace(project.RootPath)
+                ? Path.GetRelativePath(project.RootPath, fullPath)
+                : Path.GetFileName(fullPath);
+            var node = new FileTreeNode
+            {
+                Name = Path.GetFileName(fullPath),
+                FullPath = fullPath,
+                RelativePath = relative,
+                IsDirectory = false,
+                IsVirtual = false,
+                Extension = Path.GetExtension(fullPath)
+            };
+
+            var readResult = await _fileSystem.ReadFileAsync(node);
+            _dispatcher.Invoke(() => OnFileOpenRequested(this, (node, readResult)));
+        }
+        catch (Exception ex)
+        {
+            _dispatcher.Invoke(() => StatusMessage = $"파일을 열지 못했습니다: {ex.Message}");
+        }
     }
 
     private void OnDocumentFileDropRequested(

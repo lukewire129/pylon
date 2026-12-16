@@ -114,6 +114,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     public event EventHandler<TerminalTabViewModel>? TabDetached;
     public event EventHandler<string>? ShellActionRequested;
     public event EventHandler? TerminalAgentsChanged;
+    public event EventHandler<string>? TerminalFileOpenRequested;
     public event EventHandler<(DocumentWorkspaceTabViewModel TargetPane, FileTreeNode FileNode, WorkspaceSplitOrientation Orientation)>? DocumentFileDropRequested;
     public event EventHandler<(string BotId, string WorkingDirectory)>? BotWorkingDirectoryChanged;
     public event EventHandler<(string WorktreeId, string SessionTitle)>? WorktreeSessionTitleChanged;
@@ -1985,6 +1986,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     private void WireTerminalNavigation(TerminalTabViewModel tab)
     {
         tab.NavigationRequested += OnTerminalNavigationRequested;
+        tab.OpenFileInPylonRequested += OnTerminalOpenFileInPylonRequested;
         tab.PromoteChildToRootRequested += OnPromoteChildToRootRequested;
         tab.ActiveAgentChanged += OnTerminalActiveAgentChanged;
     }
@@ -1992,8 +1994,14 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     private void UnwireTerminalNavigation(TerminalTabViewModel tab)
     {
         tab.NavigationRequested -= OnTerminalNavigationRequested;
+        tab.OpenFileInPylonRequested -= OnTerminalOpenFileInPylonRequested;
         tab.PromoteChildToRootRequested -= OnPromoteChildToRootRequested;
         tab.ActiveAgentChanged -= OnTerminalActiveAgentChanged;
+    }
+
+    private void OnTerminalOpenFileInPylonRequested(object? sender, string fullPath)
+    {
+        TerminalFileOpenRequested?.Invoke(this, fullPath);
     }
 
     private void OnTerminalActiveAgentChanged(object? sender, EventArgs e)

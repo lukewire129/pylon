@@ -139,6 +139,8 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public event EventHandler? SplitPaneChanged;
     public event EventHandler? FocusTerminalRequested;
     public event EventHandler<string>? NavigationRequested;
+    /// <summary>A file path clicked (Ctrl+click) in the terminal output that should open in a Pylon tab.</summary>
+    public event EventHandler<string>? OpenFileInPylonRequested;
     public event EventHandler<TerminalTabViewModel>? PromoteChildToRootRequested;
     public event EventHandler? ActiveAgentChanged;
 
@@ -552,6 +554,11 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public void RequestTabNavigation(string action)
     {
         RootTab.NavigationRequested?.Invoke(RootTab, action);
+    }
+
+    public void RequestOpenFileInPylon(string fullPath)
+    {
+        RootTab.OpenFileInPylonRequested?.Invoke(RootTab, fullPath);
     }
 
     public void FocusRelativePane(int delta)
