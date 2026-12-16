@@ -1569,6 +1569,65 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return matches;
     }
 
+    public IReadOnlyList<WorkspaceTabViewModel> GetOpenFileTabs(string rootPath)
+    {
+        if (string.IsNullOrWhiteSpace(rootPath))
+        {
+            return [];
+        }
+
+        var normalizedRoot = NormalizeComparablePath(rootPath);
+        if (string.IsNullOrEmpty(normalizedRoot))
+        {
+            return [];
+        }
+
+        var matches = new List<WorkspaceTabViewModel>();
+        foreach (var tab in Tabs)
+        {
+            if (IsMatchingOpenFileTab(tab, normalizedRoot))
+            {
+                matches.Add(tab);
+            }
+            else if (tab is DocumentWorkspaceTabViewModel docTab)
+            {
+                foreach (var inner in docTab.EnumerateDocuments())
+                {
+                    if (IsMatchingOpenFileTab(inner, normalizedRoot))
+                    {
+                        matches.Add(inner);
+                    }
+                }
+            }
+        }
+
+        return matches;
+    }
+
+    private static bool IsMatchingOpenFileTab(WorkspaceTabViewModel tab, string normalizedRoot)
+    {
+        string? filePath = tab switch
+        {
+            CodeViewerTabViewModel { IsVirtual: false } code => code.FilePath,
+            MarkdownViewerTabViewModel { IsVirtual: false } md => md.FilePath,
+            _ => null
+        };
+
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return false;
+        }
+
+        var normalizedFile = NormalizeComparablePath(filePath);
+        if (string.IsNullOrEmpty(normalizedFile))
+        {
+            return false;
+        }
+
+        return string.Equals(normalizedFile, normalizedRoot, StringComparison.OrdinalIgnoreCase)
+            || normalizedFile.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string NormalizeComparablePath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))

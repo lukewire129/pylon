@@ -3714,6 +3714,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 {
                     await Inspector.RefreshCurrentTargetQuietlyAsync();
                     await ReloadOpenDiffTabsForRootAsync(currentPath);
+                    await ReloadOpenFileTabsForRootAsync(currentPath);
                 }
             }
             catch
@@ -3815,6 +3816,101 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             {
                 // Ignore transient file read / git errors while a file is mid-write.
             }
+        }
+    }
+
+    private async Task ReloadOpenFileTabsForRootAsync(string rootPath)
+    {
+        var openFiles = Workspace.GetOpenFileTabs(rootPath);
+        if (openFiles.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var tab in openFiles)
+        {
+            if (_isShuttingDown)
+            {
+                return;
+            }
+
+            if (tab is CodeViewerTabViewModel codeTab)
+            {
+                if (codeTab.IsDirty)
+                {
+                    continue;
+                }
+
+                await ReloadFileTabFromDiskAsync(
+                    codeTab.FilePath,
+                    codeTab.SavedContent,
+                    codeTab.IsReadOnly,
+                    codeTab.ReadOnlyReason,
+                    () => codeTab.IsDirty,
+                    result => codeTab.ReloadFromDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason));
+            }
+            else if (tab is MarkdownViewerTabViewModel mdTab)
+            {
+                if (mdTab.IsDirty)
+                {
+                    continue;
+                }
+
+                await ReloadFileTabFromDiskAsync(
+                    mdTab.FilePath,
+                    mdTab.SavedContent,
+                    mdTab.IsReadOnly,
+                    mdTab.ReadOnlyReason,
+                    () => mdTab.IsDirty,
+                    result => mdTab.ReloadFromDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason));
+            }
+        }
+    }
+
+    private async Task ReloadFileTabFromDiskAsync(
+        string filePath,
+        string currentSavedContent,
+        bool currentIsReadOnly,
+        string currentReadOnlyReason,
+        Func<bool> isDirty,
+        Action<FileReadResult> applyReload)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var node = new FileTreeNode
+            {
+                Name = Path.GetFileName(filePath),
+                FullPath = filePath,
+                RelativePath = Path.GetFileName(filePath),
+                IsDirectory = false,
+                IsVirtual = false,
+                Extension = Path.GetExtension(filePath)
+            };
+
+            var readResult = await Task.Run(() => _fileSystem.ReadFileAsync(node));
+            if (_isShuttingDown || isDirty())
+            {
+                return;
+            }
+
+            var incomingReason = readResult.ReadOnlyReason ?? string.Empty;
+            if (string.Equals(currentSavedContent, readResult.Content, StringComparison.Ordinal) &&
+                currentIsReadOnly == readResult.IsReadOnly &&
+                string.Equals(currentReadOnlyReason, incomingReason, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            applyReload(readResult);
+        }
+        catch
+        {
+            // Ignore transient file read errors while an external process is mid-write.
         }
     }
 

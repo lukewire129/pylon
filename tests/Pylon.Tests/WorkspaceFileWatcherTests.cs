@@ -245,6 +245,105 @@ public sealed class WorkspaceFileWatcherTests
         }
     }
 
+    [Fact]
+    public async Task MainShell_LiveReloadsOpenCodeAndMarkdownTabs_AndSkipsDirtyTabs()
+    {
+        var tempRepo = CreateTempDirectory("pylon-wf-files");
+        try
+        {
+            InitGitRepo(tempRepo);
+            var codeFile = Path.Combine(tempRepo, "app.cs");
+            var mdFile = Path.Combine(tempRepo, "notes.md");
+            var dirtyFile = Path.Combine(tempRepo, "dirty.txt");
+            File.WriteAllText(codeFile, "class V1 {}", Encoding.UTF8);
+            File.WriteAllText(mdFile, "# Title V1", Encoding.UTF8);
+            File.WriteAllText(dirtyFile, "original", Encoding.UTF8);
+            RunGit(tempRepo, "add .");
+            RunGit(tempRepo, "commit -m \"initial\"");
+
+            var gitService = new GitService();
+            var fileSystem = new FileSystemService();
+            var diffService = new DiffService();
+            var markdownService = new MarkdownRenderService();
+            var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create());
+            var proj = state.GetAllProjects().First();
+            var wt = state.AddWorktree(new WorktreeCreateRequest(proj.Id, "wt-files", "main", Path: tempRepo));
+
+            var fakeWatcher = new FakeWorkspaceFileWatcherService();
+            var dispatcher = new ImmediateUiDispatcher();
+            var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService());
+            var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, markdownService, new FakeLocalApiInfo());
+            var inspector = new RightInspectorViewModel(state, gitService, fileSystem, diffService);
+            var shell = new MainShellViewModel(
+                state,
+                new FakeLocalApiInfo(),
+                dispatcher,
+                sidebar,
+                workspace,
+                inspector,
+                fileSystem: fileSystem,
+                gitService: gitService,
+                workspaceFileWatcher: fakeWatcher,
+                diffService: diffService);
+
+            try
+            {
+                await inspector.LoadWorktreeAsync(wt, forceRefresh: true);
+
+                var codeNode = Assert.Single(inspector.FileTree, n => n.Name == "app.cs");
+                var mdNode = Assert.Single(inspector.FileTree, n => n.Name == "notes.md");
+                var dirtyNode = Assert.Single(inspector.FileTree, n => n.Name == "dirty.txt");
+
+                await inspector.OpenFileNodeAsync(codeNode);
+                var mdRead = await fileSystem.ReadFileAsync(mdNode);
+                workspace.OpenOrFocusDocument(mdNode, mdRead.Content, proj.Id, proj.Name, mdRead.IsReadOnly, mdRead.ReadOnlyReason, openInSplit: true);
+                var dirtyRead = await fileSystem.ReadFileAsync(dirtyNode);
+                workspace.OpenOrFocusDocument(dirtyNode, dirtyRead.Content, proj.Id, proj.Name, dirtyRead.IsReadOnly, dirtyRead.ReadOnlyReason, openInSplit: true);
+
+                var openTabs = workspace.GetOpenFileTabs(tempRepo);
+                var codeTab = Assert.Single(openTabs.OfType<CodeViewerTabViewModel>(), t => t.FilePath == codeFile);
+                var mdTab = Assert.Single(openTabs.OfType<MarkdownViewerTabViewModel>(), t => t.FilePath == mdFile);
+                var dirtyTab = Assert.Single(openTabs.OfType<CodeViewerTabViewModel>(), t => t.FilePath == dirtyFile);
+
+                Assert.Equal("class V1 {}", codeTab.Content);
+                Assert.Equal("# Title V1", mdTab.MarkdownContent);
+                Assert.Contains("Title V1", mdTab.RenderedBodyHtml, StringComparison.Ordinal);
+
+                // User edits dirty.txt without saving
+                dirtyTab.Content = "unsaved local edit";
+                Assert.True(dirtyTab.IsDirty);
+
+                // External process modifies all three files
+                File.WriteAllText(codeFile, "class V2 { int X; }", Encoding.UTF8);
+                File.WriteAllText(mdFile, "# Title V2\n\nUpdated body", Encoding.UTF8);
+                File.WriteAllText(dirtyFile, "external overwrite", Encoding.UTF8);
+
+                fakeWatcher.EmitChanged(tempRepo);
+
+                await WaitUntilAsync(() =>
+                    codeTab.Content == "class V2 { int X; }" &&
+                    mdTab.MarkdownContent == "# Title V2\n\nUpdated body");
+
+                Assert.False(codeTab.IsDirty);
+                Assert.False(mdTab.IsDirty);
+                Assert.Contains("Title V2", mdTab.RenderedBodyHtml, StringComparison.Ordinal);
+                Assert.Contains("Updated body", mdTab.RenderedBodyHtml, StringComparison.Ordinal);
+
+                // Unsaved local edits must be preserved
+                Assert.True(dirtyTab.IsDirty);
+                Assert.Equal("unsaved local edit", dirtyTab.Content);
+            }
+            finally
+            {
+                shell.Shutdown();
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(tempRepo);
+        }
+    }
+
     private sealed class FakeWorkspaceFileWatcherService : IWorkspaceFileWatcherService
     {
         public event EventHandler<string>? FilesChanged;
