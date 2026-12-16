@@ -212,6 +212,7 @@ public partial class TerminalTabView : UserControl
             if (TerminalWebView.CoreWebView2 is not null)
             {
                 TerminalWebView.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
+                TerminalWebView.CoreWebView2.NewWindowRequested -= OnNewWindowRequested;
             }
 
             TerminalWebView.Dispose();
@@ -260,6 +261,7 @@ public partial class TerminalTabView : UserControl
                 CoreWebView2HostResourceAccessKind.Allow);
 
             TerminalWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+            TerminalWebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
 
             var themeParam = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";
             var osBuild = Environment.OSVersion.Version.Build;
@@ -490,6 +492,25 @@ public partial class TerminalTabView : UserControl
         });
     }
 
+    private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        e.Handled = true;
+        OpenTerminalLink(e.Uri);
+    }
+
+    private void OpenTerminalLink(string? target)
+    {
+        // Ctrl+click: web URLs -> default browser; files -> a Pylon tab; folders -> shell.
+        if (_boundVm is not null && Adapters.LinkLauncher.ResolveExistingFile(target, _boundVm.WorkingDirectory) is { } filePath)
+        {
+            _boundVm.RequestOpenFileInPylon(filePath);
+        }
+        else
+        {
+            Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
+        }
+    }
+
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         if (_isDisposed)
@@ -520,16 +541,7 @@ public partial class TerminalTabView : UserControl
             if (string.Equals(type, "openLink", StringComparison.Ordinal))
             {
                 var target = root.TryGetProperty("target", out var targetProp) ? targetProp.GetString() : null;
-                // Ctrl+click: web URLs -> default browser; files -> a Pylon tab; folders -> shell.
-                if (_boundVm is not null && Adapters.LinkLauncher.ResolveExistingFile(target, _boundVm.WorkingDirectory) is { } filePath)
-                {
-                    _boundVm.RequestOpenFileInPylon(filePath);
-                }
-                else
-                {
-                    Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
-                }
-
+                OpenTerminalLink(target);
                 return;
             }
 

@@ -192,6 +192,16 @@
           backend: 'conpty',
           buildNumber: osBuildNumber
         },
+        // Handle OSC 8 hyperlinks (e.g. Claude Code / Codex / agy links) through the host
+        // instead of xterm.js's default confirm("...dangerous") + window.open() popup.
+        linkHandler: {
+          allowNonHttpProtocols: true,
+          activate: function (ev, uri) {
+            if (ev && (ev.ctrlKey || ev.metaKey)) {
+              postToHost({ type: 'openLink', target: uri });
+            }
+          }
+        },
         theme: initialMode === 'light' ? LIGHT_THEME : DARK_THEME
       });
 
