@@ -1,22 +1,43 @@
-# Pylon
+<p align="center">
+  <img src="docs/assets/pylon-logo.png" alt="Pylon logo" width="120">
+</p>
 
-**멀티 프로젝트 Git Worktree · AI 에이전트 세션 오케스트레이션 워크벤치 (Windows GUI + TUI)**
+<h1 align="center">Pylon</h1>
+
+<p align="center">
+<b>멀티 프로젝트 Git Worktree · AI 에이전트 세션 오케스트레이션 워크벤치 (Windows GUI + TUI)</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/lukewire129/pylon/releases"><img src="https://img.shields.io/github/v/release/lukewire129/pylon" alt="Release"></a>
+  <a href="https://github.com/lukewire129/pylon/actions/workflows/ci.yml"><img src="https://github.com/lukewire129/pylon/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platform-Windows-0078D6" alt="Platform">
+  <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
+</p>
 
 여러 저장소와 Git Worktree에서 동시에 돌아가는 AI 코딩 에이전트(Claude Code, Codex, Antigravity 등)를 한 화면에서 추적·제어하고, 데스크톱 GUI와 터미널 TUI를 오가며 작업을 이어갈 수 있습니다.
 
 ---
 
+## 왜 Pylon인가
+
+AI 코딩 에이전트를 여러 저장소·브랜치에서 동시에 돌리다 보면 이런 일이 생깁니다.
+
+- 어느 터미널의 에이전트가 **아직 돌고 있고**, 어느 쪽이 **내 입력을 기다리는지** 알 수 없습니다.
+- 브랜치마다 작업 폴더(Git Worktree)를 따로 만들고 오가는 일이 번거롭습니다.
+- Claude Code, Codex, Antigravity가 각자 다른 곳에 세션을 남겨서 한눈에 보기 어렵습니다.
+
+Pylon은 이 모두를 **한 화면**(GUI) 또는 **터미널 하나**(TUI)에 모아, 상태를 보고 바로 이어서 작업하게 해 줍니다.
+
+---
+
 ## 실행 화면
 
-### Desktop GUI (WPF + WebView2)
-프로젝트·워크트리 트리, 활성 에이전트 상태 보드, 분할 터미널(xterm.js), 파일/Git 인스펙터와 플러그인 패널을 하나의 창에서 다룹니다.
-
-![Pylon Desktop GUI](docs/assets/pylon-gui.png)
-
-### Terminal TUI (`pylon`)
-터미널 환경에서도 동일한 작업공간·워크트리와 에이전트 진행 상태(`RUN` / `WAIT`)를 확인하고 키보드(`Ctrl+B`)만으로 빠르게 전환할 수 있습니다.
-
-![Pylon Terminal TUI](docs/assets/pylon-tui.png)
+| Desktop GUI (WPF + WebView2) | Terminal TUI (`pylon`) |
+| :---: | :---: |
+| <img src="docs/assets/pylon-gui.png" alt="Pylon Desktop GUI" width="480"> | <img src="docs/assets/pylon-tui.png" alt="Pylon Terminal TUI" width="480"> |
+| 프로젝트·워크트리 트리, 에이전트 상태 보드, 분할 터미널, 파일/Git 인스펙터, 플러그인 패널 | 같은 작업공간·워크트리와 에이전트 상태(`RUN` / `WAIT`)를 키보드(`Ctrl+B`)로 전환 |
 
 ---
 
@@ -30,30 +51,72 @@
 
 ---
 
-## 빠른 시작
+## 요구 사항
 
-### 설치 파일로 시작 (Windows)
-[GitHub Releases](https://github.com/lukewire129/pylon/releases)에서 `Pylon-AllInOne-Setup-*.exe`를 내려받아 실행하면 데스크톱 앱과 `pylon` CLI/TUI가 함께 설치됩니다.
+| 항목 | 내용 |
+| --- | --- |
+| OS | Windows 10 / 11 (64비트) |
+| 런타임 | 설치 파일에 포함 (소스 빌드 시 .NET 10 SDK) |
+| WebView2 | Microsoft Edge WebView2 Runtime (Windows 11에는 기본 포함) |
+| Git | Git for Windows (워크트리 기능에 필요) |
+| 에이전트 | Claude Code, Codex CLI, Antigravity CLI 중 사용할 것 (선택) |
+
+---
+
+## 설치 후 처음 시작하기
+
+### 1. 설치 (Windows)
+[GitHub Releases](https://github.com/lukewire129/pylon/releases)에서 `Pylon-AllInOne-Setup-*.exe`를 내려받아 실행합니다.
+
+- 설치 유형: **전체 설치**(데스크톱 앱 + CLI/TUI) 또는 **사용자 선택 설치**(둘 중 하나만)
+- CLI를 설치하면 `pylon` 명령이 사용자 PATH에 등록됩니다. 설치 직후 **새 터미널**을 열어야 인식됩니다.
+- 설치 마지막 화면의 "Pylon 데스크톱 앱 실행"을 체크하면 바로 앱이 열립니다.
+
+### 2. 에이전트 훅 연결
+Claude Code · Codex CLI · Antigravity CLI의 실행 상태(`RUN` / `WAIT`)를 추적하려면 훅을 한 번 설치합니다.
+
+```powershell
+pylon install all     # 또는 claude / codex / agy 개별 지정
+pylon status          # 설치 상태 확인
+```
+
+### 3. 실행
+- **GUI**: 시작 메뉴 또는 `%LOCALAPPDATA%\Pylon\current\Pylon.exe`
+- **TUI**: 터미널에서 `pylon`
+
+### 4. 첫 작업 공간 만들기
+1. GUI에서 프로젝트(Git 저장소 폴더)를 추가하면 브랜치별 워크트리가 트리에 나타납니다.
+2. 워크트리에서 터미널을 열고 `claude` · `codex` · `agy` 를 실행합니다. Pylon 터미널에서 실행한 세션이 상태 보드에 표시됩니다.
+3. GUI와 TUI는 같은 `~/.pylon/` 상태를 공유하므로 어느 쪽에서든 이어서 작업할 수 있습니다.
+
+> 훅이나 데이터 위치 등 자세한 내용은 [에이전트 훅](docs/agent-hooks.md), [데이터 폴더 구조](docs/data-layout.md)를 참고하세요.
 
 ### 소스에서 빌드 및 실행 (.NET 10)
 
 ```powershell
-# 빌드 & 단위 테스트
 dotnet build Pylon.sln
 dotnet test Pylon.sln
 
-# 데스크톱 GUI 실행
-dotnet run --project src/Pylon
-
-# 터미널 TUI 실행
-dotnet run --project src/Pylon.Cli
+dotnet run --project src/Pylon        # 데스크톱 GUI
+dotnet run --project src/Pylon.Cli    # 터미널 TUI
+dotnet run --project src/Pylon.Cli -- install all   # 에이전트 훅 설치
 ```
 
-에이전트 훅 설치:
+---
 
-```powershell
-dotnet run --project src/Pylon.Cli -- install all
-```
+## 문제 해결
+
+**설치했는데 `pylon` 명령을 찾을 수 없어요.**
+설치가 사용자 PATH에 등록한 뒤에는 새 터미널을 열어야 합니다. 그래도 안 되면 CLI 설치 항목이 선택되었는지 확인하세요.
+
+**에이전트 상태가 `RUN` / `WAIT`로 바뀌지 않아요.**
+`pylon status`로 훅 설치 여부를 확인하고, 없으면 `pylon install all`을 실행하세요. 에이전트는 **Pylon 터미널 안에서** 실행해야 추적됩니다. 자세한 동작은 [에이전트 훅](docs/agent-hooks.md)을 참고하세요.
+
+**GUI가 빈 화면으로 뜹니다.**
+WebView2 Runtime이 없을 수 있습니다. [Microsoft에서 설치](https://developer.microsoft.com/microsoft-edge/webview2/)한 뒤 다시 실행하세요.
+
+**상태·설정 파일은 어디에 있나요?**
+`~/.pylon/` 아래에 있습니다. [데이터 폴더 구조](docs/data-layout.md)를 참고하세요.
 
 ---
 
@@ -81,3 +144,22 @@ dotnet run --project src/Pylon.Cli -- install all
 | --- | --- |
 | [프로젝트 구조](docs/architecture.md) | Core / 앱 / CLI / 테스트 구성 |
 | [빌드 · 테스트 · 실행](docs/development.md) | 개발 명령어 |
+
+---
+
+## 라이선스
+
+[MIT](LICENSE) © 2026 lukewire129
+
+### 서드파티 라이선스
+
+| 패키지 | 라이선스 |
+| --- | --- |
+| [AvalonEdit](https://github.com/icsharpcode/AvalonEdit) | MIT |
+| [WPF-UI](https://github.com/lepoco/wpfui) | MIT |
+| [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) | MIT |
+| [Velopack](https://github.com/velopack/velopack) | MIT |
+| Microsoft.Extensions.Hosting | MIT |
+| [DiffPlex](https://github.com/mmanela/diffplex) | Apache-2.0 |
+| [Markdig](https://github.com/xoofx/markdig) | BSD-2-Clause |
+| Microsoft.Web.WebView2 | Microsoft WebView2 SDK 라이선스 |
