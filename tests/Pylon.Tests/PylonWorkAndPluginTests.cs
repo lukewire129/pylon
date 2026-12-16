@@ -324,6 +324,10 @@ trust_level = "trusted"
             var claudeAfterInstall = File.ReadAllText(installer.ClaudeSettingsPath, Encoding.UTF8);
             Assert.DoesNotContain("grove-hook.ps1", claudeAfterInstall);
             Assert.Contains("pylon-hook.ps1", claudeAfterInstall);
+            Assert.Contains("\"PostToolUse\"", claudeAfterInstall);
+            Assert.Contains("\"PostToolUseFailure\"", claudeAfterInstall);
+            Assert.Contains("-Event tool_resume", claudeAfterInstall);
+            Assert.Contains("\"async\": true", claudeAfterInstall);
             Assert.Contains("other-tool.exe", claudeAfterInstall);
 
             var codexAfterInstall = File.ReadAllText(installer.CodexConfigPath, Encoding.UTF8);

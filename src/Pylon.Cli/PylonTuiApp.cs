@@ -86,7 +86,7 @@ internal static class PylonTuiApp
         public string? LaunchCommand { get; set; }
 
         /// <summary>Agent running in this card (launch/typed command or its title; ends when the shell returns).</summary>
-        public AgentPresenceTracker Presence { get; } = new();
+        public AgentPresenceTracker Presence { get; } = new(AgentPresenceTracker.DefaultPromptResetGracePeriod);
         public AgentType? ActiveAgent => Presence.ActiveAgent;
         private int _ptyCols;
         private int _ptyRows;

@@ -241,6 +241,30 @@ public sealed class AgentSessionAndActivityTests
     }
 
     [Fact]
+    public void PresenceTracker_DetectsPastedAgent_HookAgent_AndRespectsPromptResetGracePeriod()
+    {
+        var now = DateTimeOffset.Parse("2026-12-16T12:00:00Z");
+        var t = new AgentPresenceTracker(AgentPresenceTracker.DefaultPromptResetGracePeriod, () => now);
+
+        // Pasted command inside bracketed paste markers is still recognized.
+        t.OnInput("\x1b[200~agy\x1b[201~\r");
+        Assert.Equal(AgentType.Agy, t.ActiveAgent);
+
+        // Initial shell prompt output immediately after launch does not wipe ActiveAgent during the grace window.
+        t.OnOutput("PS C:\\repo> ");
+        Assert.Equal(AgentType.Agy, t.ActiveAgent);
+
+        // After the grace period elapses, returning to the PowerShell prompt clears ActiveAgent.
+        now = now.AddSeconds(2);
+        t.OnOutput("PS C:\\repo> ");
+        Assert.Null(t.ActiveAgent);
+
+        // Hook observation restores ActiveAgent even without an OSC title or typed command.
+        t.OnHookAgent(AgentType.Agy);
+        Assert.Equal(AgentType.Agy, t.ActiveAgent);
+    }
+
+    [Fact]
     public void LastViewStore_RoundTripsAcrossClients()
     {
         LastViewStore.Write("p1", "w1", "tui");

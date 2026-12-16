@@ -39,6 +39,13 @@ public static class AgentRunRules
     /// </summary>
     public const string IdlePromptEvent = "idle_prompt";
 
+    /// <summary>
+    /// Tool execution finished or resumed (Claude Code's async <c>PostToolUse</c> / <c>PostToolUseFailure</c>
+    /// hooks). Only transitions <see cref="WorktreeRunStatus.Waiting"/> back to <see cref="WorktreeRunStatus.Running"/>
+    /// so normal tool calls are no-ops and late async hooks never reopen a finished run.
+    /// </summary>
+    public const string ToolResumeEvent = "tool_resume";
+
     public static string NormalizeEvent(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant();
 
     public static AgentType? ParseAgent(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant() switch
@@ -57,10 +64,15 @@ public static class AgentRunRules
     public static WorktreeRunStatus? NextStatus(string evt, WorktreeRunStatus current, bool needsReview = false) => evt switch
     {
         "prompt_submit" or "user_prompt_submit" or "running" => WorktreeRunStatus.Running,
+        // After a permission/elicitation wait, tool completion/failure proves the agent is working again.
+        // In every other state this is a no-op so normal tool calls write nothing and late async hooks
+        // cannot turn a finished run back into Running.
+        ToolResumeEvent => current == WorktreeRunStatus.Waiting ? WorktreeRunStatus.Running : null,
         "notification" or "waiting" or BlockedEvent => WorktreeRunStatus.Waiting,
-        // The turn already ended. While nobody has looked at that result, it keeps asking for a look:
-        // "waiting" would drop that mark. Once it was looked at, the same notice means it waits for input.
-        IdlePromptEvent => needsReview && AgentReviewRules.IsDone(current) ? null : WorktreeRunStatus.Waiting,
+        // Claude sends idle_prompt ~60s after sitting idle at the prompt. That is not a blocking
+        // permission/input wait, so never move a finished or idle run to Waiting. Only clear a stuck
+        // Running whose stop hook never arrived.
+        IdlePromptEvent => current == WorktreeRunStatus.Running ? WorktreeRunStatus.Idle : null,
         "stop" or "turn_complete" or "completed" => WorktreeRunStatus.Completed,
         "failed" or "error" => WorktreeRunStatus.Failed,
         // A new session doesn't end a turn still marked running (resume while working).
@@ -79,7 +91,9 @@ public static class AgentRunRules
         }
 
         var isStart = facts.Event == SessionStartEvent;
-        var started = status == WorktreeRunStatus.Running ? facts.At : worktree.RunStartedAt;
+        var started = status == WorktreeRunStatus.Running
+            ? (facts.Event == ToolResumeEvent && worktree.RunStartedAt.HasValue ? worktree.RunStartedAt : facts.At)
+            : worktree.RunStartedAt;
         DateTimeOffset? completed = status switch
         {
             WorktreeRunStatus.Completed or WorktreeRunStatus.Failed => facts.At,

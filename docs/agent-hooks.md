@@ -27,6 +27,7 @@ Pylon 터미널 세션(`PYLON_API_URL`, `PYLON_API_TOKEN`)에서 실행된 에�
 | Claude Code | `SessionStart` | `session_start` | 진행 중이던 차례는 그대로, 아니면 `Idle` |
 | Claude Code | `UserPromptSubmit` | `prompt_submit` | `Running` |
 | Claude Code | `Notification` | 알림 종류에 따라 정해짐 (아래 표) | |
+| Claude Code | `PostToolUse` / `PostToolUseFailure` (`async`) | `tool_resume` | `Waiting`일 때만 `Running`으로 복귀 (그 밖에는 무시) |
 | Claude Code | `Stop` | `stop` | `Completed` |
 | Codex CLI | `notify` | `turn_complete` | `Completed` |
 | Antigravity CLI | `SessionStart` / `PreInvocation` / `Stop` | `session_start` / `prompt_submit` / `stop` | 위와 같음 |
@@ -36,12 +37,13 @@ Claude Code는 `Notification` 훅 입력의 `notification_type`으로 어떤 알
 | `notification_type` | 이벤트 | 실행 상태 |
 | --- | --- | --- |
 | `permission_prompt` (도구 사용 허락 요청. 허락 창이 뜨고 약 6초 동안 입력이 없을 때 옵니다) | `blocked` | `Waiting`. 입력 대기 큐에는 권한 대기로 나옵니다. |
-| `idle_prompt` (차례를 마친 뒤 약 1분 동안 입력이 없음) | `idle_prompt` | 끝났고 아직 열어 보지 않은 실행이면 바꾸지 않습니다. 그 밖에는 `Waiting`. |
-| 그 밖의 값, 또는 값이 없음(이 필드를 보내지 않는 Claude Code 버전) | `notification` | `Waiting` |
+| `elicitation_dialog` 또는 값이 없음(이 필드를 보내지 않는 Claude Code 버전) | `notification` | `Waiting`. 입력 대기 큐에는 입력 대기로 나옵니다. |
+| `idle_prompt` (차례를 마친 뒤 약 1분 동안 입력이 없음) | `idle_prompt` | 단순 유휴 알림이므로 `Waiting`으로 바꾸지 않습니다. `stop`이 누락돼 `Running`에 멈춘 경우만 `Idle`로 정리합니다. |
+| 그 밖의 정보성 알림 (`auth_success` 등) | 전송 안 함 | 상태 변화 없음 |
 
-- 끝난 실행은 열어 볼 때까지 아직 보지 않은 것으로 남습니다(사이드바의 검토 요청, 입력 대기 큐의 완료·미확인). `idle_prompt`가 그 표시를 지우지 않게 하려고 따로 구분합니다. 열어 본 뒤에 오면 입력 대기가 됩니다.
-- `PreToolUse` / `PostToolUse`처럼 도구 호출마다 도는 훅은 등록하지 않습니다. 훅 한 번이 PowerShell 실행이라 도구 호출이 모두 느려지기 때문입니다. 그래서 권한을 허락한 뒤에도 그 차례가 끝날 때(`stop`)까지 상태는 `Waiting`으로 남습니다.
-- 훅 스크립트 파일은 데스크톱 앱을 시작할 때 새로 씁니다. 훅 등록(`install`)은 다시 하지 않아도 됩니다.
+- 끝난 실행은 열어 볼 때까지 아직 보지 않은 것으로 남습니다(사이드바의 검토 요청, 입력 대기 큐의 완료·미확인). `idle_prompt`는 열어 보기 전이든 후든 `Waiting`으로 바꾸지 않습니다.
+- `PostToolUse` / `PostToolUseFailure`는 `async: true`로 등록해 도구 호출을 지연시키지 않으며, `Waiting` 상태일 때만 `Running`으로 되돌려 권한 승인 직후 상태가 풀리게 합니다.
+- 훅 스크립트 파일은 데스크톱 앱을 시작할 때 새로 씁니다. 새 훅 이벤트(`PostToolUse` 등) 반영에는 `pylon install`을 한 번 실행해야 합니다.
 
 ## 크로스-에이전트 컨텍스트 이어받기
 

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text.Json;
+using Pylon.Core.Domain;
 
 namespace Pylon.Core.Services;
 
@@ -153,6 +154,27 @@ public static class PylonTerminalDaemonClient
         }
 
         return resp.Error ?? $"Unexpected daemon response '{resp.Type}'.";
+    }
+
+    public static async Task<bool> NoteAgentAsync(
+        string sessionKey,
+        AgentType agent,
+        string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 200,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sessionKey))
+        {
+            return false;
+        }
+
+        var resp = await SendOneShotAsync(
+            pipeName,
+            new DaemonClientMessage("note_agent", SessionKey: sessionKey.Trim(), Data: agent.ToString()),
+            timeoutMs,
+            cancellationToken).ConfigureAwait(false);
+
+        return resp is not null && string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase);
     }
 
     public static async Task<bool> EnqueueBufferedHookAsync(

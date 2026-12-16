@@ -222,6 +222,8 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             UpsertClaudeHook(hooks, "SessionStart", BuildHookCommand("claude", "session_start"));
             UpsertClaudeHook(hooks, "UserPromptSubmit", BuildHookCommand("claude", "prompt_submit"));
             UpsertClaudeHook(hooks, "Notification", BuildHookCommand("claude", "notification"));
+            UpsertClaudeHook(hooks, "PostToolUse", BuildHookCommand("claude", Domain.AgentRunRules.ToolResumeEvent), isAsync: true);
+            UpsertClaudeHook(hooks, "PostToolUseFailure", BuildHookCommand("claude", Domain.AgentRunRules.ToolResumeEvent), isAsync: true);
             UpsertClaudeHook(hooks, "Stop", BuildHookCommand("claude", "stop"));
 
             SaveJsonObject(ClaudeSettingsPath, root);
@@ -245,7 +247,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             var root = LoadJsonObjectOrEmpty(ClaudeSettingsPath);
             if (root["hooks"] is JsonObject hooks)
             {
-                foreach (var eventName in new[] { "SessionStart", "UserPromptSubmit", "Notification", "Stop" })
+                foreach (var eventName in new[] { "SessionStart", "UserPromptSubmit", "Notification", "PostToolUse", "PostToolUseFailure", "Stop" })
                 {
                     RemovePylonHookEntries(hooks, eventName);
                 }
@@ -386,7 +388,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
     private string BuildHookCommand(string agent, string eventName)
         => $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{HookScriptPath}\" -Agent {agent} -Event {eventName}";
 
-    private static void UpsertClaudeHook(JsonObject hooksObj, string eventName, string command)
+    private static void UpsertClaudeHook(JsonObject hooksObj, string eventName, string command, bool isAsync = false)
     {
         var arr = hooksObj[eventName] as JsonArray ?? new JsonArray();
         hooksObj[eventName] = arr;
@@ -400,16 +402,19 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             }
         }
 
+        var hookEntry = new JsonObject
+        {
+            ["type"] = "command",
+            ["command"] = command
+        };
+        if (isAsync)
+        {
+            hookEntry["async"] = true;
+        }
+
         arr.Add(new JsonObject
         {
-            ["hooks"] = new JsonArray
-            {
-                new JsonObject
-                {
-                    ["type"] = "command",
-                    ["command"] = command
-                }
-            }
+            ["hooks"] = new JsonArray { hookEntry }
         });
     }
 
@@ -710,13 +715,16 @@ if ($Agent -eq "agy" -and $Event -eq "prompt_submit" -and $null -ne $parsed -and
     exit 0
 }
 
-# Claude Code's Notification hook says which notice fired in notification_type. A permission request is
-# reported as "blocked", and the notice that Claude has sat idle since its turn ended as "idle_prompt".
-# Every other type, and a Claude Code version that does not send the field, stays "notification".
+# Claude Code's Notification hook says which notice fired in notification_type.
+# Only blocking waits (permission_prompt, elicitation_dialog, or older builds without the field)
+# and idle_prompt (which only clears a stuck Running) are forwarded; informational notices such as
+# auth_success are ignored so they never show up as "waiting for input".
 if ($Agent -eq "claude" -and $Event -eq "notification" -and $null -ne $parsed) {
     $notice = [string]$parsed.notification_type
     if ($notice -eq "permission_prompt") { $Event = "blocked" }
     elseif ($notice -eq "idle_prompt") { $Event = "idle_prompt" }
+    elseif ($notice -eq "elicitation_dialog" -or [string]::IsNullOrWhiteSpace($notice)) { $Event = "notification" }
+    else { exit 0 }
 }
 
 $sessionId = $null

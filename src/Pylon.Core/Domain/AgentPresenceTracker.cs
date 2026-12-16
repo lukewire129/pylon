@@ -11,8 +11,19 @@ namespace Pylon.Core.Domain;
 /// </summary>
 public sealed class AgentPresenceTracker
 {
+    public static readonly TimeSpan DefaultPromptResetGracePeriod = TimeSpan.FromMilliseconds(800);
+
     private readonly StringBuilder _typedLine = new();
     private readonly object _sync = new();
+    private readonly TimeSpan _promptResetGracePeriod;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private DateTimeOffset _lastActivatedAt = DateTimeOffset.MinValue;
+
+    public AgentPresenceTracker(TimeSpan? promptResetGracePeriod = null, Func<DateTimeOffset>? utcNow = null)
+    {
+        _promptResetGracePeriod = promptResetGracePeriod ?? TimeSpan.Zero;
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+    }
 
     public AgentType? ActiveAgent { get; private set; }
 
@@ -22,7 +33,21 @@ public sealed class AgentPresenceTracker
         var agent = ParseAgentFromCommandLine(commandLine);
         if (agent.HasValue)
         {
-            lock (_sync) ActiveAgent = agent;
+            lock (_sync)
+            {
+                ActiveAgent = agent;
+                _lastActivatedAt = _utcNow();
+            }
+        }
+    }
+
+    /// <summary>An agent hook arrived from this terminal: trust it even if launch/title detection missed the agent.</summary>
+    public void OnHookAgent(AgentType agent)
+    {
+        lock (_sync)
+        {
+            ActiveAgent = agent;
+            _lastActivatedAt = _utcNow();
         }
     }
 
@@ -34,6 +59,10 @@ public sealed class AgentPresenceTracker
             return;
         }
 
+        // Unwrap bracketed paste markers so pasting "agy\r" still counts, while keeping arrows / Shift+Enter ignored.
+        var cleaned = data.Replace("\x1b[200~", string.Empty, StringComparison.Ordinal)
+                          .Replace("\x1b[201~", string.Empty, StringComparison.Ordinal);
+
         lock (_sync)
         {
             if (ActiveAgent.HasValue)
@@ -41,13 +70,13 @@ public sealed class AgentPresenceTracker
                 return; // keystrokes inside the agent are not shell commands
             }
 
-            if (data.Contains('\x1b'))
+            if (cleaned.Contains('\x1b'))
             {
                 _typedLine.Clear();
                 return;
             }
 
-            foreach (var ch in data)
+            foreach (var ch in cleaned)
             {
                 if (ch is '\r' or '\n')
                 {
@@ -56,6 +85,7 @@ public sealed class AgentPresenceTracker
                     if (agent.HasValue)
                     {
                         ActiveAgent = agent;
+                        _lastActivatedAt = _utcNow();
                         return;
                     }
                 }
@@ -89,10 +119,12 @@ public sealed class AgentPresenceTracker
             if (titleAgent.HasValue)
             {
                 ActiveAgent = titleAgent;
+                _lastActivatedAt = _utcNow();
                 return;
             }
 
             if (ActiveAgent.HasValue &&
+                (_utcNow() - _lastActivatedAt) >= _promptResetGracePeriod &&
                 (IsShellTitle(title) || TerminalTranscriptBuffer.LooksLikePowerShellPrompt(chunk)))
             {
                 ActiveAgent = null;

@@ -242,7 +242,12 @@ public partial class App : Application
                     }
                 };
             }
-            _host.Services.GetRequiredService<PylonHookPipeService>().CardOpener = shell.OpenCardFromAgent;
+            var hookPipe = _host.Services.GetRequiredService<PylonHookPipeService>();
+            hookPipe.CardOpener = shell.OpenCardFromAgent;
+            if (!disableDaemon)
+            {
+                hookPipe.AgentObserved = (terminalKey, agent) => _ = PylonTerminalDaemonClient.NoteAgentAsync(terminalKey, agent);
+            }
             mainWindow.Show();
 
             if (isSmokeTest)

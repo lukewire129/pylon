@@ -120,19 +120,25 @@ public sealed class AgentLiveRunsTests
         Assert.True(failed.RunNeedsReview);
         Assert.Equal(failed, Apply(failed, Hook("idle_prompt", "t1")));
 
-        // Once somebody looked, the same notice means the agent waits for the next prompt.
-        var looked = Apply(done with { RunNeedsReview = false }, Hook("idle_prompt", "t1"));
-        Assert.Equal(WorktreeRunStatus.Waiting, looked.RunStatus);
-        Assert.Equal("waiting", looked.StatusColorKey);
-        Assert.Equal(WorkStatus.PendingApproval, looked.Status);
+        // Once somebody looked, the same idle notice must NOT turn a finished run into Waiting.
+        var reviewed = done with { RunNeedsReview = false };
+        var afterLook = Apply(reviewed, Hook("idle_prompt", "t1"));
+        Assert.Equal(reviewed, afterLook);
+        Assert.Equal(WorktreeRunStatus.Completed, afterLook.RunStatus);
+        Assert.Equal("idle", afterLook.StatusColorKey);
+
+        // An Idle area stays Idle, and a real permission wait stays Waiting.
+        var idleWt = Worktree();
+        Assert.Equal(idleWt, Apply(idleWt, Hook("idle_prompt", "t1")));
+        var blocked = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("blocked", "t1"));
+        Assert.Equal(blocked, Apply(blocked, Hook("idle_prompt", "t1")));
 
         // The project root follows the same rule.
         var project = new[] { Hook("prompt_submit", "t1"), Hook("stop", "t1") }.Aggregate(Project(), AgentRunRules.Apply);
         Assert.True(project.RunNeedsReview);
         Assert.Equal(project, AgentRunRules.Apply(project, Hook("idle_prompt", "t1")));
-        Assert.Equal(
-            WorktreeRunStatus.Waiting,
-            AgentRunRules.Apply(project with { RunNeedsReview = false }, Hook("idle_prompt", "t1")).RunStatus);
+        var reviewedProject = project with { RunNeedsReview = false };
+        Assert.Equal(reviewedProject, AgentRunRules.Apply(reviewedProject, Hook("idle_prompt", "t1")));
     }
 
     [Fact]
@@ -146,16 +152,38 @@ public sealed class AgentLiveRunsTests
     }
 
     [Fact]
-    public void IdleNotice_WhileAnotherAgentStillWorks_WaitsAsANotificationDoes()
+    public void IdleNotice_WhileAnotherAgentStillWorks_KeepsRunning_AndClearsStuckRunning()
     {
-        // The area is not asking for a look yet (another agent is working), so there is no mark to keep.
+        // Another agent is still working: the finished agent's idle notice must not hijack the folder to Waiting.
         var wt = Apply(Worktree(),
             Hook("prompt_submit", "t1"), Hook("prompt_submit", "t2"), Hook("stop", "t1"), Hook("idle_prompt", "t1"));
-        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+        Assert.Equal(WorktreeRunStatus.Running, wt.RunStatus);
 
-        // A turn whose stop never arrived is still marked running: the notice is the first word that it ended.
+        // A turn whose stop never arrived is still marked running: idle_prompt clears it to Idle (not Waiting).
         wt = Apply(Worktree(), Hook("prompt_submit", "t1"), Hook("idle_prompt", "t1"));
-        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+        Assert.Equal(WorktreeRunStatus.Idle, wt.RunStatus);
+        Assert.Equal("", wt.RunLive);
+    }
+
+    [Fact]
+    public void ToolResume_ClearsWaitingBackToRunning_AndIsNoOpOtherwise()
+    {
+        var startedAt = DateTimeOffset.Parse("2026-12-16T12:00:00+09:00");
+        var running = AgentRunRules.Apply(Worktree(), AgentHookFacts.From("prompt_submit", "claude", "s1", null, null, startedAt, "t1"));
+        // Normal running tool calls do not mutate state.
+        Assert.Equal(running, AgentRunRules.Apply(running, AgentHookFacts.From("tool_resume", "claude", "s1", null, null, startedAt.AddSeconds(5), "t1")));
+
+        // After permission wait, tool completion/failure immediately returns the run to Running and keeps original start time.
+        var waiting = AgentRunRules.Apply(running, AgentHookFacts.From("blocked", "claude", "s1", null, null, startedAt.AddSeconds(10), "t1"));
+        Assert.Equal(WorktreeRunStatus.Waiting, waiting.RunStatus);
+        var resumed = AgentRunRules.Apply(waiting, AgentHookFacts.From("tool_resume", "claude", "s1", null, null, startedAt.AddSeconds(20), "t1"));
+        Assert.Equal(WorktreeRunStatus.Running, resumed.RunStatus);
+        Assert.Equal(startedAt, resumed.RunStartedAt);
+
+        // A late async tool_resume after stop must never reopen a finished run.
+        var done = AgentRunRules.Apply(resumed, AgentHookFacts.From("stop", "claude", "s1", null, null, startedAt.AddSeconds(30), "t1"));
+        Assert.Equal(done, AgentRunRules.Apply(done, AgentHookFacts.From("tool_resume", "claude", "s1", null, null, startedAt.AddSeconds(31), "t1")));
+        Assert.Equal(Worktree(), AgentRunRules.Apply(Worktree(), Hook("tool_resume", "t1")));
     }
 
     [Fact]
@@ -310,6 +338,77 @@ public sealed class AgentLiveRunsTests
             }
             finally
             {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task HookScript_IgnoresInformationalClaudeNotifications()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pylon-hook-info-" + Guid.NewGuid().ToString("N"));
+        var pipeName = "pylon-test-hook-info-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            var installer = new PylonPluginInstallerService(root, Path.Combine(root, "hooks"));
+            installer.EnsureHookScript();
+
+            var input = new Dictionary<string, string>
+            {
+                ["session_id"] = "abc123",
+                ["cwd"] = root,
+                ["hook_event_name"] = "Notification",
+                ["notification_type"] = "auth_success",
+                ["message"] = "Login succeeded"
+            };
+
+            var start = new ProcessStartInfo("powershell.exe")
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = root
+            };
+            foreach (var arg in new[]
+                     {
+                         "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installer.HookScriptPath,
+                         "-Agent", "claude", "-Event", "notification"
+                     })
+            {
+                start.ArgumentList.Add(arg);
+            }
+
+            start.Environment["PYLON_PIPE_NAME"] = pipeName;
+            start.Environment["PYLON_API_TOKEN"] = "test-token";
+            start.Environment["PYLON_TERMINAL_KEY"] = "wt:abc#2";
+
+            using var connectCts = new CancellationTokenSource();
+            await using var server = new NamedPipeServerStream(
+                pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            var waitTask = server.WaitForConnectionAsync(connectCts.Token);
+
+            using var process = Process.Start(start)!;
+            try
+            {
+                await process.StandardInput.WriteAsync(JsonSerializer.Serialize(input));
+                process.StandardInput.Close();
+                await process.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(30)).Token);
+
+                Assert.Equal(0, process.ExitCode);
+                Assert.False(waitTask.IsCompleted);
+            }
+            finally
+            {
+                connectCts.Cancel();
                 if (!process.HasExited)
                 {
                     process.Kill(entireProcessTree: true);

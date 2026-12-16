@@ -439,6 +439,10 @@ public class AttentionQueueTests
             Assert.Equal(WorktreeRunStatus.Waiting, Send("blocked").RunStatus);
             Assert.Equal(AttentionQueueKinds.Permission, QueuedKind());
 
+            // Tool completion/failure after approval immediately clears the permission wait.
+            Assert.Equal(WorktreeRunStatus.Running, Send("tool_resume").RunStatus);
+            Assert.Null(QueuedKind());
+
             var done = Send("stop");
             Assert.Equal(WorktreeRunStatus.Completed, done.RunStatus);
             Assert.True(done.RunNeedsReview);
@@ -450,11 +454,11 @@ public class AttentionQueueTests
             Assert.True(idle.RunNeedsReview);
             Assert.Equal(AttentionQueueKinds.Unseen, QueuedKind());
 
-            // After a look the run leaves the queue, and the next idle notice is a plain wait for input.
+            // After a look the run leaves the queue, and an idle notice never puts it back as "waiting".
             Assert.True(state.MarkAgentRunReviewed(worktree.Id, null));
             Assert.Null(QueuedKind());
-            Assert.Equal(WorktreeRunStatus.Waiting, Send("idle_prompt").RunStatus);
-            Assert.Equal(AttentionQueueKinds.Input, QueuedKind());
+            Assert.Equal(WorktreeRunStatus.Completed, Send("idle_prompt").RunStatus);
+            Assert.Null(QueuedKind());
         }
         finally
         {

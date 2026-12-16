@@ -335,6 +335,15 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("ok"), serverToken).ConfigureAwait(false);
                     return;
 
+                case "note_agent":
+                    if (!string.IsNullOrWhiteSpace(initial.SessionKey) &&
+                        (AgentRunRules.ParseAgent(initial.Data) ?? (Enum.TryParse<AgentType>(initial.Data, ignoreCase: true, out var parsedNoteAgent) ? parsedNoteAgent : (AgentType?)null)) is { } notedAgent)
+                    {
+                        NoteSessionAgent(initial.SessionKey, notedAgent);
+                    }
+                    await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("ok"), serverToken).ConfigureAwait(false);
+                    return;
+
                 case "hook_drain":
                 {
                     var drained = new List<string>();
@@ -768,6 +777,19 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         }
     }
 
+    private void NoteSessionAgent(string? sessionKey, AgentType agent)
+    {
+        if (string.IsNullOrWhiteSpace(sessionKey))
+        {
+            return;
+        }
+
+        if (_sessions.TryGetValue(sessionKey.Trim(), out var session) && !session.IsDisposed)
+        {
+            session.NoteHookAgent(agent);
+        }
+    }
+
     private string? ResolveAgentStatus(ManagedDaemonSession session, AppPersistedState? state)
     {
         if (session.ActiveAgent is null)
@@ -777,6 +799,15 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
         if (state is not null && !string.IsNullOrWhiteSpace(session.WorkingDirectory))
         {
+            var (worktree, project) = AgentRunRules.ResolveTarget(
+                null, null, session.WorkingDirectory, state.Worktrees, state.Projects);
+            var runLive = worktree?.RunLive ?? project?.RunLive;
+            if (!string.IsNullOrWhiteSpace(runLive) &&
+                AgentLiveRuns.Parse(runLive).TryGetValue(session.SessionKey, out var ownStatus))
+            {
+                return AgentPromptRules.FromRunStatus(ownStatus);
+            }
+
             var sameDirAgents = _sessions.Values.Count(s =>
                 !s.IsDisposed &&
                 s.ActiveAgent is not null &&
@@ -784,8 +815,6 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
             if (sameDirAgents == 1)
             {
-                var (worktree, project) = AgentRunRules.ResolveTarget(
-                    null, null, session.WorkingDirectory, state.Worktrees, state.Projects);
                 if (worktree is not null)
                 {
                     return AgentPromptRules.FromRunStatus(worktree.RunStatus);
@@ -878,6 +907,12 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             else if (evt is "stop" or "turn_complete" or "completed" or "failed" or "error" or "session_end")
             {
                 _runningHookTargets[targetKey] = false;
+            }
+
+            if (evt is not (AgentRunRules.SessionEndEvent or "exit" or AgentRunRules.ToolResumeEvent) &&
+                AgentRunRules.ParseAgent(agentTypeRaw) is { } hookAgent)
+            {
+                NoteSessionAgent(terminalKey, hookAgent);
             }
 
             ApplyHookToPersistedState(evt, wtId, projId, cwd, agentTypeRaw, sessionId, summary, transcriptPath, terminalKey);
@@ -1325,7 +1360,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _agentPresence.ActiveAgent?.ToString(),
             agentStatus);
 
-        private readonly AgentPresenceTracker _agentPresence = new();
+        private readonly AgentPresenceTracker _agentPresence = new(AgentPresenceTracker.DefaultPromptResetGracePeriod);
         private readonly Action<string, AgentType>? _onAgentEnded;
         private long _outputSeq;
 
@@ -1333,6 +1368,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         public long OutputSeq => Interlocked.Read(ref _outputSeq);
 
         public void NoteLaunchCommand(string? startupCommand) => _agentPresence.OnLaunchCommand(startupCommand);
+        public void NoteHookAgent(AgentType agent) => _agentPresence.OnHookAgent(agent);
 
         private void OnOutputReceived(object? sender, string chunk)
         {

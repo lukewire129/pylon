@@ -1018,14 +1018,98 @@ public sealed class PylonTerminalDaemonTests
             Assert.Equal(WorktreeRunStatus.Completed, idle.RunStatus);
             Assert.True(idle.RunNeedsReview);
 
-            // Looked at (from the TUI). Now the same notice means it waits for input.
+            // Looked at (from the TUI). An idle notice after review must not move the finished run to Waiting.
             Assert.False((await SendAsync(AgentReviewRules.ReviewedEvent, projectId: "proj-1")).RunNeedsReview);
-            var waiting = await SendAsync("idle_prompt");
-            Assert.Equal(WorktreeRunStatus.Waiting, waiting.RunStatus);
+            var stillDone = await SendAsync("idle_prompt");
+            Assert.Equal(WorktreeRunStatus.Completed, stillDone.RunStatus);
             Assert.True(SessionJournalStore.TryCopyRecords(statePath, out records));
-            queue = AttentionQueueSchema.Build(AttentionQueueStore.ToSources([waiting], []), records, DateTimeOffset.Now);
-            Assert.Equal(AttentionQueueKinds.Input, Assert.Single(queue.Items).Kind);
+            queue = AttentionQueueSchema.Build(AttentionQueueStore.ToSources([stillDone], []), records, DateTimeOffset.Now);
+            Assert.Empty(queue.Items);
 
+            await PylonTerminalDaemonClient.StopDaemonAsync(pipeName);
+            await serverTask;
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task DaemonServer_NoteAgentAndHookEnqueue_SyncActiveAgentAndPerTerminalStatus()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"pylon-daemon-agent-sync-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var repoPath = Path.Combine(tempDir, "AgentIde");
+        Directory.CreateDirectory(repoPath);
+        var statePath = Path.Combine(tempDir, "state.json");
+
+        try
+        {
+            var store = new JsonAppStateStore(statePath);
+            store.Save(new AppPersistedState(
+                SchemaVersion: AppPersistedState.CurrentSchemaVersion,
+                SavedAt: DateTimeOffset.UtcNow,
+                Bots: [],
+                ProjectGroups: [],
+                Projects: [new ProjectModel("proj-1", "AgentIde", repoPath, "main", "", true, RunStatus: WorktreeRunStatus.Running, RunLive: "pwsh:tab-a=r;pwsh:tab-b=w")],
+                Worktrees: [],
+                Subtasks: [],
+                Works: [],
+                Ui: new AppUiState(AppThemeMode.Dark, null, true, [], null)));
+
+            var pipeName = UniquePipe("note-agent");
+            var factory = new FakeDaemonInnerSessionFactory();
+            using var server = new PylonTerminalDaemonServer(
+                factory,
+                pipeName,
+                idleShutdownDelay: Timeout.InfiniteTimeSpan,
+                orphanIdleShutdownDelay: Timeout.InfiniteTimeSpan,
+                stateFilePath: statePath);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var serverTask = server.RunAsync(cts.Token);
+            await WaitForDaemonReadyAsync(pipeName);
+
+            var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+            var clientA = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+                repoPath, new Dictionary<string, string>(), SessionKey: "pwsh:tab-a"));
+            var clientB = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+                repoPath, new Dictionary<string, string>(), SessionKey: "pwsh:tab-b"));
+            clientA.Start();
+            clientB.Start();
+
+            // Neither session had a startup command or typed agent command, so both start unrecognized.
+            var before = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            Assert.All(before, s =>
+            {
+                Assert.Null(s.ActiveAgent);
+                Assert.Null(s.AgentStatus);
+            });
+
+            // Desktop app reports hook-observed agent for tab-a via note_agent; daemon reports tab-b via hook_enqueue.
+            Assert.True(await PylonTerminalDaemonClient.NoteAgentAsync("pwsh:tab-a", AgentType.Agy, pipeName));
+            var hookB = JsonSerializer.Serialize(new
+            {
+                token = "t",
+                @event = "blocked",
+                agentType = "claude",
+                terminalKey = "pwsh:tab-b",
+                cwd = repoPath,
+                sessionId = "sess-b"
+            });
+            Assert.True(await PylonTerminalDaemonClient.EnqueueBufferedHookAsync(hookB, pipeName, timeoutMs: 5000));
+
+            var after = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            var infoA = Assert.Single(after, s => s.SessionKey == "pwsh:tab-a");
+            var infoB = Assert.Single(after, s => s.SessionKey == "pwsh:tab-b");
+            Assert.Equal("Agy", infoA.ActiveAgent);
+            Assert.Equal(AgentPromptRules.Working, infoA.AgentStatus);
+            Assert.Equal("Claude", infoB.ActiveAgent);
+            Assert.Equal(AgentPromptRules.Blocked, infoB.AgentStatus);
+
+            clientA.Dispose();
+            clientB.Dispose();
             await PylonTerminalDaemonClient.StopDaemonAsync(pipeName);
             await serverTask;
         }

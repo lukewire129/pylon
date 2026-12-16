@@ -55,6 +55,12 @@ public sealed class AgentHookProcessor
     /// <summary>Set by the app: opens a card in the UI (the processor itself has no UI). Null in the daemon / tests.</summary>
     public Func<AgentHookEventRequest, AgentHookEventResponse>? CardOpener { get; set; }
 
+    /// <summary>
+    /// Set by the app when the terminal daemon is enabled: reports the agent seen on a hook's terminal key
+    /// so <c>pylon agent list</c> recognizes agents whose launch/title detection missed them (e.g. agy).
+    /// </summary>
+    public Action<string, AgentType>? AgentObserved { get; set; }
+
     public AgentHookEventResponse Handle(AgentHookEventRequest payload)
     {
         if (string.Equals(payload.Event?.Trim(), AgentReviewRules.OpenCardEvent, StringComparison.OrdinalIgnoreCase))
@@ -95,6 +101,9 @@ public sealed class AgentHookProcessor
             return new AgentHookEventResponse(removed, null, WorktreeRunStatus.Idle, Message: "forgotten", ProjectId: payload.ProjectId);
         }
 
+        var facts = ToFacts(payload);
+        NotifyAgentObserved(payload.TerminalKey, facts);
+
         var (worktree, project) = AgentRunRules.ResolveTarget(
             payload.WorktreeId, payload.ProjectId, payload.Cwd, _workspaceState.GetAllWorktrees(), _workspaceState.GetAllProjects());
         if (worktree is null)
@@ -104,10 +113,9 @@ public sealed class AgentHookProcessor
                 return new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: "No matching Pylon worktree or project.");
             }
 
-            return HandleProjectHookEvent(project, payload);
+            return HandleProjectHookEvent(project, payload, facts);
         }
 
-        var facts = ToFacts(payload);
         var eventName = facts.Event;
         var agentType = facts.Agent ?? worktree.RunAgentType ?? AgentType.Claude;
         var updated = _workspaceState.ApplyAgentHook(worktree.Id, facts) ?? worktree;
@@ -120,7 +128,7 @@ public sealed class AgentHookProcessor
         var effectiveTranscriptPath = !string.IsNullOrWhiteSpace(payload.TranscriptPath)
             ? payload.TranscriptPath
             : updated.RunTranscriptPath;
-        if (!string.IsNullOrWhiteSpace(effectiveTranscriptPath))
+        if (eventName != AgentRunRules.ToolResumeEvent && !string.IsNullOrWhiteSpace(effectiveTranscriptPath))
         {
             _worktreeContextService.RecordUsageFromTranscript(updated.Id, agentType, updated.RunSessionId, effectiveTranscriptPath);
         }
@@ -167,9 +175,8 @@ public sealed class AgentHookProcessor
             Message: $"Hook '{eventName}' applied to worktree '{updated.Name}'.");
     }
 
-    private AgentHookEventResponse HandleProjectHookEvent(ProjectModel project, AgentHookEventRequest payload)
+    private AgentHookEventResponse HandleProjectHookEvent(ProjectModel project, AgentHookEventRequest payload, AgentHookFacts facts)
     {
-        var facts = ToFacts(payload);
         var eventName = facts.Event;
         var agentType = facts.Agent ?? project.RunAgentType ?? AgentType.Claude;
         var updated = _workspaceState.ApplyAgentHookToProject(project.Id, facts) ?? project;
@@ -195,7 +202,7 @@ public sealed class AgentHookProcessor
         var projTranscriptPath = !string.IsNullOrWhiteSpace(payload.TranscriptPath)
             ? payload.TranscriptPath
             : updated.RunTranscriptPath;
-        if (!string.IsNullOrWhiteSpace(projTranscriptPath))
+        if (eventName != AgentRunRules.ToolResumeEvent && !string.IsNullOrWhiteSpace(projTranscriptPath))
         {
             _worktreeContextService.RecordUsageFromTranscript(syntheticWt.Id, agentType, updated.RunSessionId, projTranscriptPath);
         }
@@ -309,6 +316,19 @@ public sealed class AgentHookProcessor
             : new AgentHookEventResponse(true, wt.Id, WorktreeRunStatus.Idle, Message: $"워크트리 '{wt.Name}' ({wt.BranchName}) 생성 완료", ProjectId: payload.ProjectId);
     }
 
+    private void NotifyAgentObserved(string? terminalKey, AgentHookFacts facts)
+    {
+        if (AgentObserved is null ||
+            string.IsNullOrWhiteSpace(terminalKey) ||
+            facts.Agent is not { } agent ||
+            facts.Event is AgentRunRules.SessionEndEvent or "exit" or AgentRunRules.ToolResumeEvent)
+        {
+            return;
+        }
+
+        AgentObserved(terminalKey.Trim(), agent);
+    }
+
     private static AgentHookFacts ToFacts(AgentHookEventRequest payload) =>
         AgentHookFacts.From(payload.Event, payload.AgentType, payload.SessionId, payload.TranscriptPath, payload.Summary, DateTimeOffset.Now, payload.TerminalKey);
 }
@@ -341,6 +361,13 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
     {
         get => _processor.CardOpener;
         set => _processor.CardOpener = value;
+    }
+
+    /// <summary>The app's handler for syncing hook-observed agents to the terminal daemon.</summary>
+    public Action<string, AgentType>? AgentObserved
+    {
+        get => _processor.AgentObserved;
+        set => _processor.AgentObserved = value;
     }
 
     public event EventHandler? Ready;
