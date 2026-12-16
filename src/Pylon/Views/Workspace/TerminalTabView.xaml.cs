@@ -335,6 +335,10 @@ public partial class TerminalTabView : UserControl
                 if (hadPreviousVm)
                 {
                     PostControlMessage("reset");
+                    if (_lastFitCols > 0 && _lastFitRows > 0)
+                    {
+                        _boundVm.ResizeTerminal(_lastFitCols, _lastFitRows);
+                    }
                 }
 
                 PushPaneState();
@@ -717,10 +721,52 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        var initial = _boundVm.AttachRendererAndTakeInitialOutput();
+        var vm = _boundVm;
+        var (initial, isReattach) = vm.AttachRendererAndTakeInitialOutputWithState();
         if (!string.IsNullOrEmpty(initial))
         {
             PostOutputToTerminal(initial);
+        }
+
+        // On genuine reattach (e.g. popout/dock, split layout rebuild, or LRU eviction) with a live agent TUI,
+        // nudge ConPTY by 1 column and back so fullscreen TUIs perform a clean repaint at exact viewport dims.
+        if (isReattach && vm.ActiveAgentType.HasValue)
+        {
+            _ = NudgeAgentRedrawOnReattachAsync(vm);
+        }
+    }
+
+    private async Task NudgeAgentRedrawOnReattachAsync(TerminalTabViewModel targetVm)
+    {
+        try
+        {
+            await Task.Delay(120);
+            if (_isDisposed || !_isTerminalReady || !ReferenceEquals(_boundVm, targetVm))
+            {
+                return;
+            }
+
+            var cols = _lastFitCols;
+            var rows = _lastFitRows;
+            if (cols <= 21 || rows < 5)
+            {
+                return;
+            }
+
+            targetVm.ResizeTerminal(cols - 1, rows);
+            await Task.Delay(40);
+            if (_isDisposed || !_isTerminalReady || !ReferenceEquals(_boundVm, targetVm))
+            {
+                return;
+            }
+
+            var settledCols = _lastFitCols > 0 ? _lastFitCols : cols;
+            var settledRows = _lastFitRows > 0 ? _lastFitRows : rows;
+            targetVm.ResizeTerminal(settledCols, settledRows);
+        }
+        catch
+        {
+            // Ignore races during rapid tab close or view disposal.
         }
     }
 

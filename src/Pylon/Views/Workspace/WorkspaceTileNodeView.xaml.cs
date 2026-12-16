@@ -132,6 +132,11 @@ public partial class WorkspaceTileNodeView : UserControl
         DependencyObject root,
         List<(WorkspaceTabViewModel Content, Rect DipRect)> results)
     {
+        if (root is UIElement uiElement && !uiElement.IsVisible)
+        {
+            return;
+        }
+
         if (root is WorkspaceTileNodeView tileView &&
             tileView.IsVisible &&
             tileView._boundNode is { IsLeaf: true, Content: not null } leafNode &&

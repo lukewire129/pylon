@@ -249,7 +249,10 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         StartSession();
     }
 
-    public string AttachRendererAndTakeInitialOutput()
+    public string AttachRendererAndTakeInitialOutput() =>
+        AttachRendererAndTakeInitialOutputWithState().Output;
+
+    public (string Output, bool IsReattach) AttachRendererAndTakeInitialOutputWithState()
     {
         lock (_streamSync)
         {
@@ -257,7 +260,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             if (_rendererAttachedBefore)
             {
                 _pendingBeforeAttach.Clear();
-                return _replay.ToString();
+                // Strip terminal query sequences on reattach so historical DSR/DA/OSC queries do not
+                // cause xterm.js to send synthetic escape replies into the live PTY input.
+                return (TerminalTranscriptBuffer.StripTerminalQueries(_replay.ToString()), IsReattach: true);
             }
 
             _rendererAttachedBefore = true;
@@ -279,7 +284,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             // The replay already holds the pending chunks; put the restored part in front of them.
             var initial = sb.ToString();
             _replay.Clear().Append(initial);
-            return initial;
+            return (initial, IsReattach: false);
         }
     }
 

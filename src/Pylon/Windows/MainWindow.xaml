@@ -449,12 +449,11 @@
                   DragLeave="OnWorkspaceContentDragLeave"
                   Drop="OnWorkspaceContentDrop"
                   Background="{DynamicResource AppCanvasBrush}">
-                <!-- Unified Binary Tile Tree Host (Terminals + Documents as equal peer tiles) -->
-                <ContentControl x:Name="UnifiedTileHost"
-                                Content="{Binding Workspace.ActiveTileRoot}"
-                                Focusable="False">
-                    <ContentControl.Style>
-                        <Style TargetType="ContentControl">
+                <!-- Non-Destructive Per-Area Tile Host (keeps each area's WebView2/xterm.js live across workspace switches) -->
+                <Grid x:Name="UnifiedTileHost"
+                      Focusable="False">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding Workspace.HasActiveTiles}" Value="False">
                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -465,8 +464,8 @@
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
-                    </ContentControl.Style>
-                </ContentControl>
+                    </Grid.Style>
+                </Grid>
 
                 <!-- Empty Workspace Hint Card -->
                 <Border CornerRadius="8"

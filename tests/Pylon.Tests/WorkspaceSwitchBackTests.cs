@@ -91,4 +91,106 @@ public sealed class WorkspaceSwitchBackTests
             root.Delete(recursive: true);
         }
     }
+
+    private sealed class FakeAreaView
+    {
+        public string CreatedForArea { get; init; } = string.Empty;
+        public WorkspaceTileNode Root { get; set; } = null!;
+        public bool Visible { get; set; }
+    }
+
+    private sealed class FakeWorkspaceTab(string key, string title)
+        : WorkspaceTabViewModel(key, WorkspaceTabKind.PowerShellTerminal, title, string.Empty);
+
+    [Fact]
+    public void AreaTileHostCache_PreservesViewsAcrossSwitches_PrunesClosedAreas_AndEvictsLru()
+    {
+        var cache = new AreaTileHostCache<FakeAreaView>(maxCachedAreas: 2);
+        var roots = new Dictionary<string, WorkspaceTileNode?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["proj-a"] = WorkspaceTileNode.CreateLeaf(new FakeWorkspaceTab("t:a", "A")),
+            ["proj-b"] = WorkspaceTileNode.CreateLeaf(new FakeWorkspaceTab("t:b", "B")),
+            ["proj-c"] = WorkspaceTileNode.CreateLeaf(new FakeWorkspaceTab("t:c", "C"))
+        };
+
+        List<(string AreaKey, FakeAreaView View)> Sync(string activeKey) => cache.Sync(
+            activeKey,
+            roots.TryGetValue(activeKey, out var r) ? r : null,
+            key => roots.TryGetValue(key, out var found) ? found : null,
+            (key, root) => new FakeAreaView { CreatedForArea = key, Root = root },
+            (view, root) => view.Root = root,
+            (view, visible) => view.Visible = visible);
+
+        Assert.Empty(Sync("proj-a"));
+        Assert.True(cache.TryGetView("proj-a", out var viewA));
+        Assert.True(viewA.Visible);
+
+        Assert.Empty(Sync("proj-b"));
+        Assert.True(cache.TryGetView("proj-b", out var viewB));
+        Assert.False(viewA.Visible);
+        Assert.True(viewB.Visible);
+
+        // Switching back to proj-a reuses the exact same view instance without recreating it.
+        Assert.Empty(Sync("proj-a"));
+        Assert.True(cache.TryGetView("proj-a", out var viewAAgain));
+        Assert.Same(viewA, viewAAgain);
+        Assert.True(viewA.Visible);
+        Assert.False(viewB.Visible);
+
+        // Opening proj-c exceeds maxCachedAreas (2): proj-b (LRU) is evicted, proj-a stays alive.
+        var evicted = Sync("proj-c");
+        var evictedEntry = Assert.Single(evicted);
+        Assert.Equal("proj-b", evictedEntry.AreaKey);
+        Assert.Same(viewB, evictedEntry.View);
+        Assert.True(cache.TryGetView("proj-a", out _));
+        Assert.True(cache.TryGetView("proj-c", out var viewC));
+        Assert.True(viewC.Visible);
+        Assert.False(viewA.Visible);
+
+        // Closing all tiles of hidden proj-a in the background prunes its view on the next sync.
+        roots["proj-a"] = null;
+        var pruned = Sync("proj-c");
+        var prunedEntry = Assert.Single(pruned);
+        Assert.Equal("proj-a", prunedEntry.AreaKey);
+        Assert.Same(viewA, prunedEntry.View);
+        Assert.Equal(1, cache.Count);
+    }
+
+    [Fact]
+    public void ReattachReplay_StripsTerminalQueries_AndPreservesAltScreen()
+    {
+        var sessions = new FakePowerShellSessionFactory();
+        var dispatcher = new ImmediateUiDispatcher();
+        var tab = new TerminalTabViewModel(
+            "pwsh:test",
+            "Test",
+            Environment.CurrentDirectory,
+            sessions,
+            dispatcher,
+            new Dictionary<string, string>());
+
+        SpinWait.SpinUntil(() => sessions.CreatedSessions.Count > 0 && sessions.CreatedSessions[0].IsRunning, TimeSpan.FromSeconds(5));
+        var first = tab.AttachRendererAndTakeInitialOutputWithState();
+        Assert.False(first.IsReattach);
+
+        // Agent startup emits terminal queries (DSR, DA1/DA2, XTVERSION, DECRQM, Kitty query, OSC 10/11) alongside alt-screen UI.
+        sessions.CreatedSessions[0].EmitOutput(
+            "\x1b[?1049h\x1b[6n\x1b[c\x1b[>0c\x1b[>0q\x1b[?2026$p\x1b[?u\x1b]10;?\x07\x1b]11;?\x1b\\\x1b[32mHello TUI\x1b[0m");
+        tab.DetachRenderer();
+
+        var reattached = tab.AttachRendererAndTakeInitialOutputWithState();
+        Assert.True(reattached.IsReattach);
+        Assert.Contains("\x1b[?1049h", reattached.Output);
+        Assert.Contains("\x1b[32mHello TUI\x1b[0m", reattached.Output);
+        Assert.DoesNotContain("\x1b[6n", reattached.Output);
+        Assert.DoesNotContain("\x1b[c", reattached.Output);
+        Assert.DoesNotContain("\x1b[>0c", reattached.Output);
+        Assert.DoesNotContain("\x1b[>0q", reattached.Output);
+        Assert.DoesNotContain("\x1b[?2026$p", reattached.Output);
+        Assert.DoesNotContain("\x1b[?u", reattached.Output);
+        Assert.DoesNotContain("\x1b]10;?", reattached.Output);
+        Assert.DoesNotContain("\x1b]11;?", reattached.Output);
+
+        tab.OnClosed();
+    }
 }

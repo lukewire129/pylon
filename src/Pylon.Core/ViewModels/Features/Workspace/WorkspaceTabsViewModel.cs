@@ -51,6 +51,15 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
     private string? ActiveAreaKey => AreaKey(ActiveProjectId, ActiveWorktreeId);
 
+    public string ActiveAreaScopeKey => WorkspaceTileTreeManager.NormalizeScope(ActiveAreaKey);
+
+    public WorkspaceTileNode? GetTileRootForArea(string? areaScopeKey) =>
+        _tileTree.GetRoot(string.Equals(areaScopeKey, WorkspaceTileTreeManager.GlobalScopeKey, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : areaScopeKey);
+
+    public event EventHandler? TileTreesChanged;
+
     private static string? AreaKey(string? projectId, string? worktreeId) =>
         !string.IsNullOrWhiteSpace(worktreeId) ? $"wt:{worktreeId}" : projectId;
 
@@ -309,6 +318,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     {
         ActiveTileRoot = _tileTree.GetRoot(ActiveAreaKey);
         OnPropertyChanged(nameof(HasActiveTiles));
+        TileTreesChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public TileDetachSnapshot? DetachTileForDrag(WorkspaceTabViewModel tab)

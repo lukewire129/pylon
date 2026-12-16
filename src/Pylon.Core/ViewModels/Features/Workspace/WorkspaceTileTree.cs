@@ -187,10 +187,10 @@ public sealed record TileDetachSnapshot(
 /// </summary>
 public sealed class WorkspaceTileTreeManager
 {
-    private const string GlobalScopeKey = "__global__";
+    public const string GlobalScopeKey = "__global__";
     private readonly Dictionary<string, WorkspaceTileNode?> _roots = new(StringComparer.OrdinalIgnoreCase);
 
-    private static string NormalizeScope(string? projectId)
+    public static string NormalizeScope(string? projectId)
         => string.IsNullOrWhiteSpace(projectId) ? GlobalScopeKey : projectId.Trim();
 
     public WorkspaceTileNode? GetRoot(string? projectId)
@@ -412,5 +412,131 @@ public sealed class WorkspaceTileTreeManager
 
         inserted = false;
         return node;
+    }
+}
+
+/// <summary>
+/// Bounded LRU tracker for per-area tile views in the WPF host. Switching projects or scratch pads
+/// hides and reveals each area's live view (preserving WebView2/xterm.js buffers without reset/replay)
+/// while evicting least-recently-used hidden areas beyond <see cref="MaxCachedAreas"/> and pruning
+/// areas whose tile tree became empty.
+/// </summary>
+public sealed class AreaTileHostCache<TView> where TView : class
+{
+    public const int DefaultMaxCachedAreas = 12;
+
+    private readonly Dictionary<string, TView> _views = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<string> _lru = new();
+
+    public int MaxCachedAreas { get; }
+    public int Count => _views.Count;
+
+    public AreaTileHostCache(int maxCachedAreas = DefaultMaxCachedAreas)
+    {
+        MaxCachedAreas = Math.Max(1, maxCachedAreas);
+    }
+
+    public IReadOnlyCollection<KeyValuePair<string, TView>> Entries => _views;
+
+    public bool TryGetView(string areaKey, out TView view) => _views.TryGetValue(areaKey, out view!);
+
+    /// <summary>
+    /// Synchronizes cached views against current tile roots and the active area.
+    /// Returns every evicted or pruned view so the caller can remove it from the visual tree and dispose it.
+    /// </summary>
+    public List<(string AreaKey, TView View)> Sync(
+        string activeAreaKey,
+        WorkspaceTileNode? activeRoot,
+        Func<string, WorkspaceTileNode?> rootLookup,
+        Func<string, WorkspaceTileNode, TView> createView,
+        Action<TView, WorkspaceTileNode> syncViewRoot,
+        Action<TView, bool> setVisible)
+    {
+        var normalizedActive = WorkspaceTileTreeManager.NormalizeScope(activeAreaKey);
+        var removed = new List<(string AreaKey, TView View)>();
+
+        // 1. Prune areas whose tiles were all closed (e.g. background kill/cleanup) and refresh updated roots.
+        foreach (var existingKey in _views.Keys.ToList())
+        {
+            var root = rootLookup(existingKey);
+            if (root is null)
+            {
+                var dead = _views[existingKey];
+                _views.Remove(existingKey);
+                RemoveFromLru(existingKey);
+                removed.Add((existingKey, dead));
+                continue;
+            }
+
+            syncViewRoot(_views[existingKey], root);
+        }
+
+        // 2. Ensure the active area has a live view and move it to the MRU front.
+        if (activeRoot is not null)
+        {
+            if (!_views.TryGetValue(normalizedActive, out var activeView))
+            {
+                activeView = createView(normalizedActive, activeRoot);
+                _views[normalizedActive] = activeView;
+            }
+            else
+            {
+                syncViewRoot(activeView, activeRoot);
+            }
+
+            TouchLru(normalizedActive);
+        }
+
+        // 3. Evict least-recently-used hidden areas beyond the memory cap.
+        while (_lru.Count > MaxCachedAreas && _lru.Last is { } tail)
+        {
+            var evictKey = tail.Value;
+            if (activeRoot is not null && string.Equals(evictKey, normalizedActive, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            _lru.RemoveLast();
+            if (_views.Remove(evictKey, out var evicted))
+            {
+                removed.Add((evictKey, evicted));
+            }
+        }
+
+        // 4. Only the active area stays visible; all other cached areas stay alive but collapsed.
+        foreach (var (areaKey, view) in _views)
+        {
+            var isVisible = activeRoot is not null &&
+                            string.Equals(areaKey, normalizedActive, StringComparison.OrdinalIgnoreCase);
+            setVisible(view, isVisible);
+        }
+
+        return removed;
+    }
+
+    public List<TView> Clear()
+    {
+        var all = _views.Values.ToList();
+        _views.Clear();
+        _lru.Clear();
+        return all;
+    }
+
+    private void TouchLru(string key)
+    {
+        RemoveFromLru(key);
+        _lru.AddFirst(key);
+    }
+
+    private void RemoveFromLru(string key)
+    {
+        for (var node = _lru.First; node is not null; node = node.Next)
+        {
+            if (string.Equals(node.Value, key, StringComparison.OrdinalIgnoreCase))
+            {
+                _lru.Remove(node);
+                return;
+            }
+        }
     }
 }

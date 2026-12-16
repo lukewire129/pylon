@@ -232,15 +232,20 @@
           return;
         }
 
+        const activeBuf = term.buffer && term.buffer.active;
+        const wasAtBottom = !activeBuf || activeBuf.viewportY >= activeBuf.baseY;
+
         try {
           fitAddon.fit();
-          term.scrollToBottom();
-          requestAnimationFrame(function () {
+          if (wasAtBottom) {
             term.scrollToBottom();
-          });
-          setTimeout(function () {
-            term.scrollToBottom();
-          }, 60);
+            requestAnimationFrame(function () {
+              term.scrollToBottom();
+            });
+            setTimeout(function () {
+              term.scrollToBottom();
+            }, 60);
+          }
         } catch (_) {
           return;
         }
@@ -847,7 +852,7 @@
 
           if (msg.type === 'reset') {
             term.reset();
-            fitAndNotify(false);
+            fitAndNotify(true);
             return;
           }
 

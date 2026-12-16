@@ -25,6 +25,7 @@ public partial class MainWindow : FluentWindow
     private GridLength _savedRightInspectorWidth = new(320);
     internal const string TabDragFormat = "Pylon.WorkspaceTab";
     private readonly Dictionary<WorkspaceTabViewModel, Window> _popoutWindows = [];
+    private readonly AreaTileHostCache<Pylon.Views.Workspace.WorkspaceTileNodeView> _areaTileHostCache = new();
     private ActiveTileDragSession? _activeTileDrag;
 
     private sealed class ActiveTileDragSession
@@ -68,6 +69,7 @@ public partial class MainWindow : FluentWindow
         }
 
         _viewModel.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
+        _viewModel.Workspace.TileTreesChanged += OnWorkspaceTileTreesChanged;
         _viewModel.Workspace.ActivatePoppedOutTile = ActivatePopoutWindow;
         _viewModel.ConfirmForceRemoveWorktree = OnConfirmForceRemoveWorktree;
         _viewModel.ConfirmWorktreeSetupScript = OnConfirmWorktreeSetupScript;
@@ -149,6 +151,57 @@ public partial class MainWindow : FluentWindow
         return result == System.Windows.MessageBoxResult.Yes;
     }
 
+    private void OnWorkspaceTileTreesChanged(object? sender, EventArgs e)
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            SyncUnifiedTileHost();
+        }
+        else
+        {
+            Dispatcher.Invoke(SyncUnifiedTileHost);
+        }
+    }
+
+    private void SyncUnifiedTileHost()
+    {
+        var removed = _areaTileHostCache.Sync(
+            _viewModel.Workspace.ActiveAreaScopeKey,
+            _viewModel.Workspace.ActiveTileRoot,
+            _viewModel.Workspace.GetTileRootForArea,
+            createView: (_, root) =>
+            {
+                var view = new Pylon.Views.Workspace.WorkspaceTileNodeView
+                {
+                    DataContext = root,
+                    Visibility = Visibility.Visible
+                };
+                UnifiedTileHost.Children.Add(view);
+                return view;
+            },
+            syncViewRoot: (view, root) =>
+            {
+                if (!ReferenceEquals(view.DataContext, root))
+                {
+                    view.DataContext = root;
+                }
+            },
+            setVisible: (view, visible) =>
+            {
+                var target = visible ? Visibility.Visible : Visibility.Collapsed;
+                if (view.Visibility != target)
+                {
+                    view.Visibility = target;
+                }
+            });
+
+        foreach (var (_, evictedView) in removed)
+        {
+            UnifiedTileHost.Children.Remove(evictedView);
+            evictedView.DataContext = null;
+        }
+    }
+
     private void OnWorkspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(WorkspaceTabsViewModel.ActiveTab) &&
@@ -169,6 +222,7 @@ public partial class MainWindow : FluentWindow
         Loaded -= OnLoaded;
         _viewModel.RestoreLastViewedWorkspaceOnStart = true;
         await _viewModel.InitializeAsync(restoreOpenTabs: true, autoOpenInitialTab: false);
+        SyncUnifiedTileHost();
         _viewModel.StartDaemonAgentPolling();
         _ = _viewModel.RefreshDaemonStatusAsync();
         _ = CheckForAppUpdatesInBackgroundAsync();
@@ -814,6 +868,12 @@ public partial class MainWindow : FluentWindow
         }
 
         _viewModel.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
+        _viewModel.Workspace.TileTreesChanged -= OnWorkspaceTileTreesChanged;
+        foreach (var view in _areaTileHostCache.Clear())
+        {
+            UnifiedTileHost.Children.Remove(view);
+            view.DataContext = null;
+        }
         _viewModel.Shutdown();
         base.OnClosing(e);
     }

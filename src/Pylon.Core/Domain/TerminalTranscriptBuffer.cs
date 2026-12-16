@@ -65,6 +65,20 @@ public sealed partial class TerminalTranscriptBuffer
         }
     }
 
+    /// <summary>
+    /// Strips terminal query sequences (DSR, DA, XTVERSION, DECRQM, Kitty keyboard query, OSC color queries)
+    /// so replaying historical output into xterm.js never triggers synthetic replies back into a live PTY.
+    /// </summary>
+    public static string StripTerminalQueries(string raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return string.Empty;
+        }
+
+        return TerminalQueryRegex().Replace(raw, string.Empty);
+    }
+
     public static string SanitizeForReplay(string raw)
     {
         if (string.IsNullOrEmpty(raw))
@@ -73,7 +87,7 @@ public sealed partial class TerminalTranscriptBuffer
         }
 
         // Remove terminal query/device-status-report sequences so replaying into xterm.js never triggers synthetic replies.
-        var cleaned = TerminalQueryRegex().Replace(raw, string.Empty);
+        var cleaned = StripTerminalQueries(raw);
         // Remove screen-clear / alt-screen toggles from historical replay so scrollback remains readable.
         cleaned = AltScreenToggleRegex().Replace(cleaned, string.Empty);
         return cleaned;
@@ -213,7 +227,7 @@ public sealed partial class TerminalTranscriptBuffer
         }
     }
 
-    [GeneratedRegex(@"\x1B(?:\[[\?>=]?[0-9;]*[nc]|\]1[01];\?(?:\x07|\x1B\\))", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\x1B(?:\[[\?>=]?[0-9;]*[nc]|\[>[0-9;]*q|\[\?[0-9;]*\$p|\[\?u|\]1[012];\?(?:\x07|\x1B\\)|\]4;[0-9]+;\?(?:\x07|\x1B\\))", RegexOptions.Compiled)]
     private static partial Regex TerminalQueryRegex();
 
     [GeneratedRegex(@"\x1B\[[0-9;?]*[ -/]*[@-~]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)", RegexOptions.Compiled)]
