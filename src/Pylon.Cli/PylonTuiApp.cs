@@ -3172,7 +3172,7 @@ internal static class PylonTuiApp
                         var seq = TerminalKeys.FromKey(vk, ch, isCtrl,
                             shift: (ke.dwControlKeyState & Win32Console.SHIFT_PRESSED) != 0,
                             alt: (ke.dwControlKeyState & (Win32Console.LEFT_ALT_PRESSED | Win32Console.RIGHT_ALT_PRESSED)) != 0,
-                            agentActive: focusedPane.ActiveAgent.HasValue);
+                            agentActive: TerminalKeys.UsesEscEnter(focusedPane.ActiveAgent));
                         if (!string.IsNullOrEmpty(seq))
                         {
                             var agentBefore = focusedPane.ActiveAgent;
