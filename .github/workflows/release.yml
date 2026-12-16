@@ -172,3 +172,18 @@ jobs:
 
           # 3. Attach the All-in-One installer to the same GitHub Release
           gh release upload $tag "dist/allinone/Pylon-AllInOne-Setup-$ver.exe" --clobber
+
+      - name: Set release notes from annotated tag message
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          git fetch --force --tags origin "refs/tags/${tag}:refs/tags/${tag}"
+          $notes = (git tag -l --format='%(contents)' $tag) -join "`n"
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            Write-Host "Tag '$tag' has no annotation; leaving release notes empty."
+            exit 0
+          }
+          $notes | Set-Content -Path release-notes.md -Encoding utf8
+          gh release edit $tag --notes-file release-notes.md
