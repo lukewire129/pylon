@@ -145,7 +145,11 @@ public sealed class PylonFrontendPipeServer : IDisposable
             return;
         }
 
-        _loop = Task.Run(() => AcceptLoopAsync(_cts.Token));
+        // Create and arm the first pipe instance synchronously before returning or announcing the pipe,
+        // so an immediate ConnectAsync cannot race ThreadPool scheduling under heavy CI load.
+        var firstServer = CreateServerStream();
+        var firstAccept = firstServer.WaitForConnectionAsync(_cts.Token);
+        _loop = Task.Run(() => AcceptLoopAsync(firstServer, firstAccept, _cts.Token));
         try
         {
             PylonFrontendRegistry.Write(_registryDirectory, _kind, _pid, PipeName, Token);
@@ -163,19 +167,27 @@ public sealed class PylonFrontendPipeServer : IDisposable
         _cts.Dispose();
     }
 
-    private async Task AcceptLoopAsync(CancellationToken stoppingToken)
+    private NamedPipeServerStream CreateServerStream() => new(
+        PipeName,
+        PipeDirection.InOut,
+        NamedPipeServerStream.MaxAllowedServerInstances,
+        PipeTransmissionMode.Byte,
+        PipeOptions.Asynchronous);
+
+    private async Task AcceptLoopAsync(
+        NamedPipeServerStream? pendingServer,
+        Task? pendingAccept,
+        CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            var server = new NamedPipeServerStream(
-                PipeName,
-                PipeDirection.InOut,
-                NamedPipeServerStream.MaxAllowedServerInstances,
-                PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous);
+            var server = pendingServer ?? CreateServerStream();
+            var accept = pendingAccept;
+            pendingServer = null;
+            pendingAccept = null;
             try
             {
-                await server.WaitForConnectionAsync(stoppingToken).ConfigureAwait(false);
+                await (accept ?? server.WaitForConnectionAsync(stoppingToken)).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -190,6 +202,11 @@ public sealed class PylonFrontendPipeServer : IDisposable
             }
 
             _ = HandleClientAsync(server, stoppingToken);
+        }
+
+        if (pendingServer is not null)
+        {
+            await pendingServer.DisposeAsync().ConfigureAwait(false);
         }
     }
 
