@@ -193,4 +193,68 @@ public sealed class WorkspaceSwitchBackTests
 
         tab.OnClosed();
     }
+
+    [Fact]
+    public void SplitTerminal_CopiesCurrentPaneWorkingDirectory_AfterCdPromptAndWhenAlreadySplit()
+    {
+        var root = Directory.CreateTempSubdirectory("pylon-split-cwd-");
+        var subA = Directory.CreateDirectory(Path.Combine(root.FullName, "subA")).FullName;
+        var subB = Directory.CreateDirectory(Path.Combine(root.FullName, "subB")).FullName;
+        try
+        {
+            var sessions = new FakePowerShellSessionFactory();
+            var dispatcher = new ImmediateUiDispatcher();
+            var tab = new TerminalTabViewModel(
+                "pwsh:root",
+                "Root",
+                root.FullName,
+                sessions,
+                dispatcher,
+                new Dictionary<string, string>());
+
+            SpinWait.SpinUntil(() => sessions.CreatedSessions.Count > 0 && sessions.CreatedSessions[0].IsRunning, TimeSpan.FromSeconds(5));
+
+            // Standard PowerShell prompt (no OSC 9;9) after `cd subA` updates WorkingDirectory.
+            sessions.CreatedSessions[0].EmitOutput($"\r\nPS {subA}> ");
+            Assert.Equal(subA, tab.WorkingDirectory);
+
+            // Splitting copies the current pane's folder (subA), not the initial project root.
+            tab.SplitHorizontal();
+            var child1 = Assert.IsType<TerminalTabViewModel>(tab.SplitPaneTerminal);
+            Assert.Equal(subA, child1.WorkingDirectory);
+
+            // Move child1 to subB via OSC 7 (e.g. Starship / Oh My Posh / Git Bash).
+            SpinWait.SpinUntil(() => sessions.CreatedSessions.Count > 1 && sessions.CreatedSessions[1].IsRunning, TimeSpan.FromSeconds(5));
+            var osc7Path = "/" + subB.Replace('\\', '/');
+            sessions.CreatedSessions[1].EmitOutput($"\x1b]7;file://localhost{osc7Path}\x07");
+            Assert.Equal(subB, child1.WorkingDirectory);
+
+            // Splitting again from the front pane (`tab`, still at subA) must inherit subA, not child1's subB.
+            tab.SplitVertical();
+            var child2 = Assert.IsType<TerminalTabViewModel>(child1.SplitPaneTerminal);
+            Assert.Equal(subA, child2.WorkingDirectory);
+
+            tab.OnClosed();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ShellPromptAndOscCwd_ExtractPrefixedPowerShellCmdAndOsc7Paths()
+    {
+        var buf = new Pylon.Core.Terminal.VtScreenBuffer(120, 5);
+        buf.Feed(@"(venv) PS C:\Users\dm\repo\sub> ");
+        Assert.Equal(@"C:\Users\dm\repo\sub", buf.ShellPromptFolder());
+
+        var cmdBuf = new Pylon.Core.Terminal.VtScreenBuffer(120, 5);
+        cmdBuf.Feed(@"C:\Users\dm\repo\cmd>");
+        Assert.Equal(@"C:\Users\dm\repo\cmd", cmdBuf.ShellPromptFolder());
+
+        Assert.Equal(
+            @"C:\Users\dm\my folder",
+            TerminalTranscriptBuffer.TryExtractOscWorkingDirectory("\x1b]9;9;C:\\old\x07\x1b]7;file://PC/C:/Users/dm/my%20folder\x07"));
+    }
 }

@@ -265,15 +265,28 @@ public sealed class VtScreenBuffer
             return null;
         }
 
-        var line = GetRowText(CursorRow);
+        var line = GetRowText(CursorRow).TrimStart();
         var end = line.IndexOf('>'); // never part of a Windows path
-        if (!line.StartsWith("PS ", StringComparison.Ordinal) || end < 0)
+        if (end < 0)
         {
             return null;
         }
 
-        var folder = line[3..end].Trim();
-        return Path.IsPathFullyQualified(folder) ? folder : null;
+        string? folder = null;
+        if (line.StartsWith("PS ", StringComparison.Ordinal))
+        {
+            folder = line[3..end].Trim();
+        }
+        else if (line.IndexOf(" PS ", StringComparison.Ordinal) is var psIdx and >= 0 && psIdx + 4 <= end)
+        {
+            folder = line[(psIdx + 4)..end].Trim();
+        }
+        else if (end >= 3 && char.IsLetter(line[0]) && line[1] == ':' && line[2] is '\\' or '/')
+        {
+            folder = line[..end].Trim();
+        }
+
+        return !string.IsNullOrWhiteSpace(folder) && Path.IsPathFullyQualified(folder) ? folder : null;
     }
 
     public void Feed(string chunk)

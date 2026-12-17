@@ -867,6 +867,22 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         OpenOrSwitchSplitPane(orientation, targetDir, startupCommand, initialSessionId, notify: false);
     }
 
+    private string ResolveCurrentWorkingDirectory()
+    {
+        string? promptCwd;
+        lock (_screenSync)
+        {
+            promptCwd = _screen.ShellPromptFolder();
+        }
+
+        if (!string.IsNullOrWhiteSpace(promptCwd) && Directory.Exists(promptCwd))
+        {
+            return promptCwd;
+        }
+
+        return WorkingDirectory;
+    }
+
     private void OpenOrSwitchSplitPane(
         WorkspaceSplitOrientation orientation,
         string? workingDirectoryOverride = null,
@@ -874,10 +890,15 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         string? initialSessionId = null,
         bool notify = true)
     {
-        // If this pane is already split, delegate further splitting to its child so repeated splits keep subdividing.
+        var targetDir = !string.IsNullOrWhiteSpace(workingDirectoryOverride)
+            ? workingDirectoryOverride
+            : ResolveCurrentWorkingDirectory();
+
+        // If this pane is already split, delegate further splitting to its child so repeated splits keep subdividing
+        // while still inheriting the path of the pane the user split from.
         if (SplitPaneTerminal is not null)
         {
-            SplitPaneTerminal.OpenOrSwitchSplitPane(orientation, workingDirectoryOverride, startupCommand, initialSessionId, notify);
+            SplitPaneTerminal.OpenOrSwitchSplitPane(orientation, targetDir, startupCommand, initialSessionId, notify);
             return;
         }
 
@@ -885,7 +906,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         var child = new TerminalTabViewModel(
             $"{TabKey}:split",
             $"{Title} (분할)",
-            string.IsNullOrWhiteSpace(workingDirectoryOverride) ? WorkingDirectory : workingDirectoryOverride,
+            targetDir,
             _sessionFactory,
             _dispatcher,
             _environmentVariables,
@@ -1060,11 +1081,14 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
 
         var detectedCwd = _transcript.Append(chunk);
+        string? promptCwd;
         lock (_screenSync)
         {
             _screen.Feed(chunk);
+            promptCwd = detectedCwd is null ? _screen.ShellPromptFolder() : null;
         }
 
+        var effectiveCwd = detectedCwd ?? promptCwd;
         var detectedTitle = TerminalTranscriptBuffer.TryExtractOscTitle(chunk);
         _hasUnsavedTranscript = true;
 
@@ -1093,16 +1117,16 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             UpdateDetectedAgent(null);
         }
 
-        if (!string.IsNullOrWhiteSpace(detectedCwd) &&
-            !string.Equals(detectedCwd, WorkingDirectory, StringComparison.OrdinalIgnoreCase) &&
-            Directory.Exists(detectedCwd))
+        if (!string.IsNullOrWhiteSpace(effectiveCwd) &&
+            !string.Equals(effectiveCwd, WorkingDirectory, StringComparison.OrdinalIgnoreCase) &&
+            Directory.Exists(effectiveCwd))
         {
             _dispatcher.Invoke(() =>
             {
-                WorkingDirectory = detectedCwd;
+                WorkingDirectory = effectiveCwd;
                 if (_persistGlobalSession)
                 {
-                    WorkingDirectoryChanged?.Invoke(this, detectedCwd);
+                    WorkingDirectoryChanged?.Invoke(this, effectiveCwd);
                 }
             });
         }

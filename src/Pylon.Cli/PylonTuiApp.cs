@@ -74,7 +74,7 @@ internal static class PylonTuiApp
     private sealed class TerminalPane
     {
         public string Title { get; }
-        public string WorkingDirectory { get; }
+        public string WorkingDirectory { get; set; }
         public string SessionKey { get; }
         public DaemonPowerShellSession Session { get; }
         public VtScreenBuffer Buffer { get; }
@@ -534,10 +534,21 @@ internal static class PylonTuiApp
                 pane.Presence.OnOutput(chunk);
                 var agentChanged = before != pane.ActiveAgent;
 
+                var oscCwd = TerminalTranscriptBuffer.TryExtractOscWorkingDirectory(chunk);
+                string? promptCwd;
                 lock (renderLock)
                 {
                     pane.Buffer.Feed(chunk);
+                    promptCwd = oscCwd is null ? pane.Buffer.ShellPromptFolder() : null;
                     dirty = true;
+                }
+
+                var effectiveCwd = oscCwd ?? promptCwd;
+                if (!string.IsNullOrWhiteSpace(effectiveCwd) &&
+                    !string.Equals(effectiveCwd, pane.WorkingDirectory, StringComparison.OrdinalIgnoreCase) &&
+                    Directory.Exists(effectiveCwd))
+                {
+                    pane.WorkingDirectory = effectiveCwd;
                 }
 
                 if (agentChanged)
@@ -1100,8 +1111,17 @@ internal static class PylonTuiApp
             }
             else
             {
+                string? promptDir;
+                lock (renderLock)
+                {
+                    promptDir = focusedPane.Buffer.ShellPromptFolder();
+                }
+
+                var targetDir = !string.IsNullOrWhiteSpace(promptDir) && Directory.Exists(promptDir)
+                    ? promptDir
+                    : focusedPane.WorkingDirectory;
                 var splitKey = $"{focusedPane.SessionKey}:split:{splitCounter}";
-                newPane = CreatePane($"{focusedPane.Title} #{splitCounter + 1}", focusedPane.WorkingDirectory, splitKey, newCols, newRows, boardKey: focusedPane.BoardKey);
+                newPane = CreatePane($"{focusedPane.Title} #{splitCounter + 1}", targetDir, splitKey, newCols, newRows, boardKey: focusedPane.BoardKey);
             }
 
             lock (renderLock)
@@ -1128,14 +1148,19 @@ internal static class PylonTuiApp
 
             GetWorkspaceBounds(out var wsX, out var wsY, out var wsW, out var wsH, out _, out _);
             PaneRect curRect;
+            string? originPromptDir;
             lock (renderLock)
             {
                 curRect = ComputeLayout(rootTile, wsX, wsY, wsW, wsH).FirstOrDefault(r => ReferenceEquals(r.Pane, origin));
+                originPromptDir = origin.Buffer.ShellPromptFolder();
             }
 
+            var originDir = !string.IsNullOrWhiteSpace(originPromptDir) && Directory.Exists(originPromptDir)
+                ? originPromptDir
+                : origin.WorkingDirectory;
             var newCols = axis == SplitAxis.Vertical ? Math.Max(8, (curRect.Width - 1) / 2) : Math.Max(8, curRect.Width);
             var newRows = axis == SplitAxis.Horizontal ? Math.Max(3, (curRect.Height - 1) / 2 - 1) : Math.Max(3, curRect.Height - 1);
-            var pane = CreatePane(title, origin.WorkingDirectory, $"card:{Guid.NewGuid():N}", newCols, newRows, startupCommand, origin.BoardKey);
+            var pane = CreatePane(title, originDir, $"card:{Guid.NewGuid():N}", newCols, newRows, startupCommand, origin.BoardKey);
             pane.LaunchCommand = startupCommand;
 
             lock (renderLock)

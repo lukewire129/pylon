@@ -95,14 +95,47 @@ public sealed partial class TerminalTranscriptBuffer
 
     public static string? TryExtractOscWorkingDirectory(string chunk)
     {
-        var match = Osc99PathRegex().Match(chunk);
-        if (!match.Success)
+        if (string.IsNullOrEmpty(chunk))
         {
             return null;
         }
 
-        var path = match.Groups[1].Value.Trim();
-        return string.IsNullOrWhiteSpace(path) ? null : path;
+        string? best = null;
+        var bestIdx = -1;
+
+        var osc99Matches = Osc99PathRegex().Matches(chunk);
+        if (osc99Matches.Count > 0)
+        {
+            var last = osc99Matches[^1];
+            var candidate = last.Groups[1].Value.Trim();
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                best = candidate;
+                bestIdx = last.Index;
+            }
+        }
+
+        var osc7Matches = Osc7PathRegex().Matches(chunk);
+        if (osc7Matches.Count > 0)
+        {
+            var last = osc7Matches[^1];
+            if (last.Index > bestIdx)
+            {
+                var raw = Uri.UnescapeDataString(last.Groups[1].Value.Trim());
+                // file://HOST/C:/path -> C:\path on Windows
+                if (raw.Length >= 3 && raw[0] == '/' && char.IsLetter(raw[1]) && raw[2] == ':')
+                {
+                    raw = raw[1..].Replace('/', '\\');
+                }
+
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    best = raw;
+                }
+            }
+        }
+
+        return best;
     }
 
     public static string? TryExtractOscTitle(string chunk)
@@ -241,6 +274,9 @@ public sealed partial class TerminalTranscriptBuffer
 
     [GeneratedRegex(@"\x1B\]9;9;([^\x07\x1B]+)(?:\x07|\x1B\\)", RegexOptions.Compiled)]
     private static partial Regex Osc99PathRegex();
+
+    [GeneratedRegex(@"\x1B\]7;file://[^/\x07\x1B]*(/[^\x07\x1B]+)(?:\x07|\x1B\\)", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
+    private static partial Regex Osc7PathRegex();
 
     [GeneratedRegex(@"\x1B\](?:0|2);([^\x07\x1B]+)(?:\x07|\x1B\\)", RegexOptions.Compiled)]
     private static partial Regex OscWindowTitleRegex();
