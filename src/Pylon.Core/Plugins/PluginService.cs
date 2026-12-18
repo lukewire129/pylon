@@ -714,13 +714,13 @@ public sealed class PluginService : IPluginService
             nodePath = Node.Path;
         }
 
-        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        var env = PluginProcessEnvironment.Create(new Dictionary<string, string>
         {
             ["PYLON_PLUGIN_ID"] = id,
             ["PYLON_PLUGIN_DIR"] = directory,
             ["PYLON_PLUGIN_DATA_DIR"] = Path.Combine(_dataDirectory, id),
             ["PYLON_PLUGIN_CONFIG"] = JsonSerializer.Serialize(values),
-        };
+        });
         return _discoverRunner.Run(nodePath, scriptPath, directory, env, TimeSpan.FromSeconds(60));
     }
 
@@ -930,12 +930,12 @@ public sealed class PluginService : IPluginService
             Node.Path!,
             manifest.Run.Args,
             slot.Directory,
-            new Dictionary<string, string>
+            PluginProcessEnvironment.Create(new Dictionary<string, string>
             {
                 ["PYLON_PLUGIN_ID"] = slot.Id,
                 ["PYLON_PLUGIN_DIR"] = slot.Directory,
                 ["PYLON_PLUGIN_DATA_DIR"] = dataDir
-            });
+            }));
 
         try
         {

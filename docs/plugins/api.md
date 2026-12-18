@@ -34,6 +34,8 @@
 | `PYLON_PLUGIN_DATA_DIR` | ○ | ○ | `~/.pylon/plugin-data/<id>/` |
 | `PYLON_PLUGIN_CONFIG` | | ○ | 저장 전 폼 값 (JSON 객체, 값은 모두 문자열) |
 
+부모 프로세스의 환경변수는 그대로 넘어가지 않습니다. 운영에 필요한 값과 `gh`/`glab` 로그인 값만 복사하고, 위 `PYLON_PLUGIN_*`를 더합니다.
+
 데이터 폴더의 파일:
 
 | 파일 | 쓰는 쪽 | 내용 |
