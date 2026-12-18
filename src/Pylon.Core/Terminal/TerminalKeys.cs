@@ -46,9 +46,17 @@ public static class TerminalKeys
     /// <param name="ch">The character the console gave for the key ('\0' when none).</param>
     public static string FromKey(ushort vk, char ch, bool ctrl, bool shift, bool alt, bool agentActive, int osBuild)
     {
-        if (vk == VkReturn && shift && !ctrl && !alt)
+        var isEnter = vk == VkReturn || ch == '\r';
+        if (isEnter && shift && !ctrl && !alt)
         {
             return ShiftEnter(agentActive, osBuild);
+        }
+
+        // Alt+Enter (and host terminals like Windows Terminal whose shift+enter binding sends ESC+CR,
+        // which ConPTY delivers to ReadConsoleInput as VK_RETURN + ALT) must stay ESC+CR instead of submitting.
+        if (isEnter && alt && !ctrl && !shift)
+        {
+            return EscEnter;
         }
 
         return vk switch

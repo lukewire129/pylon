@@ -204,6 +204,31 @@ public sealed partial class TerminalTranscriptBuffer
         return null;
     }
 
+    /// <summary>
+    /// Detects agents that do not set an OSC window title (notably Antigravity CLI / agy)
+    /// from their startup banner or folder-trust prompt.
+    /// </summary>
+    public static AgentType? TryDetectAgentFromOutput(string chunk)
+    {
+        if (string.IsNullOrEmpty(chunk))
+        {
+            return null;
+        }
+
+        if (!chunk.Contains("Antigravity", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var plain = AnsiEscapeRegex().Replace(chunk, string.Empty);
+        if (AgyBannerRegex().IsMatch(plain))
+        {
+            return AgentType.Agy;
+        }
+
+        return null;
+    }
+
     public static bool IsShellResetOscTitle(string chunk)
     {
         if (string.IsNullOrEmpty(chunk))
@@ -288,4 +313,7 @@ public sealed partial class TerminalTranscriptBuffer
 
     [GeneratedRegex(@"\x1B\](?:0|2);([^\x07\x1B]+)(?:\x07|\x1B\\)", RegexOptions.Compiled)]
     private static partial Regex OscWindowTitleRegex();
+
+    [GeneratedRegex(@"Antigravity\s+CLI\s+(?:\d+\.\d+|requires\s+permission)", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
+    private static partial Regex AgyBannerRegex();
 }

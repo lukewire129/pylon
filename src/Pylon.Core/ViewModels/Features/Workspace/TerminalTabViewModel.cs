@@ -67,14 +67,22 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     [NotifyPropertyChangedFor(nameof(AgentType))]
     [NotifyPropertyChangedFor(nameof(HasAgentLogo))]
     [NotifyPropertyChangedFor(nameof(PaneDisplayName))]
+    [NotifyPropertyChangedFor(nameof(UsesEscEnterForShiftEnter))]
     private AgentType? _activeAgentType;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesEscEnterForShiftEnter))]
+    private bool _usesEnhancedKeyboard;
 
     // Screen model of the live output, so a click can be turned into keys for an agent TUI
     // (menu option -> arrows + Enter, prompt line -> caret moves).
     private readonly VtScreenBuffer _screen = new(120, 30);
     private readonly object _screenSync = new();
+    private readonly AgentPresenceTracker _presence = new(AgentPresenceTracker.DefaultPromptResetGracePeriod);
 
     public AgentType? AgentType => ActiveAgentType;
+    public bool UsesEscEnterForShiftEnter =>
+        TerminalKeys.UsesEscEnter(ActiveAgentType) || UsesEnhancedKeyboard;
     public bool HasAgentLogo => ActiveAgentType is Core.Domain.AgentType.Claude
         or Core.Domain.AgentType.Codex
         or Core.Domain.AgentType.Agy;
@@ -133,8 +141,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public event EventHandler? ActiveAgentChanged;
 
     private string? _lastDetectedSessionTitle;
-    private DateTimeOffset _lastAgentActivatedAt = DateTimeOffset.MinValue;
-    private static readonly TimeSpan PromptResetGracePeriod = TimeSpan.FromMilliseconds(800);
 
     public TerminalTabViewModel(
         string tabKey,
@@ -216,7 +222,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         _activeAgentType = DetectInitialAgentType(bot, _agentBadgeOverride, AgentLaunchCommand);
         if (_activeAgentType.HasValue)
         {
-            _lastAgentActivatedAt = DateTimeOffset.UtcNow;
+            _presence.OnHookAgent(_activeAgentType.Value);
         }
 
         if (!isSplitChild)
@@ -294,8 +300,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
     }
 
-    private readonly StringBuilder _typedCommandBuffer = new();
-
     public Task SendRawInputAsync(string data)
     {
         if (_closed || string.IsNullOrEmpty(data))
@@ -308,7 +312,8 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             _dispatcher.Invoke(NotifyPaneFocused);
         }
 
-        TrackTypedAgentCommand(data);
+        _presence.OnInput(data);
+        SyncActiveAgentFromPresence();
         return _session.SendInputAsync(data);
     }
 
@@ -319,7 +324,8 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             return Task.CompletedTask;
         }
 
-        TryApplyDetectedAgentFromCommand(command);
+        _presence.OnLaunchCommand(command);
+        SyncActiveAgentFromPresence();
         return _session.SendCommandAsync(command);
     }
 
@@ -327,10 +333,20 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     {
         if (agentType.HasValue)
         {
-            _lastAgentActivatedAt = DateTimeOffset.UtcNow;
+            _presence.OnHookAgent(agentType.Value);
+        }
+        else
+        {
+            _presence.Reset();
         }
 
-        if (ActiveAgentType == agentType)
+        SyncActiveAgentFromPresence();
+    }
+
+    private void SyncActiveAgentFromPresence()
+    {
+        var tracked = _presence.ActiveAgent;
+        if (ActiveAgentType == tracked)
         {
             return;
         }
@@ -339,7 +355,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         {
             if (!_closed)
             {
-                ActiveAgentType = agentType;
+                ActiveAgentType = tracked;
             }
         });
     }
@@ -357,75 +373,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             return fromBadge;
         }
 
-        return ParseAgentFromCommandLine(launchCommand);
-    }
-
-    private static AgentType? ParseAgentFromCommandLine(string? commandLine)
-    {
-        if (string.IsNullOrWhiteSpace(commandLine))
-        {
-            return null;
-        }
-
-        var trimmed = commandLine.Trim();
-        var spaceIdx = trimmed.IndexOfAny([' ', '\t']);
-        var firstToken = (spaceIdx > 0 ? trimmed[..spaceIdx] : trimmed).Trim('"', '\'').ToLowerInvariant();
-        if (firstToken.EndsWith(".exe", StringComparison.Ordinal) || firstToken.EndsWith(".cmd", StringComparison.Ordinal))
-        {
-            firstToken = firstToken[..^4];
-        }
-
-        return firstToken switch
-        {
-            "claude" => Core.Domain.AgentType.Claude,
-            "codex" => Core.Domain.AgentType.Codex,
-            "agy" or "antigravity" => Core.Domain.AgentType.Agy,
-            _ => null
-        };
-    }
-
-    private void TrackTypedAgentCommand(string data)
-    {
-        // Ignore escape sequences (arrow keys, home/end, etc.) so they don't corrupt the typed buffer.
-        if (data.Contains('\x1b'))
-        {
-            _typedCommandBuffer.Clear();
-            return;
-        }
-
-        foreach (var ch in data)
-        {
-            if (ch is '\r' or '\n')
-            {
-                var line = _typedCommandBuffer.ToString();
-                _typedCommandBuffer.Clear();
-                TryApplyDetectedAgentFromCommand(line);
-            }
-            else if (ch == '\b' || ch == '\x7f')
-            {
-                if (_typedCommandBuffer.Length > 0)
-                {
-                    _typedCommandBuffer.Length--;
-                }
-            }
-            else if (ch == '\x03' || ch == '\t')
-            {
-                _typedCommandBuffer.Clear();
-            }
-            else if (!char.IsControl(ch) && _typedCommandBuffer.Length < 128)
-            {
-                _typedCommandBuffer.Append(ch);
-            }
-        }
-    }
-
-    private void TryApplyDetectedAgentFromCommand(string? commandLine)
-    {
-        var detected = ParseAgentFromCommandLine(commandLine);
-        if (detected.HasValue)
-        {
-            UpdateDetectedAgent(detected.Value);
-        }
+        return AgentPresenceTracker.ParseAgentFromCommandLine(launchCommand);
     }
 
     public void ResizeTerminal(int cols, int rows)
@@ -740,8 +688,10 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     /// <summary>
     /// The user closed this terminal: end its session, unless another window (the TUI, another tab)
     /// still shows the same daemon session. Then only this view lets go and the other keeps working.
+    /// When <paramref name="forceKill"/> is true (a split pane removed from the shared layout), the
+    /// other window is about to drop that pane too, so we kill it directly instead of double-detaching.
     /// </summary>
-    private void EndSessionOnClose()
+    private void EndSessionOnClose(bool forceKill = false)
     {
         if (_session is not DaemonPowerShellSession daemonSession)
         {
@@ -751,8 +701,14 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         _ = Task.Run(async () =>
         {
-            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
-            var info = sessions.FirstOrDefault(s => string.Equals(s.SessionKey, daemonSession.SessionKey, StringComparison.Ordinal));
+            if (forceKill)
+            {
+                daemonSession.Dispose(); // tells the daemon to kill the session
+                return;
+            }
+
+            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(daemonSession.PipeName, timeoutMs: 600);
+            var info = sessions.FirstOrDefault(s => string.Equals(s.SessionKey, daemonSession.SessionKey, StringComparison.OrdinalIgnoreCase));
             if (info is { ClientCount: > 1 })
             {
                 daemonSession.Detach();
@@ -796,9 +752,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
                     {
                         IsSessionRunning = isRunning;
                         ShellName = shellName;
-                        if (daemonActiveAgent.HasValue && !ActiveAgentType.HasValue)
+                        if (daemonActiveAgent.HasValue && !_presence.ActiveAgent.HasValue)
                         {
-                            _lastAgentActivatedAt = DateTimeOffset.UtcNow;
+                            _presence.OnHookAgent(daemonActiveAgent.Value);
                             ActiveAgentType = daemonActiveAgent.Value;
                         }
                     }
@@ -839,39 +795,49 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         DropRestoredTranscriptIfReattached();
         var detectedCwd = _transcript.Append(chunk);
         string? promptCwd;
+        bool enhancedKeyboard;
         lock (_screenSync)
         {
             _screen.Feed(chunk);
             promptCwd = detectedCwd is null ? _screen.ShellPromptFolder() : null;
+            enhancedKeyboard = _screen.UsesEnhancedKeyboard;
         }
 
         var effectiveCwd = detectedCwd ?? promptCwd;
         var detectedTitle = TerminalTranscriptBuffer.TryExtractOscTitle(chunk);
         _hasUnsavedTranscript = true;
 
-        if (!string.IsNullOrWhiteSpace(detectedTitle) &&
-            !string.Equals(detectedTitle, _lastDetectedSessionTitle, StringComparison.Ordinal))
+        _presence.OnOutput(chunk);
+        var trackedAgent = _presence.ActiveAgent;
+        var titleChanged = !string.IsNullOrWhiteSpace(detectedTitle) &&
+            !string.Equals(detectedTitle, _lastDetectedSessionTitle, StringComparison.Ordinal);
+        if (titleChanged)
         {
             _lastDetectedSessionTitle = detectedTitle;
-            var titleAgent = TerminalTranscriptBuffer.TryDetectAgentFromTitle(detectedTitle);
+        }
+
+        if (titleChanged || ActiveAgentType != trackedAgent || UsesEnhancedKeyboard != enhancedKeyboard)
+        {
             _dispatcher.Invoke(() =>
             {
                 if (!_closed)
                 {
-                    if (titleAgent.HasValue)
+                    if (ActiveAgentType != trackedAgent)
                     {
-                        _lastAgentActivatedAt = DateTimeOffset.UtcNow;
-                        ActiveAgentType = titleAgent.Value;
+                        ActiveAgentType = trackedAgent;
                     }
-                    SessionTitleChanged?.Invoke(this, detectedTitle);
+
+                    if (UsesEnhancedKeyboard != enhancedKeyboard)
+                    {
+                        UsesEnhancedKeyboard = enhancedKeyboard;
+                    }
+
+                    if (titleChanged && detectedTitle is not null)
+                    {
+                        SessionTitleChanged?.Invoke(this, detectedTitle);
+                    }
                 }
             });
-        }
-        else if (ActiveAgentType.HasValue &&
-                 (DateTimeOffset.UtcNow - _lastAgentActivatedAt) >= PromptResetGracePeriod &&
-                 (TerminalTranscriptBuffer.IsShellResetOscTitle(chunk) || TerminalTranscriptBuffer.LooksLikePowerShellPrompt(chunk)))
-        {
-            UpdateDetectedAgent(null);
         }
 
         if (!string.IsNullOrWhiteSpace(effectiveCwd) &&

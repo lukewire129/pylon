@@ -261,12 +261,41 @@ public sealed class VtScreenBufferTests
     public void Reset_ForgetsScreenModesAndTitle()
     {
         var b = new VtScreenBuffer(20, 3);
-        b.Feed("\x1b]2;t\x07\x1b[?9001hhello\x1b[?1049h");
+        b.Feed("\x1b]2;t\x07\x1b[?9001h\x1b[>4;2m\x1b[>5uhello\x1b[?1049h");
+        Assert.True(b.UsesEnhancedKeyboard);
         b.Reset();
 
         Assert.Null(b.Title);
         Assert.False(b.IsAlternateScreen);
+        Assert.False(b.UsesEnhancedKeyboard);
         Assert.Equal(string.Empty, b.GetPlainText());
         Assert.DoesNotContain("9001", b.Serialize());
+    }
+
+    [Fact]
+    public void EnhancedKeyboardModes_TrackKittyAndModifyOtherKeys_AndRoundTripInInputModes()
+    {
+        var b = new VtScreenBuffer(40, 5);
+        Assert.False(b.UsesEnhancedKeyboard);
+
+        // agy startup enables modifyOtherKeys=2 and pushes Kitty keyboard flags=5.
+        b.Feed("\x1b[>4;2m\x1b[>5u");
+        Assert.True(b.UsesEnhancedKeyboard);
+        var modes = b.InputModes();
+        Assert.Contains("\x1b[>4;2m", modes);
+        Assert.Contains("\x1b[>5u", modes);
+
+        var copy = new VtScreenBuffer(40, 5);
+        copy.Feed(modes);
+        Assert.True(copy.UsesEnhancedKeyboard);
+
+        // Popping Kitty alone still leaves modifyOtherKeys active until it is reset too.
+        b.Feed("\x1b[<1u");
+        Assert.True(b.UsesEnhancedKeyboard);
+
+        b.Feed("\x1b[>4m");
+        Assert.False(b.UsesEnhancedKeyboard);
+        Assert.DoesNotContain(">4;", b.InputModes());
+        Assert.DoesNotContain(">5u", b.InputModes());
     }
 }

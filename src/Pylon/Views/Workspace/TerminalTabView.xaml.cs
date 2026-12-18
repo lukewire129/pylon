@@ -400,7 +400,9 @@ public partial class TerminalTabView : UserControl
         {
             Dispatcher.Invoke(UpdateInTabSplitLayout);
         }
-        else if (e.PropertyName is nameof(TerminalTabViewModel.CanCloseSelf) or nameof(TerminalTabViewModel.ActiveAgentType))
+        else if (e.PropertyName is nameof(TerminalTabViewModel.CanCloseSelf)
+                 or nameof(TerminalTabViewModel.ActiveAgentType)
+                 or nameof(TerminalTabViewModel.UsesEscEnterForShiftEnter))
         {
             Dispatcher.Invoke(PushPaneState);
         }
@@ -816,7 +818,7 @@ public partial class TerminalTabView : UserControl
             {
                 type = "paneState",
                 canClose = _boundVm?.CanCloseSelf == true,
-                agentActive = Pylon.Core.Terminal.TerminalKeys.UsesEscEnter(_boundVm?.ActiveAgentType)
+                agentActive = _boundVm?.UsesEscEnterForShiftEnter == true
             });
             TerminalWebView.CoreWebView2.PostWebMessageAsJson(payload);
         }
