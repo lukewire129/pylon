@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using Pylon.Core.Scratch;
 using Pylon.Core.Services;
 using Pylon.Core.ViewModels.Shell;
 using Wpf.Ui.Controls;
@@ -42,6 +43,59 @@ public partial class SettingsDialogWindow : FluentWindow
         {
             _shell.SetScratchRoot(dialog.FolderName);
         }
+    }
+
+    private async void OnImportScratchZipClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "백업된 낙서장 ZIP 파일 선택",
+            Filter = "ZIP 백업 파일 (*.zip)|*.zip|모든 파일 (*.*)|*.*",
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _shell.SettingsStatusMessage = await _shell.ImportScratchFromZipAsync(dialog.FileName);
+        }
+    }
+
+    private async void OnImportScratchFolderClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "불러올 낙서 또는 scratch 폴더 선택",
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _shell.SettingsStatusMessage = await _shell.ImportScratchFromDirectoryAsync(dialog.FolderName);
+        }
+    }
+
+    private async void OnExportScratchAllClick(object sender, RoutedEventArgs e)
+    {
+        if (!_shell.HasScratchPads)
+        {
+            _shell.SettingsStatusMessage = "백업할 낙서가 없습니다.";
+            return;
+        }
+
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "낙서장 전체 백업 저장",
+            Filter = "ZIP 압축 파일 (*.zip)|*.zip",
+            DefaultExt = ".zip",
+            FileName = ScratchArchive.BuildBackupFileName()
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _shell.SettingsStatusMessage = await _shell.ExportAllScratchAsync(dialog.FileName);
+        }
+    }
+
+    private void OnOpenScratchRootClick(object sender, RoutedEventArgs e)
+    {
+        _shell.OpenScratchRootFolder();
     }
 
     private void OnOpenSkillFolderClick(object sender, RoutedEventArgs e)

@@ -67,6 +67,17 @@
                             AutomationProperties.Name="새 낙서">
                         <ui:SymbolIcon Symbol="Add20" FontSize="16" />
                     </Button>
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource SidebarIconButtonStyle}"
+                            ToolTip="낙서장 백업 · 불러오기 · 새로고침"
+                            MinWidth="28"
+                            MinHeight="28"
+                            Margin="0,0,2,0"
+                            VerticalAlignment="Center"
+                            Click="OnScratchHeaderMenuClick"
+                            AutomationProperties.Name="낙서장 백업 및 불러오기">
+                        <ui:SymbolIcon Symbol="FolderOpen20" FontSize="15" />
+                    </Button>
                     <Button Style="{StaticResource SidebarItemButtonStyle}"
                             Padding="4,4"
                             MinHeight="28"
@@ -108,7 +119,7 @@
                                 <Button Command="{Binding DataContext.SelectProjectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                         CommandParameter="{Binding Project}"
                                         ContextMenuOpening="OnScratchPadContextMenuOpening"
-                                        ToolTip="클릭: 열기 · 우클릭: 고정/해제"
+                                        ToolTip="클릭: 열기 · 우클릭: 고정/백업"
                                         AutomationProperties.Name="{Binding Project.Name}">
                                     <Button.Style>
                                         <Style TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">

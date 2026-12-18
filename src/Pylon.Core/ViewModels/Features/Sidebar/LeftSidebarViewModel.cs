@@ -368,6 +368,12 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
     public event EventHandler? ScratchCreateRequested;
     public event EventHandler<(ProjectModel Project, string? Name)>? ScratchPinChangeRequested;
+    public event EventHandler<string>? ScratchImportZipRequested;
+    public event EventHandler<string>? ScratchImportFolderRequested;
+    public event EventHandler<string>? ScratchExportAllRequested;
+    public event EventHandler<(ProjectModel Project, string ZipPath)>? ScratchExportPadRequested;
+    public event EventHandler? ScratchRefreshRequested;
+    public event EventHandler? ScratchOpenRootFolderRequested;
 
     [RelayCommand]
     private void NewScratch() => ScratchCreateRequested?.Invoke(this, EventArgs.Empty);
@@ -384,6 +390,24 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     /// <summary>"고정하고 이름 붙이기" (name given) or "고정 해제" (name null) from a scratch item's context menu.</summary>
     public void RequestScratchPinChange(ProjectModel project, string? name)
         => ScratchPinChangeRequested?.Invoke(this, (project, name));
+
+    public void RequestScratchImportZip(string zipPath)
+        => ScratchImportZipRequested?.Invoke(this, zipPath);
+
+    public void RequestScratchImportFolder(string folderPath)
+        => ScratchImportFolderRequested?.Invoke(this, folderPath);
+
+    public void RequestScratchExportAll(string zipPath)
+        => ScratchExportAllRequested?.Invoke(this, zipPath);
+
+    public void RequestScratchExportPad(ProjectModel project, string zipPath)
+        => ScratchExportPadRequested?.Invoke(this, (project, zipPath));
+
+    public void RequestScratchRefresh()
+        => ScratchRefreshRequested?.Invoke(this, EventArgs.Empty);
+
+    public void RequestScratchOpenRootFolder()
+        => ScratchOpenRootFolderRequested?.Invoke(this, EventArgs.Empty);
 
     public event EventHandler<(ProjectModel Project, string BranchName, bool CheckedOut)>? BranchCreated;
     public event EventHandler<string>? StatusNotice;

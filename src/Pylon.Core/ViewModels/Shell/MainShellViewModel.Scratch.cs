@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
@@ -50,12 +51,20 @@ public sealed partial class MainShellViewModel
 
     public string ScratchRootDisplay => ScratchFolder.ResolveRoot(_scratchRootPath);
 
+    public bool HasScratchPads => Sidebar.ScratchPads.Count > 0 || ScratchFolder.Scan(ScratchRootDisplay).Count > 0;
+
     private void InitScratch()
     {
         _scratchRootPath = _workspaceState.InitialUiState?.ScratchRootPath;
         _defaultAgent = NormalizeDefaultAgent(_workspaceState.InitialUiState?.DefaultAgent);
         Sidebar.ScratchCreateRequested += (_, _) => _ = StartNewScratchAsync();
         Sidebar.ScratchPinChangeRequested += (_, args) => ChangeScratchPin(args.Project, args.Name);
+        Sidebar.ScratchImportZipRequested += (_, zipPath) => _ = ImportScratchFromZipAsync(zipPath);
+        Sidebar.ScratchImportFolderRequested += (_, folderPath) => _ = ImportScratchFromDirectoryAsync(folderPath);
+        Sidebar.ScratchExportAllRequested += (_, zipPath) => _ = ExportAllScratchAsync(zipPath);
+        Sidebar.ScratchExportPadRequested += (_, args) => _ = ExportScratchPadAsync(args.Project, args.ZipPath);
+        Sidebar.ScratchRefreshRequested += (_, _) => _ = RefreshScratchAsync();
+        Sidebar.ScratchOpenRootFolderRequested += (_, _) => OpenScratchRootFolder();
     }
 
     public void SetDefaultAgent(string? agentKey)
@@ -105,6 +114,141 @@ public sealed partial class MainShellViewModel
         OnPropertyChanged(nameof(ScratchRootDisplay));
         PersistAppState(force: true);
         _ = SyncScratchAsync();
+    }
+
+    public async Task<string> RefreshScratchAsync()
+    {
+        try
+        {
+            await ScratchWorkspace.SyncAsync(_workspaceState, ScratchRootDisplay);
+            PersistAppState(force: true);
+            var count = _workspaceState.GetAllProjects()
+                .Count(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase));
+            var message = count == 0
+                ? "낙서장 목록을 새로고침했습니다. (낙서 없음)"
+                : $"낙서장 목록을 새로고침했습니다. ({count}개)";
+            StatusMessage = message;
+            return message;
+        }
+        catch (Exception ex)
+        {
+            var error = $"낙서장을 불러오지 못했습니다: {ex.Message}";
+            StatusMessage = error;
+            return error;
+        }
+    }
+
+    public Task<string> ImportScratchFromZipAsync(string zipPath)
+        => ImportScratchCoreAsync(() => ScratchArchive.ImportFromZip(zipPath, ScratchRootDisplay));
+
+    public Task<string> ImportScratchFromDirectoryAsync(string folderPath)
+        => ImportScratchCoreAsync(() => ScratchArchive.ImportFromDirectory(folderPath, ScratchRootDisplay));
+
+    private async Task<string> ImportScratchCoreAsync(Func<ScratchImportResult> importAction)
+    {
+        try
+        {
+            var result = await Task.Run(importAction);
+            if (result.TotalCount == 0)
+            {
+                const string emptyMessage = "선택한 위치에서 낙서(.memory/bot.json)를 찾지 못했습니다.";
+                StatusMessage = emptyMessage;
+                return emptyMessage;
+            }
+
+            await ScratchWorkspace.SyncAsync(_workspaceState, ScratchRootDisplay);
+            _dispatcher.Invoke(() => Sidebar.IsScratchExpanded = true);
+            PersistAppState(force: true);
+
+            string message;
+            if (result.ImportedFolders.Count == 1 && result.ExistingFolders.Count == 0)
+            {
+                var displayName = ScratchFolder.DisplayName(result.ImportedFolders[0]);
+                message = $"낙서를 불러왔습니다: {displayName}";
+            }
+            else if (result.ImportedFolders.Count > 0 && result.ExistingFolders.Count == 0)
+            {
+                message = $"낙서 {result.ImportedFolders.Count}개를 불러왔습니다.";
+            }
+            else if (result.ImportedFolders.Count > 0 && result.ExistingFolders.Count > 0)
+            {
+                message = $"낙서 {result.ImportedFolders.Count}개를 불러오고, 기존 낙서 {result.ExistingFolders.Count}개를 다시 동기화했습니다.";
+            }
+            else
+            {
+                message = $"낙서장 폴더에 있던 낙서 {result.ExistingFolders.Count}개를 불러왔습니다.";
+            }
+
+            StatusMessage = message;
+            return message;
+        }
+        catch (Exception ex)
+        {
+            var error = $"낙서를 불러오지 못했습니다: {ex.Message}";
+            StatusMessage = error;
+            return error;
+        }
+    }
+
+    public async Task<string> ExportAllScratchAsync(string zipPath)
+    {
+        try
+        {
+            var root = ScratchRootDisplay;
+            var result = await Task.Run(() => ScratchArchive.ExportAll(root, zipPath));
+            if (result.ExportedCount == 0)
+            {
+                const string emptyMessage = "백업할 낙서가 없습니다.";
+                StatusMessage = emptyMessage;
+                return emptyMessage;
+            }
+
+            var message = $"낙서 {result.ExportedCount}개를 백업했습니다: {Path.GetFileName(result.ZipPath)}";
+            StatusMessage = message;
+            return message;
+        }
+        catch (Exception ex)
+        {
+            var error = $"낙서장을 백업하지 못했습니다: {ex.Message}";
+            StatusMessage = error;
+            return error;
+        }
+    }
+
+    public async Task<string> ExportScratchPadAsync(ProjectModel project, string zipPath)
+    {
+        try
+        {
+            var result = await Task.Run(() => ScratchArchive.ExportPad(project.RootPath, zipPath));
+            var message = $"낙서 '{project.Name}'을(를) 백업했습니다: {Path.GetFileName(result.ZipPath)}";
+            StatusMessage = message;
+            return message;
+        }
+        catch (Exception ex)
+        {
+            var error = $"낙서를 백업하지 못했습니다: {ex.Message}";
+            StatusMessage = error;
+            return error;
+        }
+    }
+
+    public void OpenScratchRootFolder()
+    {
+        try
+        {
+            var root = ScratchRootDisplay;
+            Directory.CreateDirectory(root);
+            var startInfo = new ProcessStartInfo("explorer.exe")
+            {
+                UseShellExecute = false
+            };
+            startInfo.ArgumentList.Add(root);
+            using var _ = Process.Start(startInfo);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"낙서장 폴더를 열지 못했습니다: {ex.Message}";
+        }
     }
 
     private async Task StartNewScratchAsync()

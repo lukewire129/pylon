@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
@@ -222,5 +223,173 @@ public sealed class ScratchTests : IDisposable
         var resumed = processor.Handle(new AgentHookEventRequest(
             "session_start", "claude", Cwd: folder, SessionId: "s2", IsResume: true, ProjectId: project.Id));
         Assert.Null(resumed.AdditionalContext);
+    }
+
+    [Fact]
+    public async Task ExportAll_AndImportFromZip_RestoresAllPadsAndRegistersImmediately()
+    {
+        var sourceRoot = Path.Combine(_root, "source-scratch");
+        var pinned = ScratchFolder.Create(sourceRoot, new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero), agent: "codex");
+        ScratchFolder.Pin(pinned, "아침비서");
+        File.WriteAllText(ScratchFolder.MemoryPath(pinned, "SOUL.md"), "커스텀 소울");
+        File.WriteAllText(ScratchFolder.MemoryPath(pinned, "MEMORY.md"), "2026-12-01 · 중요 메모");
+        Directory.CreateDirectory(Path.Combine(pinned, "automations"));
+        File.WriteAllText(Path.Combine(pinned, "automations", "daily.md"), "---\nschedule: daily 09:00\n---\n요약");
+
+        var unpinned = ScratchFolder.Create(sourceRoot, new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero), agent: "agy");
+        File.WriteAllText(Path.Combine(unpinned, "notes.txt"), "개인 메모");
+
+        var zipPath = Path.Combine(_root, "backup.zip");
+        var exported = ScratchArchive.ExportAll(sourceRoot, zipPath);
+        Assert.Equal(2, exported.ExportedCount);
+        Assert.True(File.Exists(zipPath));
+
+        var targetRoot = Path.Combine(_root, "target-scratch");
+        var imported = ScratchArchive.ImportFromZip(zipPath, targetRoot);
+        Assert.Equal(2, imported.ImportedFolders.Count);
+        Assert.Empty(imported.ExistingFolders);
+
+        var state = NewState();
+        await ScratchWorkspace.SyncAsync(state, targetRoot);
+
+        var projects = state.GetAllProjects().Where(p => p.GroupId == DefaultProjectGroupIds.Scratch).ToList();
+        Assert.Equal(2, projects.Count);
+        var restoredPinned = Assert.Single(projects, p => p.Name == "아침비서");
+        Assert.True(ScratchFolder.IsPinned(restoredPinned.RootPath));
+        Assert.Equal("codex", ScratchFolder.ReadInfo(restoredPinned.RootPath)?.Agent);
+        Assert.Equal("커스텀 소울", File.ReadAllText(ScratchFolder.MemoryPath(restoredPinned.RootPath, "SOUL.md")));
+        Assert.Equal("2026-12-01 · 중요 메모", File.ReadAllText(ScratchFolder.MemoryPath(restoredPinned.RootPath, "MEMORY.md")));
+        Assert.True(File.Exists(Path.Combine(restoredPinned.RootPath, "automations", "daily.md")));
+
+        var restoredUnpinned = Assert.Single(projects, p => p.Name != "아침비서");
+        Assert.Equal("개인 메모", File.ReadAllText(Path.Combine(restoredUnpinned.RootPath, "notes.txt")));
+    }
+
+    [Fact]
+    public void ExportPad_SavedInsideSourceFolder_ExcludesSelfAndImportsCleanly()
+    {
+        var sourceRoot = Path.Combine(_root, "source-single");
+        var pad = ScratchFolder.Create(sourceRoot, new DateTimeOffset(2026, 12, 3, 8, 0, 0, TimeSpan.Zero));
+        ScratchFolder.Pin(pad, "기획봇");
+        File.WriteAllText(ScratchFolder.MemoryPath(pad, "MEMORY.md"), "단일 백업 메모");
+
+        var zipInsidePad = Path.Combine(pad, "self-backup.zip");
+        var exported = ScratchArchive.ExportPad(pad, zipInsidePad);
+        Assert.Equal(1, exported.ExportedCount);
+        Assert.True(File.Exists(zipInsidePad));
+
+        var targetRoot = Path.Combine(_root, "target-single");
+        var imported = ScratchArchive.Import(zipInsidePad, targetRoot);
+        var restored = Assert.Single(imported.ImportedFolders);
+        Assert.Equal("기획봇", ScratchFolder.DisplayName(restored));
+        Assert.Equal("단일 백업 메모", File.ReadAllText(ScratchFolder.MemoryPath(restored, "MEMORY.md")));
+        Assert.False(File.Exists(Path.Combine(restored, "self-backup.zip")));
+    }
+
+    [Fact]
+    public void ImportFromDirectory_SupportsSinglePad_ScratchRoot_AndNestedBackup()
+    {
+        // 1) Single pad folder
+        var backupA = Path.Combine(_root, "backup-a");
+        var padA = ScratchFolder.Create(backupA, new DateTimeOffset(2026, 12, 1, 1, 0, 0, TimeSpan.Zero));
+        ScratchFolder.Pin(padA, "단일");
+
+        var targetRoot = Path.Combine(_root, "dest");
+        var r1 = ScratchArchive.ImportFromDirectory(padA, targetRoot);
+        Assert.Single(r1.ImportedFolders);
+        Assert.Equal("단일", ScratchFolder.DisplayName(r1.ImportedFolders[0]));
+
+        // 2) Nested backup folder (e.g. old-pc/.pylon/scratch/<pads>)
+        var nestedScratch = Path.Combine(_root, "old-pc", ".pylon", "scratch");
+        var padB = ScratchFolder.Create(nestedScratch, new DateTimeOffset(2026, 12, 2, 1, 0, 0, TimeSpan.Zero));
+        var padC = ScratchFolder.Create(nestedScratch, new DateTimeOffset(2026, 12, 3, 1, 0, 0, TimeSpan.Zero));
+        ScratchFolder.Pin(padB, "백업B");
+        ScratchFolder.Pin(padC, "백업C");
+
+        var r2 = ScratchArchive.ImportFromDirectory(Path.Combine(_root, "old-pc"), targetRoot);
+        Assert.Equal(2, r2.ImportedFolders.Count);
+        Assert.Equal(3, ScratchFolder.Scan(targetRoot).Count);
+    }
+
+    [Fact]
+    public void ImportFromZip_RootLevelPadWithoutWrapperFolder_CreatesTimestampFolder()
+    {
+        var pad = ScratchFolder.Create(Path.Combine(_root, "raw"), new DateTimeOffset(2026, 12, 5, 11, 22, 33, 456, TimeSpan.Zero));
+        ScratchFolder.Pin(pad, "루트압축");
+        File.WriteAllText(ScratchFolder.MemoryPath(pad, "MEMORY.md"), "루트 메모리");
+
+        var zipPath = Path.Combine(_root, "flat.zip");
+        ZipFile.CreateFromDirectory(pad, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+
+        var targetRoot = Path.Combine(_root, "flat-target");
+        var result = ScratchArchive.ImportFromZip(zipPath, targetRoot);
+        var restored = Assert.Single(result.ImportedFolders);
+        Assert.Equal("루트압축", ScratchFolder.DisplayName(restored));
+        Assert.Equal("루트 메모리", File.ReadAllText(ScratchFolder.MemoryPath(restored, "MEMORY.md")));
+        Assert.True(File.Exists(Path.Combine(restored, "CLAUDE.md")));
+    }
+
+    [Fact]
+    public void Import_ConflictingFolderName_AllocatesUniqueSuffix_WithoutOverwriting()
+    {
+        var stamp = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        var existing = ScratchFolder.Create(ScratchRoot, stamp);
+        File.WriteAllText(ScratchFolder.MemoryPath(existing, "MEMORY.md"), "기존 내용");
+
+        var externalRoot = Path.Combine(_root, "external");
+        var incoming = ScratchFolder.Create(externalRoot, stamp);
+        File.WriteAllText(ScratchFolder.MemoryPath(incoming, "MEMORY.md"), "백업 내용");
+
+        var firstImport = ScratchArchive.ImportFromDirectory(incoming, ScratchRoot);
+        var secondImport = ScratchArchive.ImportFromDirectory(incoming, ScratchRoot);
+
+        Assert.Equal("기존 내용", File.ReadAllText(ScratchFolder.MemoryPath(existing, "MEMORY.md")));
+        Assert.EndsWith("-imported", Path.GetFileName(firstImport.ImportedFolders[0]));
+        Assert.EndsWith("-imported-2", Path.GetFileName(secondImport.ImportedFolders[0]));
+        Assert.Equal("백업 내용", File.ReadAllText(ScratchFolder.MemoryPath(firstImport.ImportedFolders[0], "MEMORY.md")));
+    }
+
+    [Fact]
+    public void ImportFromDirectory_AlreadyUnderScratchRoot_DoesNotDuplicate()
+    {
+        var existing = ScratchFolder.Create(ScratchRoot);
+        var result = ScratchArchive.ImportFromDirectory(ScratchRoot, ScratchRoot);
+
+        Assert.Empty(result.ImportedFolders);
+        Assert.Equal([existing], result.ExistingFolders);
+        Assert.Single(ScratchFolder.Scan(ScratchRoot));
+    }
+
+    [Fact]
+    public void ImportFromZip_RejectsZipSlipTraversal()
+    {
+        Directory.CreateDirectory(_root);
+        var maliciousZip = Path.Combine(_root, "evil.zip");
+        using (var archive = ZipFile.Open(maliciousZip, ZipArchiveMode.Create))
+        {
+            var entry = archive.CreateEntry("../../escape.txt");
+            using var writer = new StreamWriter(entry.Open());
+            writer.Write("bad");
+        }
+
+        Assert.Throws<InvalidDataException>(() => ScratchArchive.ImportFromZip(maliciousZip, ScratchRoot));
+    }
+
+    [Fact]
+    public void ExportAll_EmptyRoot_ReturnsZeroWithoutCreatingFile()
+    {
+        var zipPath = Path.Combine(_root, "empty.zip");
+        var result = ScratchArchive.ExportAll(ScratchRoot, zipPath);
+
+        Assert.Equal(0, result.ExportedCount);
+        Assert.False(File.Exists(zipPath));
+    }
+
+    [Fact]
+    public void BuildBackupFileName_FormatsDefaultAndSanitizedPadNames()
+    {
+        var now = new DateTimeOffset(2026, 12, 18, 11, 20, 30, TimeSpan.Zero);
+        Assert.Equal("pylon-scratch-backup-20261218-112030.zip", ScratchArchive.BuildBackupFileName(null, now));
+        Assert.Equal("pylon-scratch-내_봇_1-20261218-112030.zip", ScratchArchive.BuildBackupFileName("내:봇/1", now));
     }
 }

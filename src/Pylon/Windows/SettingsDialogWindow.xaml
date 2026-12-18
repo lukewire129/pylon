@@ -363,28 +363,59 @@
                                 CornerRadius="6"
                                 Padding="12,10"
                                 Margin="0,0,0,12">
-                            <DockPanel>
-                                <ui:Button DockPanel.Dock="Right"
-                                           Content="폴더 선택"
-                                           Appearance="Secondary"
-                                           Padding="12,5"
-                                           FontSize="{StaticResource FontSizeCaption}"
-                                           VerticalAlignment="Center"
-                                           Click="OnPickScratchRootClick"
-                                           AutomationProperties.AutomationId="SettingsPickScratchRootButton" />
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="낙서장 폴더"
-                                               FontSize="{StaticResource FontSizeBody}"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock Text="{Binding ScratchRootDisplay}"
-                                               FontFamily="{DynamicResource MonoFontFamily}"
+                            <StackPanel>
+                                <DockPanel>
+                                    <ui:Button DockPanel.Dock="Right"
+                                               Content="폴더 선택"
+                                               Appearance="Secondary"
+                                               Padding="12,5"
                                                FontSize="{StaticResource FontSizeCaption}"
-                                               Foreground="{DynamicResource TextMutedBrush}"
-                                               TextTrimming="CharacterEllipsis"
-                                               Margin="0,3,12,0" />
-                                </StackPanel>
-                            </DockPanel>
+                                               VerticalAlignment="Center"
+                                               Click="OnPickScratchRootClick"
+                                               AutomationProperties.AutomationId="SettingsPickScratchRootButton" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="낙서장 폴더"
+                                                   FontSize="{StaticResource FontSizeBody}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="{Binding ScratchRootDisplay}"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="0,3,12,0" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <WrapPanel Margin="0,10,0,0">
+                                    <ui:Button Content="ZIP에서 불러오기"
+                                               Appearance="Secondary"
+                                               Padding="10,4"
+                                               Margin="0,0,6,0"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Click="OnImportScratchZipClick"
+                                               AutomationProperties.AutomationId="SettingsImportScratchZipButton" />
+                                    <ui:Button Content="폴더에서 불러오기"
+                                               Appearance="Secondary"
+                                               Padding="10,4"
+                                               Margin="0,0,6,0"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Click="OnImportScratchFolderClick"
+                                               AutomationProperties.AutomationId="SettingsImportScratchFolderButton" />
+                                    <ui:Button Content="전체 백업 (ZIP)"
+                                               Appearance="Secondary"
+                                               Padding="10,4"
+                                               Margin="0,0,6,0"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Click="OnExportScratchAllClick"
+                                               AutomationProperties.AutomationId="SettingsExportScratchAllButton" />
+                                    <ui:Button Content="폴더 열기"
+                                               Appearance="Secondary"
+                                               Padding="10,4"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Click="OnOpenScratchRootClick"
+                                               AutomationProperties.AutomationId="SettingsOpenScratchRootButton" />
+                                </WrapPanel>
+                            </StackPanel>
                         </Border>
 
                         <!-- Section 4: Terminal daemon orphan idle timeout -->

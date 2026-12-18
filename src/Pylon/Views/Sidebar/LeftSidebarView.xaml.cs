@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using Pylon.Core.Automation;
 using Pylon.Core.Domain;
+using Pylon.Core.Scratch;
 using Pylon.Windows;
 using Pylon.Core.ViewModels.Features.Sidebar;
 
@@ -307,19 +308,119 @@ public partial class LeftSidebarView : UserControl
             unpinItem.Click += (_, _) => sidebar.RequestScratchPinChange(project, null);
             menu.Items.Add(unpinItem);
             AddAutomationItems(menu, project);
+        }
+        else
+        {
+            var pinItem = new MenuItem { Header = "고정하고 이름 붙이기" };
+            pinItem.Click += (_, _) =>
+            {
+                var name = ScratchNameDialogWindow.Ask(Window.GetWindow(this), project.Name);
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    sidebar.RequestScratchPinChange(project, name);
+                }
+            };
+            menu.Items.Add(pinItem);
+        }
+
+        menu.Items.Add(new Separator());
+        var exportPadItem = new MenuItem { Header = "이 낙서 백업 (ZIP)..." };
+        exportPadItem.Click += (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "낙서 백업 저장",
+                Filter = "ZIP 압축 파일 (*.zip)|*.zip",
+                DefaultExt = ".zip",
+                FileName = ScratchArchive.BuildBackupFileName(project.Name)
+            };
+            if (dialog.ShowDialog(Window.GetWindow(this)) == true)
+            {
+                sidebar.RequestScratchExportPad(project, dialog.FileName);
+            }
+        };
+        menu.Items.Add(exportPadItem);
+    }
+
+    private void OnScratchHeaderMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || DataContext is not LeftSidebarViewModel sidebar)
+        {
             return;
         }
 
-        var pinItem = new MenuItem { Header = "고정하고 이름 붙이기" };
-        pinItem.Click += (_, _) =>
+        var owner = Window.GetWindow(this);
+        var menu = new ContextMenu
         {
-            var name = ScratchNameDialogWindow.Ask(Window.GetWindow(this), project.Name);
-            if (!string.IsNullOrWhiteSpace(name))
+            PlacementTarget = btn,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+        };
+
+        var importZipItem = new MenuItem { Header = "ZIP 파일에서 불러오기..." };
+        importZipItem.Click += (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
             {
-                sidebar.RequestScratchPinChange(project, name);
+                Title = "백업된 낙서장 ZIP 파일 선택",
+                Filter = "ZIP 백업 파일 (*.zip)|*.zip|모든 파일 (*.*)|*.*",
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(owner) == true)
+            {
+                sidebar.RequestScratchImportZip(dialog.FileName);
             }
         };
-        menu.Items.Add(pinItem);
+        menu.Items.Add(importZipItem);
+
+        var importFolderItem = new MenuItem { Header = "폴더에서 불러오기..." };
+        importFolderItem.Click += (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog
+            {
+                Title = "불러올 낙서 또는 scratch 폴더 선택",
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(owner) == true)
+            {
+                sidebar.RequestScratchImportFolder(dialog.FolderName);
+            }
+        };
+        menu.Items.Add(importFolderItem);
+
+        menu.Items.Add(new Separator());
+
+        var exportAllItem = new MenuItem
+        {
+            Header = "전체 낙서장 백업 (ZIP)...",
+            IsEnabled = sidebar.ScratchPads.Count > 0
+        };
+        exportAllItem.Click += (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "낙서장 전체 백업 저장",
+                Filter = "ZIP 압축 파일 (*.zip)|*.zip",
+                DefaultExt = ".zip",
+                FileName = ScratchArchive.BuildBackupFileName()
+            };
+            if (dialog.ShowDialog(owner) == true)
+            {
+                sidebar.RequestScratchExportAll(dialog.FileName);
+            }
+        };
+        menu.Items.Add(exportAllItem);
+
+        menu.Items.Add(new Separator());
+
+        var openFolderItem = new MenuItem { Header = "낙서장 폴더 열기" };
+        openFolderItem.Click += (_, _) => sidebar.RequestScratchOpenRootFolder();
+        menu.Items.Add(openFolderItem);
+
+        var refreshItem = new MenuItem { Header = "목록 새로고침" };
+        refreshItem.Click += (_, _) => sidebar.RequestScratchRefresh();
+        menu.Items.Add(refreshItem);
+
+        menu.IsOpen = true;
     }
 
     // A pinned pad is a bot: its automations (files in its automations folder) are listed here.
