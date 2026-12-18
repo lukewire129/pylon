@@ -2,7 +2,10 @@ using System.Runtime.CompilerServices;
 using Pylon.Core.Domain;
 using Pylon.Core.Services;
 using Pylon.Core.Workers;
+using Pylon.Core.ViewModels.Features.Inspector;
 using Pylon.Core.ViewModels.Features.Sidebar;
+using Pylon.Core.ViewModels.Features.Workspace;
+using Pylon.Core.ViewModels.Shell;
 
 namespace Pylon.Tests;
 
@@ -323,7 +326,7 @@ public sealed class AgentSessionAndActivityTests
     }
 
     [Fact]
-    public async Task Cleanup_WorktreeSameAsMain_IsRemovedWithoutAsking_WithItsBranch()
+    public async Task Cleanup_WorktreeSameAsMain_AsksFirst_AndRemovesWithItsBranch()
     {
         var (project, worktree, root) = CleanupFixture();
         try
@@ -332,7 +335,7 @@ public sealed class AgentSessionAndActivityTests
             var service = new WorkspaceCleanupService(git);
             var check = await service.CheckWorktreeAsync(worktree, project);
             Assert.True(check.CanProceed);
-            Assert.False(check.AsksFirst); // nothing would be lost
+            Assert.True(check.AsksFirst);
             Assert.True(WorkspaceCleanupService.CheckProject(new ProjectModel("p1", "Alpha", @"C:\repo", "main", "", IsRealPath: true), 0).AsksFirst);
 
             var result = await service.RemoveWorktreeAsync(worktree, project);
@@ -345,6 +348,141 @@ public sealed class AgentSessionAndActivityTests
         finally
         {
             Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ClosingLastTerminalOfWorktree_DoesNotAutoRemoveOrPrompt()
+    {
+        var (project, worktree, root) = CleanupFixture();
+        try
+        {
+            var git = new FakeGitService();
+            var store = new JsonAppStateStore(Path.Combine(root, "state.json"));
+            store.Save(new AppPersistedState(
+                SchemaVersion: AppPersistedState.CurrentSchemaVersion,
+                SavedAt: DateTimeOffset.UtcNow,
+                Bots: [],
+                ProjectGroups: [],
+                Projects: [project],
+                Worktrees: [worktree],
+                Subtasks: [],
+                Works: [],
+                Ui: new AppUiState(AppThemeMode.Dark, null, true, [], null)));
+
+            var dispatcher = new ImmediateUiDispatcher();
+            var api = new FakeLocalApiInfo();
+            var bots = new BotHarnessService(Path.Combine(root, "bots"));
+            var state = new WorkspaceStateService(git, seedData: null, bots, store);
+            var sessions = new FakePowerShellSessionFactory();
+            var shell = new MainShellViewModel(
+                state,
+                api,
+                dispatcher,
+                new LeftSidebarViewModel(state, new FakeFolderPickerService(), bots, git),
+                new WorkspaceTabsViewModel(sessions, dispatcher, new MarkdownRenderService(), api, new FileSystemService()),
+                new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()),
+                gitService: git);
+
+            var confirmCount = 0;
+            var notifyCount = 0;
+            shell.ConfirmWorkspaceCleanup = (_, _) => { confirmCount++; return true; };
+            shell.NotifyWorkspaceCleanup = (_, _) => notifyCount++;
+
+            await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+            // Open a terminal for the worktree and close it (clean / same as main).
+            var wtTab = shell.Workspace.OpenOrFocusWorktreeResumeTerminal(
+                worktree, AgentType.Claude, launchCommand: null, sessionId: null, bot: null, [project], project.RootPath);
+            shell.Workspace.CloseTabByUser(wtTab);
+            await Task.Delay(150);
+
+            Assert.NotNull(state.GetWorktree(worktree.Id));
+            Assert.True(Directory.Exists(worktree.Path));
+            Assert.Empty(git.RemoveWorktreeCalls);
+            Assert.Empty(git.DeleteBranchCalls);
+            Assert.Equal(0, confirmCount);
+            Assert.Equal(0, notifyCount);
+
+            // Also verify unmerged commits in a worktree do not trigger a popup when its last terminal closes.
+            git.CommitsNotInMain = ("main", 2);
+            var wtTab2 = shell.Workspace.OpenOrFocusWorktreeResumeTerminal(
+                worktree, AgentType.Claude, launchCommand: null, sessionId: null, bot: null, [project], project.RootPath);
+            shell.Workspace.CloseTabByUser(wtTab2);
+            await Task.Delay(150);
+
+            Assert.NotNull(state.GetWorktree(worktree.Id));
+            Assert.Empty(git.RemoveWorktreeCalls);
+            Assert.Equal(0, confirmCount);
+            Assert.Equal(0, notifyCount);
+
+            shell.Shutdown();
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task CleanupWorktreeFromMenu_AsksConfirmationFirst_AndRemovesOnlyWhenConfirmed()
+    {
+        var (project, worktree, root) = CleanupFixture();
+        try
+        {
+            var git = new FakeGitService();
+            var store = new JsonAppStateStore(Path.Combine(root, "state.json"));
+            store.Save(new AppPersistedState(
+                SchemaVersion: AppPersistedState.CurrentSchemaVersion,
+                SavedAt: DateTimeOffset.UtcNow,
+                Bots: [],
+                ProjectGroups: [],
+                Projects: [project],
+                Worktrees: [worktree],
+                Subtasks: [],
+                Works: [],
+                Ui: new AppUiState(AppThemeMode.Dark, null, true, [], null)));
+
+            var dispatcher = new ImmediateUiDispatcher();
+            var api = new FakeLocalApiInfo();
+            var bots = new BotHarnessService(Path.Combine(root, "bots"));
+            var state = new WorkspaceStateService(git, seedData: null, bots, store);
+            var sessions = new FakePowerShellSessionFactory();
+            var shell = new MainShellViewModel(
+                state,
+                api,
+                dispatcher,
+                new LeftSidebarViewModel(state, new FakeFolderPickerService(), bots, git),
+                new WorkspaceTabsViewModel(sessions, dispatcher, new MarkdownRenderService(), api, new FileSystemService()),
+                new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()),
+                gitService: git);
+
+            var confirmCount = 0;
+            var confirmAnswer = false;
+            shell.ConfirmWorkspaceCleanup = (_, _) => { confirmCount++; return confirmAnswer; };
+            shell.NotifyWorkspaceCleanup = (_, _) => { };
+
+            await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+            // Declining leaves the worktree untouched.
+            await shell.CleanupWorktreeFromMenuAsync(worktree);
+            Assert.Equal(1, confirmCount);
+            Assert.NotNull(state.GetWorktree(worktree.Id));
+            Assert.Empty(git.RemoveWorktreeCalls);
+
+            // Confirming removes the worktree and branch.
+            confirmAnswer = true;
+            await shell.CleanupWorktreeFromMenuAsync(worktree);
+            Assert.Equal(2, confirmCount);
+            Assert.Null(state.GetWorktree(worktree.Id));
+            Assert.Single(git.RemoveWorktreeCalls);
+            Assert.Single(git.DeleteBranchCalls);
+
+            shell.Shutdown();
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
 
