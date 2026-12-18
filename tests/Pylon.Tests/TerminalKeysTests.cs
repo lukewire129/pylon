@@ -1,4 +1,5 @@
 using Pylon.Core.Domain;
+using Pylon.Core.Services;
 using Pylon.Core.Terminal;
 using Xunit;
 
@@ -92,6 +93,11 @@ public sealed class TerminalKeysTests
         Assert.Equal("\r", TerminalKeys.FromKey(enter, '\r', ctrl: false, shift: false, alt: false, agentActive: true, osBuild: 26100));
         Assert.Equal(TerminalKeys.EscEnter, TerminalKeys.FromKey(enter, '\r', false, shift: true, false, agentActive: true, osBuild: 26100));
         Assert.Equal(TerminalKeys.Win32ShiftEnter, TerminalKeys.FromKey(enter, '\r', false, shift: true, false, agentActive: false, osBuild: 26100));
+        // Alt+Enter (also what ConPTY delivers when a host terminal maps Shift+Enter to ESC+CR) must stay ESC+CR.
+        Assert.Equal(TerminalKeys.EscEnter, TerminalKeys.FromKey(enter, '\r', ctrl: false, shift: false, alt: true, agentActive: true, osBuild: 26100));
+        Assert.Equal(TerminalKeys.EscEnter, TerminalKeys.FromKey(enter, '\r', ctrl: false, shift: false, alt: true, agentActive: false, osBuild: 26100));
+        // IME-synthesized Shift+Enter where vk is 0 but ch is '\r' still maps to ShiftEnter.
+        Assert.Equal(TerminalKeys.EscEnter, TerminalKeys.FromKey(0, '\r', ctrl: false, shift: true, alt: false, agentActive: true, osBuild: 26100));
         // Ctrl+Shift+Enter and Alt+Shift+Enter are not "new line": they stay a plain Enter as before.
         Assert.Equal("\r", TerminalKeys.FromKey(enter, '\r', ctrl: true, shift: true, alt: false, agentActive: true, osBuild: 26100));
     }
@@ -123,5 +129,78 @@ public sealed class TerminalKeysTests
         tracker.OnInput(TerminalKeys.ShiftEnter(agentActive: false, osBuild: 26100));
 
         Assert.Null(tracker.ActiveAgent);
+    }
+
+    [Fact]
+    public void PresenceTracker_DetectsAgyTypedInWin32InputMode_WithKeyUpsAndBackspace()
+    {
+        var tracker = new AgentPresenceTracker();
+        // Simulates xterm.js win32-input-mode typing: 'a', 'g', 'x', Backspace, 'y', Enter (with key-ups and Shift)
+        tracker.OnInput("\x1b[65;30;97;1;0;1_\x1b[65;30;97;0;0;1_");
+        tracker.OnInput("\x1b[71;34;103;1;0;1_\x1b[71;34;103;0;0;1_");
+        tracker.OnInput("\x1b[88;45;120;1;0;1_\x1b[88;45;120;0;0;1_");
+        tracker.OnInput("\x1b[8;14;8;1;0;1_\x1b[8;14;8;0;0;1_");
+        tracker.OnInput("\x1b[16;42;0;1;16;1_\x1b[89;21;89;1;16;1_\x1b[89;21;89;0;16;1_\x1b[16;42;0;0;0;1_");
+        Assert.Null(tracker.ActiveAgent);
+
+        tracker.OnInput("\x1b[13;28;13;1;0;1_\x1b[13;28;13;0;0;1_");
+        Assert.Equal(AgentType.Agy, tracker.ActiveAgent);
+    }
+
+    [Fact]
+    public void PresenceTracker_DetectsAgyFromStartupBanner_AndResetsOnShellTitle()
+    {
+        var now = DateTimeOffset.Parse("2026-12-18T06:00:00Z");
+        var tracker = new AgentPresenceTracker(AgentPresenceTracker.DefaultPromptResetGracePeriod, () => now);
+
+        // Started via Up-Arrow history or Tab completion (no typed command), and agy emits no OSC title.
+        tracker.OnOutput("\x1b[?2004h\x1b[>4;2m\x1b[>5u\r\n      Antigravity CLI 1.6.0\r\n");
+        Assert.Equal(AgentType.Agy, tracker.ActiveAgent);
+
+        // Exiting agy restores the shell's OSC title (even before the prompt chunk arrives).
+        now = now.AddSeconds(2);
+        tracker.OnOutput("\x1b]0;C:\\Program Files\\WindowsApps\\Microsoft.PowerShell\\pwsh.exe\x1b\\");
+        Assert.Null(tracker.ActiveAgent);
+
+        // Replaying an already-exited agy session ending at a shell prompt must not reactivate agy.
+        tracker.OnOutput("Antigravity CLI 1.6.0\r\nPS C:\\repo> ");
+        Assert.Null(tracker.ActiveAgent);
+    }
+
+    [Fact]
+    public async Task TerminalTabViewModel_UsesEscEnter_ForWin32TypedAgy_AndEnhancedKeyboardTuis()
+    {
+        var factory = new FakePowerShellSessionFactory();
+        var tab = new Pylon.Core.ViewModels.Features.Workspace.TerminalTabViewModel(
+            "term:agy-test",
+            "Terminal",
+            Path.GetTempPath(),
+            factory,
+            new ImmediateUiDispatcher(),
+            new Dictionary<string, string>());
+        var session = Assert.Single(factory.CreatedSessions);
+
+        Assert.False(tab.UsesEscEnterForShiftEnter);
+
+        // 1. Typing "agy" + Enter via win32-input-mode (GUI xterm.js path) sets ActiveAgentType and UsesEscEnterForShiftEnter.
+        await tab.SendRawInputAsync("\x1b[65;30;97;1;0;1_\x1b[65;30;97;0;0;1_");
+        await tab.SendRawInputAsync("\x1b[71;34;103;1;0;1_\x1b[71;34;103;0;0;1_");
+        await tab.SendRawInputAsync("\x1b[89;21;121;1;0;1_\x1b[89;21;121;0;0;1_");
+        await tab.SendRawInputAsync("\x1b[13;28;13;1;0;1_\x1b[13;28;13;0;0;1_");
+
+        Assert.Equal(AgentType.Agy, tab.ActiveAgentType);
+        Assert.True(tab.UsesEscEnterForShiftEnter);
+
+        // 2. Even if ActiveAgentType is cleared, an active Kitty/modifyOtherKeys TUI keeps UsesEscEnterForShiftEnter true until exit.
+        tab.UpdateDetectedAgent(null);
+        Assert.False(tab.UsesEscEnterForShiftEnter);
+
+        session.EmitOutput("\x1b[>4;2m\x1b[>5u");
+        Assert.True(tab.UsesEnhancedKeyboard);
+        Assert.True(tab.UsesEscEnterForShiftEnter);
+
+        session.EmitOutput("\x1b[>4m\x1b[<1u");
+        Assert.False(tab.UsesEnhancedKeyboard);
+        Assert.False(tab.UsesEscEnterForShiftEnter);
     }
 }

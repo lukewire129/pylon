@@ -558,6 +558,16 @@ internal static class PylonTuiApp
             };
 
             session.Start();
+            if (!session.WasReattached)
+            {
+                pane.Presence.OnLaunchCommand(startupCommand);
+            }
+            else if (!pane.ActiveAgent.HasValue &&
+                     !string.IsNullOrWhiteSpace(session.InitialActiveAgent) &&
+                     AgentTypeMetadata.TryParseAgentType(session.InitialActiveAgent, out var daemonAgent))
+            {
+                pane.Presence.OnHookAgent(daemonAgent);
+            }
 
             if (!string.IsNullOrWhiteSpace(startupCommand))
             {
@@ -619,6 +629,7 @@ internal static class PylonTuiApp
 
                 if (idleShell)
                 {
+                    pane.Presence.OnLaunchCommand(resumeCommand);
                     await pane.Session.SendInputAsync(resumeCommand + "\r");
                 }
             }
@@ -3206,6 +3217,7 @@ internal static class PylonTuiApp
                     {
                         // Typing returns a scrolled-back card to live output. (No local clear on agent launch:
                         // wiping only our model desyncs it from ConPTY and garbles the agent's first frame.)
+                        bool enhancedKeyboard;
                         lock (renderLock)
                         {
                             if (focusedPane.Buffer.ScrollOffset > 0)
@@ -3213,12 +3225,14 @@ internal static class PylonTuiApp
                                 focusedPane.Buffer.ResetViewport();
                                 dirty = true;
                             }
+
+                            enhancedKeyboard = focusedPane.Buffer.UsesEnhancedKeyboard;
                         }
 
                         var seq = TerminalKeys.FromKey(vk, ch, isCtrl,
                             shift: (ke.dwControlKeyState & Win32Console.SHIFT_PRESSED) != 0,
                             alt: (ke.dwControlKeyState & (Win32Console.LEFT_ALT_PRESSED | Win32Console.RIGHT_ALT_PRESSED)) != 0,
-                            agentActive: TerminalKeys.UsesEscEnter(focusedPane.ActiveAgent));
+                            agentActive: TerminalKeys.UsesEscEnter(focusedPane.ActiveAgent) || enhancedKeyboard);
                         if (!string.IsNullOrEmpty(seq))
                         {
                             var agentBefore = focusedPane.ActiveAgent;

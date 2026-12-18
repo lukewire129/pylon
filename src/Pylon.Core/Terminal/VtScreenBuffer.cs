@@ -83,6 +83,9 @@ public sealed class VtScreenBuffer
     private bool _focusReporting;     // ?1004
     private bool _bracketedPaste;     // ?2004
     private bool _win32Input;         // ?9001
+    private int _modifyOtherKeys;     // CSI > 4 ; level m (0 = off, 1/2 = on)
+    private readonly Stack<int> _kittyKeyboardStack = new();
+    private const int MaxKittyKeyboardStackDepth = 16;
     private int _cursorStyle;         // DECSCUSR (CSI n SP q); 0 = terminal default
 
     private readonly StringBuilder _oscBuf = new();
@@ -113,6 +116,14 @@ public sealed class VtScreenBuffer
     /// <summary>The app asked for mouse reports (DECSET 1000/1002/1003): wheel must be forwarded to it.</summary>
     public bool MouseTrackingEnabled => _mouseX10 || _mouseButtonEvent || _mouseAnyEvent;
     public bool MouseSgrEncoding { get; private set; }
+
+    /// <summary>
+    /// True while a TUI inside the pane has enabled Kitty keyboard protocol (CSI &gt; flags u) or xterm
+    /// modifyOtherKeys (CSI &gt; 4 ; level m). Such TUIs (e.g. agy / bubbletea v2) read VT input where ConPTY
+    /// strips Shift from win32 Shift+Enter, so Shift+Enter must be sent as ESC+CR.
+    /// </summary>
+    public bool UsesEnhancedKeyboard =>
+        (_kittyKeyboardStack.Count > 0 && _kittyKeyboardStack.Peek() != 0) || _modifyOtherKeys > 0;
 
     /// <summary>Lines scrolled back from the live bottom (0 = following live output).</summary>
     public int ScrollOffset { get; private set; }
@@ -453,6 +464,8 @@ public sealed class VtScreenBuffer
         _mouseX10 = _mouseButtonEvent = _mouseAnyEvent = false;
         MouseSgrEncoding = false;
         _appCursorKeys = _focusReporting = _bracketedPaste = _win32Input = false;
+        _modifyOtherKeys = 0;
+        _kittyKeyboardStack.Clear();
         _cursorStyle = 0;
         _oscBuf.Clear();
         Title = null;
@@ -583,6 +596,8 @@ public sealed class VtScreenBuffer
         if (_focusReporting) sb.Append("\x1b[?1004h");
         if (_bracketedPaste) sb.Append("\x1b[?2004h");
         if (_win32Input) sb.Append("\x1b[?9001h");
+        if (_modifyOtherKeys > 0) sb.Append($"\x1b[>4;{_modifyOtherKeys}m");
+        if (_kittyKeyboardStack.Count > 0 && _kittyKeyboardStack.Peek() != 0) sb.Append($"\x1b[>{_kittyKeyboardStack.Peek()}u");
         return sb.ToString();
     }
 
@@ -973,6 +988,20 @@ public sealed class VtScreenBuffer
             return;
         }
 
+        // Kitty keyboard protocol (CSI > flags u / CSI < n u / CSI = flags ; mode u)
+        if (cmd == 'u' && rawParams.Length > 0 && rawParams[0] is '>' or '<' or '=')
+        {
+            ApplyKittyKeyboardMode(rawParams);
+            return;
+        }
+
+        // xterm modifyOtherKeys (CSI > 4 ; level m / CSI > 4 m / CSI > m)
+        if (cmd == 'm' && rawParams.StartsWith('>'))
+        {
+            ApplyModifyOtherKeys(rawParams);
+            return;
+        }
+
         // Other private/intermediate forms (CSI > ... , CSI = ..., CSI ! p ...) don't touch the grid.
         if (rawParams.Length > 0 && (rawParams[0] is '>' or '<' or '=' or '!' || rawParams.Any(c => c is ' ' or '$' or '"' or '\'')))
         {
@@ -1229,6 +1258,74 @@ public sealed class VtScreenBuffer
                 }
             }
         }
+    }
+
+    private void ApplyKittyKeyboardMode(string rawParams)
+    {
+        var op = rawParams[0];
+        var body = rawParams[1..];
+        if (op == '>')
+        {
+            var flags = int.TryParse(body.Split(';')[0], out var parsed) && parsed >= 0 ? parsed : 0;
+            if (_kittyKeyboardStack.Count >= MaxKittyKeyboardStackDepth)
+            {
+                // Drop oldest entry when stack overflows, matching Kitty's ring-buffer behavior.
+                var keep = _kittyKeyboardStack.ToArray();
+                _kittyKeyboardStack.Clear();
+                for (var i = keep.Length - 2; i >= 0; i--)
+                {
+                    _kittyKeyboardStack.Push(keep[i]);
+                }
+            }
+
+            _kittyKeyboardStack.Push(flags);
+        }
+        else if (op == '<')
+        {
+            var count = int.TryParse(body.Split(';')[0], out var parsed) && parsed > 0 ? parsed : 1;
+            for (var i = 0; i < count && _kittyKeyboardStack.Count > 0; i++)
+            {
+                _kittyKeyboardStack.Pop();
+            }
+        }
+        else if (op == '=')
+        {
+            var parts = body.Split(';');
+            var flags = parts.Length > 0 && int.TryParse(parts[0], out var f) && f >= 0 ? f : 0;
+            var mode = parts.Length > 1 && int.TryParse(parts[1], out var m) ? m : 1;
+            var current = _kittyKeyboardStack.Count > 0 ? _kittyKeyboardStack.Pop() : 0;
+            var next = mode switch
+            {
+                2 => current | flags,
+                3 => current & ~flags,
+                _ => flags
+            };
+            _kittyKeyboardStack.Push(next);
+        }
+    }
+
+    private void ApplyModifyOtherKeys(string rawParams)
+    {
+        var body = rawParams[1..];
+        if (string.IsNullOrEmpty(body))
+        {
+            _modifyOtherKeys = 0;
+            return;
+        }
+
+        var parts = body.Split(';');
+        if (!int.TryParse(parts[0], out var resource) || resource != 4)
+        {
+            return;
+        }
+
+        if (parts.Length < 2 || !int.TryParse(parts[1], out var level) || level <= 0)
+        {
+            _modifyOtherKeys = 0;
+            return;
+        }
+
+        _modifyOtherKeys = Math.Min(level, 2);
     }
 
     private void SetPrivateMode(string mode, bool enable)
