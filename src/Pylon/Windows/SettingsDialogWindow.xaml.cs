@@ -13,15 +13,119 @@ namespace Pylon.Windows;
 public partial class SettingsDialogWindow : FluentWindow
 {
     private readonly MainShellViewModel _shell;
+    private readonly MainWindow _owner;
+    private bool _isCheckingUpdate;
 
-    public SettingsDialogWindow(Window owner, MainShellViewModel shell)
+    public SettingsDialogWindow(MainWindow owner, MainShellViewModel shell)
     {
         InitializeComponent();
         Owner = owner;
+        _owner = owner;
         _shell = shell;
         DataContext = shell;
         _shell.PropertyChanged += OnShellPropertyChanged;
         Closed += OnWindowClosed;
+        Loaded += OnWindowLoaded;
+        ShowCurrentVersion();
+        if (_owner.KnownAvailableAppUpdate is { IsUpdateAvailable: true } known)
+        {
+            ShowAvailableUpdate(known);
+        }
+    }
+
+    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= OnWindowLoaded;
+        await CheckForUpdatesAsync();
+    }
+
+    private void ShowCurrentVersion()
+    {
+        SettingsAppVersionText.Text = $"현재 버전 v{_owner.CurrentAppVersion}";
+    }
+
+    private void ShowAvailableUpdate(PylonUpdateCheckResult update)
+    {
+        SettingsAppVersionText.Text = $"현재 버전 v{update.CurrentVersion}";
+        SettingsAppUpdateStatusText.Text = $"새 버전 v{update.TargetVersion}가 있습니다.";
+        SettingsInstallUpdateButton.Visibility = Visibility.Visible;
+    }
+
+    private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        await CheckForUpdatesAsync();
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        if (_isCheckingUpdate)
+        {
+            return;
+        }
+
+        _isCheckingUpdate = true;
+        SettingsCheckUpdateButton.IsEnabled = false;
+        SettingsInstallUpdateButton.IsEnabled = false;
+        SettingsAppUpdateStatusText.Text = "최신 버전을 확인하는 중...";
+        try
+        {
+            var result = await _owner.CheckAppUpdateNowAsync();
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            ShowCurrentVersion();
+            if (!string.IsNullOrWhiteSpace(result.ErrorMessage) && !result.IsUpdateAvailable)
+            {
+                SettingsAppUpdateStatusText.Text = result.ErrorMessage;
+                SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (result.IsUpdateAvailable && !string.IsNullOrWhiteSpace(result.TargetVersion))
+            {
+                ShowAvailableUpdate(result);
+                return;
+            }
+
+            SettingsAppUpdateStatusText.Text = "현재 최신 버전입니다.";
+            SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            if (IsLoaded)
+            {
+                SettingsAppUpdateStatusText.Text = $"업데이트 확인 실패: {ex.Message}";
+            }
+        }
+        finally
+        {
+            _isCheckingUpdate = false;
+            if (IsLoaded)
+            {
+                SettingsCheckUpdateButton.IsEnabled = true;
+                SettingsInstallUpdateButton.IsEnabled = true;
+            }
+        }
+    }
+
+    private async void OnInstallUpdateClick(object sender, RoutedEventArgs e)
+    {
+        SettingsInstallUpdateButton.IsEnabled = false;
+        SettingsCheckUpdateButton.IsEnabled = false;
+        try
+        {
+            await _owner.ApplyAvailableUpdateAsync(this);
+        }
+        finally
+        {
+            if (IsLoaded)
+            {
+                SettingsInstallUpdateButton.IsEnabled = true;
+                SettingsCheckUpdateButton.IsEnabled = true;
+            }
+        }
     }
 
     private void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)

@@ -180,6 +180,56 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                               Padding="0,0,6,0">
                     <StackPanel>
+                        <!-- Section 0: App version and update check -->
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,10"
+                                Margin="0,0,0,18">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center">
+                                    <ui:Button x:Name="SettingsCheckUpdateButton"
+                                               Content="업데이트 확인"
+                                               Appearance="Secondary"
+                                               Padding="12,5"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Margin="0,0,6,0"
+                                               Click="OnCheckUpdateClick"
+                                               AutomationProperties.AutomationId="SettingsCheckUpdateButton" />
+                                    <ui:Button x:Name="SettingsInstallUpdateButton"
+                                               Content="설치"
+                                               Appearance="Primary"
+                                               Padding="12,5"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Visibility="Collapsed"
+                                               Click="OnInstallUpdateClick"
+                                               AutomationProperties.AutomationId="SettingsInstallUpdateButton" />
+                                </StackPanel>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="앱 업데이트"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock x:Name="SettingsAppVersionText"
+                                               Text="현재 버전 확인 중..."
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="0,3,0,0"
+                                               AutomationProperties.AutomationId="SettingsAppVersionText" />
+                                    <TextBlock x:Name="SettingsAppUpdateStatusText"
+                                               Text="최신 버전을 확인하는 중..."
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0"
+                                               AutomationProperties.AutomationId="SettingsAppUpdateStatusText" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <!-- Section 1: Agent Hook Plugins -->
                         <DockPanel Margin="0,0,0,10">
                             <ui:Button DockPanel.Dock="Right"

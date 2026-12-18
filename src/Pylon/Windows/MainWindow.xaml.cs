@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.WorktreeHygiene;
 using Pylon.Core.Services;
@@ -22,6 +23,9 @@ public partial class MainWindow : FluentWindow
     private readonly IPylonUpdateService? _updateService;
     private PylonUpdateCheckResult? _availableUpdate;
     private bool _isUpdating;
+    private bool _isCheckingForAppUpdates;
+    private DispatcherTimer? _appUpdateCheckTimer;
+    private static readonly TimeSpan AppUpdateCheckInterval = TimeSpan.FromMinutes(10);
     private bool _isModalDialogActive;
     private GridLength _savedLeftSidebarWidth = new(272);
     private GridLength _savedRightInspectorWidth = new(320);
@@ -250,8 +254,51 @@ public partial class MainWindow : FluentWindow
         SyncUnifiedTileHost();
         _viewModel.StartDaemonAgentPolling();
         _ = _viewModel.RefreshDaemonStatusAsync();
-        _ = CheckForAppUpdatesInBackgroundAsync();
+        _ = WatchForAppUpdatesAsync();
         _ = PromptDetachedDaemonSessionsAsync();
+    }
+
+    private bool CanCheckForAppUpdates() =>
+        _updateService is not null
+        && _updateService.IsInstalled
+        && !string.IsNullOrWhiteSpace(_updateService.RepoUrl);
+
+    private async Task WatchForAppUpdatesAsync()
+    {
+        await CheckForAppUpdatesInBackgroundAsync();
+        StartAppUpdateWatchIfNeeded();
+    }
+
+    private void StartAppUpdateWatchIfNeeded()
+    {
+        if (_appUpdateCheckTimer is not null
+            || !IsLoaded
+            || !CanCheckForAppUpdates()
+            || _availableUpdate is { IsUpdateAvailable: true })
+        {
+            return;
+        }
+
+        _appUpdateCheckTimer = new DispatcherTimer { Interval = AppUpdateCheckInterval };
+        _appUpdateCheckTimer.Tick += OnAppUpdateCheckTimerTick;
+        _appUpdateCheckTimer.Start();
+    }
+
+    private void StopAppUpdateWatch()
+    {
+        if (_appUpdateCheckTimer is null)
+        {
+            return;
+        }
+
+        _appUpdateCheckTimer.Stop();
+        _appUpdateCheckTimer.Tick -= OnAppUpdateCheckTimerTick;
+        _appUpdateCheckTimer = null;
+    }
+
+    private async void OnAppUpdateCheckTimerTick(object? sender, EventArgs e)
+    {
+        await CheckForAppUpdatesInBackgroundAsync();
     }
 
     private async Task PromptDetachedDaemonSessionsAsync()
@@ -291,32 +338,83 @@ public partial class MainWindow : FluentWindow
 
     private async Task CheckForAppUpdatesInBackgroundAsync()
     {
-        if (_updateService is null || !_updateService.IsInstalled || string.IsNullOrWhiteSpace(_updateService.RepoUrl))
+        if (_isUpdating
+            || _isCheckingForAppUpdates
+            || _availableUpdate is { IsUpdateAvailable: true }
+            || !CanCheckForAppUpdates())
         {
             return;
         }
 
+        _isCheckingForAppUpdates = true;
         try
         {
-            var result = await _updateService.CheckForUpdatesAsync();
+            var result = await _updateService!.CheckForUpdatesAsync();
+            if (!IsLoaded)
+            {
+                return;
+            }
+
             if (result.IsUpdateAvailable && !string.IsNullOrWhiteSpace(result.TargetVersion))
             {
-                _availableUpdate = result;
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    UpdateAvailableText.Text = $"v{result.TargetVersion} 업데이트";
-                    UpdateAvailableButton.ToolTip = $"현재 v{result.CurrentVersion} → v{result.TargetVersion} 업데이트 설치";
-                    UpdateAvailableButton.Visibility = Visibility.Visible;
-                });
+                await RememberAvailableUpdateAsync(result);
             }
         }
         catch
         {
             // Silent background update check: never interrupt user workflow.
         }
+        finally
+        {
+            _isCheckingForAppUpdates = false;
+        }
     }
 
-    private async void OnUpdateAvailableButtonClick(object sender, RoutedEventArgs e)
+    internal string CurrentAppVersion =>
+        _updateService?.CurrentVersion ?? PylonUpdateConfig.GetAssemblyVersionString();
+
+    internal PylonUpdateCheckResult? KnownAvailableAppUpdate => _availableUpdate;
+
+    internal async Task<PylonUpdateCheckResult> CheckAppUpdateNowAsync()
+    {
+        var current = CurrentAppVersion;
+        if (_updateService is null)
+        {
+            return new PylonUpdateCheckResult(false, false, current, null, "업데이트 서비스를 사용할 수 없습니다.");
+        }
+
+        while (_isCheckingForAppUpdates)
+        {
+            await Task.Delay(50);
+        }
+
+        _isCheckingForAppUpdates = true;
+        try
+        {
+            var result = await _updateService.CheckForUpdatesAsync();
+            if (!IsLoaded)
+            {
+                return result;
+            }
+
+            if (result.IsUpdateAvailable && !string.IsNullOrWhiteSpace(result.TargetVersion))
+            {
+                await RememberAvailableUpdateAsync(result);
+            }
+            else if (result.IsSupported && string.IsNullOrWhiteSpace(result.ErrorMessage))
+            {
+                await ClearAvailableUpdateAsync();
+            }
+
+            return result;
+        }
+        finally
+        {
+            _isCheckingForAppUpdates = false;
+        }
+    }
+
+    internal async Task ApplyAvailableUpdateAsync(Window confirmOwner)
     {
         if (_isUpdating || _updateService is null || _availableUpdate is not { IsUpdateAvailable: true, TargetVersion: { } targetVersion } update)
         {
@@ -329,7 +427,7 @@ public partial class MainWindow : FluentWindow
             : string.Empty;
 
         var confirm = System.Windows.MessageBox.Show(
-            this,
+            confirmOwner,
             $"Pylon v{targetVersion}(으)로 업데이트할까요?\n\n" +
             $"현재 버전: v{update.CurrentVersion}\n" +
             "업데이트 적용 전에 ~/.pylon/state.json이 자동 백업되며,\n" +
@@ -375,12 +473,44 @@ public partial class MainWindow : FluentWindow
             UpdateAvailableButton.IsEnabled = true;
             UpdateAvailableText.Text = $"v{targetVersion} 업데이트";
             System.Windows.MessageBox.Show(
-                this,
+                confirmOwner,
                 $"업데이트 중 오류가 발생했습니다.\n\n{ex.Message}",
                 "Pylon 업데이트 실패",
                 System.Windows.MessageBoxButton.OK,
                 System.Windows.MessageBoxImage.Warning);
         }
+    }
+
+    private async Task RememberAvailableUpdateAsync(PylonUpdateCheckResult result)
+    {
+        _availableUpdate = result;
+        StopAppUpdateWatch();
+        await Dispatcher.InvokeAsync(() =>
+        {
+            UpdateAvailableText.Text = $"v{result.TargetVersion} 업데이트";
+            UpdateAvailableButton.ToolTip = $"현재 v{result.CurrentVersion} → v{result.TargetVersion} 업데이트 설치";
+            UpdateAvailableButton.Visibility = Visibility.Visible;
+        });
+    }
+
+    private async Task ClearAvailableUpdateAsync()
+    {
+        if (_isUpdating)
+        {
+            return;
+        }
+
+        _availableUpdate = null;
+        await Dispatcher.InvokeAsync(() =>
+        {
+            UpdateAvailableButton.Visibility = Visibility.Collapsed;
+        });
+        StartAppUpdateWatchIfNeeded();
+    }
+
+    private async void OnUpdateAvailableButtonClick(object sender, RoutedEventArgs e)
+    {
+        await ApplyAvailableUpdateAsync(this);
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
@@ -903,6 +1033,8 @@ public partial class MainWindow : FluentWindow
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        StopAppUpdateWatch();
+
         foreach (var win in _popoutWindows.Values.ToList())
         {
             try { win.Close(); } catch { }
