@@ -516,8 +516,11 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 WorkingDirectory: _options.WorkingDirectory,
                 EnvironmentVariables: new Dictionary<string, string>(_options.EnvironmentVariables, StringComparer.OrdinalIgnoreCase),
                 StartupCommand: _options.StartupCommand,
-                Cols: _options.InitialCols,
-                Rows: _options.InitialRows);
+                // Without a measured size, send none: the daemon then leaves an already running session's
+                // ConPTY at its size instead of bouncing it to a default the view will undo a moment later
+                // (the agent would redraw at the default width and that frame would land garbled in xterm).
+                Cols: InitialSizeOrNull(_options.InitialCols, _requestedCols),
+                Rows: InitialSizeOrNull(_options.InitialRows, _requestedRows));
 
             writer.WriteLine(JsonSerializer.Serialize(attachReq, PylonTerminalDaemonProtocol.JsonOptions));
 
@@ -600,6 +603,10 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
             StartFallbackSession();
         }
     }
+
+    // A size the view already measured wins over the one given at creation; 0 means neither is known.
+    private static int? InitialSizeOrNull(int initial, int requested) =>
+        requested > 0 ? requested : initial > 0 ? initial : null;
 
     private static void DisposeTransientPipe(StreamReader? reader, StreamWriter? writer, NamedPipeClientStream? pipe)
     {

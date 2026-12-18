@@ -10,6 +10,7 @@ internal sealed class FakePowerShellSession : IPowerShellSession
     public bool IsDisposed { get; private set; }
     public bool IsRunning { get; private set; }
     public string ShellDisplayName => "pwsh-fake";
+    public bool WasReattached { get; init; }
 
     public event EventHandler<string>? OutputReceived;
     public event EventHandler<int>? Exited;
@@ -64,9 +65,12 @@ internal sealed class FakePowerShellSessionFactory : IPowerShellSessionFactory
 {
     public List<FakePowerShellSession> CreatedSessions { get; } = [];
 
+    /// <summary>Sessions created from now on act as if they joined a shell the daemon kept running.</summary>
+    public bool ReattachExisting { get; set; }
+
     public IPowerShellSession Create(PowerShellSessionOptions options)
     {
-        var session = new FakePowerShellSession(options);
+        var session = new FakePowerShellSession(options) { WasReattached = ReattachExisting };
         CreatedSessions.Add(session);
         return session;
     }

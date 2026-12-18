@@ -242,6 +242,55 @@ public sealed class WorkspaceSwitchBackTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RestoredTranscript_IsShownOnlyWhenTheShellWasNotKeptRunning(bool daemonKeptShell)
+    {
+        var sessions = new FakePowerShellSessionFactory { ReattachExisting = daemonKeptShell };
+        var restored = new BotSessionState(
+            "bot-1", Environment.CurrentDirectory, "saved history\r\n", null, false, DateTimeOffset.Now);
+        var tab = new TerminalTabViewModel(
+            "pwsh:restore",
+            "Test",
+            Environment.CurrentDirectory,
+            sessions,
+            new ImmediateUiDispatcher(),
+            new Dictionary<string, string>(),
+            restoredSession: restored);
+
+        SpinWait.SpinUntil(() => sessions.CreatedSessions.Count > 0 && sessions.CreatedSessions[0].IsRunning, TimeSpan.FromSeconds(5));
+        var initial = tab.AttachRendererAndTakeInitialOutput();
+
+        // The fake's start banner stands in for the daemon replay: it is always shown, the saved copy only once.
+        Assert.Contains("fake-started", initial);
+        Assert.Equal(!daemonKeptShell, initial.Contains("saved history"));
+        Assert.Equal(!daemonKeptShell, initial.Contains("이전 세션 기록 복원"));
+        tab.OnClosed();
+    }
+
+    [Fact]
+    public void NewTerminal_LeavesTheSizeToTheView_AndRestartKeepsTheMeasuredSize()
+    {
+        var sessions = new FakePowerShellSessionFactory();
+        var tab = new TerminalTabViewModel(
+            "pwsh:size",
+            "Test",
+            Environment.CurrentDirectory,
+            sessions,
+            new ImmediateUiDispatcher(),
+            new Dictionary<string, string>());
+
+        Assert.Equal(0, sessions.CreatedSessions[0].Options.InitialCols);
+        Assert.Equal(0, sessions.CreatedSessions[0].Options.InitialRows);
+
+        tab.ResizeTerminal(87, 23);
+        tab.RestartSession();
+        Assert.Equal(87, sessions.CreatedSessions[^1].Options.InitialCols);
+        Assert.Equal(23, sessions.CreatedSessions[^1].Options.InitialRows);
+        tab.OnClosed();
+    }
+
     [Fact]
     public void ShellPromptAndOscCwd_ExtractPrefixedPowerShellCmdAndOsc7Paths()
     {

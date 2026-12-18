@@ -52,6 +52,14 @@ public sealed partial class TerminalTranscriptBuffer
         }
     }
 
+    public void Clear()
+    {
+        lock (_sync)
+        {
+            _buffer.Clear();
+        }
+    }
+
     public string GetSnapshot()
     {
         lock (_sync)

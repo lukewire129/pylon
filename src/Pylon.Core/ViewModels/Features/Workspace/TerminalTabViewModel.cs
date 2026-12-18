@@ -29,6 +29,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     private const int ReplayMaxChars = 256 * 1024;
     private readonly StringBuilder _replay = new();
     private bool _rendererAttachedBefore;
+    private bool _reattachChecked;
+    private int _lastCols;
+    private int _lastRows;
 
     private string? _restoredTranscript;
     private DateTimeOffset? _restoredActiveAt;
@@ -241,6 +244,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             workingDirectory,
             environmentVariables,
             StartupCommand: AgentLaunchCommand,
+            // The view has not measured itself yet; 0 lets a reattached daemon session keep its size.
+            InitialCols: 0,
+            InitialRows: 0,
             SessionKey: tabKey));
 
         _session.OutputReceived += OnSessionOutput;
@@ -437,6 +443,8 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             return;
         }
 
+        _lastCols = cols;
+        _lastRows = rows;
         _session.Resize(cols, rows);
         lock (_screenSync)
         {
@@ -468,7 +476,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         _session = _sessionFactory.Create(new PowerShellSessionOptions(
             WorkingDirectory,
             _environmentVariables,
-            StartupCommand: AgentLaunchCommand));
+            StartupCommand: AgentLaunchCommand,
+            InitialCols: _lastCols,
+            InitialRows: _lastRows));
         _session.OutputReceived += OnSessionOutput;
         _session.Exited += OnSessionExited;
         StartSession();
@@ -1080,6 +1090,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             return;
         }
 
+        DropRestoredTranscriptIfReattached();
         var detectedCwd = _transcript.Append(chunk);
         string? promptCwd;
         lock (_screenSync)
@@ -1133,6 +1144,37 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         PersistBotSession(force: false);
         EmitOutput(chunk);
+    }
+
+    /// <summary>
+    /// A daemon session that outlived the app replays its own output as the first chunk. The transcript saved
+    /// on the last shutdown is that same output, so showing both prints the history twice, and the raw replay
+    /// (cursor moves, alt-screen) then lands on top of the saved text. Keep only the replay.
+    /// </summary>
+    private void DropRestoredTranscriptIfReattached()
+    {
+        if (_reattachChecked)
+        {
+            return;
+        }
+
+        _reattachChecked = true;
+        if (!_session.WasReattached)
+        {
+            return;
+        }
+
+        lock (_streamSync)
+        {
+            if (_restoredTranscript is null)
+            {
+                return; // already shown: the view attached before the session finished connecting
+            }
+
+            _restoredTranscript = null;
+        }
+
+        _transcript.Clear();
     }
 
     private void OnSessionExited(object? sender, int exitCode)

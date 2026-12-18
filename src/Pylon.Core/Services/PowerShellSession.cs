@@ -29,6 +29,12 @@ public interface IPowerShellSession : IDisposable
     void Resize(int cols, int rows);
     void Restart();
     void Detach() => Dispose();
+
+    /// <summary>
+    /// True when Start joined a shell that was already running (a daemon session that outlived the app).
+    /// Its replay then already holds the earlier output, so a saved transcript must not be shown in front of it.
+    /// </summary>
+    bool WasReattached => false;
 }
 
 public interface IPowerShellSessionFactory
@@ -81,8 +87,9 @@ public sealed class PowerShellSession : IPowerShellSession
     public PowerShellSession(PowerShellSessionOptions options)
     {
         _options = options;
-        _currentCols = ClampCols(options.InitialCols);
-        _currentRows = ClampRows(options.InitialRows);
+        // 0 means "size not known yet" (the view resizes once it has measured itself).
+        _currentCols = ClampCols(options.InitialCols > 0 ? options.InitialCols : 120);
+        _currentRows = ClampRows(options.InitialRows > 0 ? options.InitialRows : 30);
     }
 
     public void Start()
