@@ -199,6 +199,42 @@ public sealed class PylonTerminalDaemonTests
     }
 
     [Fact]
+    public async Task RestartWithTheSameKey_ReplacesTheShell_AndTheOldClientCannotKillTheNewOne()
+    {
+        var pipeName = UniquePipe("restart-key");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        var opts = new PowerShellSessionOptions(Environment.CurrentDirectory, new Dictionary<string, string>(), SessionKey: "ps:restart-me");
+
+        var before = (DaemonPowerShellSession)daemonFactory.Create(opts);
+        before.Start();
+
+        // TerminalTabViewModel.RestartSession: the new session takes the key over and replaces the shell.
+        var after = (DaemonPowerShellSession)daemonFactory.Create(opts with { ReplaceExisting = true });
+        after.Start();
+        Assert.False(after.WasReattached);
+        Assert.Equal(2, factory.CreatedSessions.Count);
+        Assert.Single(factory.CreatedSessions, s => s.WasDisposed);
+
+        // A late "kill" from the old client must not end the shell now running under the key.
+        before.Dispose();
+        await Task.Delay(300);
+        Assert.Single(factory.CreatedSessions, s => !s.WasDisposed);
+        var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+        Assert.Contains(sessions!, s => s.SessionKey == "ps:restart-me" && s.IsRunning);
+
+        after.Dispose();
+        Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
+    [Fact]
     public async Task DaemonSession_DisposeKillsSession_AndIdleServerAutoExitsWhenZeroSessions()
     {
         var pipeName = UniquePipe("idle-exit");

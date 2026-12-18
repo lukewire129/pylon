@@ -74,7 +74,9 @@ public sealed record DaemonClientMessage(
     // multi-line message arrives as one paste instead of one submitted line per newline. Left unset it is
     // chosen by the daemon: pasted when an agent runs in the session, typed otherwise (see the "send" case).
     bool? Submit = null,
-    bool? Paste = null);
+    bool? Paste = null,
+    // "attach_or_create": end a session already running under SessionKey and create a new one (terminal restart).
+    bool? Replace = null);
 
 public sealed record DaemonServerMessage(
     string Type,
@@ -435,6 +437,11 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                         ? $"term:{Guid.NewGuid():N}"
                         : initial.SessionKey.Trim();
 
+                    if (initial.Replace == true && _sessions.TryRemove(key, out var replaced))
+                    {
+                        replaced.Dispose();
+                    }
+
                     var (session, reattached) = GetOrCreateSession(key, initial);
                     attachedSession = session;
                     subscriber = new DaemonClientSubscriber(writer, writeLock);
@@ -532,7 +539,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                                 return;
 
                             case "kill":
-                                KillSession(key);
+                                // Only the session this pipe is attached to: a restart may already have put a new one under the key.
+                                KillSession(key, session);
                                 return;
                         }
                     }
@@ -634,9 +642,12 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         ResetIdleShutdownTimerIfEmpty();
     }
 
-    private void KillSession(string sessionKey)
+    private void KillSession(string sessionKey, ManagedDaemonSession? expected = null)
     {
-        if (_sessions.TryRemove(sessionKey, out var session))
+        var removed = expected is null
+            ? _sessions.TryRemove(sessionKey, out var session)
+            : _sessions.TryRemove(new KeyValuePair<string, ManagedDaemonSession>(sessionKey, session = expected));
+        if (removed && session is not null)
         {
             // A client killed it: the user closed its terminal, which ends the agent running there.
             if (session.ActiveAgent is { } agent)

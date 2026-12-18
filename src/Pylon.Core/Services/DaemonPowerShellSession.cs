@@ -520,7 +520,8 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 // ConPTY at its size instead of bouncing it to a default the view will undo a moment later
                 // (the agent would redraw at the default width and that frame would land garbled in xterm).
                 Cols: InitialSizeOrNull(_options.InitialCols, _requestedCols),
-                Rows: InitialSizeOrNull(_options.InitialRows, _requestedRows));
+                Rows: InitialSizeOrNull(_options.InitialRows, _requestedRows),
+                Replace: _options.ReplaceExisting ? true : null);
 
             writer.WriteLine(JsonSerializer.Serialize(attachReq, PylonTerminalDaemonProtocol.JsonOptions));
 

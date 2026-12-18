@@ -13,7 +13,9 @@ public sealed record PowerShellSessionOptions(
     string? StartupCommand = null,
     int InitialCols = 120,
     int InitialRows = 30,
-    string? SessionKey = null);
+    string? SessionKey = null,
+    // Daemon only: end a shell already running under SessionKey and start a new one instead of joining it.
+    bool ReplaceExisting = false);
 
 public interface IPowerShellSession : IDisposable
 {

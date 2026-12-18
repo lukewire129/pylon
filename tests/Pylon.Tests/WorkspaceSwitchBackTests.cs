@@ -322,6 +322,10 @@ public sealed class WorkspaceSwitchBackTests
         tab.RestartSession();
         Assert.Equal(87, sessions.CreatedSessions[^1].Options.InitialCols);
         Assert.Equal(23, sessions.CreatedSessions[^1].Options.InitialRows);
+
+        // The restarted shell keeps the tab's key, so the tab finds it again after the app restarts.
+        Assert.Equal("pwsh:size", sessions.CreatedSessions[^1].Options.SessionKey);
+        Assert.True(sessions.CreatedSessions[^1].Options.ReplaceExisting);
         tab.OnClosed();
     }
 

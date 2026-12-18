@@ -471,7 +471,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         {
             _session.OutputReceived -= OnSessionOutput;
             _session.Exited -= OnSessionExited;
-            _session.Dispose();
+            // Detach, not Dispose: a daemon "kill" for this key could land after the new session below took
+            // the key over. The new session replaces the old shell itself (ReplaceExisting).
+            _session.Detach();
         }
         catch
         {
@@ -486,7 +488,10 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             _environmentVariables,
             StartupCommand: AgentLaunchCommand,
             InitialCols: _lastCols,
-            InitialRows: _lastRows));
+            InitialRows: _lastRows,
+            // The same key as before, so the terminal is still this tab after the app restarts.
+            SessionKey: TabKey,
+            ReplaceExisting: true));
         _session.OutputReceived += OnSessionOutput;
         _session.Exited += OnSessionExited;
         StartSession();
