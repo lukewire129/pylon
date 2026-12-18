@@ -80,4 +80,12 @@ public sealed class PylonUpdateServiceTests
         Assert.False(result.IsUpdateAvailable);
         Assert.False(string.IsNullOrWhiteSpace(result.ErrorMessage));
     }
+
+    [Fact]
+    public void EnsureInstalledCliOnUserPath_LeavesThePathAloneForADevelopmentBuild()
+    {
+        // The test host has no Velopack sq.version beside it, like a development build of the app or CLI.
+        Assert.False(File.Exists(Path.Combine(AppContext.BaseDirectory, "sq.version")));
+        Assert.False(PylonPathEnvironmentHelper.EnsureInstalledCliOnUserPath());
+    }
 }

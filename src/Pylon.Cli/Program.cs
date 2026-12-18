@@ -30,6 +30,11 @@ if (OperatingSystem.IsWindows())
 
 velopackBuilder.Run();
 
+if (OperatingSystem.IsWindows())
+{
+    PylonPathEnvironmentHelper.EnsureInstalledCliOnUserPath();
+}
+
 var installer = new PylonPluginInstallerService();
 
 var command = args.Length == 0 ? string.Empty : args[0].Trim().ToLowerInvariant().TrimStart('-');

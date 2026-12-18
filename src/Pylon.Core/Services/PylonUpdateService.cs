@@ -415,6 +415,36 @@ public static class PylonPathEnvironmentHelper
         return !string.IsNullOrWhiteSpace(dir) && RemoveDirectoryFromUserPath(dir);
     }
 
+    /// <summary>The installed CLI's folder (%LOCALAPPDATA%\PylonCli\current).</summary>
+    public static string InstalledCliDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PylonCli", "current");
+
+    /// <summary>
+    /// Puts the installed CLI on the user PATH if it is not there. The install hook does this too, but it can fail:
+    /// it runs pylon.exe right after the setup installed the .NET prerequisites, and when one was missing the hook
+    /// died before reaching this code (0x80008096) and the CLI stayed off the PATH for good. Called on every start
+    /// of an installed app or CLI, it repairs that; it only reads the registry when nothing is missing.
+    /// Development builds (no Velopack sq.version next to them) leave the PATH alone.
+    /// </summary>
+    public static bool EnsureInstalledCliOnUserPath()
+    {
+        try
+        {
+            var selfDir = Path.GetDirectoryName(Environment.ProcessPath);
+            if (string.IsNullOrWhiteSpace(selfDir) || !File.Exists(Path.Combine(selfDir, "sq.version")))
+            {
+                return false;
+            }
+
+            var cliDir = InstalledCliDirectory;
+            return File.Exists(Path.Combine(cliDir, "pylon.exe")) && AddDirectoryToUserPath(cliDir);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     [SupportedOSPlatform("windows")]
     private static bool ModifyUserPathWindows(string targetDir, bool add)
     {

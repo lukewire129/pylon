@@ -54,6 +54,8 @@ public partial class App : Application
             })
             .Run();
 
+        PylonPathEnvironmentHelper.EnsureInstalledCliOnUserPath();
+
         var app = new App();
         app.InitializeComponent();
         app.Run();
