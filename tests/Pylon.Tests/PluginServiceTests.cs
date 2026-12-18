@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Pylon.Core.Plugins;
 using Pylon.Core.Plugins.Catalog;
 using Pylon.Core.Services;
@@ -122,6 +123,39 @@ public sealed class PluginServiceTests : IDisposable
         Assert.True(service.SetEnabled("good", false));
         Assert.True(started.Killed);
         Assert.Equal(PluginStatus.Disabled, service.Plugins.Single().Status);
+    }
+
+    [Fact]
+    public void PluginProcessEnvironment_DoesNotInheritUnrelatedParentVariables()
+    {
+        const string secret = "PYLON_TEST_UNRELATED_SECRET";
+        Environment.SetEnvironmentVariable(secret, "should-not-leak");
+        try
+        {
+            WritePlugin("good");
+            var launcher = new FakeLauncher();
+            using var service = CreateService(launcher);
+            service.Refresh();
+            Assert.True(service.SetEnabled("good", true));
+
+            var started = Assert.Single(launcher.Started);
+            Assert.Equal("good", started.Spec.Environment["PYLON_PLUGIN_ID"]);
+            Assert.True(started.Spec.Environment.ContainsKey("PATH"));
+            Assert.False(started.Spec.Environment.ContainsKey(secret));
+
+            var created = PluginProcessEnvironment.Create(new Dictionary<string, string> { ["PYLON_PLUGIN_ID"] = "good" });
+            Assert.False(created.ContainsKey(secret));
+
+            var startInfo = new ProcessStartInfo();
+            startInfo.Environment[secret] = "should-not-leak";
+            PluginProcessEnvironment.Apply(startInfo, created);
+            Assert.False(startInfo.Environment.ContainsKey(secret));
+            Assert.Equal("good", startInfo.Environment["PYLON_PLUGIN_ID"]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(secret, null);
+        }
     }
 
     [Fact]
@@ -304,6 +338,52 @@ public sealed class PluginServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(PluginsDir, "sample", "main.js")));
         Assert.NotNull(PluginInstallMarker.Read(Path.Combine(PluginsDir, "sample")));
         Assert.False(installed.HasUpdate);
+    }
+
+    [Fact]
+    public async Task SidebarViewModel_InstallAndUpdate_AskBeforeChangingFiles()
+    {
+        WriteRemotePlugin("sample");
+        var catalog = CreateCatalog();
+        catalog.Refresh();
+        using var service = CreateService(new FakeLauncher(), catalog: catalog);
+        service.Refresh();
+        using var vm = new PluginSidebarViewModel(service, new ImmediateUiDispatcher());
+        var item = Assert.Single(vm.Catalog);
+
+        PluginInstallPrompt? asked = null;
+        vm.ConfirmInstall = prompt =>
+        {
+            asked = prompt;
+            return false;
+        };
+
+        await vm.InstallCommand.ExecuteAsync(item);
+        Assert.NotNull(asked);
+        Assert.Contains("사용자 권한", asked!.Message);
+        Assert.Contains("github.com/test/plugins", asked.Message);
+        Assert.False(service.Plugins.Single().IsInstalled);
+
+        vm.ConfirmInstall = _ => true;
+        await vm.InstallCommand.ExecuteAsync(item);
+        Assert.True(service.Plugins.Single().IsInstalled);
+
+        WriteRemotePlugin("sample", """{ "pylon": 1, "id": "sample", "version": "1.1.0", "run": { "command": "node", "args": ["main.js"] } }""");
+        catalog.Refresh();
+        service.Refresh();
+        item = Assert.Single(vm.Catalog);
+        Assert.True(item.HasUpdate);
+
+        asked = null;
+        vm.ConfirmInstall = prompt =>
+        {
+            asked = prompt;
+            return false;
+        };
+        await vm.UpdateCommand.ExecuteAsync(item);
+        Assert.NotNull(asked);
+        Assert.Contains("업데이트", asked!.Title);
+        Assert.Equal("1.0.0", service.Plugins.Single().Version);
     }
 
     [Fact]
@@ -559,6 +639,7 @@ public sealed class PluginServiceTests : IDisposable
         Assert.True(result.Succeeded);
         Assert.Equal("a/b", result.Options.Single().Value);
         Assert.Contains("both", runner.Env!["PYLON_PLUGIN_CONFIG"]);
+        Assert.True(runner.Env.ContainsKey("PATH"));
         Assert.False(service.Discover("nope", new Dictionary<string, string>()).Succeeded);
     }
 

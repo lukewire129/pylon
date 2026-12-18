@@ -96,10 +96,7 @@ public sealed class NodePluginDiscoverRunner : IPluginDiscoverRunner
             StandardOutputEncoding = Encoding.UTF8,
         };
         psi.ArgumentList.Add(scriptPath);
-        foreach (var (key, value) in env)
-        {
-            psi.Environment[key] = value;
-        }
+        PluginProcessEnvironment.Apply(psi, env);
 
         try
         {

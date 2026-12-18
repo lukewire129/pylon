@@ -165,7 +165,7 @@ process.on('SIGINT', stop);
 | `PYLON_PLUGIN_DIR` | 플러그인 폴더 (작업 폴더도 여기입니다) |
 | `PYLON_PLUGIN_DATA_DIR` | 이 플러그인의 데이터 폴더 `~/.pylon/plugin-data/<id>/` |
 
-그 밖의 환경변수는 Pylon의 것을 그대로 물려받습니다. 쓰지 않을 값, 특히 토큰류는 시작할 때 지워 두는 것을 권합니다(내장 플러그인은 이름에 `token`·`secret`·`password` 등이 든 변수를 지웁니다).
+그 밖의 환경변수는 Pylon 프로세스 전체를 물려받지 않습니다. `PATH`, 사용자 폴더, 임시 폴더, 프록시·인증서, `gh`/`glab` 로그인에 필요한 값만 넘어갑니다. `PYLON_API_TOKEN` 같은 Pylon 토큰은 넣지 않습니다.
 
 **데이터 폴더의 파일**
 

@@ -50,10 +50,7 @@ public sealed class JobObjectPluginProcessLauncher : IPluginProcessLauncher
             startInfo.ArgumentList.Add(arg);
         }
 
-        foreach (var (key, value) in spec.Environment)
-        {
-            startInfo.Environment[key] = value;
-        }
+        PluginProcessEnvironment.Apply(startInfo, spec.Environment);
 
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) onOutput(e.Data); };
