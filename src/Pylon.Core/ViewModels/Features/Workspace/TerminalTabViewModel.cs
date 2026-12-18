@@ -268,7 +268,15 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
                 _pendingBeforeAttach.Clear();
                 // Strip terminal query sequences on reattach so historical DSR/DA/OSC queries do not
                 // cause xterm.js to send synthetic escape replies into the live PTY input.
-                return (TerminalTranscriptBuffer.StripTerminalQueries(_replay.ToString()), IsReattach: true);
+                // The view resets xterm.js first, and the capped replay may have lost the start where ConPTY
+                // turned on win32-input-mode (or a TUI its mouse / paste modes): put those modes back.
+                string modes;
+                lock (_screenSync)
+                {
+                    modes = _screen.InputModes();
+                }
+
+                return (TerminalTranscriptBuffer.StripTerminalQueries(_replay.ToString()) + modes, IsReattach: true);
             }
 
             _rendererAttachedBefore = true;

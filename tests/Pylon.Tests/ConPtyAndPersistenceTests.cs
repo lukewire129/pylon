@@ -49,6 +49,30 @@ public sealed class ConPtyAndPersistenceTests
         session.Resize(120, 30);
         await session.SendInputAsync("Write-Output (\"BUNDLED_\" + \"OK_7\")\r");
         Assert.Same(marker.Task, await Task.WhenAny(marker.Task, Task.Delay(TimeSpan.FromSeconds(15))));
+
+        // ConPTY asks the terminal for win32-input-mode; terminal.html (xterm.js vtExtensions.win32InputMode)
+        // relies on it to send real key events such as Shift+Enter.
+        lock (output)
+        {
+            Assert.Contains("\x1b[?9001h", output.ToString());
+        }
+
+        // A key event in that form reaches the shell as typed text.
+        var typed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.OutputReceived += (_, _) =>
+        {
+            lock (output)
+            {
+                if (StripAnsi(output.ToString()).Contains("W32KEY_Q", StringComparison.Ordinal))
+                {
+                    typed.TrySetResult();
+                }
+            }
+        };
+        await session.SendInputAsync("Write-Output W32KEY_");
+        await session.SendInputAsync("\x1b[81;16;81;1;16;1_\x1b[81;16;81;0;16;1_"); // Shift+Q press and release
+        await session.SendInputAsync("\r");
+        Assert.Same(typed.Task, await Task.WhenAny(typed.Task, Task.Delay(TimeSpan.FromSeconds(15))));
     }
 
     [Fact]

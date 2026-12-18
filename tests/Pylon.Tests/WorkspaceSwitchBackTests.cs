@@ -195,6 +195,40 @@ public sealed class WorkspaceSwitchBackTests
     }
 
     [Fact]
+    public void ReattachReplay_TurnsWin32InputModeBackOn_EvenWhenTheCappedReplayLostIt()
+    {
+        var sessions = new FakePowerShellSessionFactory();
+        var tab = new TerminalTabViewModel(
+            "pwsh:test",
+            "Test",
+            Environment.CurrentDirectory,
+            sessions,
+            new ImmediateUiDispatcher(),
+            new Dictionary<string, string>());
+
+        SpinWait.SpinUntil(() => sessions.CreatedSessions.Count > 0 && sessions.CreatedSessions[0].IsRunning, TimeSpan.FromSeconds(5));
+        tab.AttachRendererAndTakeInitialOutputWithState();
+
+        // ConPTY turns the mode on once, at startup; enough output later pushes that out of the capped replay.
+        var session = sessions.CreatedSessions[0];
+        session.EmitOutput("\x1b[?9001h\x1b[?1004hPS> ");
+        var line = new string('x', 1023) + "\n";
+        for (var i = 0; i < 300; i++)
+        {
+            session.EmitOutput(line);
+        }
+
+        tab.DetachRenderer();
+        var reattached = tab.AttachRendererAndTakeInitialOutputWithState();
+
+        Assert.True(reattached.IsReattach);
+        Assert.DoesNotContain("PS> ", reattached.Output);
+        Assert.EndsWith("\x1b[?1004h\x1b[?9001h", reattached.Output);
+
+        tab.OnClosed();
+    }
+
+    [Fact]
     public void SplitTerminal_CopiesCurrentPaneWorkingDirectory_AfterCdPromptAndWhenAlreadySplit()
     {
         var root = Directory.CreateTempSubdirectory("pylon-split-cwd-");

@@ -8,14 +8,10 @@
   <style>
     :root {
       --canvas-bg: #0B0B0D;
-      --scroll-thumb: #2D2D35;
-      --scroll-thumb-hover: #454552;
     }
 
     html[data-theme="light"] {
       --canvas-bg: #F8FAFC;
-      --scroll-thumb: #CBD5E1;
-      --scroll-thumb-hover: #94A3B8;
     }
 
     * {
@@ -55,48 +51,20 @@
 
     .xterm-viewport {
       background-color: var(--canvas-bg) !important;
-      scrollbar-width: thin;
-      scrollbar-color: var(--scroll-thumb) transparent;
     }
 
-    .xterm-viewport::-webkit-scrollbar {
-      width: 8px;
-      height: 8px;
-    }
-
-    .xterm-viewport::-webkit-scrollbar-track {
-      background: transparent;
-    }
-
-    .xterm-viewport::-webkit-scrollbar-thumb {
-      background-color: var(--scroll-thumb);
+    /* xterm.js 6 draws its own scrollbar (.xterm-scrollable-element); slider colors come from the theme. */
+    .xterm .xterm-scrollable-element > .xterm-scrollbar > .xterm-slider {
       border-radius: 4px;
-    }
-
-    .xterm-viewport::-webkit-scrollbar-thumb:hover {
-      background-color: var(--scroll-thumb-hover);
-    }
-
-    .xterm-viewport::-webkit-scrollbar-button {
-      display: none;
-      width: 0;
-      height: 0;
     }
 
     /* Hide xterm's GUI scrollbar whenever a fullscreen/mouse-tracking TUI owns scrolling
        (so wheel scrolling inside the TUI and xterm's viewport scrollbar never diverge),
        or when the normal buffer has no scrollback yet. */
-    .xterm.tui-owns-scroll .xterm-viewport,
-    .xterm.enable-mouse-events .xterm-viewport,
-    .xterm.no-scrollback .xterm-viewport {
-      overflow-y: hidden !important;
-      scrollbar-width: none;
-    }
-
-    .xterm.tui-owns-scroll .xterm-viewport::-webkit-scrollbar,
-    .xterm.enable-mouse-events .xterm-viewport::-webkit-scrollbar,
-    .xterm.no-scrollback .xterm-viewport::-webkit-scrollbar {
-      display: none;
+    .xterm.tui-owns-scroll .xterm-scrollable-element > .xterm-scrollbar,
+    .xterm.enable-mouse-events .xterm-scrollable-element > .xterm-scrollbar,
+    .xterm.no-scrollback .xterm-scrollable-element > .xterm-scrollbar {
+      display: none !important;
     }
 
     #copy-toast {
@@ -161,7 +129,10 @@
         brightBlue: '#93C5FD',
         brightMagenta: '#D8B4FE',
         brightCyan: '#7DD3FC',
-        brightWhite: '#FFFFFF'
+        brightWhite: '#FFFFFF',
+        scrollbarSliderBackground: '#2D2D35',
+        scrollbarSliderHoverBackground: '#454552',
+        scrollbarSliderActiveBackground: '#454552'
       };
 
       const LIGHT_THEME = {
@@ -186,7 +157,10 @@
         brightBlue: '#0284C7',
         brightMagenta: '#9333EA',
         brightCyan: '#0891B2',
-        brightWhite: '#1E293B'
+        brightWhite: '#1E293B',
+        scrollbarSliderBackground: '#CBD5E1',
+        scrollbarSliderHoverBackground: '#94A3B8',
+        scrollbarSliderActiveBackground: '#94A3B8'
       };
 
       const queryParams = new URLSearchParams(window.location.search);
@@ -208,6 +182,13 @@
         windowsPty: {
           backend: 'conpty',
           buildNumber: conptyBuildNumber
+        },
+        // Answer the keyboard modes programs ask for, as Windows Terminal does. ConPTY itself asks for
+        // win32-input-mode (CSI ?9001h) at startup: every key then goes down as a real key event with its
+        // modifiers and release, so Shift+Enter reaches the shell and the agents as Shift+Enter.
+        vtExtensions: {
+          win32InputMode: true,
+          kittyKeyboard: true
         },
         // Handle OSC 8 hyperlinks (e.g. Claude Code / Codex / agy links) through the host
         // instead of xterm.js's default confirm("...dangerous") + window.open() popup.
@@ -387,11 +368,21 @@
         return Date.now() - lastCompositionEndAt < 30;
       }
 
-      // Shift+Enter is "\r" in VT like Enter, so xterm would submit the line. Send what the pane reads
-      // as "new line" instead (same sequences as TerminalKeys.cs): ESC+CR for an agent TUI, a real
-      // Shift+Enter key event (win32-input-mode, Windows 11 ConPTY) for the shell.
+      // Shift+Enter is "\r" in plain VT like Enter. Once ConPTY has turned on win32-input-mode, xterm.js
+      // sends the real key event and the shell sees Shift+Enter, so the key is left to xterm.js. Otherwise
+      // (and for an agent TUI, which reads ESC+CR as "new line") send that sequence instead; it matches
+      // TerminalKeys.cs. WIN32_SHIFT_ENTER covers the cases xterm.js cannot: right after an IME syllable is
+      // flushed (the original key event no longer reaches it) and when it has not seen the mode switch.
       const ESC_ENTER = '\x1b\r';
       const WIN32_SHIFT_ENTER = '\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_';
+
+      function win32InputActive() {
+        return Boolean(term.modes && term.modes.win32InputMode);
+      }
+
+      function textareaHasFocus() {
+        return Boolean(term.textarea) && document.activeElement === term.textarea;
+      }
 
       function isShiftEnter(ev) {
         return ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey &&
@@ -405,6 +396,7 @@
 
       function sendShiftEnter(afterComposition) {
         const send = function () {
+          // ConPTY reads the win32 form whenever it is new enough, even if this xterm missed the mode switch.
           postToHost({ type: 'input', data: agentActive || conptyBuildNumber < 22000 ? ESC_ENTER : WIN32_SHIFT_ENTER });
         };
         // A Hangul syllable just flushed or committed on xterm's timer needs to land in the PTY first.
@@ -426,8 +418,12 @@
         postToHost({ type: 'shellAction', action: active ? 'prefixStart' : 'prefixCancel' });
       }
 
+      // A Shift/Ctrl/Alt release in win32-input-mode form (CSI Vk;Sc;Uc;0;Cs;Rc _ with Vk 16/17/18).
+      const MODIFIER_RELEASE = /^\x1b\[(?:16|17|18);\d+;\d+;0;\d+;\d+_$/;
+
       term.onData(function (data) {
-        if (prefixActive || Date.now() < suppressInputUntil) {
+        // The press of Ctrl (for Ctrl+B) already went out; its release must too, or ConPTY keeps Ctrl held.
+        if ((prefixActive || Date.now() < suppressInputUntil) && !MODIFIER_RELEASE.test(data)) {
           return;
         }
         if (suppressDuplicateCompositionText && Date.now() < suppressDuplicateCompositionUntil && data === suppressDuplicateCompositionText) {
@@ -523,6 +519,27 @@
         }
       }
 
+      // In win32-input-mode xterm.js also reports key releases. A key whose press Pylon took for itself
+      // (prefix commands, Shift+Enter for an agent, copy/paste shortcuts) must not send its release either.
+      const swallowedKeyCodes = new Set();
+
+      function swallowKey(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        if (ev.code) {
+          swallowedKeyCodes.add(ev.code);
+        }
+      }
+
+      document.addEventListener('keyup', function (ev) {
+        if (ev.code && swallowedKeyCodes.delete(ev.code)) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          ev.stopImmediatePropagation();
+        }
+      }, true);
+
       // Capture-phase keydown handler intercepts Ctrl+B and prefix commands BEFORE xterm.js & Korean IME.
       document.addEventListener('keydown', function (ev) {
         const key = (ev.key || '').toLowerCase();
@@ -533,9 +550,7 @@
             return;
           }
 
-          ev.preventDefault();
-          ev.stopPropagation();
-          ev.stopImmediatePropagation();
+          swallowKey(ev);
           setPrefixMode(false);
 
           if (code === 'Escape' || (code === 'KeyB' && ev.ctrlKey)) {
@@ -627,9 +642,7 @@
         }
 
         if (ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && (code === 'KeyB' || key === 'b')) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          ev.stopImmediatePropagation();
+          swallowKey(ev);
           setPrefixMode(true);
           return;
         }
@@ -638,28 +651,29 @@
           return;
         }
 
+        const composing = ev.isComposing || ev.keyCode === 229 || imeComposing;
+        // With win32-input-mode on, focus in the terminal and no IME syllable pending, xterm.js sends the
+        // real key event itself; that is what Windows Terminal does and what the shell and agents expect.
+        const nativeKeyPath = win32InputActive() && textareaHasFocus() && !composing;
+
         // Handle Shift+Enter in capture phase so it works even with Korean IME (keyCode === 229)
         // and even if focus drifted off term.textarea.
-        if (isShiftEnter(ev)) {
+        if (isShiftEnter(ev) && (agentActive || !nativeKeyPath)) {
           suppressEnterKeypressUntil = Date.now() + 120;
-          ev.preventDefault();
-          ev.stopPropagation();
-          ev.stopImmediatePropagation();
+          swallowKey(ev);
           const afterComposition = flushImeComposition();
           sendShiftEnter(afterComposition);
           return;
         }
 
         // Handle Escape in capture phase so WebView2/IME never swallow interrupt ESC.
-        if (isPlainEscape(ev)) {
+        if (isPlainEscape(ev) && !nativeKeyPath) {
           if (ev.isComposing || ev.keyCode === 229) {
             setTimeout(function () {
               postToHost({ type: 'input', data: '\x1b' });
             }, 30);
           } else {
-            ev.preventDefault();
-            ev.stopPropagation();
-            ev.stopImmediatePropagation();
+            swallowKey(ev);
             term.focus();
             postToHost({ type: 'input', data: '\x1b' });
           }
@@ -680,8 +694,17 @@
       }, true);
 
       term.attachCustomKeyEventHandler(function (ev) {
-        if (isShiftEnter(ev) || (ev.type === 'keypress' && Date.now() < suppressEnterKeypressUntil && (ev.key === 'Enter' || ev.keyCode === 13))) {
-          // Swallow follow-up keypress/keyup so xterm never emits a stray "\r".
+        const handled = customKeyHandler(ev);
+        if (!handled && ev.type === 'keydown' && ev.code) {
+          swallowedKeyCodes.add(ev.code); // its release must not reach the PTY either (win32-input-mode)
+        }
+        return handled;
+      });
+
+      function customKeyHandler(ev) {
+        if (Date.now() < suppressEnterKeypressUntil &&
+            (isShiftEnter(ev) || (ev.type === 'keypress' && (ev.key === 'Enter' || ev.keyCode === 13)))) {
+          // Pylon already sent Shift+Enter itself: swallow the follow-up keypress/keyup so xterm never emits a stray "\r".
           ev.preventDefault();
           return false;
         }
@@ -731,7 +754,7 @@
         }
 
         return true;
-      });
+      }
 
       // Ctrl+click links: URLs and file paths in the output (VS Code terminal style).
       const URL_RE = /https?:\/\/[^\s"'<>`]+/g;
