@@ -429,6 +429,9 @@ public sealed partial class PluginConfigFieldViewModel : ObservableObject
             || (_scope().TryGetValue(Field.ShowWhenKey, out var current) && string.Equals(current, Field.ShowWhenValue, StringComparison.Ordinal));
 }
 
+/// <summary>Install or update confirmation shown before catalog files are downloaded.</summary>
+public sealed record PluginInstallPrompt(string Title, string Message);
+
 /// <summary>
 /// View model of the sidebar "플러그인" section and of the plugin manager window.
 /// It only talks to <see cref="IPluginService"/>; nothing else in the app depends on it.
@@ -475,6 +478,12 @@ public sealed partial class PluginSidebarViewModel : ObservableObject, IDisposab
 
     /// <summary>Raised when the settings popup should open for the selected plugin (after install, or on [설정]).</summary>
     public event Action<PluginItemViewModel>? SettingsRequested;
+
+    /// <summary>
+    /// Asked before a catalog plugin is installed or updated. Null means the host has no UI
+    /// (tests); the desktop app always sets this and defaults the dialog to No.
+    /// </summary>
+    public Func<PluginInstallPrompt, bool>? ConfirmInstall;
 
     private string? _configKey;
 
@@ -562,6 +571,11 @@ public sealed partial class PluginSidebarViewModel : ObservableObject, IDisposab
             return;
         }
 
+        if (!ConfirmCatalogChange(item, update: false))
+        {
+            return;
+        }
+
         IsInstalling = true;
         Message = string.Empty;
         try
@@ -593,6 +607,11 @@ public sealed partial class PluginSidebarViewModel : ObservableObject, IDisposab
     private async Task UpdateAsync(PluginItemViewModel? item)
     {
         if (item is null || IsInstalling)
+        {
+            return;
+        }
+
+        if (!ConfirmCatalogChange(item, update: true))
         {
             return;
         }
@@ -637,6 +656,25 @@ public sealed partial class PluginSidebarViewModel : ObservableObject, IDisposab
         {
             IsInstalling = false;
         }
+    }
+
+    private bool ConfirmCatalogChange(PluginItemViewModel item, bool update)
+    {
+        if (ConfirmInstall is null)
+        {
+            return true;
+        }
+
+        var source = string.IsNullOrWhiteSpace(item.SourceName) ? "알 수 없는 저장소" : item.SourceName;
+        var action = update ? "업데이트" : "설치";
+        var prompt = new PluginInstallPrompt(
+            $"플러그인 {action}",
+            $"'{item.Name}' 플러그인을 {action}합니다.\n\n" +
+            $"출처: {source}\n" +
+            "이 플러그인은 현재 사용자 권한으로 이 PC에서 코드를 실행할 수 있습니다. " +
+            "파일 읽기·쓰기, 명령 실행, 네트워크 접근이 가능합니다.\n\n" +
+            $"{action}할까요?");
+        return ConfirmInstall(prompt);
     }
 
     [RelayCommand]

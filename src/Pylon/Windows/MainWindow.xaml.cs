@@ -66,6 +66,18 @@ public partial class MainWindow : FluentWindow
         if (App.PluginSidebar is { } pluginSidebar)
         {
             pluginSidebar.PropertyChanged += OnPluginSidebarPropertyChanged;
+            pluginSidebar.ConfirmInstall = prompt =>
+            {
+                var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive && window.IsVisible)
+                    ?? this;
+                return System.Windows.MessageBox.Show(
+                    owner,
+                    prompt.Message,
+                    prompt.Title,
+                    System.Windows.MessageBoxButton.YesNo,
+                    System.Windows.MessageBoxImage.Warning,
+                    System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
+            };
         }
 
         _viewModel.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
@@ -847,6 +859,7 @@ public partial class MainWindow : FluentWindow
         if (App.PluginSidebar is { } pluginSidebar)
         {
             pluginSidebar.PropertyChanged -= OnPluginSidebarPropertyChanged;
+            pluginSidebar.ConfirmInstall = null;
         }
 
         _viewModel.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
