@@ -398,19 +398,32 @@ public sealed class QuickWorkAndCrossRepoDiffTests
         Assert.False(term.SplitPaneTerminal.ShowSplitToolbar);
         Assert.Equal(term.WorkingDirectory, term.SplitPaneTerminal.WorkingDirectory);
 
-        // Splitting again subdivides recursively with a nested vertical split on the existing child
+        // Splitting the first pane again divides that pane, not the last one opened: (term / below) | existingChild
         var existingChild = term.SplitPaneTerminal;
         term.SplitVertical();
-        Assert.Same(existingChild, term.SplitPaneTerminal);
-        Assert.True(existingChild.HasSplitPane);
-        Assert.Equal(WorkspaceSplitOrientation.Vertical, existingChild.SplitPaneOrientation);
-        Assert.NotNull(existingChild.SplitPaneTerminal);
+        var below = term.SplitPaneTerminal!;
+        Assert.NotSame(existingChild, below);
+        Assert.Equal(WorkspaceSplitOrientation.Vertical, term.SplitPaneOrientation);
+        Assert.False(existingChild.HasSplitPane);
+        Assert.Equal([term, below, existingChild], term.AllPanes);
+        Assert.Same(below, term.FindNeighborPane("down"));
+        Assert.Same(existingChild, term.FindNeighborPane("right"));
+        Assert.Same(existingChild, below.FindNeighborPane("right"));
+        Assert.Same(term, existingChild.FindNeighborPane("left"));
+        Assert.Null(term.FindNeighborPane("up"));
 
-        // Close split pane cleans up child and nested descendants
+        // Closing that pane gives its space back to term; the pane on the right is untouched
+        var belowSession = sessionFactory.CreatedSessions[^1];
+        term.CloseSplitPane();
+        Assert.True(belowSession.IsDisposed);
+        Assert.Same(existingChild, term.SplitPaneTerminal);
+        Assert.Equal(WorkspaceSplitOrientation.Horizontal, term.SplitPaneOrientation);
+        Assert.Equal([term, existingChild], term.AllPanes);
+
         term.CloseSplitPane();
         Assert.False(term.HasSplitPane);
         Assert.Null(term.SplitPaneTerminal);
-        Assert.False(existingChild.HasSplitPane);
+        Assert.False(term.IsInMultiPaneTab);
     }
 
     private sealed class CleanupRecordingGitService : IGitService

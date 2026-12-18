@@ -111,9 +111,9 @@ public sealed partial class MainShellViewModel
             return;
         }
 
-        if (tab.SplitPaneTerminal is { } split)
+        foreach (var pane in tab.AllPanes)
         {
-            CollectOpenSessionKeys(split, keys);
+            keys.Add(pane.TabKey);
         }
     }
 

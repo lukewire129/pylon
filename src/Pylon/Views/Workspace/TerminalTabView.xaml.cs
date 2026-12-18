@@ -406,70 +406,9 @@ public partial class TerminalTabView : UserControl
         }
     }
 
+    // Panes are laid out by TerminalPaneLayoutView now; a layout change only means this pane got a new size.
     private void UpdateInTabSplitLayout()
     {
-        if (_boundVm is null || !_boundVm.HasSplitPane)
-        {
-            Grid.SetRow(PrimaryTerminalHost, 0);
-            Grid.SetRowSpan(PrimaryTerminalHost, 3);
-            Grid.SetColumn(PrimaryTerminalHost, 0);
-            Grid.SetColumnSpan(PrimaryTerminalHost, 3);
-
-            PrimaryTerminalCol.Width = new GridLength(1, GridUnitType.Star);
-            SplitTerminalCol.Width = new GridLength(0);
-            PrimaryTerminalRow.Height = new GridLength(1, GridUnitType.Star);
-            SplitTerminalRow.Height = new GridLength(0);
-
-            TerminalVerticalSplitter.Visibility = Visibility.Collapsed;
-            TerminalHorizontalSplitter.Visibility = Visibility.Collapsed;
-            SplitTerminalContainer.Visibility = Visibility.Collapsed;
-            ScheduleFitAfterLayout();
-            return;
-        }
-
-        SplitTerminalContainer.Visibility = Visibility.Visible;
-
-        if (_boundVm.SplitPaneOrientation == WorkspaceSplitOrientation.Vertical)
-        {
-            Grid.SetRow(PrimaryTerminalHost, 0);
-            Grid.SetRowSpan(PrimaryTerminalHost, 1);
-            Grid.SetColumn(PrimaryTerminalHost, 0);
-            Grid.SetColumnSpan(PrimaryTerminalHost, 3);
-
-            Grid.SetRow(SplitTerminalContainer, 2);
-            Grid.SetRowSpan(SplitTerminalContainer, 1);
-            Grid.SetColumn(SplitTerminalContainer, 0);
-            Grid.SetColumnSpan(SplitTerminalContainer, 3);
-
-            PrimaryTerminalCol.Width = new GridLength(1, GridUnitType.Star);
-            SplitTerminalCol.Width = new GridLength(0);
-            PrimaryTerminalRow.Height = new GridLength(1, GridUnitType.Star);
-            SplitTerminalRow.Height = new GridLength(1, GridUnitType.Star);
-
-            TerminalVerticalSplitter.Visibility = Visibility.Collapsed;
-            TerminalHorizontalSplitter.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            Grid.SetRow(PrimaryTerminalHost, 0);
-            Grid.SetRowSpan(PrimaryTerminalHost, 3);
-            Grid.SetColumn(PrimaryTerminalHost, 0);
-            Grid.SetColumnSpan(PrimaryTerminalHost, 1);
-
-            Grid.SetRow(SplitTerminalContainer, 0);
-            Grid.SetRowSpan(SplitTerminalContainer, 3);
-            Grid.SetColumn(SplitTerminalContainer, 2);
-            Grid.SetColumnSpan(SplitTerminalContainer, 1);
-
-            PrimaryTerminalCol.Width = new GridLength(1, GridUnitType.Star);
-            SplitTerminalCol.Width = new GridLength(1, GridUnitType.Star);
-            PrimaryTerminalRow.Height = new GridLength(1, GridUnitType.Star);
-            SplitTerminalRow.Height = new GridLength(0);
-
-            TerminalVerticalSplitter.Visibility = Visibility.Visible;
-            TerminalHorizontalSplitter.Visibility = Visibility.Collapsed;
-        }
-
         ScheduleFitAfterLayout();
     }
 

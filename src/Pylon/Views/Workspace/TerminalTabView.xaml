@@ -6,7 +6,7 @@
              Background="{DynamicResource AppCanvasBrush}">
     <Border Background="{DynamicResource AppCanvasBrush}" Padding="0">
 
-        <!-- Terminal Split Host (Primary Card + Optional Recursive In-Tab Split Child Terminal) -->
+        <!-- One pane. TerminalPaneLayoutView places the panes of a tab side by side. -->
         <Grid Background="{DynamicResource AppCanvasBrush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="PrimaryTerminalCol" Width="*" />
@@ -175,38 +175,6 @@
                 </Grid>
             </Border>
 
-            <GridSplitter x:Name="TerminalVerticalSplitter"
-                          Grid.Row="0"
-                          Grid.RowSpan="3"
-                          Grid.Column="1"
-                          Width="6"
-                          ResizeDirection="Columns"
-                          HorizontalAlignment="Center"
-                          VerticalAlignment="Stretch"
-                          Background="Transparent"
-                          Visibility="Collapsed" />
-
-            <GridSplitter x:Name="TerminalHorizontalSplitter"
-                          Grid.Row="1"
-                          Grid.Column="0"
-                          Grid.ColumnSpan="3"
-                          Height="6"
-                          ResizeDirection="Rows"
-                          HorizontalAlignment="Stretch"
-                          VerticalAlignment="Center"
-                          Background="Transparent"
-                          Visibility="Collapsed" />
-
-            <Border x:Name="SplitTerminalContainer"
-                    Grid.Row="0"
-                    Grid.RowSpan="3"
-                    Grid.Column="2"
-                    Visibility="Collapsed"
-                    Background="{DynamicResource AppCanvasBrush}"
-                    BorderThickness="0">
-                <ContentControl x:Name="SplitTerminalContent"
-                                Content="{Binding SplitPaneTerminal}" />
-            </Border>
         </Grid>
     </Border>
 </UserControl>

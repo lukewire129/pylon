@@ -263,9 +263,10 @@ public sealed class WorkspaceSwitchBackTests
             sessions.CreatedSessions[1].EmitOutput($"\x1b]7;file://localhost{osc7Path}\x07");
             Assert.Equal(subB, child1.WorkingDirectory);
 
-            // Splitting again from the front pane (`tab`, still at subA) must inherit subA, not child1's subB.
+            // Splitting again from the front pane (`tab`, still at subA) splits that pane and inherits subA, not child1's subB.
             tab.SplitVertical();
-            var child2 = Assert.IsType<TerminalTabViewModel>(child1.SplitPaneTerminal);
+            var child2 = Assert.IsType<TerminalTabViewModel>(tab.SplitPaneTerminal);
+            Assert.NotSame(child1, child2);
             Assert.Equal(subA, child2.WorkingDirectory);
 
             tab.OnClosed();

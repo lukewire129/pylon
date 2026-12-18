@@ -614,31 +614,13 @@ public partial class MainWindow : FluentWindow
     {
         _viewModel.SetPrefixModeActive(false);
 
-        // 1. If the active terminal tab has internal split panes along the requested axis, step within it first.
-        if (_viewModel.Workspace.ActiveTab is TerminalTabViewModel activeTerm && activeTerm.HasSplitPane)
+        // 1. If the active terminal tab has a pane beside the focused one in that direction, step within it first.
+        if (_viewModel.Workspace.ActiveTab is TerminalTabViewModel activeTerm && activeTerm.IsInMultiPaneTab &&
+            (activeTerm.FocusedPane ?? activeTerm).FindNeighborPane(direction) is { } neighborPane)
         {
-            var isAxisMatch =
-                (activeTerm.SplitPaneOrientation == WorkspaceSplitOrientation.Horizontal && direction is "left" or "right") ||
-                (activeTerm.SplitPaneOrientation == WorkspaceSplitOrientation.Vertical && direction is "up" or "down");
-
-            if (isAxisMatch)
-            {
-                var panes = new List<TerminalTabViewModel>();
-                for (var cur = activeTerm.RootTab; cur is not null; cur = cur.SplitPaneTerminal)
-                {
-                    panes.Add(cur);
-                }
-                var curIdx = panes.IndexOf(activeTerm.FocusedPane ?? activeTerm);
-                if (curIdx < 0) curIdx = 0;
-                var delta = direction is "left" or "up" ? -1 : 1;
-                var nextIdx = curIdx + delta;
-                if (nextIdx >= 0 && nextIdx < panes.Count)
-                {
-                    activeTerm.SetFocusedPane(panes[nextIdx]);
-                    panes[nextIdx].RequestTerminalFocus();
-                    return;
-                }
-            }
+            activeTerm.SetFocusedPane(neighborPane);
+            neighborPane.RequestTerminalFocus();
+            return;
         }
 
         // 2. Spatial lookup across all visible unified tile leaves using their real screen bounds.
@@ -941,7 +923,7 @@ public partial class MainWindow : FluentWindow
         Window? sourcePopoutWindow = null;
         var detachedOri = WorkspaceSplitOrientation.Horizontal;
 
-        if (tab is TerminalTabViewModel termPane && (termPane.IsSplitChild || termPane.HasSplitPane))
+        if (tab is TerminalTabViewModel termPane && termPane.IsInMultiPaneTab)
         {
             var (parent, _, ori, wasRootWithChild) = termPane.DetachSelfForPopout();
             detachedTermParent = parent;
@@ -1311,7 +1293,7 @@ public partial class MainWindow : FluentWindow
         WorkspaceSplitOrientation detachedPaneOrientation = WorkspaceSplitOrientation.Horizontal;
         var detachedSinglePane = false;
 
-        if (tab is TerminalTabViewModel termPane && (termPane.IsSplitChild || termPane.HasSplitPane))
+        if (tab is TerminalTabViewModel termPane && termPane.IsInMultiPaneTab)
         {
             var (parent, _, ori, _) = termPane.DetachSelfForPopout();
             detachedTermParent = parent;

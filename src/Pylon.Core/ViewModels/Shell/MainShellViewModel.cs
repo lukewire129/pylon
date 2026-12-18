@@ -1786,7 +1786,15 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                     break;
             }
 
-            if (restoredTerminal is not null && entry.HasTerminalSplit)
+            var layoutRestored = restoredTerminal is not null && entry.TerminalLayout is { } savedLayout &&
+                restoredTerminal.RestoreLayout(
+                    savedLayout,
+                    dir => WorkspacePath.IsSame(dir, restoredTerminal.WorkingDirectory)
+                        ? (null, null)
+                        : ResolveResumeCommandForDirectory(dir),
+                    entry.TabKey);
+
+            if (restoredTerminal is not null && !layoutRestored && entry.HasTerminalSplit)
             {
                 var termSplitOrientation = Enum.TryParse<WorkspaceSplitOrientation>(
                     entry.TerminalSplitOrientation,

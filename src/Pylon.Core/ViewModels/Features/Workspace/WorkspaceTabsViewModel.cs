@@ -1841,6 +1841,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                 var hasTermSplit = termTab.HasSplitPane;
                 var termSplitOrientation = hasTermSplit ? termTab.SplitPaneOrientation.ToString() : null;
                 var termSplitWorkDir = termTab.SplitPaneTerminal?.WorkingDirectory;
+                var termLayout = termTab.IsInMultiPaneTab ? termTab.CaptureLayout() : null;
 
                 if (termTab.IsAgentTerminal && !string.IsNullOrWhiteSpace(termTab.BotId))
                 {
@@ -1854,7 +1855,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                         IsInSplitPane: isInSplitPane,
                         HasTerminalSplit: hasTermSplit,
                         TerminalSplitOrientation: termSplitOrientation,
-                        TerminalSplitWorkingDirectory: termSplitWorkDir));
+                        TerminalSplitWorkingDirectory: termSplitWorkDir,
+                        TerminalLayout: termLayout));
                 }
                 else
                 {
@@ -1867,7 +1869,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                         IsInSplitPane: isInSplitPane,
                         HasTerminalSplit: hasTermSplit,
                         TerminalSplitOrientation: termSplitOrientation,
-                        TerminalSplitWorkingDirectory: termSplitWorkDir));
+                        TerminalSplitWorkingDirectory: termSplitWorkDir,
+                        TerminalLayout: termLayout));
                 }
             }
             else if (tab is WorkGraphTabViewModel graphTab)

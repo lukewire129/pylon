@@ -114,27 +114,12 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSplitPane))]
-    [NotifyPropertyChangedFor(nameof(CanCloseSelf))]
-    [NotifyPropertyChangedFor(nameof(ShowFocusedBorder))]
-    private TerminalTabViewModel? _splitPaneTerminal;
-
-    [ObservableProperty]
-    private WorkspaceSplitOrientation _splitPaneOrientation = WorkspaceSplitOrientation.Horizontal;
-
-    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowFocusedBorder))]
     private bool _isPaneFocused = true;
 
-    public TerminalTabViewModel? ParentPane { get; private set; }
     public TerminalTabViewModel RootTab { get; private set; }
     public TerminalTabViewModel? FocusedPane { get; private set; }
-
-    public bool HasSplitPane => SplitPaneTerminal is not null;
-    public bool IsSplitChild { get; private set; }
-    public bool ShowSplitToolbar => !IsSplitChild;
     public bool CanCloseSelf => true;
-    public bool ShowFocusedBorder => IsPaneFocused && RootTab.HasSplitPane;
 
     public event EventHandler<string>? OutputChunkReceived;
     public event EventHandler<string>? WorkingDirectoryChanged;
@@ -191,10 +176,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         _persistGlobalSession = persistGlobalSession;
         _workingDirectory = workingDirectory;
         InitialWorkingDirectory = workingDirectory;
-        IsSplitChild = isSplitChild;
-        ParentPane = parentPane;
         RootTab = rootTab ?? this;
-        if (!isSplitChild)
+        _paneLayout = TerminalPaneNode.Leaf(this);
+        if (ReferenceEquals(RootTab, this))
         {
             FocusedPane = this;
         }
@@ -496,7 +480,13 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         _session.Exited += OnSessionExited;
         StartSession();
 
-        SplitPaneTerminal?.RestartSession();
+        if (!IsSplitChild)
+        {
+            foreach (var pane in OtherPanes())
+            {
+                pane.RestartSession();
+            }
+        }
     }
 
     public void UpdateAgentSession(string? sessionId, bool resumeOnReopen = true)
@@ -681,215 +671,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         return null;
     }
 
-    private IEnumerable<TerminalTabViewModel> EnumeratePanes()
-    {
-        var current = this;
-        while (current is not null)
-        {
-            yield return current;
-            current = current.SplitPaneTerminal;
-        }
-    }
-
-    private void RefreshAllPaneStates()
-    {
-        foreach (var pane in RootTab.EnumeratePanes())
-        {
-            pane.OnPropertyChanged(nameof(ShowFocusedBorder));
-            pane.OnPropertyChanged(nameof(CanCloseSelf));
-        }
-    }
-
-    [RelayCommand]
-    public void SplitHorizontal()
-    {
-        OpenOrSwitchSplitPane(WorkspaceSplitOrientation.Horizontal);
-    }
-
-    [RelayCommand]
-    public void SplitVertical()
-    {
-        OpenOrSwitchSplitPane(WorkspaceSplitOrientation.Vertical);
-    }
-
-    [RelayCommand]
-    public void CloseCurrentPane()
-    {
-        if (IsSplitChild && ParentPane is not null)
-        {
-            ParentPane.CloseDirectChildPane(promoteGrandChild: true);
-            return;
-        }
-
-        if (SplitPaneTerminal is not null)
-        {
-            var nextRoot = SplitPaneTerminal;
-            SplitPaneTerminal = null;
-            nextRoot.PromoteToRoot();
-            PromoteChildToRootRequested?.Invoke(this, nextRoot);
-            CloseSelfOnly();
-            return;
-        }
-
-        // Closing ends the session, agent included, the same as the tab's close button.
-        RequestTabNavigation("closeTab");
-    }
-
-    public (TerminalTabViewModel? Parent, TerminalTabViewModel? NextChild, WorkspaceSplitOrientation Orientation, bool WasRootWithChild) DetachSelfForPopout()
-    {
-        var orientation = SplitPaneOrientation;
-        if (IsSplitChild && ParentPane is not null)
-        {
-            var parent = ParentPane;
-            var grandChild = SplitPaneTerminal;
-            var parentOrientation = parent.SplitPaneOrientation;
-            SplitPaneTerminal = null;
-            ParentPane = null;
-
-            if (grandChild is not null)
-            {
-                grandChild.ParentPane = parent;
-                parent.SplitPaneTerminal = grandChild;
-            }
-            else
-            {
-                parent.SplitPaneTerminal = null;
-            }
-
-            IsSplitChild = false;
-            RootTab = this;
-            SetFocusedPane(this);
-            parent.RootTab.SetFocusedPane(grandChild ?? parent);
-            parent.RootTab.RefreshAllPaneStates();
-            parent.RootTab.SplitPaneChanged?.Invoke(parent.RootTab, EventArgs.Empty);
-            RefreshAllPaneStates();
-            return (parent, grandChild, parentOrientation, false);
-        }
-
-        if (SplitPaneTerminal is not null)
-        {
-            var nextRoot = SplitPaneTerminal;
-            SplitPaneTerminal = null;
-            nextRoot.PromoteToRoot();
-            PromoteChildToRootRequested?.Invoke(this, nextRoot);
-            IsSplitChild = false;
-            ParentPane = null;
-            RootTab = this;
-            SetFocusedPane(this);
-            RefreshAllPaneStates();
-            return (nextRoot, null, orientation, true);
-        }
-
-        return (null, null, orientation, false);
-    }
-
-    public void ReattachToParentPane(TerminalTabViewModel parent, WorkspaceSplitOrientation orientation)
-    {
-        var currentTail = parent;
-        while (currentTail.SplitPaneTerminal is not null)
-        {
-            currentTail = currentTail.SplitPaneTerminal;
-        }
-
-        currentTail.SplitPaneOrientation = orientation;
-        IsSplitChild = true;
-        ParentPane = currentTail;
-        foreach (var pane in EnumeratePanes())
-        {
-            pane.RootTab = parent.RootTab;
-        }
-        currentTail.SplitPaneTerminal = this;
-
-        parent.RootTab.SetFocusedPane(this);
-        parent.RootTab.RefreshAllPaneStates();
-        parent.RootTab.SplitPaneChanged?.Invoke(parent.RootTab, EventArgs.Empty);
-    }
-
-    internal void PromoteToRoot()
-    {
-        IsSplitChild = false;
-        ParentPane = null;
-        foreach (var pane in EnumeratePanes())
-        {
-            pane.RootTab = this;
-        }
-
-        SetFocusedPane(this);
-        RefreshAllPaneStates();
-        OnPropertyChanged(nameof(ShowSplitToolbar));
-        SyncRootTabHeader();
-    }
-
-    private void CloseSelfOnly()
-    {
-        if (_closed)
-        {
-            return;
-        }
-
-        _closed = true;
-        PersistBotSession(force: true);
-        _session.OutputReceived -= OnSessionOutput;
-        _session.Exited -= OnSessionExited;
-        EndSessionOnClose();
-    }
-
-    public void CloseSplitPane()
-    {
-        CloseDirectChildPane(promoteGrandChild: false);
-    }
-
-    private void CloseDirectChildPane(bool promoteGrandChild)
-    {
-        if (SplitPaneTerminal is null)
-        {
-            return;
-        }
-
-        var child = SplitPaneTerminal;
-        child.ParentPane = null;
-
-        if (promoteGrandChild && child.SplitPaneTerminal is not null)
-        {
-            var grandChild = child.SplitPaneTerminal;
-            child.SplitPaneTerminal = null;
-            grandChild.ParentPane = this;
-            SplitPaneTerminal = grandChild;
-            child.CloseSelfOnly();
-
-            RootTab.SetFocusedPane(grandChild);
-            RefreshAllPaneStates();
-            RootTab.SplitPaneChanged?.Invoke(RootTab, EventArgs.Empty);
-            grandChild.RequestTerminalFocus();
-            return;
-        }
-
-        SplitPaneTerminal = null;
-        child.OnClosed();
-        RootTab.SetFocusedPane(this);
-        RefreshAllPaneStates();
-        RootTab.SplitPaneChanged?.Invoke(RootTab, EventArgs.Empty);
-        RequestTerminalFocus();
-    }
-
-    public void RestoreSplitPane(
-        WorkspaceSplitOrientation orientation,
-        string? workingDirectory = null,
-        string? startupCommand = null,
-        string? initialSessionId = null)
-    {
-        if (IsSplitChild)
-        {
-            return;
-        }
-
-        var targetDir = !string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory)
-            ? workingDirectory
-            : WorkingDirectory;
-
-        OpenOrSwitchSplitPane(orientation, targetDir, startupCommand, initialSessionId, notify: false);
-    }
-
     private string ResolveCurrentWorkingDirectory()
     {
         string? promptCwd;
@@ -904,55 +685,6 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
 
         return WorkingDirectory;
-    }
-
-    private void OpenOrSwitchSplitPane(
-        WorkspaceSplitOrientation orientation,
-        string? workingDirectoryOverride = null,
-        string? startupCommand = null,
-        string? initialSessionId = null,
-        bool notify = true)
-    {
-        var targetDir = !string.IsNullOrWhiteSpace(workingDirectoryOverride)
-            ? workingDirectoryOverride
-            : ResolveCurrentWorkingDirectory();
-
-        // If this pane is already split, delegate further splitting to its child so repeated splits keep subdividing
-        // while still inheriting the path of the pane the user split from.
-        if (SplitPaneTerminal is not null)
-        {
-            SplitPaneTerminal.OpenOrSwitchSplitPane(orientation, targetDir, startupCommand, initialSessionId, notify);
-            return;
-        }
-
-        SplitPaneOrientation = orientation;
-        var child = new TerminalTabViewModel(
-            $"{TabKey}:split",
-            $"{Title} (분할)",
-            targetDir,
-            _sessionFactory,
-            _dispatcher,
-            _environmentVariables,
-            bot: null,
-            label: $"{Label} (분할)",
-            botSessionStore: null,
-            restoredSession: null,
-            worktreeId: WorktreeId,
-            persistGlobalSession: false,
-            overrideLaunchCommand: startupCommand,
-            initialSessionId: initialSessionId,
-            isSplitChild: true,
-            parentPane: this,
-            rootTab: RootTab);
-
-        SplitPaneTerminal = child;
-        RootTab.SetFocusedPane(child);
-        RefreshAllPaneStates();
-
-        if (notify)
-        {
-            RootTab.SplitPaneChanged?.Invoke(RootTab, EventArgs.Empty);
-        }
     }
 
     public override void OnClosed()
@@ -974,18 +706,19 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         _closed = true;
 
-        if (SplitPaneTerminal is not null)
+        // The tab closing takes its other panes with it.
+        if (!IsSplitChild)
         {
-            var child = SplitPaneTerminal;
-            SplitPaneTerminal = null;
-            child.ParentPane = null;
-            if (detachOnly)
+            foreach (var pane in OtherPanes())
             {
-                child.DetachForShutdown();
-            }
-            else
-            {
-                child.OnClosed();
+                if (detachOnly)
+                {
+                    pane.DetachForShutdown();
+                }
+                else
+                {
+                    pane.OnClosed();
+                }
             }
         }
 

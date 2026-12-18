@@ -19,6 +19,10 @@ public sealed class LayoutNode
     public LayoutNode? First { get; set; }
     public LayoutNode? Second { get; set; }
 
+    /// <summary>A split's share of its length given to <see cref="First"/>; null means half. The desktop app keeps it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Ratio { get; set; }
+
     /// <summary>The terminal session shown in this slot (daemon session key). Null while the slot is empty.</summary>
     public string? SessionKey { get; set; }
     public string? Title { get; set; }
@@ -48,6 +52,12 @@ public sealed class LayoutNode
         Second = second
     };
 
+    private static LayoutNode WithRatio(LayoutNode node, double? ratio)
+    {
+        node.Ratio = ratio;
+        return node;
+    }
+
     public IEnumerable<LayoutNode> Slots()
     {
         if (IsSplit)
@@ -62,7 +72,7 @@ public sealed class LayoutNode
     }
 
     public LayoutNode Clone() => IsSplit
-        ? Join(Split!, First!.Clone(), Second!.Clone())
+        ? WithRatio(Join(Split!, First!.Clone(), Second!.Clone()), Ratio)
         : Slot(SessionKey, Title, WorkingDirectory, WorktreeId, LaunchCommand);
 }
 

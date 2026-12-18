@@ -27,7 +27,10 @@ public sealed record PersistedTabEntry(
     bool IsInSplitPane = false,
     bool HasTerminalSplit = false,
     string? TerminalSplitOrientation = null,
-    string? TerminalSplitWorkingDirectory = null);
+    string? TerminalSplitWorkingDirectory = null,
+    // The whole pane layout of a terminal tab (any number of splits); HasTerminalSplit and the two fields above
+    // describe only its first split, for versions that read nothing else.
+    Pylon.Core.Services.LayoutNode? TerminalLayout = null);
 
 public sealed record AppUiState(
     AppThemeMode ThemeMode,
