@@ -3,3 +3,4 @@ Vendored xterm.js files (UMD builds from npm, source map comments removed):
 - addon-fit.js        : @xterm/addon-fit 0.12.0-beta.336 (peer @xterm/xterm ^6.1.0-beta.340)
 6.1 beta is used for vtExtensions.win32InputMode / kittyKeyboard; 6.0.0 has neither.
 Upgrade both together, to a matching pair.
+- LICENSE-xterm.txt, LICENSE-addon-fit.txt : the MIT license texts shipped in those npm packages (keep them with the files)
