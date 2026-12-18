@@ -156,6 +156,10 @@ public partial class AgentChatTabView : UserControl
                     _boundVm?.RequestMcpStatus();
                     break;
 
+                case "sessionInfo":
+                    _boundVm?.RequestSessionInfo();
+                    break;
+
                 case "mcpAction":
                     var mcpAction = root.TryGetProperty("action", out var ma) ? ma.GetString() : null;
                     var mcpServer = root.TryGetProperty("name", out var mn) ? mn.GetString() : null;

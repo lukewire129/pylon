@@ -35,11 +35,12 @@ public sealed class ClaudeChatSession : IDisposable
     public string WorkingDirectory { get; }
     public string? SessionId { get; private set; }
 
-    /// <summary>null 이면 사용자의 Claude 설정을 따른다. 그 외: default | acceptEdits | plan.</summary>
+    /// <summary>null 이면 사용자의 Claude 설정을 따른다. 그 외: default | acceptEdits | auto | plan.</summary>
     public string? PermissionMode { get; private set; }
 
+    /// <summary>auto 는 Claude 가 안전한 작업은 스스로 승인하고 위험한 것만 묻는다. 모든 확인을 건너뛰는 bypassPermissions 는 제공하지 않는다.</summary>
     public static bool IsValidPermissionMode(string? mode) =>
-        mode is null or "default" or "acceptEdits" or "plan";
+        mode is null or "default" or "acceptEdits" or "auto" or "plan";
 
     /// <summary>null 이면 Claude 기본 모델. 선택한 모델은 다음에 프로세스를 띄울 때 --model 로 넘긴다.</summary>
     public string? Model { get; private set; }
@@ -91,6 +92,36 @@ public sealed class ClaudeChatSession : IDisposable
 
         var response = await RequestAsync("set_model", new JsonObject { ["model"] = value ?? "default" }, TimeSpan.FromSeconds(20)).ConfigureAwait(false);
         return response?["model"]?.GetValue<string>() ?? value;
+    }
+
+    /// <summary>
+    /// 입력창 아래에 보일 지금의 모델과 effort. 프로세스가 떠 있을 때만 claude 에 물어보고(get_settings 의 applied),
+    /// 아니면 띄우지 않고 저장된 모델만 돌려준다 (effort 는 모름 = null). 실패해도 예외 없이 아는 값만 돌려준다.
+    /// </summary>
+    public async Task<JsonObject> LoadSessionInfoAsync()
+    {
+        string? model = Model, effort = null;
+        bool running;
+        lock (_processGate)
+        {
+            running = _process is { HasExited: false };
+        }
+
+        if (running)
+        {
+            try
+            {
+                var applied = (await RequestAsync("get_settings", null, TimeSpan.FromSeconds(10)).ConfigureAwait(false))?["applied"];
+                model = (applied?["model"] as JsonValue)?.TryGetValue<string>(out var m) == true && m.Length > 0 ? m : model;
+                effort = (applied?["effort"] as JsonValue)?.TryGetValue<string>(out var e) == true && e.Length > 0 ? e : null;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or IOException)
+            {
+                // 표시용 정보라 실패해도 조용히 아는 값만 보낸다.
+            }
+        }
+
+        return new JsonObject { ["type"] = "sessionInfo", ["model"] = model, ["effort"] = effort };
     }
 
     /// <summary>control 요청을 보내고 같은 request_id 의 응답을 기다린다. 오류 응답·종료·시간 초과는 예외로 알린다.</summary>
