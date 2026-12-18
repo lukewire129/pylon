@@ -136,4 +136,139 @@ public sealed class TerminalPaneLayoutTests
         Assert.Same(b, a.SplitPaneTerminal);
         root.OnClosed();
     }
+
+    // ---- The layout shared with the TUI (~/.pylon/layouts.json) ----
+
+    private sealed class SharedLayoutFixture : IDisposable
+    {
+        public SharedLayoutFixture()
+        {
+            Store = new WorkspaceLayoutStore(Path.Combine(Path.GetTempPath(), $"pylon-layouts-{Guid.NewGuid():N}.json"));
+            Sync = new SharedTerminalLayoutSync(
+                Store,
+                new ImmediateUiDispatcher(),
+                Tabs,
+                key => key.StartsWith("wt-resume:", StringComparison.OrdinalIgnoreCase) ? "wt:" + key["wt-resume:".Length..] : null,
+                watchFile: false);
+        }
+
+        public WorkspaceLayoutStore Store { get; }
+        public SharedTerminalLayoutSync Sync { get; }
+        public System.Collections.ObjectModel.ObservableCollection<WorkspaceTabViewModel> Tabs { get; } = [];
+        public FakePowerShellSessionFactory Sessions { get; } = new();
+
+        public TerminalTabViewModel Open(string key)
+        {
+            var tab = NewTab(Sessions, key);
+            Tabs.Add(tab);
+            return tab;
+        }
+
+        public void Dispose()
+        {
+            Sync.Dispose();
+            foreach (var tab in Tabs.OfType<TerminalTabViewModel>()) tab.OnClosed();
+            File.Delete(Store.FilePath);
+        }
+    }
+
+    [Fact]
+    public void SplittingAWorkspaceTerminal_WritesItsLayoutWhereTheTuiReadsIt()
+    {
+        using var f = new SharedLayoutFixture();
+        var tab = f.Open("wt-resume:w1");
+        tab.SplitHorizontal();
+        tab.SplitPaneTerminal!.SplitVertical();
+
+        var saved = f.Store.Load("wt:w1");
+        Assert.NotNull(saved);
+        Assert.Equal(WorkspaceLayoutOps.Signature(tab.CaptureLayout()), WorkspaceLayoutOps.Signature(saved));
+        Assert.Equal(["wt-resume:w1", "wt-resume:w1:split", "wt-resume:w1:split2"], saved!.Slots().Select(s => s.SessionKey));
+
+        // A terminal that is not a workspace's own tab is not shared.
+        var other = f.Open("pwsh:c:\\elsewhere");
+        other.SplitHorizontal();
+        Assert.Null(f.Store.Load("pwsh:c:\\elsewhere"));
+    }
+
+    [Fact]
+    public void OpeningAWorkspaceTerminal_ShowsTheCardsTheTuiLaidOut()
+    {
+        using var f = new SharedLayoutFixture();
+        f.Store.Update("wt:w1", _ => LayoutNode.Join(LayoutNode.Row,
+            LayoutNode.Slot("wt-resume:w1"),
+            LayoutNode.Join(LayoutNode.Column,
+                LayoutNode.Slot("wt-resume:w1:split:1"),
+                LayoutNode.Slot("card:abc", launchCommand: "claude"))));
+
+        var tab = f.Open("wt-resume:w1");
+
+        Assert.Equal(["wt-resume:w1", "wt-resume:w1:split:1", "card:abc"], tab.AllPanes.Select(p => p.TabKey));
+        Assert.Equal(WorkspaceSplitOrientation.Vertical, tab.AllPanes[1].SplitPaneOrientation);
+        Assert.Equal("claude", f.Sessions.CreatedSessions.Single(s => s.Options.SessionKey == "card:abc").Options.StartupCommand);
+    }
+
+    [Fact]
+    public void ACardClosedInTheTui_LeavesTheTab_WithoutEndingItsShell_AndOtherPanesStay()
+    {
+        using var f = new SharedLayoutFixture();
+        var tab = f.Open("wt-resume:w1");
+        tab.SplitHorizontal();
+        var a = tab.SplitPaneTerminal!;
+        a.SplitVertical();
+        var b = a.SplitPaneTerminal!;
+        var aSession = f.Sessions.CreatedSessions.Single(s => s.Options.SessionKey == a.TabKey);
+        var bSession = f.Sessions.CreatedSessions.Single(s => s.Options.SessionKey == b.TabKey);
+        var created = f.Sessions.CreatedSessions.Count;
+
+        // The TUI closed card a and moved b below the tab's own pane.
+        f.Store.Update("wt:w1", _ => LayoutNode.Join(LayoutNode.Column, LayoutNode.Slot(tab.TabKey), LayoutNode.Slot(b.TabKey)));
+        Assert.True(f.Sync.ApplyShared(tab));
+
+        Assert.Equal([tab, b], tab.AllPanes);
+        Assert.Equal(WorkspaceSplitOrientation.Vertical, tab.SplitPaneOrientation);
+        Assert.True(aSession.IsDetached);
+        Assert.False(bSession.IsDisposed);
+        Assert.Equal(created, f.Sessions.CreatedSessions.Count);
+
+        // The layout the app wrote back is the same one (no ping-pong).
+        Assert.Equal(WorkspaceLayoutOps.Signature(tab.CaptureLayout()), WorkspaceLayoutOps.Signature(f.Store.Load("wt:w1")));
+    }
+
+    [Fact]
+    public void ASharedLayoutWithoutTheTab_OrWithASessionTwice_IsHandledSafely()
+    {
+        using var f = new SharedLayoutFixture();
+        f.Store.Update("wt:w1", _ => LayoutNode.Join(LayoutNode.Row, LayoutNode.Slot("pwsh:c:\\w1"), LayoutNode.Slot("card:x")));
+        var tab = f.Open("wt-resume:w1");
+        Assert.Equal([tab], tab.AllPanes);
+
+        // An older TUI wrote the same session into two cards: it shows once.
+        f.Store.Update("wt:w1", _ => LayoutNode.Join(LayoutNode.Row,
+            LayoutNode.Slot("wt-resume:w1"),
+            LayoutNode.Join(LayoutNode.Column, LayoutNode.Slot("wt-resume:w1:split"), LayoutNode.Slot("wt-resume:w1:split"))));
+        Assert.True(f.Sync.ApplyShared(tab));
+        Assert.Equal(["wt-resume:w1", "wt-resume:w1:split"], tab.AllPanes.Select(p => p.TabKey));
+    }
+
+    [Fact]
+    public void TheTuiSavingTheSameCards_KeepsTheSplitSizesTheAppSaved()
+    {
+        var store = new WorkspaceLayoutStore(Path.Combine(Path.GetTempPath(), $"pylon-layouts-{Guid.NewGuid():N}.json"));
+        try
+        {
+            var app = LayoutNode.Join(LayoutNode.Row, LayoutNode.Slot("a"), LayoutNode.Slot("b"));
+            app.Ratio = 0.3;
+            store.Update("wt:w1", _ => app);
+
+            // What the TUI's SaveLayout does: the same cards keep the saved node.
+            var tui = LayoutNode.Join(LayoutNode.Row, LayoutNode.Slot("a", "A"), LayoutNode.Slot("b", "B"));
+            store.Update("wt:w1", old => WorkspaceLayoutOps.Signature(old) == WorkspaceLayoutOps.Signature(tui) ? old : tui);
+            Assert.Equal(0.3, store.Load("wt:w1")!.Ratio);
+        }
+        finally
+        {
+            File.Delete(store.FilePath);
+        }
+    }
 }

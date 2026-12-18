@@ -321,10 +321,12 @@ public sealed partial class TerminalTabViewModel
     }
 
     /// <summary>
-    /// Rebuilds a saved layout around this (root) tab: every other slot becomes a pane with its saved session key, so
-    /// it rejoins the shell the daemon kept running. <paramref name="resolveLaunch"/> gives the command (and agent
-    /// session) a pane starts with when that shell is gone, from its folder. The slot keyed <paramref name="savedRootKey"/>
-    /// (default: this tab's key) is this tab. A layout without that slot, or with a key twice, is not used.
+    /// Lays this (root) tab out as <paramref name="saved"/>: a pane already in the tab keeps its place in the new
+    /// layout, every other slot becomes a pane with its saved session key (so it rejoins the shell the daemon kept
+    /// running), and panes the layout no longer holds let go of their shell without ending it. A slot's launch
+    /// command, or else <paramref name="resolveLaunch"/> from its folder, starts a pane whose shell is gone. The slot
+    /// keyed <paramref name="savedRootKey"/> (default: this tab's key) is this tab. A layout without that slot, or
+    /// with a key twice, is not used.
     /// </summary>
     public bool RestoreLayout(
         LayoutNode saved,
@@ -332,13 +334,12 @@ public sealed partial class TerminalTabViewModel
         string? savedRootKey = null)
     {
         var rootKey = string.IsNullOrWhiteSpace(savedRootKey) ? TabKey : savedRootKey;
-        if (IsSplitChild || !WorkspaceLayoutOps.IsValid(saved) || !saved.IsSplit)
+        if (IsSplitChild || !WorkspaceLayoutOps.IsValid(saved))
         {
             return false;
         }
 
-        var slots = saved.Slots().ToList();
-        var keys = slots.Select(s => s.SessionKey ?? string.Empty).ToList();
+        var keys = saved.Slots().Select(s => s.SessionKey ?? string.Empty).ToList();
         if (keys.Any(string.IsNullOrWhiteSpace) ||
             keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != keys.Count ||
             !keys.Contains(rootKey, StringComparer.OrdinalIgnoreCase) ||
@@ -348,14 +349,28 @@ public sealed partial class TerminalTabViewModel
             return false;
         }
 
+        var had = OtherPanes().ToList();
+        var existing = new Dictionary<string, TerminalTabViewModel>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pane in had)
+        {
+            existing.TryAdd(pane.TabKey, pane);
+        }
+
+        var kept = new HashSet<TerminalTabViewModel>();
         _paneLayout = Build(saved);
         foreach (var pane in _paneLayout.Panes())
         {
             pane.RootTab = this;
         }
 
-        SetFocusedPane(this);
+        foreach (var gone in had.Where(p => !kept.Contains(p)))
+        {
+            gone.DetachForShutdown();
+        }
+
+        SetFocusedPane(FocusedPane is { } focused && _paneLayout.Find(focused) is not null ? focused : this);
         RefreshAllPaneStates();
+        NotifyLayoutChanged();
         return true;
 
         TerminalPaneNode Build(LayoutNode node)
@@ -367,10 +382,18 @@ public sealed partial class TerminalTabViewModel
                     return TerminalPaneNode.Leaf(this);
                 }
 
+                if (existing.TryGetValue(node.SessionKey!, out var reused))
+                {
+                    kept.Add(reused);
+                    return TerminalPaneNode.Leaf(reused);
+                }
+
                 var dir = !string.IsNullOrWhiteSpace(node.WorkingDirectory) && Directory.Exists(node.WorkingDirectory)
                     ? node.WorkingDirectory
                     : WorkingDirectory;
-                var (command, sessionId) = resolveLaunch?.Invoke(dir) ?? (null, null);
+                var (command, sessionId) = !string.IsNullOrWhiteSpace(node.LaunchCommand)
+                    ? (node.LaunchCommand, null)
+                    : resolveLaunch?.Invoke(dir) ?? (null, null);
                 return TerminalPaneNode.Leaf(CreateChildPane(node.SessionKey!, dir, command, sessionId));
             }
 

@@ -48,6 +48,15 @@ internal sealed class FakePowerShellSession : IPowerShellSession
         IsRunning = true;
     }
 
+    /// <summary>Let go of without ending the shell (the default Detach also disposes).</summary>
+    public bool IsDetached { get; private set; }
+
+    public void Detach()
+    {
+        IsDetached = true;
+        Dispose();
+    }
+
     public void Dispose()
     {
         IsRunning = false;

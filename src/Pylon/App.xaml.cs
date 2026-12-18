@@ -424,6 +424,7 @@ public partial class App : Application
         services.AddSingleton<LeftSidebarViewModel>();
         services.AddSingleton<WorkspaceTabsViewModel>();
         services.AddSingleton<RightInspectorViewModel>();
+        services.AddSingleton(new WorkspaceLayoutStore());
         services.AddSingleton<MainShellViewModel>();
 
         // Windows

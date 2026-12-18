@@ -79,6 +79,23 @@ public sealed class LayoutNode
 /// <summary>Pure edits of a <see cref="LayoutNode"/> tree. Every method returns a new tree and leaves its input alone.</summary>
 public static class WorkspaceLayoutOps
 {
+    /// <summary>
+    /// The shape and session keys of a layout, not its titles, folders or sizes: two layouts with the same signature
+    /// show the same sessions in the same places.
+    /// </summary>
+    public static string Signature(LayoutNode? node) => node is null
+        ? string.Empty
+        : node.IsSplit
+            ? $"{node.Split![0]}({Signature(node.First)},{Signature(node.Second)})"
+            : (node.SessionKey ?? "_").ToLowerInvariant();
+
+    /// <summary>Whether no session key shows up in two slots.</summary>
+    public static bool HasDistinctKeys(LayoutNode? root)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return root is null || root.Slots().All(s => string.IsNullOrWhiteSpace(s.SessionKey) || seen.Add(s.SessionKey));
+    }
+
     public static LayoutNode? FindSlot(LayoutNode? root, string? sessionKey) =>
         root is null || string.IsNullOrWhiteSpace(sessionKey)
             ? null

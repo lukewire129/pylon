@@ -35,6 +35,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private readonly IWorkspaceStateService _workspaceState;
     private readonly ILocalApiInfo _localApiInfo;
     private readonly IUiDispatcher _dispatcher;
+    private readonly SharedTerminalLayoutSync? _layoutSync;
     private readonly IThemeService _themeService;
     private readonly IBotHarnessService _botHarnessService;
     private readonly IFileSystemService _fileSystem;
@@ -222,7 +223,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>>? setupCommandRunner = null,
         IAgentExtensionsService? agentExtensionsService = null,
         IWorkspaceFileWatcherService? workspaceFileWatcher = null,
-        IDiffService? diffService = null)
+        IDiffService? diffService = null,
+        WorkspaceLayoutStore? sharedLayouts = null)
     {
         _workspaceState = workspaceState;
         _localApiInfo = localApiInfo;
@@ -245,6 +247,17 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Sidebar = sidebar;
         Workspace = workspace;
         Inspector = inspector;
+
+        // A workspace's own terminal tab shares its panes with the TUI's cards (~/.pylon/layouts.json).
+        if (sharedLayouts is not null)
+        {
+            _layoutSync = new SharedTerminalLayoutSync(
+                sharedLayouts,
+                dispatcher,
+                workspace.Tabs,
+                BoardKeyForTerminalTab,
+                (tab, dir) => WorkspacePath.IsSame(dir, tab.WorkingDirectory) ? (null, null) : ResolveResumeCommandForDirectory(dir));
+        }
 
         if (_workspaceState.InitialUiState is { } savedUi)
         {
@@ -1691,6 +1704,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         }
 
         _isShuttingDown = true;
+        _layoutSync?.Dispose();
         StopPrTrafficRefresh();
         _daemonAgentPollCts.Cancel();
         _gitHeadWatcher.BranchChanged -= OnGitHeadBranchChanged;
@@ -1786,7 +1800,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                     break;
             }
 
-            var layoutRestored = restoredTerminal is not null && entry.TerminalLayout is { } savedLayout &&
+            // The layout shared with the TUI is the latest one; state.json's copy is for tabs it does not cover.
+            var layoutRestored = restoredTerminal is not null && _layoutSync?.ApplyShared(restoredTerminal) == true;
+            layoutRestored = layoutRestored || restoredTerminal is not null && entry.TerminalLayout is { } savedLayout &&
                 restoredTerminal.RestoreLayout(
                     savedLayout,
                     dir => WorkspacePath.IsSame(dir, restoredTerminal.WorkingDirectory)
@@ -3600,6 +3616,38 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             ? path
             : _workspaceState.GetAllProjects().FirstOrDefault(p => p.IsRealPath)?.RootPath
               ?? Directory.GetCurrentDirectory();
+    }
+
+    /// <summary>
+    /// The board key whose workspace terminal <paramref name="tabKey"/> is: a worktree's own tab, or the plain terminal
+    /// of a worktree or project folder (the session the TUI opens for that row). Null for any other terminal.
+    /// </summary>
+    private string? BoardKeyForTerminalTab(string tabKey)
+    {
+        if (TerminalSessionKey.TryGetWorktreeId(tabKey, out var worktreeId))
+        {
+            return AgentActivityBoard.WorktreeKey(worktreeId);
+        }
+
+        foreach (var worktree in _workspaceState.GetAllWorktrees())
+        {
+            if (!string.IsNullOrWhiteSpace(worktree.Path) &&
+                string.Equals(tabKey, TerminalSessionKey.ForFolder(worktree.Path), StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentActivityBoard.WorktreeKey(worktree.Id);
+            }
+        }
+
+        foreach (var project in _workspaceState.GetAllProjects())
+        {
+            if (!string.IsNullOrWhiteSpace(project.RootPath) &&
+                string.Equals(tabKey, TerminalSessionKey.ForFolder(project.RootPath), StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentActivityBoard.ProjectKey(project.Id);
+            }
+        }
+
+        return null;
     }
 
     private (string? LaunchCommand, string? SessionId) ResolveResumeCommandForDirectory(string workingDirectory)

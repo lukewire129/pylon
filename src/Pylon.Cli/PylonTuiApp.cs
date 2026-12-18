@@ -664,9 +664,16 @@ internal static class PylonTuiApp
                 AttachEntry(entry);
 
                 var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 500);
+                HashSet<string> onScreen;
+                lock (renderLock)
+                {
+                    onScreen = new HashSet<string>(EnumeratePanes(rootTile).Select(p => p.SessionKey), StringComparer.OrdinalIgnoreCase);
+                }
+
+                // Only terminals the restored layout does not show yet; one already on screen would get a second card.
                 var others = sessions
                     .Where(s => s.IsRunning &&
-                                !string.Equals(s.SessionKey, entry.SessionKey, StringComparison.OrdinalIgnoreCase) &&
+                                !onScreen.Contains(s.SessionKey) &&
                                 string.Equals(AgentActivityBoard.ResolveBoardKeyForDirectory(s.WorkingDirectory, knownProjects, knownWorktrees), boardKey, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(s => s.CreatedAt)
                     .Take(3)
@@ -987,7 +994,9 @@ internal static class PylonTuiApp
 
             try
             {
-                layoutStore.Update(key, _ => snapshot);
+                // Same cards in the same places: keep what is saved (the app's split sizes ride along in it).
+                layoutStore.Update(key, old =>
+                    WorkspaceLayoutOps.Signature(old) == WorkspaceLayoutOps.Signature(snapshot) ? old : snapshot);
             }
             catch (IOException)
             {
@@ -1048,6 +1057,7 @@ internal static class PylonTuiApp
                 }
 
                 if (string.IsNullOrWhiteSpace(n.SessionKey)) return null;
+                if (panes.TryGetValue(n.SessionKey, out var shown) && used.Contains(shown)) return null; // a session twice: its first place
                 if (!panes.TryGetValue(n.SessionKey, out var pane))
                 {
                     pane = CreatePane(n.Title ?? n.SessionKey, n.WorkingDirectory ?? fallbackDir, n.SessionKey,
@@ -1120,7 +1130,18 @@ internal static class PylonTuiApp
                 var targetDir = !string.IsNullOrWhiteSpace(promptDir) && Directory.Exists(promptDir)
                     ? promptDir
                     : focusedPane.WorkingDirectory;
+                // The counter starts over with every run, so skip keys a card of this layout (here or in the app) holds.
+                HashSet<string> taken;
+                lock (renderLock)
+                {
+                    taken = new HashSet<string>(EnumeratePanes(rootTile).Select(p => p.SessionKey), StringComparer.OrdinalIgnoreCase);
+                }
+
                 var splitKey = $"{focusedPane.SessionKey}:split:{splitCounter}";
+                while (taken.Contains(splitKey))
+                {
+                    splitKey = $"{focusedPane.SessionKey}:split:{++splitCounter}";
+                }
                 newPane = CreatePane($"{focusedPane.Title} #{splitCounter + 1}", targetDir, splitKey, newCols, newRows, boardKey: focusedPane.BoardKey);
             }
 
