@@ -1430,9 +1430,9 @@ internal static class PylonTuiApp
             await OfferCleanupAfterCloseAsync(boardKey);
         }
 
-        // Last card of a workspace closed: offer to remove a non-main worktree (refused while there are
-        // uncommitted changes or unpushed commits; branch deleted only if merged) or to drop a main repo
-        // from the list (files untouched). Same rules as the WPF app (WorkspaceCleanupService).
+        // Last card of a main repo closed: offer to drop it from the list (files untouched).
+        // Non-main worktrees are never auto-cleaned when their last card closes; they are only cleaned up on
+        // explicit request from the sidebar menu (same rules as the WPF app via WorkspaceCleanupService).
         async Task OfferCleanupAfterCloseAsync(string? boardKey, bool explicitRequest = false)
         {
             void Notice(string title, string message)
@@ -1484,6 +1484,12 @@ internal static class PylonTuiApp
 
                     wt = null;
                     boardKey = AgentActivityBoard.ProjectKey(project.Id);
+                }
+
+                // Closing the last terminal card of a non-main worktree never cleans up or removes the worktree automatically.
+                if (wt is not null && !explicitRequest)
+                {
+                    return;
                 }
 
                 // Give the detach a moment, then see what's still running for this workspace.

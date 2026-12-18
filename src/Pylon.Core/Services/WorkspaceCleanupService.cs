@@ -3,7 +3,7 @@ using Pylon.Core.ViewModels.Features.Sidebar;
 
 namespace Pylon.Core.Services;
 
-/// <summary>What closing the last card of a workspace may offer to clean up.</summary>
+/// <summary>What workspace cleanup may perform (explicitly for a worktree, or on closing the last card of a main project).</summary>
 public enum WorkspaceCleanupKind
 {
     /// <summary>A git worktree other than the main checkout: folder and branch removed when nothing would be lost.</summary>
@@ -20,10 +20,9 @@ public sealed record WorkspaceCleanupCheck(
     string Message)
 {
     /// <summary>
-    /// A worktree is removed without asking once the check passed (nothing would be lost: no uncommitted
-    /// changes, no commits main/master lacks); only dropping a project from the list is asked first.
+    /// Cleanup always asks the user to confirm before removing a worktree or dropping a project from the list.
     /// </summary>
-    public bool AsksFirst => Kind == WorkspaceCleanupKind.ForgetProject;
+    public bool AsksFirst => true;
 }
 
 public sealed record WorkspaceCleanupResult(bool Succeeded, string Message, bool BranchDeleted = false);
@@ -67,7 +66,7 @@ public sealed class WorkspaceCleanupService
         if (changes.Count > 0)
         {
             return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, false, title,
-                $"'{worktree.Name}'에 커밋하지 않은 변경 {changes.Count}개가 있어 정리하지 않았습니다. 커밋하거나 되돌린 뒤 다시 닫아 주세요.");
+                $"'{worktree.Name}'에 커밋하지 않은 변경 {changes.Count}개가 있어 정리하지 않았습니다. 커밋하거나 되돌린 뒤 다시 시도해 주세요.");
         }
 
         var branch = string.IsNullOrWhiteSpace(worktree.BranchName) ? "(브랜치 없음)" : worktree.BranchName;
@@ -82,11 +81,11 @@ public sealed class WorkspaceCleanupService
         {
             return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, false, title,
                 $"브랜치 '{branch}'가 {diff.BaseBranch}와 다릅니다 ({diff.BaseBranch}에 없는 커밋 {diff.Count}개). " +
-                "병합하거나 확인한 뒤 다시 닫아 주세요. 정리하지 않았습니다.");
+                "병합하거나 확인한 뒤 다시 시도해 주세요. 정리하지 않았습니다.");
         }
 
         return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, true, title,
-            $"'{worktree.Name}'은(는) {diff.BaseBranch}와 같습니다. 폴더 {worktree.Path}와 브랜치 '{branch}'를 삭제합니다.");
+            $"'{worktree.Name}'은(는) {diff.BaseBranch}와 같습니다. 폴더 {worktree.Path}와 브랜치 '{branch}'를 삭제할까요?");
     }
 
     public static WorkspaceCleanupCheck CheckProject(ProjectModel project, int registeredWorktreeCount)

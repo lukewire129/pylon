@@ -3689,8 +3689,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     }
 
     /// <summary>
-    /// "워크트리 정리..." from the sidebar: same safety rules as closing the last card, but the user asked
-    /// explicitly, so its terminals are closed first (refused while an agent is still working there).
+    /// "워크트리 정리..." from the sidebar: checks safety rules (refused while an agent is busy, open elsewhere,
+    /// dirty, or ahead of main/master), asks for confirmation, then closes its terminals and removes it.
     /// </summary>
     public async Task CleanupWorktreeFromMenuAsync(WorktreeModel worktree)
     {
@@ -3742,6 +3742,11 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 return;
             }
 
+            if (check.AsksFirst && !ConfirmWorkspaceCleanup(check.Title, check.Message))
+            {
+                return;
+            }
+
             if (CloseWorktreeTabs(worktree.Id))
             {
                 await Task.Delay(300); // let ConPTY children release the directory
@@ -3764,11 +3769,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     }
 
     /// <summary>
-    /// After the user closes the last card of a workspace: offer to remove a (non-main) worktree —
-    /// refused while there are uncommitted changes or unpushed commits, branch deleted only if merged —
-    /// or to drop a main repository from the list (files untouched).
-    /// </summary>
-    /// <summary>
     /// The shared "still open somewhere" rule (WorkspaceCleanupService.IsWorkspaceInUse) over the terminal
     /// daemon, which sees every window. Without the daemon only this window is visible.
     /// </summary>
@@ -3784,6 +3784,12 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             sessions, boardKey, _workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees(), endingSessionKeys);
     }
 
+    /// <summary>
+    /// After the user closes the last card of a main repository or throwaway scratch workspace: offer to drop
+    /// a main repository from the list (files untouched) or delete a throwaway scratch folder.
+    /// Non-main git worktrees are never cleaned up automatically when their terminals close; they are only
+    /// removed when the user explicitly requests worktree cleanup.
+    /// </summary>
     private async Task OfferCleanupAfterLastCardClosedAsync(WorkspaceTabViewModel closed)
     {
         if (_isShuttingDown || ConfirmWorkspaceCleanup is null)
@@ -3793,63 +3799,59 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         try
         {
-            var worktreeId = (closed as TerminalTabViewModel)?.WorktreeId;
+            var term = closed as TerminalTabViewModel;
+            var worktreeId = term?.WorktreeId;
             var worktree = string.IsNullOrWhiteSpace(worktreeId) ? null : _workspaceState.GetWorktree(worktreeId);
+            if (worktree is null && term is not null && !string.IsNullOrWhiteSpace(term.WorkingDirectory))
+            {
+                worktree = _workspaceState.GetAllWorktrees()
+                    .Where(w => !string.IsNullOrWhiteSpace(w.Path) &&
+                                WorkspacePath.IsSameOrUnder(term.WorkingDirectory, w.Path))
+                    .OrderByDescending(w => w.Path.Length)
+                    .FirstOrDefault();
+            }
+
             var project = _workspaceState.GetProject(worktree?.ProjectId ?? closed.ProjectId ?? string.Empty);
             if (project is null)
             {
                 return;
             }
 
-            var cleanup = new WorkspaceCleanupService(_gitService);
             if (worktree is not null && WorkspaceCleanupService.IsMainCheckout(worktree, project))
             {
                 worktree = null; // the main checkout is handled as the project itself
             }
 
-            // Still open somewhere (another tab here, a TUI card, an agent left running)? Then it's not the last card.
-            var stillOpenHere = worktree is not null
-                ? Workspace.Tabs.OfType<TerminalTabViewModel>().Any(t => string.Equals(t.WorktreeId, worktree.Id, StringComparison.OrdinalIgnoreCase))
-                : Workspace.Tabs.Any(t => string.Equals(t.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase));
-            var boardKey = worktree is not null ? AgentActivityBoard.WorktreeKey(worktree.Id) : AgentActivityBoard.ProjectKey(project.Id);
-            if (stillOpenHere || await IsWorkspaceInUseAsync(boardKey, [closed.TabKey], openInThisWindowOnly: () =>
-                    worktree is not null && Sidebar.AgentActivityGroups.SelectMany(g => g.Items).Any(i =>
-                        string.Equals(i.WorktreeId, worktree.Id, StringComparison.OrdinalIgnoreCase) &&
-                        i.Bucket is AgentActivityBucket.Running or AgentActivityBucket.WaitingForUser)))
+            // Never auto-clean or prompt for a git worktree just because all its terminals closed.
+            if (worktree is not null)
             {
                 return;
             }
 
-            if (worktree is null && project.GroupId == DefaultProjectGroupIds.Scratch && ScratchFolder.IsScratch(project.RootPath))
+            // Still open somewhere (another tab here, a TUI card, an agent left running)? Then it's not the last card.
+            var stillOpenHere = Workspace.Tabs.Any(t => string.Equals(t.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase));
+            var boardKey = AgentActivityBoard.ProjectKey(project.Id);
+            if (stillOpenHere || await IsWorkspaceInUseAsync(boardKey, [closed.TabKey], openInThisWindowOnly: () => false))
+            {
+                return;
+            }
+
+            if (project.GroupId == DefaultProjectGroupIds.Scratch && ScratchFolder.IsScratch(project.RootPath))
             {
                 await OfferScratchCleanupAsync(project);
                 return;
             }
 
-            WorkspaceCleanupCheck check;
-            if (worktree is not null)
-            {
-                check = await cleanup.CheckWorktreeAsync(worktree, project);
-            }
-            else
-            {
-                var wtCount = _workspaceState.GetAllWorktrees().Count(w =>
-                    string.Equals(w.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) &&
-                    !WorkspaceCleanupService.IsMainCheckout(w, project));
-                check = WorkspaceCleanupService.CheckProject(project, wtCount);
-            }
+            var wtCount = _workspaceState.GetAllWorktrees().Count(w =>
+                string.Equals(w.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) &&
+                !WorkspaceCleanupService.IsMainCheckout(w, project));
+            var check = WorkspaceCleanupService.CheckProject(project, wtCount);
 
             if (!check.CanProceed)
             {
-                // Uncommitted/unpushed work: say why nothing was removed. (Project with worktrees: stay quiet.)
-                if (check.Kind == WorkspaceCleanupKind.RemoveWorktree)
-                {
-                    _dispatcher.Invoke(() => NotifyWorkspaceCleanup?.Invoke(check.Title, check.Message));
-                }
                 return;
             }
 
-            // Nothing would be lost by removing a worktree (the check passed), so it goes without asking.
             if (check.AsksFirst)
             {
                 var confirmed = false;
@@ -3860,31 +3862,14 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 }
             }
 
-            string message;
-            if (worktree is not null)
-            {
-                var result = await cleanup.RemoveWorktreeAsync(worktree, project);
-                if (result.Succeeded)
-                {
-                    _workspaceState.DeleteWorktree(worktree.Id);
-                }
-
-                _dispatcher.Invoke(() => NotifyWorkspaceCleanup?.Invoke(check.Title, result.Message));
-                message = result.Message;
-            }
-            else
-            {
-                message = _workspaceState.DeleteProject(project.Id)
-                    ? $"작업공간 '{project.Name}'을(를) 목록에서 제거했습니다. (파일은 그대로)"
-                    : $"작업공간 '{project.Name}'을(를) 제거하지 못했습니다.";
-            }
+            var message = _workspaceState.DeleteProject(project.Id)
+                ? $"작업공간 '{project.Name}'을(를) 목록에서 제거했습니다. (파일은 그대로)"
+                : $"작업공간 '{project.Name}'을(를) 제거하지 못했습니다.";
 
             _dispatcher.Invoke(() =>
             {
                 if (_lastClosedAgentInfo is { } info &&
-                    (worktree is not null
-                        ? WorkspacePath.IsSameOrUnder(info.WorkingDirectory, worktree.Path)
-                        : string.Equals(info.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase)))
+                    string.Equals(info.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase))
                 {
                     _lastClosedAgentInfo = null;
                     LastClosedAgentLabel = null;
