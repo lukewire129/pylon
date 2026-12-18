@@ -131,6 +131,60 @@ public sealed class BotAutomationService
     /// <summary>Raised after an approval or a run changed what <see cref="List"/> returns.</summary>
     public event Action? Changed;
 
+    /// <summary>
+    /// Opens a workspace's terminal for an automation with a <c>workspace</c>. Set by the window; while it is null
+    /// such an automation cannot start and its run says so.
+    /// </summary>
+    public IAutomationTerminal? Terminal { get; set; }
+
+    /// <summary>The workspaces an automation may run in: registered folders that are not scratch pads.</summary>
+    public IReadOnlyList<ProjectModel> Workspaces() => _state.GetAllProjects()
+        .Where(p => p.IsRealPath
+                    && !string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
+        .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+        .ToList();
+
+    /// <summary>
+    /// Saves what the user set in the automation editor. The user writing it in Pylon is the approval of that exact
+    /// file, so with <paramref name="switchOn"/> it is on at once; without it, it stays off and is not asked about.
+    /// </summary>
+    public (AutomationDefinition? Definition, string? Error) Save(ProjectModel bot, AutomationDraft draft, string? previousName, bool switchOn)
+    {
+        var (definition, error) = AutomationFiles.Save(bot.RootPath, draft, previousName);
+        if (definition is null)
+        {
+            return (null, error);
+        }
+
+        if (switchOn)
+        {
+            Approve(definition);
+        }
+        else
+        {
+            Disable(definition);
+        }
+
+        return (definition, null);
+    }
+
+    /// <summary>Deletes the automation's file. Its past run records stay in the bot's memory folder.</summary>
+    public string? Delete(AutomationDefinition definition)
+    {
+        try
+        {
+            File.Delete(definition.FilePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"파일을 지우지 못했습니다: {ex.Message}";
+        }
+
+        _store.Update(definition.Key, r => r with { ApprovedHash = null, DeclinedHash = null });
+        Changed?.Invoke();
+        return null;
+    }
+
     /// <summary>A bot is a pinned scratch pad: a throwaway pad is deleted when closed, so it gets no schedule.</summary>
     public IReadOnlyList<ProjectModel> Bots() => _state.GetAllProjects()
         .Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase)
@@ -273,12 +327,15 @@ public sealed class BotAutomationService
             봇 '{bot.Name}'의 자동화 '{definition.Name}'{(changed ? "이(가) 바뀌었습니다. 다시 켤까요?" : "을(를) 켤까요?")}
 
             언제: {definition.Schedule.Describe()}
+            어디서: {definition.PlaceText}
             권한: {definition.PermissionText}
 
             할 일:
             {prompt}
 
-            켜면 정해진 때에 이 봇을 혼자 실행합니다. Pylon이 켜져 있을 때만 실행됩니다.
+            {(definition.RunsInWorkspace
+                ? "켜면 정해진 때에 그 작업공간의 터미널을 열고 이 봇의 에이전트를 시작합니다. Pylon이 켜져 있을 때만 실행됩니다."
+                : "켜면 정해진 때에 이 봇을 혼자 실행합니다. Pylon이 켜져 있을 때만 실행됩니다.")}
             """;
     }
 
@@ -293,7 +350,85 @@ public sealed class BotAutomationService
         return definition is null ? null : await RunAsync(bot, definition, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<AutomationRunResult> RunAsync(ProjectModel bot, AutomationDefinition definition, CancellationToken cancellationToken)
+    private Task<AutomationRunResult> RunAsync(ProjectModel bot, AutomationDefinition definition, CancellationToken cancellationToken) =>
+        definition.RunsInWorkspace
+            ? RunInWorkspaceAsync(bot, definition, cancellationToken)
+            : RunUnattendedAsync(bot, definition, cancellationToken);
+
+    /// <summary>
+    /// Opens the workspace's terminal and starts the bot's agent there with the automation's text, then is done:
+    /// what the agent does next is in that terminal, like an agent the user started by hand.
+    /// </summary>
+    private async Task<AutomationRunResult> RunInWorkspaceAsync(ProjectModel bot, AutomationDefinition definition, CancellationToken cancellationToken)
+    {
+        var startedAt = _now();
+        var agent = ScratchFolder.ReadInfo(bot.RootPath)?.Agent ?? "claude";
+        string? error;
+        try
+        {
+            error = await StartInWorkspaceAsync(bot, definition, agent, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            error = ex.Message;
+        }
+
+        var result = error is null
+            ? new AutomationRunResult(true, 0, false,
+                $"작업공간 터미널에서 {agent}을(를) 시작했습니다. 진행과 결과는 그 터미널에서 확인하세요.", TimeSpan.Zero, null, InTerminal: true)
+            : new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, error);
+
+        var runFile = TryWriteRunFile(definition, startedAt, result);
+        _store.Update(definition.Key, r => r with { LastRunAt = startedAt, LastResult = result.ResultText, LastRunFile = runFile });
+        if (!result.Started)
+        {
+            // The bot's dot shows that its automation could not start; a started one shows on the workspace's terminal.
+            Report(bot, "failed", agent, "automation:" + definition.Name);
+        }
+
+        Changed?.Invoke();
+        return result;
+    }
+
+    /// <summary>Null when the agent was started in the workspace's terminal; otherwise why not.</summary>
+    private async Task<string?> StartInWorkspaceAsync(ProjectModel bot, AutomationDefinition definition, string agent, CancellationToken cancellationToken)
+    {
+        // Only a registered workspace: the user chose it in the editor, and Pylon needs its record to open its terminal.
+        if (Workspaces().FirstOrDefault(p => WorkspacePath.IsSame(p.RootPath, definition.Workspace)) is not { } workspace)
+        {
+            return $"등록된 작업공간이 아닙니다: {definition.Workspace}. 먼저 그 폴더를 작업공간으로 추가해 주세요.";
+        }
+
+        if (!Directory.Exists(workspace.RootPath))
+        {
+            return $"작업공간 폴더가 없습니다: {workspace.RootPath}";
+        }
+
+        if (Terminal is not { } terminal)
+        {
+            return "터미널을 열 수 없는 상태입니다.";
+        }
+
+        var promptFile = PromptFilePath(definition);
+        if (AutomationTerminalLaunch.BuildLaunchCommand(agent, definition.Permission, promptFile) is not { } launch)
+        {
+            return $"작업공간 터미널에서는 Claude나 Codex 봇만 시작할 수 있습니다. (이 봇의 에이전트: {agent})";
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(promptFile)!);
+        await File.WriteAllTextAsync(promptFile, AutomationTerminalLaunch.BuildPrompt(definition, bot.Name),
+            new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+        return await terminal.StartAsync(workspace, launch, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The prompt file the workspace's agent is pointed at. Kept beside Pylon's records, outside every repository.</summary>
+    private string PromptFilePath(AutomationDefinition definition)
+    {
+        var bot = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(WorkspacePath.Normalize(definition.BotFolder).ToLowerInvariant())))[..12].ToLowerInvariant();
+        return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_store.FilePath))!, "automation-prompts", $"{bot}-{definition.Name}.md");
+    }
+
+    private async Task<AutomationRunResult> RunUnattendedAsync(ProjectModel bot, AutomationDefinition definition, CancellationToken cancellationToken)
     {
         await _oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
         var agent = ScratchFolder.ReadInfo(bot.RootPath)?.Agent ?? "claude";
@@ -367,6 +502,7 @@ public sealed class BotAutomationService
                 .AppendLine()
                 .AppendLine($"- 결과: {result.ResultText}")
                 .AppendLine($"- 걸린 시간: {Math.Max(1, (int)Math.Round(result.Duration.TotalSeconds))}초")
+                .AppendLine($"- 어디서: {definition.PlaceText}")
                 .AppendLine($"- 권한: {definition.PermissionText}")
                 .AppendLine()
                 .AppendLine(result.Output.Length > 0 ? result.Output : "(출력 없음)")

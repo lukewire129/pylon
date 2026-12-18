@@ -4,11 +4,13 @@ using Pylon.Core.Services;
 
 namespace Pylon.Core.Automation;
 
-public sealed record AutomationRunResult(bool Started, int ExitCode, bool TimedOut, string Output, TimeSpan Duration, string? Error)
+/// <param name="InTerminal">Started in a workspace's terminal: Pylon did not wait for it, so there is no exit code to judge.</param>
+public sealed record AutomationRunResult(bool Started, int ExitCode, bool TimedOut, string Output, TimeSpan Duration, string? Error, bool InTerminal = false)
 {
     public bool Succeeded => Started && !TimedOut && ExitCode == 0;
 
     public string ResultText => !Started ? $"시작하지 못함: {Error}"
+        : InTerminal ? "작업공간 터미널에서 시작함"
         : TimedOut ? "시간 초과로 중단"
         : ExitCode == 0 ? "성공"
         : $"실패 (종료 코드 {ExitCode})";

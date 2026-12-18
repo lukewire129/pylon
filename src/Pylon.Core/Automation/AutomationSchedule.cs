@@ -165,6 +165,26 @@ public sealed partial class AutomationSchedule
         }
     }
 
+    /// <summary>The schedule as it is written in the file (what <see cref="TryParse"/> reads back), e.g. "weekdays 09:00".</summary>
+    public string ToText()
+    {
+        switch (Kind)
+        {
+            case AutomationScheduleKind.Interval:
+                return Interval.TotalMinutes % 60 == 0 ? $"every {Interval.TotalHours:0}h" : $"every {Interval.TotalMinutes:0}m";
+
+            case AutomationScheduleKind.TimeOfDay:
+                var time = At.ToString("HH:mm", CultureInfo.InvariantCulture);
+                if (Days.Count == 7) return $"daily {time}";
+                if (Days.SequenceEqual(Weekdays)) return $"weekdays {time}";
+                if (Days.Count == 2 && Days.Contains(DayOfWeek.Saturday) && Days.Contains(DayOfWeek.Sunday)) return $"weekends {time}";
+                return $"{string.Join(",", Days.Select(d => DayNames.First(n => n.Value == d).Key))} {time}";
+
+            default:
+                return "manual";
+        }
+    }
+
     /// <summary>The schedule in words for the user, e.g. "매일 09:00", "30분마다".</summary>
     public string Describe()
     {

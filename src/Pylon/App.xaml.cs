@@ -201,6 +201,10 @@ public partial class App : Application
             AgentStart = _host.Services.GetRequiredService<IAgentStartService>();
             var shell = _host.Services.GetRequiredService<MainShellViewModel>();
             AgentStart.TerminalOpener = shell;
+            if (Automations is { } workspaceAutomations)
+            {
+                workspaceAutomations.Terminal = shell;
+            }
             SessionJournalNavigation.Open = shell.OpenSessionJournalPlace;
             WorktreeHygieneNavigation.Remove = shell.RemoveWorktreeFromHygieneCardAsync;
             WorktreeHygieneNavigation.Open = shell.OpenWorktreeFromHygieneCard;

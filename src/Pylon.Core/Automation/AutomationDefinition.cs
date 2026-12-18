@@ -20,7 +20,9 @@ public enum AutomationPermission
 /// <summary>
 /// One automation of a bot: the file <c>automations/&lt;name&gt;.md</c> in the bot's folder. The text under the
 /// header is the prompt the bot is run with. <see cref="Hash"/> is what the user approves: any edit of the file
-/// (prompt, schedule or permission) makes it a new, unapproved automation.
+/// (prompt, schedule, permission or workspace) makes it a new, unapproved automation.
+/// <see cref="Workspace"/> is optional: when it names a workspace folder, the run opens that workspace's terminal
+/// and starts the agent there instead of running it unattended in the bot's folder.
 /// </summary>
 public sealed record AutomationDefinition(
     string BotFolder,
@@ -31,9 +33,13 @@ public sealed record AutomationDefinition(
     AutomationPermission Permission,
     TimeSpan Timeout,
     string Hash,
-    string? Error)
+    string? Error,
+    string? Workspace = null)
 {
     public bool IsValid => Error is null;
+
+    /// <summary>Runs in a workspace's terminal rather than unattended in the bot's folder.</summary>
+    public bool RunsInWorkspace => Workspace is not null;
 
     /// <summary>Key of this automation in Pylon's own records (kept outside the bot folder).</summary>
     public string Key => $"{WorkspacePath.Normalize(BotFolder).ToLowerInvariant()}|{Name.ToLowerInvariant()}";
@@ -42,8 +48,26 @@ public sealed record AutomationDefinition(
     {
         AutomationPermission.Read => "읽기만 (파일을 고치지 않고 명령도 실행하지 않음)",
         AutomationPermission.Full => "전체 허용 (확인 없이 모든 작업)",
-        _ => "편집 (봇 폴더의 파일을 고칠 수 있음)"
+        _ => RunsInWorkspace ? "편집 (작업공간의 파일을 고칠 수 있음)" : "편집 (봇 폴더의 파일을 고칠 수 있음)"
     };
+
+    /// <summary>Where it runs, in words for the user.</summary>
+    public string PlaceText => RunsInWorkspace
+        ? $"작업공간 터미널 ({Workspace})"
+        : "봇 폴더 (화면 없이 실행)";
+}
+
+/// <summary>What the automation editor holds: everything a file says, as values instead of text.</summary>
+public sealed record AutomationDraft(
+    string Name,
+    AutomationSchedule Schedule,
+    AutomationPermission Permission,
+    TimeSpan Timeout,
+    string? Workspace,
+    string Prompt)
+{
+    public static AutomationDraft From(AutomationDefinition definition) =>
+        new(definition.Name, definition.Schedule, definition.Permission, definition.Timeout, definition.Workspace, definition.Prompt);
 }
 
 public static partial class AutomationFiles
@@ -114,6 +138,7 @@ public static partial class AutomationFiles
         var schedule = AutomationSchedule.Manual;
         var permission = AutomationPermission.Edit;
         var timeout = DefaultTimeout;
+        string? workspace = null;
         var body = normalized;
 
         // Optional header: lines of "key: value" between two "---" lines.
@@ -180,9 +205,23 @@ public static partial class AutomationFiles
 
                         break;
 
+                    case "workspace":
+                        if (value.Length == 0)
+                        {
+                            break;
+                        }
+
+                        if (value.Any(char.IsControl) || !Path.IsPathFullyQualified(value))
+                        {
+                            return Fail(@"workspace에는 작업공간 폴더의 전체 경로를 적습니다. (예: C:\src\my-app)");
+                        }
+
+                        workspace = value;
+                        break;
+
                     default:
                         // A misspelt "schedule" must not turn into "run never" without a word.
-                        return Fail($"머리말에 모르는 항목이 있습니다: {key} (schedule, permission, timeout만 됩니다)");
+                        return Fail($"머리말에 모르는 항목이 있습니다: {key} (schedule, permission, timeout, workspace만 됩니다)");
                 }
             }
 
@@ -194,7 +233,84 @@ public static partial class AutomationFiles
             return Fail("실행할 내용(프롬프트)이 비어 있습니다.");
         }
 
-        return new AutomationDefinition(botFolder, name, filePath, body, schedule, permission, timeout, hash, null);
+        return new AutomationDefinition(botFolder, name, filePath, body, schedule, permission, timeout, hash, null, workspace);
+    }
+
+    public static bool IsValidName(string? name) => name is not null && NameRegex().IsMatch(name);
+
+    /// <summary>The file text for what the user set in the automation editor. Parse reads it back to the same values.</summary>
+    public static string Compose(AutomationDraft draft)
+    {
+        var text = new StringBuilder()
+            .Append("---\n")
+            .Append("schedule: ").Append(draft.Schedule.ToText()).Append('\n')
+            .Append("permission: ").Append(draft.Permission.ToString().ToLowerInvariant()).Append('\n');
+        if (draft.Timeout != DefaultTimeout)
+        {
+            text.Append("timeout: ").Append(((int)draft.Timeout.TotalMinutes).ToString(CultureInfo.InvariantCulture)).Append("m\n");
+        }
+
+        if (!string.IsNullOrWhiteSpace(draft.Workspace))
+        {
+            text.Append("workspace: ").Append(draft.Workspace.Trim()).Append('\n');
+        }
+
+        return text.Append("---\n\n").Append(draft.Prompt.Replace("\r\n", "\n").Trim()).Append('\n').ToString();
+    }
+
+    /// <summary>
+    /// Writes the automation the user set in the editor into the bot's automations folder. With a
+    /// <paramref name="previousName"/> it replaces that file (renaming it when the name changed).
+    /// Returns the definition as read back from the file, or the reason it was not written.
+    /// </summary>
+    public static (AutomationDefinition? Definition, string? Error) Save(string botFolder, AutomationDraft draft, string? previousName)
+    {
+        var name = (draft.Name ?? string.Empty).Trim();
+        if (!IsValidName(name))
+        {
+            return (null, "이름은 영문 소문자, 숫자, '-'만 쓸 수 있습니다. (40자 이하, 첫 글자는 영문이나 숫자)");
+        }
+
+        if (string.IsNullOrWhiteSpace(draft.Prompt))
+        {
+            return (null, "할 일을 적어 주세요.");
+        }
+
+        if (draft.Timeout < TimeSpan.FromMinutes(1) || draft.Timeout > MaxTimeout)
+        {
+            return (null, $"제한 시간은 1분에서 {MaxTimeout.TotalMinutes:0}분 사이여야 합니다.");
+        }
+
+        var folder = FolderOf(botFolder);
+        var file = Path.Combine(folder, name + ".md");
+        var renamed = previousName is not null && !string.Equals(previousName, name, StringComparison.OrdinalIgnoreCase);
+        if ((previousName is null || renamed) && File.Exists(file))
+        {
+            return (null, $"'{name}' 자동화가 이미 있습니다. 다른 이름을 써 주세요.");
+        }
+
+        var text = Compose(draft with { Name = name });
+        var definition = Parse(botFolder, file, text);
+        if (!definition.IsValid)
+        {
+            return (null, definition.Error);
+        }
+
+        try
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(file, text, new UTF8Encoding(false));
+            if (renamed)
+            {
+                File.Delete(Path.Combine(folder, previousName + ".md"));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (null, $"파일을 저장하지 못했습니다: {ex.Message}");
+        }
+
+        return (definition, null);
     }
 
     private static AutomationDefinition Invalid(string botFolder, string filePath, string error) =>

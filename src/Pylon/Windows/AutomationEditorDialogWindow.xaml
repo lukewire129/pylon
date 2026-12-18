@@ -1,0 +1,155 @@
+<Window x:Class="Pylon.Windows.AutomationEditorDialogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="자동화"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="{DynamicResource OverlayBackdropBrush}"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        FontFamily="{DynamicResource UiFontFamily}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        PreviewKeyDown="OnPreviewKeyDown">
+    <Grid>
+        <Border Width="520"
+                Background="{DynamicResource AppSurfaceBrush}"
+                BorderBrush="{DynamicResource AppBorderStrongBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="24"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+            <StackPanel>
+                <TextBlock x:Name="TitleText"
+                           Text="새 자동화"
+                           FontSize="{StaticResource FontSizeTitle}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           Margin="0,0,0,4" />
+                <TextBlock x:Name="BotText"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           Margin="0,0,0,16" />
+
+                <TextBlock Text="이름 (영문 소문자, 숫자, -)" Style="{StaticResource FormLabelTextStyle}" />
+                <TextBox x:Name="NameTextBox"
+                         FontFamily="{DynamicResource MonoFontFamily}"
+                         Margin="0,0,0,12"
+                         AutomationProperties.Name="자동화 이름" />
+
+                <TextBlock Text="할 일" Style="{StaticResource FormLabelTextStyle}" />
+                <TextBox x:Name="PromptTextBox"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto"
+                         Height="120"
+                         VerticalContentAlignment="Top"
+                         Margin="0,0,0,4"
+                         AutomationProperties.Name="자동화가 할 일" />
+                <TextBlock Text="실행될 때는 지금 대화를 모릅니다. 필요한 것을 빠짐없이 적어 주세요."
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           Margin="0,0,0,12" />
+
+                <TextBlock Text="언제" Style="{StaticResource FormLabelTextStyle}" />
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="180" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="ScheduleKindCombo"
+                              SelectionChanged="OnScheduleKindChanged"
+                              AutomationProperties.Name="실행 일정 종류">
+                        <ComboBoxItem Content="직접 실행할 때만" />
+                        <ComboBoxItem Content="일정 간격마다" />
+                        <ComboBoxItem Content="매일" />
+                        <ComboBoxItem Content="평일" />
+                        <ComboBoxItem Content="주말" />
+                        <ComboBoxItem Content="요일 지정" />
+                    </ComboBox>
+                    <StackPanel x:Name="IntervalPanel" Grid.Column="2" Orientation="Horizontal">
+                        <TextBox x:Name="IntervalTextBox" Width="70" Text="30" AutomationProperties.Name="간격" />
+                        <ComboBox x:Name="IntervalUnitCombo" Width="90" Margin="8,0,0,0" SelectedIndex="0"
+                                  AutomationProperties.Name="간격 단위">
+                            <ComboBoxItem Content="분마다" />
+                            <ComboBoxItem Content="시간마다" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel x:Name="TimePanel" Grid.Column="2" Orientation="Horizontal">
+                        <TextBox x:Name="TimeTextBox" Width="80" Text="09:00"
+                                 FontFamily="{DynamicResource MonoFontFamily}"
+                                 AutomationProperties.Name="실행 시각 (HH:mm)" />
+                        <TextBlock Text="에 실행 (HH:mm)" VerticalAlignment="Center" Margin="8,0,0,0"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </StackPanel>
+                </Grid>
+                <WrapPanel x:Name="DaysPanel" Margin="0,-4,0,12">
+                    <CheckBox x:Name="MonCheck" Content="월" Margin="0,0,10,0" />
+                    <CheckBox x:Name="TueCheck" Content="화" Margin="0,0,10,0" />
+                    <CheckBox x:Name="WedCheck" Content="수" Margin="0,0,10,0" />
+                    <CheckBox x:Name="ThuCheck" Content="목" Margin="0,0,10,0" />
+                    <CheckBox x:Name="FriCheck" Content="금" Margin="0,0,10,0" />
+                    <CheckBox x:Name="SatCheck" Content="토" Margin="0,0,10,0" />
+                    <CheckBox x:Name="SunCheck" Content="일" />
+                </WrapPanel>
+
+                <TextBlock Text="어디서 (선택)" Style="{StaticResource FormLabelTextStyle}" />
+                <ComboBox x:Name="WorkspaceCombo"
+                          SelectionChanged="OnWorkspaceChanged"
+                          Margin="0,0,0,4"
+                          AutomationProperties.Name="실행할 작업공간" />
+                <TextBlock x:Name="WorkspaceHintText"
+                           TextWrapping="Wrap"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           Margin="0,0,0,12" />
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="140" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="권한" Style="{StaticResource FormLabelTextStyle}" />
+                        <ComboBox x:Name="PermissionCombo" SelectedIndex="1" AutomationProperties.Name="권한">
+                            <ComboBoxItem Content="읽기만 (파일·명령 안 씀)" />
+                            <ComboBoxItem Content="편집 (파일을 고칠 수 있음)" />
+                            <ComboBoxItem Content="전체 허용 (확인 없이 모든 작업)" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel x:Name="TimeoutPanel" Grid.Column="2">
+                        <TextBlock Text="제한 시간 (분)" Style="{StaticResource FormLabelTextStyle}" />
+                        <TextBox x:Name="TimeoutTextBox" Text="10" AutomationProperties.Name="제한 시간 (분)" />
+                    </StackPanel>
+                </Grid>
+
+                <CheckBox x:Name="SwitchOnCheck"
+                          Content="저장하고 켜기"
+                          IsChecked="True"
+                          Margin="0,0,0,8" />
+
+                <TextBlock x:Name="ErrorText"
+                           Visibility="Collapsed"
+                           TextWrapping="Wrap"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="{DynamicResource StatusDangerBrush}"
+                           Margin="0,0,0,8" />
+
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            Margin="0,8,0,0">
+                    <ui:Button Content="취소"
+                               Appearance="Secondary"
+                               Click="OnCancelClick"
+                               Margin="0,0,8,0" />
+                    <ui:Button Content="저장"
+                               Appearance="Primary"
+                               Click="OnSaveClick" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

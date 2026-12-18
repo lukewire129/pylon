@@ -451,4 +451,144 @@ public sealed class BotAutomationTests : IDisposable
         var again = new BotAutomationService(f.State, new AutomationStore(f.StoreFile), f.Runner, () => f.Now);
         Assert.True(Assert.Single(again.List(f.Bot.RootPath)).IsApproved);
     }
+
+    // ---- editor and workspace runs ----
+
+    [Fact]
+    public void File_Workspace_IsOptional_MustBeAFullPath_AndIsPartOfWhatIsApproved()
+    {
+        var plain = Parse("---\nschedule: daily 09:00\n---\n할 일");
+        Assert.False(plain.RunsInWorkspace);
+
+        var there = Parse("---\nschedule: daily 09:00\nworkspace: C:\\src\\app\n---\n할 일");
+        Assert.True(there.IsValid, there.Error);
+        Assert.Equal(@"C:\src\app", there.Workspace);
+        Assert.NotEqual(plain.Hash, there.Hash);
+
+        Assert.False(Parse("---\nworkspace: src\\app\n---\n할 일").IsValid);
+    }
+
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("every 30m")]
+    [InlineData("every 2h")]
+    [InlineData("daily 09:00")]
+    [InlineData("weekdays 07:30")]
+    [InlineData("weekends 10:00")]
+    [InlineData("mon,wed,fri 18:30")]
+    public void Editor_WritesAFile_ThatReadsBackTheSame(string scheduleText)
+    {
+        Assert.True(AutomationSchedule.TryParse(scheduleText, out var schedule, out _));
+        Assert.Equal(scheduleText, schedule.ToText());
+
+        var draft = new AutomationDraft("report", schedule, AutomationPermission.Read, TimeSpan.FromMinutes(20), @"C:\src\app", "첫 줄\r\n둘째 줄");
+        var d = Parse(AutomationFiles.Compose(draft), name: "report");
+
+        Assert.True(d.IsValid, d.Error);
+        Assert.Equal(draft with { Prompt = "첫 줄\n둘째 줄" }, AutomationDraft.From(d) with { Schedule = schedule });
+        Assert.Equal(schedule.Describe(), d.Schedule.Describe());
+    }
+
+    private static AutomationDraft Draft(string name = "report", string? workspace = null) =>
+        new(name, AutomationSchedule.Manual, AutomationPermission.Edit, AutomationFiles.DefaultTimeout, workspace, "오늘 정리해 줘.");
+
+    [Fact]
+    public async Task Editor_Save_IsTheApproval_AndRenamesAndRefusesDuplicates()
+    {
+        var f = await CreateAsync();
+
+        var (saved, error) = f.Service.Save(f.Bot, Draft(), previousName: null, switchOn: true);
+        Assert.Null(error);
+        Assert.True(File.Exists(f.AutomationFile("report")));
+        Assert.True(Assert.Single(f.Service.List(f.Bot.RootPath)).IsApproved);
+
+        Assert.NotNull(f.Service.Save(f.Bot, Draft(), previousName: null, switchOn: true).Error); // same name again
+        Assert.NotNull(f.Service.Save(f.Bot, Draft("Bad Name"), previousName: null, switchOn: true).Error);
+
+        Assert.Null(f.Service.Save(f.Bot, Draft("summary"), previousName: "report", switchOn: false).Error);
+        Assert.False(File.Exists(f.AutomationFile("report")));
+        var renamed = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.Equal("summary", renamed.Definition.Name);
+        Assert.False(renamed.IsApproved);
+
+        // Saved switched off: it is not asked about on the next pass either.
+        await f.Service.TickAsync();
+        Assert.Empty(f.Asked);
+
+        Assert.Null(f.Service.Delete(renamed.Definition));
+        Assert.Empty(f.Service.List(f.Bot.RootPath));
+        Assert.NotNull(saved);
+    }
+
+    private sealed class FakeTerminal : IAutomationTerminal
+    {
+        public List<(ProjectModel Project, string Command)> Started { get; } = [];
+        public string? Answer { get; set; }
+
+        public Task<string?> StartAsync(ProjectModel project, string launchCommand, CancellationToken cancellationToken)
+        {
+            Started.Add((project, launchCommand));
+            return Task.FromResult(Answer);
+        }
+    }
+
+    [Fact]
+    public async Task AWorkspaceAutomation_OpensThatWorkspacesTerminal_AndOnlyStartsTheAgent()
+    {
+        var f = await CreateAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "my-app")).FullName;
+        var workspace = await f.State.RegisterLocalProjectAsync(folder, activeWorkId: null, DefaultProjectGroupIds.Uncategorized);
+        var terminal = new FakeTerminal();
+        f.Service.Terminal = terminal;
+        Assert.Contains(f.Service.Workspaces(), p => p.Id == workspace.Id);
+        Assert.DoesNotContain(f.Service.Workspaces(), p => p.Id == f.Bot.Id); // a bot is not a place to run in
+
+        f.Service.Save(f.Bot, Draft(workspace: folder) with { Prompt = "PR 목록을 확인해 줘. 'quoted'" }, null, switchOn: true);
+        var result = await f.Service.RunNowAsync(f.Bot, "report");
+
+        Assert.Empty(f.Runner.Runs); // nothing ran unattended
+        var (project, command) = Assert.Single(terminal.Started);
+        Assert.Equal(workspace.Id, project.Id);
+        Assert.StartsWith("claude --permission-mode acceptEdits '", command);
+        Assert.DoesNotContain("PR 목록", command); // the text goes in a file, never through the shell
+        var promptFile = command[(command.IndexOf(": ", StringComparison.Ordinal) + 2)..^1];
+        Assert.Contains("PR 목록을 확인해 줘. 'quoted'", File.ReadAllText(promptFile));
+        Assert.False(promptFile.StartsWith(folder, StringComparison.OrdinalIgnoreCase));
+        Assert.True(result!.InTerminal);
+        Assert.Equal("작업공간 터미널에서 시작함", Assert.Single(f.Service.List(f.Bot.RootPath)).LastResult);
+    }
+
+    [Fact]
+    public async Task AWorkspaceAutomation_ThatCannotStart_SaysWhy()
+    {
+        var f = await CreateAsync();
+        var terminal = new FakeTerminal();
+        f.Service.Terminal = terminal;
+        f.Service.Save(f.Bot, Draft(workspace: Path.Combine(_root, "not-registered")), null, switchOn: true);
+
+        var result = await f.Service.RunNowAsync(f.Bot, "report");
+
+        Assert.False(result!.Started);
+        Assert.Empty(terminal.Started);
+        Assert.StartsWith("시작하지 못함: 등록된 작업공간이 아닙니다", Assert.Single(f.Service.List(f.Bot.RootPath)).LastResult);
+
+        // A terminal that is already open in the workspace: the window says no, and the run records it.
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "busy")).FullName;
+        await f.State.RegisterLocalProjectAsync(folder, activeWorkId: null, DefaultProjectGroupIds.Uncategorized);
+        f.Service.Save(f.Bot, Draft("busy", folder), null, switchOn: true);
+        terminal.Answer = "터미널이 이미 열려 있음";
+        Assert.False((await f.Service.RunNowAsync(f.Bot, "busy"))!.Started);
+    }
+
+    [Theory]
+    [InlineData("claude", AutomationPermission.Read, "claude --permission-mode plan '")]
+    [InlineData("claude", AutomationPermission.Full, "claude --dangerously-skip-permissions '")]
+    [InlineData("codex", AutomationPermission.Edit, "codex --sandbox workspace-write '")]
+    [InlineData("codex", AutomationPermission.Read, "codex --sandbox read-only '")]
+    public void TerminalCommand_CarriesThePermission(string agent, AutomationPermission permission, string start)
+    {
+        Assert.StartsWith(start, AutomationTerminalLaunch.BuildLaunchCommand(agent, permission, @"C:\p\it's.md"));
+        Assert.EndsWith(@"C:\p\it''s.md'", AutomationTerminalLaunch.BuildLaunchCommand(agent, permission, @"C:\p\it's.md"));
+        Assert.Null(AutomationTerminalLaunch.BuildLaunchCommand("agy", permission, @"C:\p\a.md"));
+    }
 }
