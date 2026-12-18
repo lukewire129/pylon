@@ -163,6 +163,9 @@ public sealed class PylonTerminalDaemonTests
         Assert.True(inner.IsRunning);
         Assert.False(inner.WasDisposed);
         inner.EmitOutput("background-while-detached");
+        // ConPTY turns win32-input-mode on once at startup and asks for the cursor position: the snapshot keeps the
+        // mode (or Shift+Enter would stop reaching the program as Shift+Enter) and drops the query.
+        inner.EmitOutput("\x1b[?9001h\x1b[6n");
 
         // Simulate UI restarting and restoring the same tab key.
         var reattachedClient = (DaemonPowerShellSession)daemonFactory.Create(opts);
@@ -187,6 +190,8 @@ public sealed class PylonTerminalDaemonTests
 
         Assert.Contains("ECHO:before-ui-close", replayText, StringComparison.Ordinal);
         Assert.Contains("background-while-detached", replayText, StringComparison.Ordinal);
+        Assert.Contains("\x1b[?9001h", replayText, StringComparison.Ordinal);
+        Assert.DoesNotContain("\x1b[6n", replayText, StringComparison.Ordinal);
 
         reattachedClient.Dispose();
         Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));

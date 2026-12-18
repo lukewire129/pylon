@@ -77,6 +77,20 @@ public sealed class VtScreenBuffer
     private bool _mouseButtonEvent;
     private bool _mouseAnyEvent;
 
+    // Input modes the program turned on. They change what the terminal sends, so a snapshot restores them
+    // (win32-input-mode is how Shift+Enter reaches the program as Shift+Enter).
+    private bool _appCursorKeys;      // ?1
+    private bool _focusReporting;     // ?1004
+    private bool _bracketedPaste;     // ?2004
+    private bool _win32Input;         // ?9001
+    private int _cursorStyle;         // DECSCUSR (CSI n SP q); 0 = terminal default
+
+    private readonly StringBuilder _oscBuf = new();
+    private const int MaxOscLength = 1024;
+
+    /// <summary>Last window title the program set (OSC 0 / OSC 2).</summary>
+    public string? Title { get; private set; }
+
     private enum EscapeState
     {
         Normal,
@@ -103,8 +117,12 @@ public sealed class VtScreenBuffer
     /// <summary>Lines scrolled back from the live bottom (0 = following live output).</summary>
     public int ScrollOffset { get; private set; }
 
-    public VtScreenBuffer(int cols, int rows)
+    private readonly int _maxScrollback;
+
+    /// <param name="maxScrollback">History lines kept above the screen (at most <see cref="MaxScrollback"/>).</param>
+    public VtScreenBuffer(int cols, int rows, int maxScrollback = MaxScrollback)
     {
+        _maxScrollback = Math.Clamp(maxScrollback, 0, MaxScrollback);
         Cols = Math.Max(MinCols, cols);
         Rows = Math.Max(MinRows, rows);
         _grid = new Cell[Rows, Cols];
@@ -339,16 +357,27 @@ public sealed class VtScreenBuffer
                 case EscapeState.Osc:
                     if (ch == '\x07')
                     {
-                        _escState = EscapeState.Normal;
+                        EndOsc();
                     }
                     else if (ch == '\x1b')
                     {
                         _escState = EscapeState.OscEsc;
                     }
+                    else if (_oscBuf.Length < MaxOscLength)
+                    {
+                        _oscBuf.Append(ch);
+                    }
                     break;
 
                 case EscapeState.OscEsc:
-                    _escState = ch == '\\' ? EscapeState.Normal : EscapeState.Osc;
+                    if (ch == '\\')
+                    {
+                        EndOsc();
+                    }
+                    else
+                    {
+                        _escState = EscapeState.Osc;
+                    }
                     break;
 
                 case EscapeState.StringSeq:
@@ -408,6 +437,182 @@ public sealed class VtScreenBuffer
         }
 
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Back to a freshly created buffer of the current size: screen, scrollback, modes and title.
+    /// </summary>
+    public void Reset()
+    {
+        LeaveAlternateScreen(restoreCursor: false);
+        ClearAll();
+        _scrollback.Clear();
+        ScrollOffset = 0;
+        _autoWrap = true;
+        CursorVisible = true;
+        _mouseX10 = _mouseButtonEvent = _mouseAnyEvent = false;
+        MouseSgrEncoding = false;
+        _appCursorKeys = _focusReporting = _bracketedPaste = _win32Input = false;
+        _cursorStyle = 0;
+        _oscBuf.Clear();
+        Title = null;
+    }
+
+    /// <summary>
+    /// The terminal as it stands now, written as VT output: fed into an empty terminal of the same size
+    /// (xterm.js, another VtScreenBuffer) it reproduces the scrollback, the screen (the main one under an
+    /// alternate one), colors, cursor, scroll region, title and the input modes the program turned on.
+    /// Unlike replaying the raw output this is laid out for the current size only, does not depend on
+    /// output that a size-capped log already dropped, and carries no queries that would make the
+    /// receiving terminal answer into the PTY.
+    /// </summary>
+    public string Serialize(int maxScrollbackLines = MaxScrollback)
+    {
+        var sb = new StringBuilder((Rows + Math.Min(_scrollback.Count, maxScrollbackLines)) * (Cols + 8));
+        sb.Append("\x1b[0m");
+        if (Title is not null)
+        {
+            sb.Append("\x1b]0;").Append(Title).Append('\x07');
+        }
+
+        // Scrollback and the main screen run on as lines: the earliest ones scroll into the receiver's history.
+        var mainGrid = _savedMainGrid ?? _grid;
+        var lines = new List<(int Length, Func<int, Cell> CellAt)>();
+        var firstHistory = Math.Max(0, _scrollback.Count - Math.Max(0, maxScrollbackLines));
+        for (var i = firstHistory; i < _scrollback.Count; i++)
+        {
+            var line = _scrollback[i];
+            lines.Add((line.Length, c => line[c]));
+        }
+
+        for (var r = 0; r < Rows; r++)
+        {
+            var row = r;
+            lines.Add((Cols, c => mainGrid[row, c]));
+        }
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            AppendCells(sb, lines[i].Length, lines[i].CellAt);
+            if (i == lines.Count - 1)
+            {
+                break;
+            }
+
+            // A row filled to the last column runs straight into the next one, as the program's output did:
+            // the receiver wraps it itself and so knows it is one long line (xterm.js reflows it on resize).
+            // Breaking it with CR LF would turn every soft wrap into a hard line break.
+            var runsOn = _autoWrap
+                && lines[i].Length == Cols
+                && EndsAtLastColumn(lines[i].Length, lines[i].CellAt)
+                && ContentEnd(lines[i + 1].Length, lines[i + 1].CellAt) > 0;
+            if (!runsOn)
+            {
+                sb.Append("\r\n");
+            }
+        }
+
+        if (_savedMainGrid is not null)
+        {
+            // Where the main screen's cursor returns when the program leaves the alternate screen.
+            sb.Append($"\x1b[{_savedMainRow + 1};{_savedMainCol + 1}H");
+            sb.Append("\x1b[?1049h\x1b[H\x1b[2J");
+            for (var r = 0; r < Rows; r++)
+            {
+                var row = r;
+                sb.Append($"\x1b[{r + 1};1H");
+                AppendCells(sb, Cols, c => _grid[row, c]);
+            }
+        }
+
+        if (_scrollTop != 0 || _scrollBottom != Rows - 1)
+        {
+            sb.Append($"\x1b[{_scrollTop + 1};{_scrollBottom + 1}r");
+        }
+
+        if (!_autoWrap) sb.Append("\x1b[?7l");
+        sb.Append(InputModes());
+        if (_cursorStyle != 0) sb.Append($"\x1b[{_cursorStyle} q");
+        sb.Append(CursorVisible ? "\x1b[?25h" : "\x1b[?25l");
+
+        sb.Append(string.IsNullOrEmpty(_currentSgr) ? "\x1b[0m" : _currentSgr);
+        sb.Append($"\x1b[{CursorRow + 1};{CursorCol + 1}H");
+        return sb.ToString();
+    }
+
+    private static bool EndsAtLastColumn(int length, Func<int, Cell> cellAt) =>
+        length > 0 && (cellAt(length - 1).Text is not null
+                       || (cellAt(length - 1).IsWideContinuation && length > 1 && cellAt(length - 2).Text is not null));
+
+    // How many cells of the row are written: trailing default blanks are left out.
+    private static int ContentEnd(int length, Func<int, Cell> cellAt)
+    {
+        var end = length;
+        while (end > 0)
+        {
+            var cell = cellAt(end - 1);
+            if (!cell.IsWideContinuation && (cell.Text is not null || !string.IsNullOrEmpty(cell.Sgr)))
+            {
+                break;
+            }
+
+            if (cell.IsWideContinuation && end - 2 >= 0 && cellAt(end - 2).Text is not null)
+            {
+                break;
+            }
+
+            end--;
+        }
+
+        return end;
+    }
+
+    /// <summary>
+    /// The modes that change what the terminal sends (cursor keys, mouse, focus, bracketed paste,
+    /// win32-input-mode), as the sequences that turn them on. Replaying output whose start was cut off
+    /// loses them; appending these puts a reset terminal back in step with the program.
+    /// </summary>
+    public string InputModes()
+    {
+        var sb = new StringBuilder();
+        if (_appCursorKeys) sb.Append("\x1b[?1h");
+        if (_mouseX10) sb.Append("\x1b[?1000h");
+        if (_mouseButtonEvent) sb.Append("\x1b[?1002h");
+        if (_mouseAnyEvent) sb.Append("\x1b[?1003h");
+        if (MouseSgrEncoding) sb.Append("\x1b[?1006h");
+        if (_focusReporting) sb.Append("\x1b[?1004h");
+        if (_bracketedPaste) sb.Append("\x1b[?2004h");
+        if (_win32Input) sb.Append("\x1b[?9001h");
+        return sb.ToString();
+    }
+
+    // One row with its colors; trailing default blanks are left out (the receiver's row is already blank).
+    private static void AppendCells(StringBuilder sb, int length, Func<int, Cell> cellAt)
+    {
+        var end = ContentEnd(length, cellAt);
+        var lastSgr = string.Empty;
+        for (var c = 0; c < end; c++)
+        {
+            var cell = cellAt(c);
+            if (cell.IsWideContinuation)
+            {
+                continue;
+            }
+
+            var sgr = cell.Sgr ?? string.Empty;
+            if (!string.Equals(sgr, lastSgr, StringComparison.Ordinal))
+            {
+                sb.Append(string.IsNullOrEmpty(sgr) ? "\x1b[0m" : sgr);
+                lastSgr = sgr;
+            }
+
+            sb.Append(cell.Text ?? " ");
+        }
+
+        if (!string.IsNullOrEmpty(lastSgr))
+        {
+            sb.Append("\x1b[0m");
+        }
     }
 
     public void RenderRow(StringBuilder dest, int row, int maxWidth, int selFrom = -1, int selTo = -1)
@@ -486,6 +691,7 @@ public sealed class VtScreenBuffer
                 _escState = EscapeState.Csi;
                 break;
             case ']':
+                _oscBuf.Clear();
                 _escState = EscapeState.Osc;
                 break;
             case 'P' or 'X' or '^' or '_':
@@ -532,7 +738,21 @@ public sealed class VtScreenBuffer
                 CursorVisible = true;
                 _mouseX10 = _mouseButtonEvent = _mouseAnyEvent = false;
                 MouseSgrEncoding = false;
+                _appCursorKeys = _focusReporting = _bracketedPaste = false;
+                _cursorStyle = 0;
+                // win32-input-mode belongs to ConPTY, not to the program: a full reset inside the shell keeps it.
                 break;
+        }
+    }
+
+    private void EndOsc()
+    {
+        _escState = EscapeState.Normal;
+        var payload = _oscBuf.ToString();
+        _oscBuf.Clear();
+        if (payload.StartsWith("0;", StringComparison.Ordinal) || payload.StartsWith("2;", StringComparison.Ordinal))
+        {
+            Title = payload[2..];
         }
     }
 
@@ -700,7 +920,7 @@ public sealed class VtScreenBuffer
         }
 
         _scrollback.Add(line);
-        if (_scrollback.Count > MaxScrollback)
+        if (_scrollback.Count > _maxScrollback)
         {
             _scrollback.RemoveAt(0);
         }
@@ -746,7 +966,14 @@ public sealed class VtScreenBuffer
             return;
         }
 
-        // Other private/intermediate forms (CSI > ... , CSI = ..., CSI ! p, CSI n SP q ...) don't touch the grid.
+        // DECSCUSR: cursor shape (block / underline / bar, blinking or not).
+        if (cmd == 'q' && rawParams.EndsWith(' '))
+        {
+            _cursorStyle = int.TryParse(rawParams.TrimEnd(), out var style) && style is >= 0 and <= 6 ? style : 0;
+            return;
+        }
+
+        // Other private/intermediate forms (CSI > ... , CSI = ..., CSI ! p ...) don't touch the grid.
         if (rawParams.Length > 0 && (rawParams[0] is '>' or '<' or '=' or '!' || rawParams.Any(c => c is ' ' or '$' or '"' or '\'')))
         {
             return;
@@ -1008,6 +1235,18 @@ public sealed class VtScreenBuffer
     {
         switch (mode)
         {
+            case "1":
+                _appCursorKeys = enable;
+                break;
+            case "1004":
+                _focusReporting = enable;
+                break;
+            case "2004":
+                _bracketedPaste = enable;
+                break;
+            case "9001":
+                _win32Input = enable;
+                break;
             case "7":
                 _autoWrap = enable;
                 if (!enable) _wrapPending = false;

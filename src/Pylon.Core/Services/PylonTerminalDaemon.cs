@@ -96,7 +96,10 @@ public sealed record DaemonServerMessage(
     long? IdleMs = null,
     // "read": lifecycle status ("idle"/"working"/"blocked"/"done"/"unknown") and monotonic output counter.
     string? AgentStatus = null,
-    long? OutputSeq = null);
+    long? OutputSeq = null,
+    // "attached": the size the screen snapshot in Replay is laid out for (the PTY's size).
+    int? Cols = null,
+    int? Rows = null);
 
 /// <summary>
 /// Out-of-process ConPTY terminal daemon over Windows Named Pipes (NDJSON).
@@ -441,7 +444,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     await writeLock.WaitAsync(serverToken).ConfigureAwait(false);
                     try
                     {
-                        var (replay, isRunning, shellName) = session.AttachSubscriber(subscriber, initial.Cols ?? 0, initial.Rows ?? 0);
+                        var (replay, replayCols, replayRows, isRunning, shellName) = session.AttachSubscriber(subscriber, initial.Cols ?? 0, initial.Rows ?? 0);
                         CancelOrphanIdleTimer();
 
                         var attachedJson = JsonSerializer.Serialize(
@@ -452,7 +455,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                                 IsRunning: isRunning,
                                 ShellDisplayName: shellName,
                                 Replay: replay,
-                                ActiveAgent: session.ActiveAgent?.ToString()),
+                                ActiveAgent: session.ActiveAgent?.ToString(),
+                                Cols: replayCols,
+                                Rows: replayRows),
                             PylonTerminalDaemonProtocol.JsonOptions);
                         await writer.WriteLineAsync(attachedJson.AsMemory(), serverToken).ConfigureAwait(false);
                     }
@@ -1200,6 +1205,10 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         private readonly Action<string, int> _onSessionExited;
         private readonly object _bufferSync = new();
         private readonly StringBuilder _replayBuffer = new();
+        // The terminal as it stands, kept live at the PTY's size. A client that attaches gets this snapshot
+        // instead of the raw log: the log is capped (its start, with the modes the program set, falls off)
+        // and was laid out for whatever sizes the PTY had over time, so replaying it garbles the screen.
+        private readonly VtScreenBuffer _screen;
         private readonly ConcurrentDictionary<Guid, DaemonClientSubscriber> _subscribers = new();
         // Size the PTY was last set to; the replay stream was laid out for it, so a read re-plays it at the same size.
         private int _ptyCols;
@@ -1228,6 +1237,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         {
             _ptyCols = initialCols > 0 ? initialCols : 120;
             _ptyRows = initialRows > 0 ? initialRows : 30;
+            _screen = new VtScreenBuffer(ScreenCols(_ptyCols), ScreenRows(_ptyRows), SnapshotScrollbackLines);
             SessionKey = sessionKey;
             WorkingDirectory = workingDirectory;
             _session = session;
@@ -1245,7 +1255,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _session.Start();
         }
 
-        public (string Replay, bool IsRunning, string ShellDisplayName) AttachSubscriber(DaemonClientSubscriber subscriber, int cols = 0, int rows = 0)
+        public (string Replay, int Cols, int Rows, bool IsRunning, string ShellDisplayName) AttachSubscriber(DaemonClientSubscriber subscriber, int cols = 0, int rows = 0)
         {
             lock (_bufferSync)
             {
@@ -1253,9 +1263,17 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 if (rows > 0) subscriber.Rows = rows;
                 _subscribers[subscriber.Id] = subscriber;
                 ApplyEffectiveSizeLocked();
-                return (_replayBuffer.ToString(), _session.IsRunning, _session.ShellDisplayName);
+                return (_screen.Serialize(), _screen.Cols, _screen.Rows, _session.IsRunning, _session.ShellDisplayName);
             }
         }
+
+        // History sent with the snapshot. Every live session keeps its model in the daemon, so this stays well
+        // under the client's own scrollback (xterm.js keeps 5000 lines while attached).
+        private const int SnapshotScrollbackLines = 2000;
+
+        // The sizes ConPTY actually takes (PowerShellSession clamps the same way), so the model matches it.
+        private static int ScreenCols(int cols) => Math.Clamp(cols, 20, 500);
+        private static int ScreenRows(int rows) => Math.Clamp(rows, 5, 200);
 
         public void DetachSubscriber(Guid subscriberId)
         {
@@ -1291,6 +1309,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             var minRows = sized.Min(s => s.Rows);
             _ptyCols = minCols;
             _ptyRows = minRows;
+            _screen.Resize(ScreenCols(minCols), ScreenRows(minRows));
             _session.Resize(minCols, minRows);
         }
 
@@ -1309,6 +1328,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 {
                     _ptyCols = cols;
                     _ptyRows = rows;
+                    _screen.Resize(ScreenCols(cols), ScreenRows(rows));
                 }
             }
 
@@ -1345,6 +1365,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             lock (_bufferSync)
             {
                 _replayBuffer.Clear();
+                _screen.Reset();
             }
 
             _session.Restart();
@@ -1389,6 +1410,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             {
                 Interlocked.Increment(ref _outputSeq);
                 LastActivityUtc = DateTimeOffset.UtcNow;
+                _screen.Feed(chunk);
                 _replayBuffer.Append(chunk);
                 if (_replayBuffer.Length > _replayBufferMaxChars)
                 {

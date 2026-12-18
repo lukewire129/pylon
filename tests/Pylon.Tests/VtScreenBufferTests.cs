@@ -120,4 +120,153 @@ public sealed class VtScreenBufferTests
         Assert.Contains("\x1b[0mY", row); // underline and bg cleared -> plain
         Assert.Contains("YZ", row);
     }
+
+    private static VtScreenBuffer RoundTrip(VtScreenBuffer source)
+    {
+        var copy = new VtScreenBuffer(source.Cols, source.Rows);
+        copy.Feed(source.Serialize());
+        return copy;
+    }
+
+    private static string AllRows(VtScreenBuffer b) =>
+        string.Join("\n", Enumerable.Range(0, b.Rows).Select(r => Row(b, r)));
+
+    private static string RenderedRows(VtScreenBuffer b)
+    {
+        var sb = new StringBuilder();
+        for (var r = 0; r < b.Rows; r++)
+        {
+            b.RenderRow(sb, r, b.Cols);
+            sb.Append('\n');
+        }
+
+        return sb.ToString();
+    }
+
+    [Fact]
+    public void Serialize_ReproducesScreenColorsCursorAndScrollback()
+    {
+        var b = new VtScreenBuffer(20, 4);
+        for (var i = 1; i <= 8; i++)
+        {
+            b.Feed($"line {i}\r\n");
+        }
+
+        b.Feed("\x1b[1;38;2;255;100;0m한글\x1b[22m 색\x1b[0m end");
+        b.Feed("\x1b[2;3H\x1b[44mX\x1b[0m");
+        b.Feed("\x1b[4;5H");
+
+        var copy = RoundTrip(b);
+
+        Assert.Equal(RenderedRows(b), RenderedRows(copy));
+        Assert.Equal((b.CursorRow, b.CursorCol), (copy.CursorRow, copy.CursorCol));
+        Assert.Equal(b.GetPlainText(), copy.GetPlainText());
+        Assert.Contains("line 1", copy.GetPlainText());
+    }
+
+    [Fact]
+    public void Serialize_KeepsTheMainScreenUnderTheAlternateScreen()
+    {
+        var b = new VtScreenBuffer(20, 4);
+        b.Feed("PS C:\\> claude\r\n");
+        b.Feed("\x1b[?1049h\x1b[H\x1b[2J\x1b[7m TUI \x1b[0m\x1b[3;2Hbody\x1b[?25l");
+
+        var copy = RoundTrip(b);
+
+        Assert.True(copy.IsAlternateScreen);
+        Assert.False(copy.CursorVisible);
+        Assert.Equal(AllRows(b), AllRows(copy));
+        Assert.True(copy.IsInverseCell(0, 1));
+
+        // When the program exits, the shell screen and its cursor come back as they were.
+        b.Feed("\x1b[?1049l\x1b[?25h");
+        copy.Feed("\x1b[?1049l\x1b[?25h");
+        Assert.Equal(AllRows(b), AllRows(copy));
+        Assert.Equal((b.CursorRow, b.CursorCol), (copy.CursorRow, copy.CursorCol));
+    }
+
+    [Fact]
+    public void Serialize_RestoresInputModesTitleAndScrollRegion()
+    {
+        var b = new VtScreenBuffer(20, 6);
+        b.Feed("\x1b]0;agent title\x07\x1b[?9001h\x1b[?2004h\x1b[?1004h\x1b[?1h\x1b[?1002h\x1b[?1006h\x1b[5 q\x1b[2;5r");
+
+        var snapshot = b.Serialize();
+        var copy = RoundTrip(b);
+
+        Assert.Equal("agent title", copy.Title);
+        Assert.Contains("\x1b[?9001h", snapshot);
+        Assert.Contains("\x1b[?2004h", snapshot);
+        Assert.Contains("\x1b[?1004h", snapshot);
+        Assert.Contains("\x1b[?1h", snapshot);
+        Assert.Contains("\x1b[5 q", snapshot);
+        Assert.Contains("\x1b[2;5r", snapshot);
+        Assert.True(copy.MouseTrackingEnabled);
+        Assert.True(copy.MouseSgrEncoding);
+        Assert.Equal(snapshot, copy.Serialize());
+    }
+
+    [Fact]
+    public void Serialize_KeepsTheSgrAProgramIsStillWritingWith_AndEndsAtTheCursor()
+    {
+        var b = new VtScreenBuffer(20, 3);
+        b.Feed("ab\x1b[31m");
+
+        var copy = RoundTrip(b);
+        copy.Feed("c");
+        b.Feed("c");
+
+        Assert.Equal(RenderedRows(b), RenderedRows(copy));
+    }
+
+    [Fact]
+    public void Serialize_WideGlyphInTheLastColumns_StaysOnItsRow()
+    {
+        var b = new VtScreenBuffer(10, 3);
+        b.Feed("12345678한\r\nnext");
+
+        var copy = RoundTrip(b);
+
+        Assert.Equal(AllRows(b), AllRows(copy));
+        Assert.Equal((b.CursorRow, b.CursorCol), (copy.CursorRow, copy.CursorCol));
+    }
+
+    [Fact]
+    public void Serialize_LeavesSoftWrapsToTheReceiver_ButKeepsHardBreaks()
+    {
+        var b = new VtScreenBuffer(10, 5);
+        b.Feed("0123456789abcde\r\n");          // one long line, wrapped by the terminal
+        b.Feed(new string('-', 10) + "\r\n\r\nx"); // a full-width line, a hard break, an empty row
+
+        var snapshot = b.Serialize();
+        var copy = RoundTrip(b);
+
+        Assert.Contains("0123456789abcde", snapshot);
+        Assert.Equal(AllRows(b), AllRows(copy));
+        Assert.Equal((b.CursorRow, b.CursorCol), (copy.CursorRow, copy.CursorCol));
+    }
+
+    [Fact]
+    public void Serialize_KeepsOnlyTheHistoryItWasToldTo()
+    {
+        var b = new VtScreenBuffer(10, 3, maxScrollback: 2);
+        b.Feed("a\r\nb\r\nc\r\nd\r\ne\r\nf");
+
+        var copy = RoundTrip(b);
+
+        Assert.Equal("b\nc\nd\ne\nf", copy.GetPlainText());
+    }
+
+    [Fact]
+    public void Reset_ForgetsScreenModesAndTitle()
+    {
+        var b = new VtScreenBuffer(20, 3);
+        b.Feed("\x1b]2;t\x07\x1b[?9001hhello\x1b[?1049h");
+        b.Reset();
+
+        Assert.Null(b.Title);
+        Assert.False(b.IsAlternateScreen);
+        Assert.Equal(string.Empty, b.GetPlainText());
+        Assert.DoesNotContain("9001", b.Serialize());
+    }
 }
