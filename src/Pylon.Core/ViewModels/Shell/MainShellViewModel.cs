@@ -56,6 +56,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private bool _suppressScopeChange;
     private bool _isInitialized;
     private bool _isShuttingDown;
+    private const int MaxRecentWorkspaces = 32;
+    private readonly List<(string ProjectId, string? WorktreeId)> _recentWorkspaces = [];
     private readonly CancellationTokenSource _daemonAgentPollCts = new();
     private int _daemonAgentPollStarted;
 
@@ -290,6 +292,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Workspace.FileSaved += OnWorkspaceFileSaved;
         Workspace.TerminalFileOpenRequested += OnTerminalFileOpenRequested;
         Workspace.TabsChanged += OnWorkspaceTabsChanged;
+        Workspace.ProjectScopeChanged += OnWorkspaceProjectScopeChanged;
         Workspace.TabClosed += OnWorkspaceTabClosed;
         Workspace.TabClosedByUser += (_, tab) => _ = OfferCleanupAfterLastCardClosedAsync(tab);
         Workspace.TabDetached += OnWorkspaceTabDetached;
@@ -2446,6 +2449,20 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         var closedCount = 0;
         _dispatcher.Invoke(() =>
         {
+            var isViewingBot = Inspector.TargetKind == InspectorTargetKind.Bot &&
+                               !string.IsNullOrWhiteSpace(Sidebar.SelectedBotId);
+            var wasViewingDeleted =
+                string.Equals(Sidebar.SelectedProjectId, project.Id, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(Workspace.ActiveProjectId, project.Id, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(Sidebar.SelectedWorktreeId) && worktreeIds.Contains(Sidebar.SelectedWorktreeId)) ||
+                (!string.IsNullOrWhiteSpace(Workspace.ActiveWorktreeId) && worktreeIds.Contains(Workspace.ActiveWorktreeId)) ||
+                (Inspector.TargetKind == InspectorTargetKind.Project &&
+                 !string.IsNullOrWhiteSpace(Inspector.ActiveTargetPath) &&
+                 WorkspacePath.IsSame(Inspector.ActiveTargetPath, project.RootPath));
+            var preDeleteSidebarOrder = wasViewingDeleted && !isViewingBot
+                ? BuildSidebarWorkspaceSnapshot()
+                : [];
+
             var matchingTabs = Workspace.Tabs
                 .Where(t =>
                     string.Equals(t.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) ||
@@ -2464,6 +2481,31 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             foreach (var key in removedKeys)
             {
                 Sidebar.ClearDetachedAgent(key);
+            }
+
+            ClearLastClosedAgentIfMatches(project.Id, project.RootPath, args.Worktrees);
+            PruneRecentWorkspaces(project.Id, worktreeIds);
+
+            if (wasViewingDeleted)
+            {
+                if (isViewingBot)
+                {
+                    if (string.Equals(Workspace.ActiveProjectId, project.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Workspace.SwitchProjectScope(null);
+                    }
+
+                    LastViewStore.ClearIfMatches(project.Id);
+                }
+                else
+                {
+                    var nextTarget = ResolvePostDeleteNavigationTarget(project.Id, worktreeIds, preDeleteSidebarOrder);
+                    NavigateAfterProjectDeletion(nextTarget, project.Id);
+                }
+            }
+            else
+            {
+                LastViewStore.ClearIfMatches(project.Id);
             }
         });
 
@@ -2506,6 +2548,203 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 _dispatcher.Invoke(() => StatusMessage = $"작업공간 '{project.Name}' 터미널 정리 중 오류: {ex.Message}");
             }
         });
+    }
+
+    private void OnWorkspaceProjectScopeChanged(object? sender, (string? ProjectId, string? WorktreeId) scope)
+    {
+        RecordViewedWorkspace(scope.ProjectId, scope.WorktreeId);
+    }
+
+    private void RecordViewedWorkspace(string? projectId, string? worktreeId)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            return;
+        }
+
+        var normalizedProjectId = projectId.Trim();
+        var normalizedWorktreeId = string.IsNullOrWhiteSpace(worktreeId) ? null : worktreeId.Trim();
+
+        _recentWorkspaces.RemoveAll(entry =>
+            string.Equals(entry.ProjectId, normalizedProjectId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(entry.WorktreeId, normalizedWorktreeId, StringComparison.OrdinalIgnoreCase));
+        _recentWorkspaces.Add((normalizedProjectId, normalizedWorktreeId));
+
+        while (_recentWorkspaces.Count > MaxRecentWorkspaces)
+        {
+            _recentWorkspaces.RemoveAt(0);
+        }
+    }
+
+    private void PruneRecentWorkspaces(string deletedProjectId, IReadOnlySet<string> deletedWorktreeIds)
+    {
+        _recentWorkspaces.RemoveAll(entry =>
+            string.Equals(entry.ProjectId, deletedProjectId, StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(entry.WorktreeId) && deletedWorktreeIds.Contains(entry.WorktreeId)));
+    }
+
+    private void ClearLastClosedAgentIfMatches(string projectId, string projectRootPath, IReadOnlyList<WorktreeModel> worktrees)
+    {
+        if (_lastClosedAgentInfo is not { } info)
+        {
+            return;
+        }
+
+        var matches = string.Equals(info.ProjectId, projectId, StringComparison.OrdinalIgnoreCase) ||
+                      (!string.IsNullOrWhiteSpace(projectRootPath) && WorkspacePath.IsSameOrUnder(info.WorkingDirectory, projectRootPath)) ||
+                      worktrees.Any(w => !string.IsNullOrWhiteSpace(w.Path) && WorkspacePath.IsSameOrUnder(info.WorkingDirectory, w.Path));
+        if (!matches)
+        {
+            return;
+        }
+
+        _lastClosedAgentInfo = null;
+        LastClosedAgentLabel = null;
+        OnPropertyChanged(nameof(HasLastClosedAgentSession));
+    }
+
+    private IReadOnlyList<(ProjectModel Project, WorktreeModel? Worktree)> BuildSidebarWorkspaceSnapshot()
+    {
+        var items = new List<(ProjectModel Project, WorktreeModel? Worktree)>();
+        foreach (var pad in Sidebar.ScratchPads)
+        {
+            items.Add((pad.Project, null));
+        }
+
+        foreach (var group in Sidebar.GroupedProjects)
+        {
+            foreach (var projectGroup in group.Projects)
+            {
+                items.Add((projectGroup.Project, null));
+                if (projectGroup.ShowWorktrees)
+                {
+                    foreach (var wt in projectGroup.Worktrees)
+                    {
+                        items.Add((projectGroup.Project, wt));
+                    }
+                }
+            }
+        }
+
+        return items;
+    }
+
+    private (ProjectModel Project, WorktreeModel? Worktree)? ResolvePostDeleteNavigationTarget(
+        string deletedProjectId,
+        IReadOnlySet<string> deletedWorktreeIds,
+        IReadOnlyList<(ProjectModel Project, WorktreeModel? Worktree)> preDeleteSidebarOrder)
+    {
+        // 1) Most recently viewed workspace that still exists.
+        for (var i = _recentWorkspaces.Count - 1; i >= 0; i--)
+        {
+            var entry = _recentWorkspaces[i];
+            if (!string.IsNullOrWhiteSpace(entry.WorktreeId))
+            {
+                var wt = _workspaceState.GetWorktree(entry.WorktreeId);
+                var proj = wt is not null ? _workspaceState.GetProject(wt.ProjectId) : null;
+                if (wt is not null && proj is not null)
+                {
+                    return (proj, wt);
+                }
+            }
+            else if (_workspaceState.GetProject(entry.ProjectId) is { } proj)
+            {
+                return (proj, null);
+            }
+
+            _recentWorkspaces.RemoveAt(i);
+        }
+
+        // 2) Fallback: neighbor in the sidebar list — right above, or right below when deleted from the very top.
+        (ProjectModel Project, WorktreeModel? Worktree)? TryResolve((ProjectModel Project, WorktreeModel? Worktree) candidate)
+        {
+            if (string.Equals(candidate.Project.Id, deletedProjectId, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            if (candidate.Worktree is { } wt)
+            {
+                if (deletedWorktreeIds.Contains(wt.Id))
+                {
+                    return null;
+                }
+
+                var liveWt = _workspaceState.GetWorktree(wt.Id);
+                var liveProj = liveWt is not null ? _workspaceState.GetProject(liveWt.ProjectId) : null;
+                return liveWt is not null && liveProj is not null ? (liveProj, liveWt) : null;
+            }
+
+            return _workspaceState.GetProject(candidate.Project.Id) is { } proj ? (proj, null) : null;
+        }
+
+        var deletedIndex = -1;
+        for (var i = 0; i < preDeleteSidebarOrder.Count; i++)
+        {
+            if (string.Equals(preDeleteSidebarOrder[i].Project.Id, deletedProjectId, StringComparison.OrdinalIgnoreCase))
+            {
+                deletedIndex = i;
+                break;
+            }
+        }
+
+        if (deletedIndex > 0)
+        {
+            for (var i = deletedIndex - 1; i >= 0; i--)
+            {
+                if (TryResolve(preDeleteSidebarOrder[i]) is { } above)
+                {
+                    return above;
+                }
+            }
+        }
+
+        var startBelow = deletedIndex >= 0 ? deletedIndex + 1 : 0;
+        for (var i = startBelow; i < preDeleteSidebarOrder.Count; i++)
+        {
+            if (TryResolve(preDeleteSidebarOrder[i]) is { } below)
+            {
+                return below;
+            }
+        }
+
+        // 3) No other workspace exists: caller resets to the initial empty state.
+        return null;
+    }
+
+    private void NavigateAfterProjectDeletion((ProjectModel Project, WorktreeModel? Worktree)? target, string deletedProjectId)
+    {
+        ++_workspaceSelectRequest;
+        ++_workspaceTerminalRequest;
+
+        if (target is null)
+        {
+            Sidebar.SelectedBotId = null;
+            Sidebar.SelectedProjectId = null;
+            Sidebar.SelectedWorktreeId = null;
+            Workspace.SwitchProjectScope(null);
+            Inspector.ResetToEmpty();
+            LastViewStore.ClearIfMatches(deletedProjectId);
+            return;
+        }
+
+        var (targetProject, targetWorktree) = target.Value;
+        Sidebar.SelectedBotId = null;
+        if (targetWorktree is not null)
+        {
+            Sidebar.SelectedProjectId = null;
+            Sidebar.SelectedWorktreeId = targetWorktree.Id;
+            Workspace.SwitchProjectScope(targetWorktree.ProjectId, targetWorktree.Id);
+            LastViewStore.Write(targetWorktree.ProjectId, targetWorktree.Id, "app");
+            _ = Inspector.LoadWorktreeAsync(targetWorktree);
+            return;
+        }
+
+        Sidebar.SelectedProjectId = targetProject.Id;
+        Sidebar.SelectedWorktreeId = null;
+        Workspace.SwitchProjectScope(targetProject.Id);
+        LastViewStore.Write(targetProject.Id, null, "app");
+        _ = Inspector.LoadProjectAsync(targetProject);
     }
 
 

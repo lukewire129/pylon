@@ -4,7 +4,10 @@ using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
 using Pylon.Core.Workers;
+using Pylon.Core.ViewModels.Features.Inspector;
 using Pylon.Core.ViewModels.Features.Sidebar;
+using Pylon.Core.ViewModels.Features.Workspace;
+using Pylon.Core.ViewModels.Shell;
 
 namespace Pylon.Tests;
 
@@ -391,5 +394,198 @@ public sealed class ScratchTests : IDisposable
         var now = new DateTimeOffset(2026, 12, 18, 11, 20, 30, TimeSpan.Zero);
         Assert.Equal("pylon-scratch-backup-20261218-112030.zip", ScratchArchive.BuildBackupFileName(null, now));
         Assert.Equal("pylon-scratch-내_봇_1-20261218-112030.zip", ScratchArchive.BuildBackupFileName("내:봇/1", now));
+    }
+
+    private (MainShellViewModel Shell, WorkspaceStateService State, FakePowerShellSessionFactory Sessions) CreateShell()
+    {
+        var git = new FakeGitService();
+        var dispatcher = new ImmediateUiDispatcher();
+        var api = new FakeLocalApiInfo();
+        var state = NewState();
+        var sessions = new FakePowerShellSessionFactory();
+        var shell = new MainShellViewModel(
+            state,
+            api,
+            dispatcher,
+            new LeftSidebarViewModel(state, new FakeFolderPickerService(), new BotHarnessService(Path.Combine(_root, "bots")), git),
+            new WorkspaceTabsViewModel(sessions, dispatcher, new MarkdownRenderService(), api, new FileSystemService()),
+            new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()),
+            gitService: git);
+        shell.SetScratchRoot(ScratchRoot);
+        shell.SetDefaultAgent("claude");
+        return (shell, state, sessions);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 3000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20);
+        }
+    }
+
+    [Fact]
+    public async Task ClosingThrowawayScratch_ReturnsToLastViewedProjectAndItsOpenTerminal()
+    {
+        var (shell, state, _) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-a")).FullName;
+        var projectA = await state.RegisterLocalProjectAsync(projectDir, activeWorkId: null);
+
+        shell.Sidebar.SelectProjectCommand.Execute(projectA);
+        var projectATab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+
+        // Start a throwaway scratch pad and confirm deletion when its terminal closes.
+        shell.ConfirmWorkspaceCleanup = (_, _) => true;
+        shell.Sidebar.NewScratchCommand.Execute(null);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is TerminalTabViewModel t && t != projectATab);
+
+        var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
+        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        Assert.Equal(scratchProject.Id, shell.Workspace.ActiveProjectId);
+
+        shell.Workspace.CloseTabByUser(scratchTab);
+        await WaitUntilAsync(() => state.GetProject(scratchProject.Id) is null);
+
+        Assert.False(Directory.Exists(scratchProject.RootPath));
+        Assert.Equal(projectA.Id, shell.Sidebar.SelectedProjectId);
+        Assert.Null(shell.Sidebar.SelectedWorktreeId);
+        Assert.Equal(projectA.Id, shell.Workspace.ActiveProjectId);
+        Assert.Same(projectATab, shell.Workspace.ActiveTab);
+        Assert.True(shell.Workspace.HasActiveTiles);
+        Assert.Equal(InspectorTargetKind.Project, shell.Inspector.TargetKind);
+        Assert.Equal(projectA.Name, shell.Inspector.ActiveTargetName);
+        Assert.False(shell.HasLastClosedAgentSession);
+
+        shell.Shutdown();
+    }
+
+    [Fact]
+    public async Task ClosingThrowawayScratch_WithNoPreviousView_MovesToItemDirectlyAboveInSidebar()
+    {
+        var (shell, state, sessions) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        var pinnedDir = ScratchFolder.Create(ScratchRoot, new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero));
+        ScratchFolder.Pin(pinnedDir, "고정봇");
+        var pinned = await ScratchWorkspace.RegisterAsync(state, pinnedDir);
+
+        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-below")).FullName;
+        _ = await state.RegisterLocalProjectAsync(projectDir, activeWorkId: null);
+
+        var tempDir = ScratchFolder.Create(ScratchRoot, new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero));
+        var temp = await ScratchWorkspace.RegisterAsync(state, tempDir);
+        shell.Sidebar.RefreshForScope(null);
+
+        // Open temp directly (no prior viewed workspace): sidebar order is [고정봇, temp, proj-below].
+        shell.ConfirmWorkspaceCleanup = (_, _) => true;
+        shell.Sidebar.SelectProjectCommand.Execute(temp);
+        var tempTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var sessionCountBeforeClose = sessions.CreatedSessions.Count;
+
+        shell.Workspace.CloseTabByUser(tempTab);
+        await WaitUntilAsync(() => state.GetProject(temp.Id) is null);
+
+        Assert.Equal(pinned.Id, shell.Sidebar.SelectedProjectId);
+        Assert.Equal(pinned.Id, shell.Workspace.ActiveProjectId);
+        Assert.Equal(InspectorTargetKind.Project, shell.Inspector.TargetKind);
+        Assert.Equal(pinned.Name, shell.Inspector.ActiveTargetName);
+        Assert.Equal(sessionCountBeforeClose, sessions.CreatedSessions.Count);
+        Assert.False(shell.HasLastClosedAgentSession);
+
+        shell.Shutdown();
+    }
+
+    [Fact]
+    public async Task ClosingThrowawayScratch_AtTopOfSidebarWithNoPreviousView_MovesToItemDirectlyBelow()
+    {
+        var (shell, state, sessions) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-first")).FullName;
+        var projectFirst = await state.RegisterLocalProjectAsync(projectDir, activeWorkId: null);
+
+        var tempDir = ScratchFolder.Create(ScratchRoot, new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero));
+        var temp = await ScratchWorkspace.RegisterAsync(state, tempDir);
+        shell.Sidebar.RefreshForScope(null);
+
+        // Sidebar order is [temp (index 0), proj-first (index 1)].
+        shell.ConfirmWorkspaceCleanup = (_, _) => true;
+        shell.Sidebar.SelectProjectCommand.Execute(temp);
+        var tempTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var sessionCountBeforeClose = sessions.CreatedSessions.Count;
+
+        shell.Workspace.CloseTabByUser(tempTab);
+        await WaitUntilAsync(() => state.GetProject(temp.Id) is null);
+
+        Assert.Equal(projectFirst.Id, shell.Sidebar.SelectedProjectId);
+        Assert.Equal(projectFirst.Id, shell.Workspace.ActiveProjectId);
+        Assert.Equal(InspectorTargetKind.Project, shell.Inspector.TargetKind);
+        Assert.Equal(projectFirst.Name, shell.Inspector.ActiveTargetName);
+        Assert.Equal(sessionCountBeforeClose, sessions.CreatedSessions.Count);
+        Assert.False(shell.HasLastClosedAgentSession);
+
+        shell.Shutdown();
+    }
+
+    [Fact]
+    public async Task ClosingOnlyThrowawayScratch_ResetsToInitialEmptyState()
+    {
+        var (shell, state, _) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        shell.ConfirmWorkspaceCleanup = (_, _) => true;
+        shell.Sidebar.NewScratchCommand.Execute(null);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is TerminalTabViewModel);
+
+        var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
+        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+
+        shell.Workspace.CloseTabByUser(scratchTab);
+        await WaitUntilAsync(() => state.GetProject(scratchProject.Id) is null);
+
+        Assert.Null(shell.Sidebar.SelectedBotId);
+        Assert.Null(shell.Sidebar.SelectedProjectId);
+        Assert.Null(shell.Sidebar.SelectedWorktreeId);
+        Assert.Null(shell.Workspace.ActiveProjectId);
+        Assert.Null(shell.Workspace.ActiveWorktreeId);
+        Assert.Null(shell.Workspace.ActiveTab);
+        Assert.False(shell.Workspace.HasActiveTiles);
+        Assert.Equal(InspectorTargetKind.None, shell.Inspector.TargetKind);
+        Assert.Equal(string.Empty, shell.Inspector.ActiveTargetPath);
+        Assert.Empty(shell.Inspector.FileTree);
+        Assert.False(shell.HasLastClosedAgentSession);
+
+        shell.Shutdown();
+    }
+
+    [Fact]
+    public async Task ClosingThrowawayScratch_WhenUserCancelsDeletion_KeepsScratchSelected()
+    {
+        var (shell, state, _) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-keep")).FullName;
+        var projectA = await state.RegisterLocalProjectAsync(projectDir, activeWorkId: null);
+        shell.Sidebar.SelectProjectCommand.Execute(projectA);
+
+        shell.ConfirmWorkspaceCleanup = (_, _) => false;
+        shell.Sidebar.NewScratchCommand.Execute(null);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveProjectId != projectA.Id);
+
+        var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
+        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+
+        shell.Workspace.CloseTabByUser(scratchTab);
+        await Task.Delay(100);
+
+        Assert.NotNull(state.GetProject(scratchProject.Id));
+        Assert.True(Directory.Exists(scratchProject.RootPath));
+        Assert.Equal(scratchProject.Id, shell.Sidebar.SelectedProjectId);
+        Assert.Equal(scratchProject.Id, shell.Workspace.ActiveProjectId);
+
+        shell.Shutdown();
     }
 }

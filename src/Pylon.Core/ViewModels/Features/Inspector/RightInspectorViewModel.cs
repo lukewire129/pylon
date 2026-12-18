@@ -1483,6 +1483,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             var project = _workspaceState.GetProject(_activeTargetId);
             if (project is null)
             {
+                ResetToEmpty();
                 return;
             }
 
@@ -1504,6 +1505,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         var latest = _workspaceState.GetWorktree(ActiveWorktreeId);
         if (latest is null)
         {
+            ResetToEmpty();
             return;
         }
 
@@ -2609,11 +2611,22 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
     }
 
+    public void ResetToEmpty()
+    {
+        ClearTarget("선택된 워크트리 없음");
+        if (IsAllScope)
+        {
+            AllScopeTab = AllScopeInspectorTab.WorkStatus;
+        }
+    }
+
     private void ClearTarget(string emptyTitle)
     {
         CancelPendingOperations(waitTimeoutMs: 0);
         ClearBotMetadata();
         ClearWorktreeMetadata();
+        _activeTargetId = null;
+        _activeTargetIsRealPath = false;
         TargetKind = InspectorTargetKind.None;
         ActiveTargetName = emptyTitle;
         ActiveTargetBranch = string.Empty;

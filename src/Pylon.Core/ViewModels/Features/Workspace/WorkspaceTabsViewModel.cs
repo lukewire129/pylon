@@ -59,6 +59,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             : areaScopeKey);
 
     public event EventHandler? TileTreesChanged;
+    public event EventHandler<(string? ProjectId, string? WorktreeId)>? ProjectScopeChanged;
 
     private static string? AreaKey(string? projectId, string? worktreeId) =>
         !string.IsNullOrWhiteSpace(worktreeId) ? $"wt:{worktreeId}" : projectId;
@@ -406,6 +407,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         ActiveProjectId = normalized;
         ActiveWorktreeId = normalizedWt;
         RebuildVisibleTabStrips();
+        ProjectScopeChanged?.Invoke(this, (ActiveProjectId, ActiveWorktreeId));
     }
 
     private void RebuildVisibleTabStrips()
