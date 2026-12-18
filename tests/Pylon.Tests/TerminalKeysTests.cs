@@ -24,6 +24,15 @@ public sealed class TerminalKeysTests
         Assert.Equal("\x1b\r", TerminalKeys.ShiftEnter(agentActive: true, osBuild: 26100));
     }
 
+    // agy submits on the win32 Shift+Enter key event; it adds a line only on ESC+CR, like the other agents.
+    [Fact]
+    public void ShiftEnter_InAgy_IsEscEnter()
+    {
+        Assert.True(TerminalKeys.UsesEscEnter(AgentType.Agy));
+        Assert.Equal(TerminalKeys.EscEnter, TerminalKeys.ShiftEnter(TerminalKeys.UsesEscEnter(AgentType.Agy), osBuild: 26100));
+        Assert.False(TerminalKeys.UsesEscEnter(null));
+    }
+
     [Fact]
     public void ShiftEnter_InShell_IsKeyEventOnWindows11_AndEscEnterBefore()
     {
