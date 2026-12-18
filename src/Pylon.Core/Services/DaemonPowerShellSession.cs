@@ -445,9 +445,11 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
     private StreamWriter? _writer;
     private StreamReader? _reader;
     private CancellationTokenSource? _readCts;
+    private ManualResetEventSlim? _readLoopEnded;
     private IPowerShellSession? _fallbackSession;
     private volatile bool _isRunning;
     private bool _closed;
+    private bool _terminateOnClose;
     // Latest size asked for through Resize(). A resize that arrives before the daemon attach finishes has no pipe to
     // go through, so it is kept here and sent as soon as the pipe is up (first load: the view reports its real size
     // long before the daemon connection is ready).
@@ -462,6 +464,7 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
     public bool WasReattached { get; private set; }
     public string? InitialActiveAgent { get; private set; }
     public string SessionKey { get; }
+    public string PipeName => _pipeName;
 
     public DaemonPowerShellSession(
         PowerShellSessionOptions options,
@@ -547,35 +550,66 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 return;
             }
 
-            StreamReader activeReader;
-            CancellationToken readToken;
+            StreamReader? activeReader = null;
+            CancellationToken readToken = default;
+            ManualResetEventSlim? readLoopEnded = null;
+            var closedDuringStart = false;
+            var terminateDuringStart = false;
             lock (_sync)
             {
                 if (_closed)
                 {
-                    DisposeTransientPipe(reader, writer, pipe);
-                    reader = null;
-                    writer = null;
+                    closedDuringStart = true;
+                    terminateDuringStart = _terminateOnClose;
+                }
+                else
+                {
+                    _pipe = pipe;
+                    _writer = writer;
+                    _reader = reader;
+                    activeReader = reader;
                     pipe = null;
-                    return;
+                    writer = null;
+                    reader = null;
+                    _readCts = new CancellationTokenSource();
+                    readToken = _readCts.Token;
+                    readLoopEnded = new ManualResetEventSlim(initialState: false);
+                    _readLoopEnded = readLoopEnded;
+                    _isRunning = response.IsRunning ?? true;
+                    WasReattached = response.Reattached ?? false;
+                    InitialActiveAgent = response.ActiveAgent;
+                    if (!string.IsNullOrWhiteSpace(response.ShellDisplayName))
+                    {
+                        ShellDisplayName = response.ShellDisplayName;
+                    }
+                }
+            }
+
+            if (closedDuringStart)
+            {
+                if (terminateDuringStart && writer is not null && reader is not null && pipe is { IsConnected: true })
+                {
+                    try
+                    {
+                        var killJson = JsonSerializer.Serialize(new DaemonClientMessage("kill", SessionKey: SessionKey), PylonTerminalDaemonProtocol.JsonOptions);
+                        writer.WriteLine(killJson);
+                        writer.Flush();
+                        using var waitCts = new CancellationTokenSource(500);
+                        while (reader.ReadLineAsync(waitCts.Token).GetAwaiter().GetResult() is not null)
+                        {
+                        }
+                    }
+                    catch
+                    {
+                        // Best-effort kill if closed before Start completed.
+                    }
                 }
 
-                _pipe = pipe;
-                _writer = writer;
-                _reader = reader;
-                activeReader = reader;
-                pipe = null;
-                writer = null;
+                DisposeTransientPipe(reader, writer, pipe);
                 reader = null;
-                _readCts = new CancellationTokenSource();
-                readToken = _readCts.Token;
-                _isRunning = response.IsRunning ?? true;
-                WasReattached = response.Reattached ?? false;
-                InitialActiveAgent = response.ActiveAgent;
-                if (!string.IsNullOrWhiteSpace(response.ShellDisplayName))
-                {
-                    ShellDisplayName = response.ShellDisplayName;
-                }
+                writer = null;
+                pipe = null;
+                return;
             }
 
             if (!string.IsNullOrEmpty(response.Replay))
@@ -583,7 +617,7 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 OutputReceived?.Invoke(this, response.Replay);
             }
 
-            _ = Task.Run(() => ReadLoopAsync(activeReader, readToken), CancellationToken.None);
+            _ = Task.Run(() => ReadLoopAsync(activeReader!, readLoopEnded!, readToken), CancellationToken.None);
 
             int pendingCols;
             int pendingRows;
@@ -694,6 +728,7 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
         NamedPipeClientStream? pipe;
         StreamWriter? writer;
         CancellationTokenSource? readCts;
+        ManualResetEventSlim? readLoopEnded;
         IPowerShellSession? fallback;
 
         lock (_sync)
@@ -704,16 +739,19 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
             }
 
             _closed = true;
+            _terminateOnClose = terminateRemoteSession;
             _isRunning = false;
             pipe = _pipe;
             writer = _writer;
             readCts = _readCts;
+            readLoopEnded = _readLoopEnded;
             fallback = _fallbackSession;
 
             _pipe = null;
             _writer = null;
             _reader = null;
             _readCts = null;
+            _readLoopEnded = null;
             _fallbackSession = null;
         }
 
@@ -727,16 +765,36 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
 
         if (writer is not null && pipe is { IsConnected: true })
         {
+            var acquired = false;
             try
             {
-                var cmd = terminateRemoteSession ? "kill" : "detach";
-                var json = JsonSerializer.Serialize(new DaemonClientMessage(cmd, SessionKey: SessionKey), PylonTerminalDaemonProtocol.JsonOptions);
-                writer.WriteLine(json);
-                writer.Flush();
+                acquired = _writeLock.Wait(terminateRemoteSession ? 500 : 200);
+                if (acquired && pipe.IsConnected)
+                {
+                    var cmd = terminateRemoteSession ? "kill" : "detach";
+                    var json = JsonSerializer.Serialize(new DaemonClientMessage(cmd, SessionKey: SessionKey), PylonTerminalDaemonProtocol.JsonOptions);
+                    writer.WriteLine(json);
+                    writer.Flush();
+                }
             }
             catch
             {
                 // Best-effort control message before closing pipe.
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    try { _writeLock.Release(); } catch { }
+                }
+            }
+
+            // Wait briefly for the daemon to finish KillSession and close its end of the pipe
+            // before we tear down the client handle; otherwise the daemon can see a broken pipe
+            // and merely detach the session instead of killing it.
+            if (terminateRemoteSession && readLoopEnded is not null)
+            {
+                try { readLoopEnded.Wait(500); } catch { }
             }
         }
 
@@ -744,7 +802,6 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
         try { readCts?.Dispose(); } catch { }
         try { writer?.Dispose(); } catch { }
         try { pipe?.Dispose(); } catch { }
-        _writeLock.Dispose();
     }
 
     private async Task SendDaemonMessageAsync(DaemonClientMessage message)
@@ -789,7 +846,7 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
         }
     }
 
-    private async Task ReadLoopAsync(StreamReader reader, CancellationToken cancellationToken)
+    private async Task ReadLoopAsync(StreamReader reader, ManualResetEventSlim readLoopEnded, CancellationToken cancellationToken)
     {
         try
         {
@@ -844,6 +901,10 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
         catch
         {
             // Pipe disconnected.
+        }
+        finally
+        {
+            readLoopEnded.Set();
         }
     }
 

@@ -1399,23 +1399,32 @@ internal static class PylonTuiApp
             SyncAllPaneSizes();
             dirty = true;
             SaveLayout();
-            _ = EndClosedPaneSessionThenOfferCleanupAsync(closedPane, closedBoardKey);
+            _ = EndClosedPaneSessionThenOfferCleanupAsync(closedPane, closedBoardKey, removedFromSharedLayout: focusedPane is not null);
         }
 
         // Closing a card ends its shell (and any agent in it) like closing a tab in the app, unless the app
         // still shows the same session: then only this card lets go, so the app's terminal keeps running.
+        // When removedFromSharedLayout is true, SaveLayout removed this pane from layouts.json so the app will
+        // drop its view too — kill it directly instead of both sides detaching and leaking an orphan session.
         // Quitting the TUI is different: every card detaches so the sessions can be picked up again.
-        async Task EndClosedPaneSessionThenOfferCleanupAsync(TerminalPane pane, string? boardKey)
+        async Task EndClosedPaneSessionThenOfferCleanupAsync(TerminalPane pane, string? boardKey, bool removedFromSharedLayout)
         {
-            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
-            var info = sessions.FirstOrDefault(s => string.Equals(s.SessionKey, pane.SessionKey, StringComparison.Ordinal));
-            if (info is { ClientCount: > 1 })
+            if (removedFromSharedLayout)
             {
-                pane.Session.Detach();
+                pane.Session.Dispose(); // tells the daemon to kill the session
             }
             else
             {
-                pane.Session.Dispose(); // tells the daemon to kill the session
+                var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
+                var info = sessions.FirstOrDefault(s => string.Equals(s.SessionKey, pane.SessionKey, StringComparison.OrdinalIgnoreCase));
+                if (info is { ClientCount: > 1 })
+                {
+                    pane.Session.Detach();
+                }
+                else
+                {
+                    pane.Session.Dispose(); // tells the daemon to kill the session
+                }
             }
 
             await OfferCleanupAfterCloseAsync(boardKey);
