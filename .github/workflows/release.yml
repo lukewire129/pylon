@@ -171,7 +171,7 @@ jobs:
             @preArgs
 
           # 3. Attach the All-in-One installer to the same GitHub Release
-          gh release upload $tag "dist/allinone/Pylon-AllInOne-Setup-$ver.exe" --clobber
+          gh release upload $tag "dist/allinone/Pylon-AllInOne-Setup.exe" --clobber
 
       - name: Set release notes from annotated tag message
         shell: pwsh
