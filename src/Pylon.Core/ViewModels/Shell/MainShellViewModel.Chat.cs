@@ -24,9 +24,10 @@ public sealed partial class MainShellViewModel
     private string _agentOpenMode = AgentOpenModeTerminal;
 
     /// <summary>
-    /// Tests replace PATH probing. Production uses the same lookup as plugin install.
+    /// Tests replace PATH probing. Production uses the same lookup as plugin install, plus the default
+    /// install folders of grok (~/.grok/bin) and agy that are not always on PATH.
     /// </summary>
-    public Func<string, bool> IsCliInstalled { get; set; } = PylonPluginInstallerService.IsExecutableOnPath;
+    public Func<string, bool> IsCliInstalled { get; set; } = AgentCliLocator.IsInstalled;
 
     /// <summary>
     /// Shown when Chat/Terminal mode starts a new conversation and more than one agent is installed.
@@ -216,22 +217,24 @@ public sealed partial class MainShellViewModel
             Workspace.SwitchProjectScope(projectId, FindWorktreeIdForPath(path));
         }
 
-        if (string.Equals(agent, "claude", StringComparison.OrdinalIgnoreCase))
+        if (AgentTypeMetadata.TryParseAgentType(agent, out var chatAgent) && AgentChatAgents.Supports(chatAgent))
         {
+            var agentLabel = AgentChatAgents.Label(chatAgent);
             Workspace.OpenOrFocusAgentChat(
                 path,
-                $"{label} · Claude",
+                $"{label} · {agentLabel}",
                 projectId,
                 label,
                 returnToWorkspace: true,
-                resumeSessionId: resumeId);
+                resumeSessionId: resumeId,
+                agent: chatAgent);
             StatusMessage = string.IsNullOrWhiteSpace(resumeId)
-                ? $"Claude 대화 열기: {label}"
-                : $"Claude 대화 이어하기: {label}";
+                ? $"{agentLabel} 대화 열기: {label}"
+                : $"{agentLabel} 대화 이어하기: {label}";
             return;
         }
 
-        // Chat UI for this slice is Claude. Other installed agents still start in a terminal.
+        // Agents without a Chat UI (codex, …) still start in a terminal.
         var launch = AgentTypeMetadata.TryParseAgentType(agent, out var agentType)
             ? AgentTypeMetadata.GetDefaultLaunchCommand(agentType, label)
             : agent;
@@ -281,10 +284,11 @@ public sealed partial class MainShellViewModel
             return;
         }
 
-        if (IsChatOpenMode && string.Equals(agent, "claude", StringComparison.OrdinalIgnoreCase))
+        if (IsChatOpenMode && AgentTypeMetadata.TryParseAgentType(agent, out var chatAgent) && AgentChatAgents.Supports(chatAgent))
         {
-            Workspace.OpenAgentChatSplit(chatCard, orientation);
-            StatusMessage = $"Claude 대화 분할: {chat.Title}";
+            var agentLabel = AgentChatAgents.Label(chatAgent);
+            Workspace.OpenAgentChatSplit(chatCard, orientation, chatAgent, $"{chatCard.ProjectName} · {agentLabel}");
+            StatusMessage = $"{agentLabel} 대화 분할: {chat.Title}";
             return;
         }
 

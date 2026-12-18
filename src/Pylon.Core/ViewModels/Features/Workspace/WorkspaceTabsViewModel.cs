@@ -605,7 +605,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         string? projectId,
         string? projectName = null,
         bool returnToWorkspace = false,
-        string? resumeSessionId = null)
+        string? resumeSessionId = null,
+        AgentType agent = AgentType.Claude)
     {
         var normalized = WorkspacePath.Normalize(workingDirectory);
         var cardKey = AgentChatTabViewModel.CardKeyFor(normalized);
@@ -617,7 +618,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         }
 
         var effectiveProjectId = string.IsNullOrWhiteSpace(projectId) ? ActiveProjectId : projectId.Trim();
-        var chat = new AgentChatTabViewModel(AgentChatTabViewModel.KeyFor(normalized), title, normalized)
+        var chat = new AgentChatTabViewModel(AgentChatTabViewModel.KeyFor(normalized), title, normalized, agent: agent)
         {
             ProjectId = effectiveProjectId
         };
@@ -705,7 +706,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     /// </summary>
     public DocumentWorkspaceTabViewModel OpenAgentChatSplit(
         DocumentWorkspaceTabViewModel chatCard,
-        WorkspaceSplitOrientation orientation)
+        WorkspaceSplitOrientation orientation,
+        AgentType? agent = null,
+        string? title = null)
     {
         var root = chatCard.RootTab;
         var focused = root.FocusedPane ?? root;
@@ -718,9 +721,10 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         var normalized = WorkspacePath.Normalize(current.WorkingDirectory);
         var chat = new AgentChatTabViewModel(
             AgentChatTabViewModel.SplitKeyFor(normalized, conversationId),
-            current.Title,
+            title ?? current.Title,
             normalized,
-            conversationId: conversationId)
+            conversationId: conversationId,
+            agent: agent ?? current.Agent)
         {
             ProjectId = current.ProjectId ?? root.ProjectId
         };
@@ -2041,7 +2045,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                     chatDoc.Title,
                     WorkingDirectory: chatDoc.WorkingDirectory,
                     Label: chatCard.ProjectName,
-                    IsInSplitPane: isInSplitPane));
+                    IsInSplitPane: isInSplitPane,
+                    Agent: chatDoc.AgentKey));
             }
             else if (tab is WorkGraphTabViewModel graphTab)
             {

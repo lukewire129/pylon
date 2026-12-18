@@ -1831,7 +1831,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                             entry.WorkingDirectory,
                             entry.Title,
                             ResolveProjectIdForPath(entry.WorkingDirectory),
-                            entry.Label);
+                            entry.Label,
+                            agent: Pylon.Core.Chat.AgentChatAgents.Parse(entry.Agent));
                     }
 
                     break;

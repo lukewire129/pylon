@@ -12,7 +12,7 @@ namespace Pylon.Core.Chat;
 /// 프로세스는 첫 메시지를 보낼 때 시작하고, 끝나 있으면 세션 id로 --resume 해서 이어간다.
 /// 인증 정보는 다루지 않는다 (사용자가 이미 로그인해 둔 claude를 그대로 쓴다).
 /// </summary>
-public sealed class ClaudeChatSession : IDisposable
+public sealed class ClaudeChatSession : IAgentChatSession
 {
     private const int StderrTailLines = 30;
 
@@ -31,6 +31,8 @@ public sealed class ClaudeChatSession : IDisposable
     {
         WorkingDirectory = workingDirectory;
     }
+
+    public Pylon.Core.Domain.AgentType Agent => Pylon.Core.Domain.AgentType.Claude;
 
     public string WorkingDirectory { get; }
     public string? SessionId { get; private set; }

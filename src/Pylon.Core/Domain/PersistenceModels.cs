@@ -30,7 +30,9 @@ public sealed record PersistedTabEntry(
     string? TerminalSplitWorkingDirectory = null,
     // The whole pane layout of a terminal tab (any number of splits); HasTerminalSplit and the two fields above
     // describe only its first split, for versions that read nothing else.
-    Pylon.Core.Services.LayoutNode? TerminalLayout = null);
+    Pylon.Core.Services.LayoutNode? TerminalLayout = null,
+    // Chat tabs: which agent the conversation runs on (claude / agy / grok). Missing means claude.
+    string? Agent = null);
 
 public sealed record AppUiState(
     AppThemeMode ThemeMode,

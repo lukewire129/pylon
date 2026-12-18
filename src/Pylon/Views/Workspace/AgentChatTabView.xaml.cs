@@ -256,7 +256,11 @@ public partial class AgentChatTabView : UserControl
             workingDirectory = _boundVm?.WorkingDirectory ?? string.Empty,
             theme = CurrentThemeName(),
             mode = _boundVm?.PermissionMode,
-            model = _boundVm?.Model ?? "default"
+            model = _boundVm?.Model ?? "default",
+            // 화면 문구(종료 안내, 권한 모드 설명 등)와 claude 전용 기능(이전 대화, MCP, effort)을 에이전트에 맞춘다.
+            agent = _boundVm?.AgentKey ?? "claude",
+            agentLabel = _boundVm?.AgentLabel ?? "Claude",
+            supportsHistory = _boundVm?.SupportsSessionHistory ?? true
         });
 
         if (_boundVm is null)

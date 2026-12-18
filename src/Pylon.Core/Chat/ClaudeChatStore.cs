@@ -6,7 +6,8 @@ using Pylon.Core.Services;
 
 namespace Pylon.Core.Chat;
 
-public sealed record ClaudeChatSnapshot(string? SessionId, string? PermissionMode, List<JsonObject> Events, string? Model = null)
+/// <param name="Agent">이 대화를 하는 에이전트 키 (claude / agy / grok). 예전에 저장한 파일에는 없으므로 null 이면 claude.</param>
+public sealed record ClaudeChatSnapshot(string? SessionId, string? PermissionMode, List<JsonObject> Events, string? Model = null, string? Agent = null)
 {
     public static ClaudeChatSnapshot Empty => new(null, null, new List<JsonObject>());
 }
@@ -32,7 +33,8 @@ public sealed class ClaudeChatStore
 
     public string HandoffsDirectory => Path.Combine(_root, "handoffs");
 
-    public string PathFor(string workingDirectory, string? conversationId = null)
+    /// <param name="agent">claude 가 아닌 에이전트는 따로 저장한다 (claude 는 예전 파일 이름 그대로).</param>
+    public string PathFor(string workingDirectory, string? conversationId = null, string? agent = null)
     {
         var key = workingDirectory.Trim().TrimEnd('\\', '/').ToLowerInvariant();
         if (!string.IsNullOrWhiteSpace(conversationId))
@@ -40,15 +42,20 @@ public sealed class ClaudeChatStore
             key += "\n" + conversationId.Trim();
         }
 
+        if (!string.IsNullOrWhiteSpace(agent) && !string.Equals(agent.Trim(), "claude", StringComparison.OrdinalIgnoreCase))
+        {
+            key += "\nagent:" + agent.Trim().ToLowerInvariant();
+        }
+
         var hash = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
         return Path.Combine(_root, hash + ".json");
     }
 
-    public ClaudeChatSnapshot Load(string workingDirectory, string? conversationId = null)
+    public ClaudeChatSnapshot Load(string workingDirectory, string? conversationId = null, string? agent = null)
     {
         try
         {
-            var path = PathFor(workingDirectory, conversationId);
+            var path = PathFor(workingDirectory, conversationId, agent);
             lock (_ioGate)
             {
                 if (!File.Exists(path))
@@ -77,7 +84,8 @@ public sealed class ClaudeChatStore
                     root["sessionId"]?.GetValue<string>(),
                     root["permissionMode"]?.GetValue<string>(),
                     events,
-                    root["model"]?.GetValue<string>());
+                    root["model"]?.GetValue<string>(),
+                    root["agent"]?.GetValue<string>());
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
@@ -96,7 +104,8 @@ public sealed class ClaudeChatStore
                 ["conversationId"] = conversationId,
                 ["sessionId"] = snapshot.SessionId,
                 ["permissionMode"] = snapshot.PermissionMode,
-                ["model"] = snapshot.Model
+                ["model"] = snapshot.Model,
+                ["agent"] = snapshot.Agent
             };
             var events = new JsonArray();
             foreach (var evt in snapshot.Events)
@@ -106,7 +115,7 @@ public sealed class ClaudeChatStore
 
             root["events"] = events;
 
-            var path = PathFor(workingDirectory, conversationId);
+            var path = PathFor(workingDirectory, conversationId, snapshot.Agent);
             lock (_ioGate)
             {
                 Directory.CreateDirectory(_root);

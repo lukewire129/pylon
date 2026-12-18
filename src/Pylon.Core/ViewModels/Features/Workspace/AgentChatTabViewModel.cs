@@ -21,7 +21,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     private readonly List<Action<string>> _sinks = new();
     private List<JsonObject> _log;
     private readonly ClaudeUsageTracker _usage = new();
-    private ClaudeChatSession? _session;
+    private IAgentChatSession? _session;
     private string? _sessionId;
     private string? _permissionMode;
     private string? _model;
@@ -38,21 +38,33 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     /// <summary>Null for the folder's main chat. Split panes keep their own saved conversation.</summary>
     public string? ConversationId { get; }
 
-    public override AgentType? TabAgentType => AgentType.Claude;
+    /// <summary>이 대화를 하는 에이전트 (claude / agy / grok).</summary>
+    public AgentType Agent { get; }
+
+    public string AgentKey => AgentChatAgents.Key(Agent);
+
+    public string AgentLabel => AgentChatAgents.Label(Agent);
+
+    /// <summary>이전 대화 목록과 불러오기는 claude 만 지원한다 (세션 파일이 폴더별로 남는다).</summary>
+    public bool SupportsSessionHistory => Agent == AgentType.Claude;
+
+    public override AgentType? TabAgentType => Agent;
 
     public AgentChatTabViewModel(
         string tabKey,
         string title,
         string workingDirectory,
         ClaudeChatStore? store = null,
-        string? conversationId = null)
+        string? conversationId = null,
+        AgentType agent = AgentType.Claude)
         : base(tabKey, WorkspaceTabKind.AgentChat, title, workingDirectory)
     {
         WorkingDirectory = workingDirectory;
         ConversationId = string.IsNullOrWhiteSpace(conversationId) ? null : conversationId.Trim();
         _store = store ?? ClaudeChatStore.Default;
 
-        var saved = _store.Load(workingDirectory, ConversationId);
+        Agent = AgentChatAgents.Normalize(agent);
+        var saved = _store.Load(workingDirectory, ConversationId, AgentKey);
         _log = saved.Events;
         _sessionId = saved.SessionId;
         _permissionMode = ClaudeChatSession.IsValidPermissionMode(saved.PermissionMode) ? saved.PermissionMode : null;
@@ -219,7 +231,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     /// 백그라운드에서 결과를 만들어 화면에만 보낸다. 실패하면 안내 문구를 보낸다.
     /// 기록에는 남기지 않으므로 진행 중인 턴의 상태(busy 등)에 영향을 주지 않는다.
     /// </summary>
-    private void RunTransient(Func<ClaudeChatSession, Task<JsonObject>> work)
+    private void RunTransient(Func<IAgentChatSession, Task<JsonObject>> work)
     {
         var session = GetOrCreateSession();
         _ = Task.Run(async () =>
@@ -267,17 +279,50 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     /// </summary>
     public void FollowLatestSession()
     {
-        if (ClaudeSessionCatalog.List(WorkingDirectory, max: 1).FirstOrDefault() is { } latest)
+        if (SupportsSessionHistory && ClaudeSessionCatalog.List(WorkingDirectory, max: 1).FirstOrDefault() is { } latest)
         {
             LoadPreviousSession(latest.Id);
         }
     }
 
-    public IReadOnlyList<ClaudeSessionInfo> ListPreviousSessions() => ClaudeSessionCatalog.List(WorkingDirectory);
+    public IReadOnlyList<ClaudeSessionInfo> ListPreviousSessions() =>
+        SupportsSessionHistory ? ClaudeSessionCatalog.List(WorkingDirectory) : [];
 
-    /// <summary>이 폴더의 이전 Claude 대화를 불러온다. 다음 메시지부터 그 세션을 이어서 진행한다.</summary>
+    /// <summary>
+    /// 이 폴더의 이전 대화를 불러온다. 다음 메시지부터 그 세션을 이어서 진행한다.
+    /// claude 는 세션 파일에서 화면 기록을 되살리고, agy / grok 은 기록 없이 그 세션을 이어가기만 한다
+    /// (이미 같은 세션을 저장해 두었으면 저장한 화면 기록을 그대로 둔다).
+    /// </summary>
     public bool LoadPreviousSession(string sessionId)
     {
+        if (!SupportsSessionHistory)
+        {
+            if (string.IsNullOrWhiteSpace(sessionId))
+            {
+                return false;
+            }
+
+            bool same;
+            lock (_gate)
+            {
+                same = string.Equals(_sessionId, sessionId, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (!same)
+            {
+                _session?.ResumeFrom(sessionId);
+                lock (_gate)
+                {
+                    _sessionId = sessionId;
+                    _turnRunning = false;
+                }
+
+                ReplaceLog(new List<JsonObject>());
+            }
+
+            return true;
+        }
+
         var path = ClaudeSessionCatalog.FindTranscript(WorkingDirectory, sessionId);
         if (path is null)
         {
@@ -321,13 +366,13 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         SaveNow();
     }
 
-    private ClaudeChatSession GetOrCreateSession()
+    private IAgentChatSession GetOrCreateSession()
     {
         lock (_gate)
         {
             if (_session is null)
             {
-                _session = new ClaudeChatSession(WorkingDirectory);
+                _session = AgentChatAgents.Create(Agent, WorkingDirectory);
                 _session.Restore(_sessionId, _permissionMode, _model);
                 _session.UiEvent += Publish;
             }
@@ -469,7 +514,8 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
                 _session?.SessionId ?? _sessionId,
                 _permissionMode,
                 _log.Select(e => (JsonObject)e.DeepClone()).ToList(),
-                _model);
+                _model,
+                AgentKey);
         }
 
         _store.Save(WorkingDirectory, snapshot, ConversationId);

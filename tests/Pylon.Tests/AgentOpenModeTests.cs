@@ -90,24 +90,52 @@ public sealed class AgentOpenModeTests : IDisposable
         Assert.Null(shell.Workspace.FindAgentChatForDirectory(projectDir));
     }
 
-    [Fact]
-    public async Task Chat_mode_starts_a_non_claude_agent_in_a_terminal()
+    [Theory]
+    [InlineData("agy", AgentType.Agy, "Antigravity")]
+    [InlineData("grok", AgentType.Grok, "Grok")]
+    public async Task Chat_mode_opens_agy_and_grok_in_a_chat_card(string key, AgentType expected, string label)
     {
         var (shell, state, _) = CreateShell();
         await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
 
-        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-grok")).FullName;
+        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-" + key)).FullName;
         var project = await state.RegisterLocalProjectAsync(projectDir, activeWorkId: null);
 
-        shell.IsCliInstalled = name => name is "claude" or "grok";
-        shell.PickWorkspaceAgent = _ => "grok";
+        shell.IsCliInstalled = name => name is "claude" or "agy" or "grok";
+        shell.PickWorkspaceAgent = _ => key;
+        shell.SetAgentOpenMode("chat");
+        shell.Sidebar.SelectProjectCommand.Execute(project);
+
+        await WaitUntilAsync(() => shell.Workspace.ActiveTab is DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel });
+
+        var card = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+        var chat = Assert.IsType<AgentChatTabViewModel>(card.Document);
+        Assert.Equal(expected, chat.Agent);
+        Assert.Equal(expected, chat.TabAgentType);
+        Assert.Equal(key, chat.AgentKey);
+        Assert.EndsWith("· " + label, chat.Title);
+        Assert.False(chat.SupportsSessionHistory);
+    }
+
+    [Fact]
+    public async Task Chat_mode_starts_an_agent_without_chat_ui_in_a_terminal()
+    {
+        var (shell, state, _) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-codex")).FullName;
+        var project = await state.RegisterLocalProjectAsync(projectDir, activeWorkId: null);
+
+        shell.IsCliInstalled = name => name is "claude" or "codex";
+        shell.PickWorkspaceAgent = _ => "codex";
         shell.SetAgentOpenMode("chat");
         shell.Sidebar.SelectProjectCommand.Execute(project);
 
         await WaitUntilAsync(() => shell.Workspace.ActiveTab is TerminalTabViewModel);
 
         var terminal = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
-        Assert.Equal("grok", terminal.AgentLaunchCommand);
+        Assert.Equal("codex", terminal.AgentLaunchCommand);
+        Assert.Null(shell.Workspace.FindAgentChatForDirectory(projectDir));
     }
 
     [Fact]
@@ -140,26 +168,58 @@ public sealed class AgentOpenModeTests : IDisposable
         Assert.Equal(WorkspaceSplitOrientation.Horizontal, card.SplitPaneOrientation);
     }
 
-    [Fact]
-    public async Task Chat_split_of_a_non_claude_agent_opens_a_terminal_card_beside_chat()
+    [Theory]
+    [InlineData("agy", AgentType.Agy)]
+    [InlineData("grok", AgentType.Grok)]
+    public async Task Chat_split_with_agy_or_grok_opens_a_chat_pane_of_that_agent(string key, AgentType expected)
     {
         var (shell, state, _) = CreateShell();
         await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
 
-        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-split-grok")).FullName;
+        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-split-" + key)).FullName;
         var project = await state.RegisterLocalProjectAsync(projectDir, activeWorkId: null);
 
-        shell.IsCliInstalled = name => name is "claude" or "grok";
+        shell.IsCliInstalled = name => name is "claude" or "agy" or "grok";
         shell.PickWorkspaceAgent = _ => "claude";
         shell.SetAgentOpenMode("chat");
         shell.Sidebar.SelectProjectCommand.Execute(project);
         await WaitUntilAsync(() => shell.Workspace.ActiveTab is DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel });
 
-        shell.PickWorkspaceAgent = _ => "grok";
+        var card = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+        var first = Assert.IsType<AgentChatTabViewModel>(card.Document);
+        shell.PickWorkspaceAgent = _ => key;
+        shell.ExecutePrefixCommand("splitVertical");
+
+        Assert.True(card.HasSplitPane);
+        var split = Assert.IsType<AgentChatTabViewModel>(card.SplitPaneDocument!.Document);
+        Assert.Equal(AgentType.Claude, first.Agent);
+        Assert.Equal(expected, split.Agent);
+        Assert.Single(shell.Workspace.Tabs);
+
+        // 분할한 Chat 끼리도 보내기 대상이 된다 (에이전트가 달라도).
+        Assert.Contains(shell.ListChatPeers(first), p => p.TabKey == split.TabKey);
+    }
+
+    [Fact]
+    public async Task Chat_split_of_an_agent_without_chat_ui_opens_a_terminal_card_beside_chat()
+    {
+        var (shell, state, _) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "proj-split-codex")).FullName;
+        var project = await state.RegisterLocalProjectAsync(projectDir, activeWorkId: null);
+
+        shell.IsCliInstalled = name => name is "claude" or "codex";
+        shell.PickWorkspaceAgent = _ => "claude";
+        shell.SetAgentOpenMode("chat");
+        shell.Sidebar.SelectProjectCommand.Execute(project);
+        await WaitUntilAsync(() => shell.Workspace.ActiveTab is DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel });
+
+        shell.PickWorkspaceAgent = _ => "codex";
         shell.ExecutePrefixCommand("splitVertical");
 
         var terminal = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
-        Assert.Equal("grok", terminal.AgentLaunchCommand);
+        Assert.Equal("codex", terminal.AgentLaunchCommand);
         Assert.NotNull(shell.Workspace.FindAgentChatForDirectory(projectDir));
         Assert.Equal(2, shell.Workspace.Tabs.Count);
     }
