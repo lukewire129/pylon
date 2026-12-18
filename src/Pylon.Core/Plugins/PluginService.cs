@@ -720,7 +720,7 @@ public sealed class PluginService : IPluginService
             ["PYLON_PLUGIN_DIR"] = directory,
             ["PYLON_PLUGIN_DATA_DIR"] = Path.Combine(_dataDirectory, id),
             ["PYLON_PLUGIN_CONFIG"] = JsonSerializer.Serialize(values),
-        });
+        }, nodePath);
         return _discoverRunner.Run(nodePath, scriptPath, directory, env, TimeSpan.FromSeconds(60));
     }
 
@@ -935,7 +935,7 @@ public sealed class PluginService : IPluginService
                 ["PYLON_PLUGIN_ID"] = slot.Id,
                 ["PYLON_PLUGIN_DIR"] = slot.Directory,
                 ["PYLON_PLUGIN_DATA_DIR"] = dataDir
-            }));
+            }, Node.Path));
 
         try
         {

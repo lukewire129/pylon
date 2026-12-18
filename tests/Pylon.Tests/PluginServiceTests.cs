@@ -118,6 +118,7 @@ public sealed class PluginServiceTests : IDisposable
         Assert.Equal(@"C:\node\node.exe", started.Spec.FileName);
         Assert.Equal("main.js", started.Spec.Args[0]);
         Assert.Equal("good", started.Spec.Environment["PYLON_PLUGIN_ID"]);
+        Assert.StartsWith(@"C:\node", started.Spec.Environment["PATH"], StringComparison.OrdinalIgnoreCase);
         Assert.Equal(PluginStatus.Running, service.Plugins.Single().Status);
 
         Assert.True(service.SetEnabled("good", false));

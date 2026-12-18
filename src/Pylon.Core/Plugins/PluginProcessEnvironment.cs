@@ -25,7 +25,9 @@ public static class PluginProcessEnvironment
         "GITLAB_TOKEN", "GITLAB_HOST", "GLAB_CONFIG_DIR"
     };
 
-    public static Dictionary<string, string> Create(IReadOnlyDictionary<string, string> pluginVariables)
+    public static Dictionary<string, string> Create(
+        IReadOnlyDictionary<string, string> pluginVariables,
+        string? nodeExecutablePath = null)
     {
         var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
@@ -45,7 +47,41 @@ public static class PluginProcessEnvironment
             environment[key] = value;
         }
 
+        PrependNodeDirectory(environment, nodeExecutablePath);
         return environment;
+    }
+
+    /// <summary>
+    /// Puts the directory that contains the chosen node.exe first on PATH so plugin child
+    /// processes find the same Node even when a version manager never updated the GUI PATH.
+    /// </summary>
+    public static void PrependNodeDirectory(IDictionary<string, string> environment, string? nodeExecutablePath)
+    {
+        if (string.IsNullOrWhiteSpace(nodeExecutablePath))
+        {
+            return;
+        }
+
+        string? directory;
+        try
+        {
+            directory = Path.GetDirectoryName(Path.GetFullPath(nodeExecutablePath.Trim()));
+        }
+        catch
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return;
+        }
+
+        environment.TryGetValue("PATH", out var pathEnv);
+        var entries = (pathEnv ?? string.Empty)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(entry => !string.Equals(entry.Trim('"').TrimEnd('\\', '/'), directory.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+        environment["PATH"] = string.Join(Path.PathSeparator, new[] { directory }.Concat(entries));
     }
 
     /// <summary>Replaces the inherited process environment with <paramref name="environment"/>.</summary>
