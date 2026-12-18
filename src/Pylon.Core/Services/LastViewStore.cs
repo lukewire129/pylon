@@ -73,4 +73,39 @@ public static class LastViewStore
             // Best effort: losing the hint only means starting on the default view.
         }
     }
+
+    public static void ClearIfMatches(string? projectId, string? worktreeId = null)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            return;
+        }
+
+        try
+        {
+            lock (Sync)
+            {
+                var current = Read();
+                if (current is null || !string.Equals(current.ProjectId, projectId.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(worktreeId) &&
+                    !string.Equals(current.WorktreeId, worktreeId.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                if (File.Exists(FilePath))
+                {
+                    File.Delete(FilePath);
+                }
+            }
+        }
+        catch
+        {
+            // Best effort.
+        }
+    }
 }

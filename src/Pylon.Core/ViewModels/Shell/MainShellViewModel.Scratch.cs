@@ -359,6 +359,6 @@ public sealed partial class MainShellViewModel
         }
 
         _workspaceState.DeleteProject(project.Id);
-        StatusMessage = $"낙서를 지웠습니다: {project.Name}";
+        _dispatcher.Invoke(() => StatusMessage = $"낙서를 지웠습니다: {project.Name}");
     }
 }
