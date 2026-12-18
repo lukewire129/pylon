@@ -474,7 +474,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     }
 
                     // Enter streaming loop until client disconnects, detaches, or kills.
-                    while (!serverToken.IsCancellationRequested && pipe.IsConnected)
+                    // Do not check pipe.IsConnected here: the client may close its handle right after flushing
+                    // "kill", and ReadLineAsync will still drain buffered bytes before returning null/EOF.
+                    while (!serverToken.IsCancellationRequested)
                     {
                         string? line;
                         try

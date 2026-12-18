@@ -61,6 +61,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private readonly List<(string ProjectId, string? WorktreeId)> _recentWorkspaces = [];
     private readonly CancellationTokenSource _daemonAgentPollCts = new();
     private int _daemonAgentPollStarted;
+    private int _daemonStatusRefreshSeq;
 
     public Func<string, string, bool>? ConfirmForceRemoveWorktree { get; set; }
 
@@ -3444,11 +3445,43 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         SyncSidebarSelectionFromActiveTab();
         SyncLiveTerminalAgentsToSidebar();
         PersistAppState();
+        ScheduleDaemonStatusRefresh();
+    }
+
+    private void ScheduleDaemonStatusRefresh()
+    {
+        if (!Workspace.UsesTerminalDaemon || _isShuttingDown)
+        {
+            return;
+        }
+
+        var seq = Interlocked.Increment(ref _daemonStatusRefreshSeq);
+        var token = _daemonAgentPollCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(250, token).ConfigureAwait(false);
+                if (seq != Volatile.Read(ref _daemonStatusRefreshSeq) || _isShuttingDown)
+                {
+                    return;
+                }
+
+                await RefreshDaemonStatusAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch
+            {
+                // Non-fatal: the 3s daemon poll will reconcile status.
+            }
+        }, CancellationToken.None);
     }
 
     /// <summary>
-    /// Keeps the sidebar's live agents in step with the terminal daemon, so agents started from the
-    /// `pylon` TUI show up here exactly as the TUI shows agents from WPF tabs.
+    /// Keeps the sidebar's live agents and status bar daemon count in step with the terminal daemon, so agents
+    /// started/closed from WPF tabs or the `pylon` TUI show up accurately everywhere.
     /// </summary>
     public void StartDaemonAgentPolling()
     {
@@ -3465,8 +3498,46 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 try
                 {
                     var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 400, cancellationToken: token).ConfigureAwait(false);
+                    DaemonPingResult? ping = null;
+                    if (sessions.Count == 0 || !IsDaemonConnected || DaemonPid == 0)
+                    {
+                        ping = await PylonTerminalDaemonClient.PingAsync(timeoutMs: 300, cancellationToken: token).ConfigureAwait(false);
+                    }
+
                     var map = AgentActivityBoard.MapDaemonAgents(sessions, _workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees());
-                    _dispatcher.Invoke(() => Sidebar.SyncDaemonAgents(map));
+                    _dispatcher.Invoke(() =>
+                    {
+                        Sidebar.SyncDaemonAgents(map);
+
+                        if (ping is not null)
+                        {
+                            IsDaemonConnected = true;
+                            DaemonPid = ping.Pid;
+                            DaemonSessionCount = sessions.Count;
+                        }
+                        else if (sessions.Count > 0)
+                        {
+                            IsDaemonConnected = true;
+                            DaemonSessionCount = sessions.Count;
+                        }
+                        else
+                        {
+                            IsDaemonConnected = false;
+                            DaemonPid = 0;
+                            DaemonSessionCount = 0;
+                        }
+
+                        if (IsDaemonPopupOpen)
+                        {
+                            DaemonSessions.Clear();
+                            foreach (var session in sessions)
+                            {
+                                DaemonSessions.Add(session);
+                            }
+
+                            OnPropertyChanged(nameof(HasDaemonSessions));
+                        }
+                    });
                     await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)

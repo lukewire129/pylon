@@ -740,8 +740,10 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     /// <summary>
     /// The user closed this terminal: end its session, unless another window (the TUI, another tab)
     /// still shows the same daemon session. Then only this view lets go and the other keeps working.
+    /// When <paramref name="forceKill"/> is true (a split pane removed from the shared layout), the
+    /// other window is about to drop that pane too, so we kill it directly instead of double-detaching.
     /// </summary>
-    private void EndSessionOnClose()
+    private void EndSessionOnClose(bool forceKill = false)
     {
         if (_session is not DaemonPowerShellSession daemonSession)
         {
@@ -751,8 +753,14 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         _ = Task.Run(async () =>
         {
-            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
-            var info = sessions.FirstOrDefault(s => string.Equals(s.SessionKey, daemonSession.SessionKey, StringComparison.Ordinal));
+            if (forceKill)
+            {
+                daemonSession.Dispose(); // tells the daemon to kill the session
+                return;
+            }
+
+            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(daemonSession.PipeName, timeoutMs: 600);
+            var info = sessions.FirstOrDefault(s => string.Equals(s.SessionKey, daemonSession.SessionKey, StringComparison.OrdinalIgnoreCase));
             if (info is { ClientCount: > 1 })
             {
                 daemonSession.Detach();

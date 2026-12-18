@@ -1321,6 +1321,180 @@ public sealed class PylonTerminalDaemonTests
         await serverTask;
     }
 
+    [Fact]
+    public async Task DaemonSession_DisposeWhileConcurrentWritesInFlight_StillKillsSessionImmediately()
+    {
+        var pipeName = UniquePipe("concurrent-kill");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        for (var i = 0; i < 8; i++)
+        {
+            var key = $"ps:concurrent-kill-{i}";
+            var client = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+                Environment.CurrentDirectory,
+                new Dictionary<string, string>(),
+                SessionKey: key));
+            client.Start();
+
+            // Hammer writes right up to Dispose to catch unsynchronized StreamWriter / premature pipe close races.
+            var writeTasks = Enumerable.Range(0, 12)
+                .Select(n => Task.Run(async () =>
+                {
+                    client.Resize(100 + n, 30);
+                    await client.SendInputAsync($"x{n}");
+                }))
+                .ToArray();
+
+            client.Dispose();
+            await Task.WhenAll(writeTasks);
+
+            var remaining = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            Assert.DoesNotContain(remaining, s => string.Equals(s.SessionKey, key, StringComparison.OrdinalIgnoreCase));
+        }
+
+        Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
+    [Fact]
+    public async Task ClosingSplitPane_KillsDaemonSessionEvenWhenSecondClientIsAttached()
+    {
+        var pipeName = UniquePipe("split-shared-kill");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        var root = new TerminalTabViewModel(
+            "pwsh:shared-root",
+            "Root",
+            Environment.CurrentDirectory,
+            daemonFactory,
+            new ImmediateDispatcher(),
+            new Dictionary<string, string>());
+
+        root.SplitHorizontal();
+        var split = root.SplitPaneTerminal!;
+
+        // Wait until both panes have attached to the daemon.
+        await WaitUntilAsync(async () =>
+        {
+            var list = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            return list.Count == 2;
+        });
+
+        // Simulate a second client (e.g., TUI mirroring the shared layout) attached to the split pane.
+        var mirror = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory,
+            new Dictionary<string, string>(),
+            SessionKey: split.TabKey));
+        mirror.Start();
+
+        var beforeClose = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+        Assert.Equal(2, beforeClose.Single(s => s.SessionKey == split.TabKey).ClientCount);
+
+        // User closes the split pane in WPF: because layouts.json will also remove it from the TUI,
+        // it must kill the daemon session immediately instead of detaching and leaving clients=0.
+        split.CloseCurrentPane();
+
+        await WaitUntilAsync(async () =>
+        {
+            var list = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            return list.All(s => !string.Equals(s.SessionKey, split.TabKey, StringComparison.OrdinalIgnoreCase));
+        });
+
+        mirror.Detach();
+        root.OnClosed();
+        await WaitUntilAsync(async () => (await PylonTerminalDaemonClient.ListSessionsAsync(pipeName)).Count == 0);
+
+        Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
+    [Fact]
+    public async Task ClosingSinglePaneTab_KillsWhenOnlyClient_AndDetachesWhenAnotherClientRemains()
+    {
+        var pipeName = UniquePipe("single-tab-close");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+
+        // Case 1: Only one client -> closing the tab immediately kills the daemon session.
+        var solo = new TerminalTabViewModel(
+            "pwsh:solo-tab",
+            "Solo",
+            Environment.CurrentDirectory,
+            daemonFactory,
+            new ImmediateDispatcher(),
+            new Dictionary<string, string>());
+        await WaitUntilAsync(async () =>
+            (await PylonTerminalDaemonClient.ListSessionsAsync(pipeName)).Any(s => s.SessionKey == "pwsh:solo-tab"));
+
+        solo.OnClosed();
+        await WaitUntilAsync(async () =>
+            (await PylonTerminalDaemonClient.ListSessionsAsync(pipeName)).All(s => s.SessionKey != "pwsh:solo-tab"));
+
+        // Case 2: Another window still shows the same session -> closing this tab only detaches.
+        var shared = new TerminalTabViewModel(
+            "pwsh:shared-tab",
+            "Shared",
+            Environment.CurrentDirectory,
+            daemonFactory,
+            new ImmediateDispatcher(),
+            new Dictionary<string, string>());
+        await WaitUntilAsync(async () =>
+            (await PylonTerminalDaemonClient.ListSessionsAsync(pipeName)).Any(s => s.SessionKey == "pwsh:shared-tab"));
+
+        var tuiMirror = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory,
+            new Dictionary<string, string>(),
+            SessionKey: "pwsh:shared-tab"));
+        tuiMirror.Start();
+
+        shared.OnClosed();
+        await WaitUntilAsync(async () =>
+        {
+            var list = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            return list.SingleOrDefault(s => s.SessionKey == "pwsh:shared-tab")?.ClientCount == 1;
+        });
+
+        tuiMirror.Dispose();
+        await WaitUntilAsync(async () => (await PylonTerminalDaemonClient.ListSessionsAsync(pipeName)).Count == 0);
+
+        Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition, int timeoutMs = 4000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            if (await condition().ConfigureAwait(false))
+            {
+                return;
+            }
+
+            await Task.Delay(25).ConfigureAwait(false);
+        }
+
+        Assert.True(await condition().ConfigureAwait(false), "Condition was not met before timeout.");
+    }
+
     private sealed class FakeDaemonInnerSessionFactory : IPowerShellSessionFactory
     {
         public ConcurrentBag<FakeDaemonInnerSession> CreatedSessions { get; } = [];

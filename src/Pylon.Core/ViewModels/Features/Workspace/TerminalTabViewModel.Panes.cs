@@ -274,7 +274,8 @@ public sealed partial class TerminalTabViewModel
         PersistBotSession(force: true);
         _session.OutputReceived -= OnSessionOutput;
         _session.Exited -= OnSessionExited;
-        EndSessionOnClose();
+        // Removing a split pane writes the updated layout to layouts.json so other synced clients drop it too.
+        EndSessionOnClose(forceKill: true);
     }
 
     /// <summary>Closes the pane on the other side of the split this pane opened, if any.</summary>
