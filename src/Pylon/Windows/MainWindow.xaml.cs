@@ -17,6 +17,8 @@ namespace Pylon.Windows;
 public partial class MainWindow : FluentWindow
 {
     private readonly MainShellViewModel _viewModel;
+
+    public MainShellViewModel ViewModel => _viewModel;
     private readonly IPylonUpdateService? _updateService;
     private PylonUpdateCheckResult? _availableUpdate;
     private bool _isUpdating;
@@ -113,6 +115,17 @@ public partial class MainWindow : FluentWindow
             var dialog = new AgentPickerDialogWindow(this);
             return dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.SelectedAgentKey)
                 ? (dialog.SelectedAgentKey, dialog.RememberAsDefault)
+                : null;
+        };
+        _viewModel.PickWorkspaceAgent = choices =>
+        {
+            var dialog = new AgentPickerDialogWindow(
+                this,
+                choices,
+                "이 작업공간에서 시작할 에이전트를 선택하세요.",
+                showRemember: false);
+            return dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.SelectedAgentKey)
+                ? dialog.SelectedAgentKey
                 : null;
         };
         if (App.Automations is { } automations)
@@ -603,6 +616,11 @@ public partial class MainWindow : FluentWindow
         var current = Keyboard.FocusedElement as DependencyObject;
         while (current is not null)
         {
+            if (current is Pylon.Views.Workspace.DocumentWorkspaceTabView { DataContext: DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel } })
+            {
+                return false;
+            }
+
             if (current is Pylon.Views.Workspace.DocumentWorkspaceTabView
                 or Pylon.Views.Workspace.CodeViewerTabView
                 or Pylon.Views.Workspace.MarkdownViewerTabView
@@ -616,11 +634,44 @@ public partial class MainWindow : FluentWindow
                 : LogicalTreeHelper.GetParent(current);
         }
 
-        return _viewModel.Workspace.ActiveTab is DocumentWorkspaceTabViewModel
+        return _viewModel.Workspace.ActiveTab is DocumentWorkspaceTabViewModel { Document: not AgentChatTabViewModel }
             or CodeViewerTabViewModel
             or MarkdownViewerTabViewModel
             or GitDiffTabViewModel;
     }
+
+    public void BeginPrefixMode()
+    {
+        _viewModel.SetPrefixModeActive(true);
+    }
+
+    /// <summary>A key the page forwarded while prefix mode is on (<c>code</c> is the DOM key position, e.g. "KeyV").</summary>
+    /// <returns>True while more shortcut keys are still expected, so the page keeps forwarding.</returns>
+    public bool HandleForwardedShortcutKey(string code, bool shift, bool ctrl)
+    {
+        var mods = (shift ? ModifierKeys.Shift : ModifierKeys.None) | (ctrl ? ModifierKeys.Control : ModifierKeys.None);
+        HandleShortcutKey(KeyFromDomCode(code), mods, () => { });
+        return _viewModel.IsPrefixModeActive || _viewModel.IsKeyboardNavActive || _viewModel.IsShortcutHelpOpen;
+    }
+
+    private static Key KeyFromDomCode(string code) => code switch
+    {
+        "Escape" => Key.Escape,
+        "Enter" or "NumpadEnter" => Key.Enter,
+        "Space" => Key.Space,
+        "Minus" => Key.OemMinus,
+        "NumpadSubtract" => Key.Subtract,
+        "NumpadDivide" => Key.Divide,
+        "Slash" => Key.OemQuestion,
+        "BracketLeft" => Key.OemOpenBrackets,
+        "BracketRight" => Key.OemCloseBrackets,
+        "ArrowLeft" => Key.Left,
+        "ArrowRight" => Key.Right,
+        "ArrowUp" => Key.Up,
+        "ArrowDown" => Key.Down,
+        _ when code.Length == 4 && code.StartsWith("Key", StringComparison.Ordinal) && Enum.TryParse<Key>(code[3..], out var letter) => letter,
+        _ => Key.None
+    };
 
     private void FocusSpatialDirection(string direction)
     {
@@ -632,6 +683,14 @@ public partial class MainWindow : FluentWindow
         {
             activeTerm.SetFocusedPane(neighborPane);
             neighborPane.RequestTerminalFocus();
+            return;
+        }
+
+        if (_viewModel.Workspace.ActiveTab is DocumentWorkspaceTabViewModel activeChat &&
+            activeChat.HasSplitPane &&
+            (activeChat.FocusedPane ?? activeChat).FindNeighborPane(direction) is { } neighborChatPane)
+        {
+            activeChat.SetFocusedPane(neighborChatPane);
             return;
         }
 

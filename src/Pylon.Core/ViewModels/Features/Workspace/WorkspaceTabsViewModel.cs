@@ -89,6 +89,13 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return;
         }
 
+        if (tab is DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel chat })
+        {
+            // A chat belongs to the folder it talks about (a worktree folder, otherwise the project root).
+            tab.AssignArea(WorktreeIdForPath?.Invoke(chat.WorkingDirectory));
+            return;
+        }
+
         // Files, diffs, ... belong to the area being looked at when they were opened.
         var sameProject = string.IsNullOrWhiteSpace(tab.ProjectId) ||
                           string.Equals(tab.ProjectId, ActiveProjectId, StringComparison.OrdinalIgnoreCase);
@@ -588,6 +595,142 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return container;
     }
 
+    /// <summary>
+    /// Opens the Claude chat card for <paramref name="workingDirectory"/>, or focuses the one already open.
+    /// One card per folder. Scratch pads follow the latest Claude session in that folder.
+    /// </summary>
+    public DocumentWorkspaceTabViewModel OpenOrFocusAgentChat(
+        string workingDirectory,
+        string title,
+        string? projectId,
+        string? projectName = null,
+        bool returnToWorkspace = false,
+        string? resumeSessionId = null)
+    {
+        var normalized = WorkspacePath.Normalize(workingDirectory);
+        var cardKey = AgentChatTabViewModel.CardKeyFor(normalized);
+        if (FindTab<DocumentWorkspaceTabViewModel>(cardKey) is { } existing)
+        {
+            FocusExistingOrRestoreVisible(existing, returnToWorkspace);
+            TabsChanged?.Invoke(this, EventArgs.Empty);
+            return existing;
+        }
+
+        var effectiveProjectId = string.IsNullOrWhiteSpace(projectId) ? ActiveProjectId : projectId.Trim();
+        var chat = new AgentChatTabViewModel(AgentChatTabViewModel.KeyFor(normalized), title, normalized)
+        {
+            ProjectId = effectiveProjectId
+        };
+        if (!string.IsNullOrWhiteSpace(resumeSessionId))
+        {
+            chat.LoadPreviousSession(resumeSessionId);
+        }
+        else if (ScratchFolder.IsScratch(normalized))
+        {
+            chat.FollowLatestSession();
+        }
+
+        var container = new DocumentWorkspaceTabViewModel(cardKey, projectName ?? title, effectiveProjectId, chat);
+        WireDocumentWorkspace(container);
+        Tabs.Add(container);
+        ActiveTab = container;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return container;
+    }
+
+    public DocumentWorkspaceTabViewModel? FindAgentChatForDirectory(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return null;
+        }
+
+        var cardKey = AgentChatTabViewModel.CardKeyFor(WorkspacePath.Normalize(directory));
+        return FindTab<DocumentWorkspaceTabViewModel>(cardKey);
+    }
+
+    /// <summary>열려 있는 Claude Chat 대화. 분할 칸도 각각 포함한다.</summary>
+    public IReadOnlyList<AgentChatTabViewModel> ListOpenAgentChats()
+    {
+        var chats = new List<AgentChatTabViewModel>();
+        foreach (var tab in Tabs)
+        {
+            if (tab is not DocumentWorkspaceTabViewModel card)
+            {
+                continue;
+            }
+
+            foreach (var document in card.EnumerateDocuments())
+            {
+                if (document is AgentChatTabViewModel chat)
+                {
+                    chats.Add(chat);
+                }
+            }
+        }
+
+        return chats;
+    }
+
+    public bool FocusAgentChat(AgentChatTabViewModel chat)
+    {
+        foreach (var tab in Tabs)
+        {
+            if (tab is not DocumentWorkspaceTabViewModel card)
+            {
+                continue;
+            }
+
+            foreach (var pane in card.EnumeratePanes())
+            {
+                if (!ReferenceEquals(pane.Document, chat))
+                {
+                    continue;
+                }
+
+                FocusExistingOrRestoreVisible(card.RootTab);
+                card.RootTab.SetFocusedPane(pane);
+                ActiveTab = card.RootTab;
+                TabsChanged?.Invoke(this, EventArgs.Empty);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Adds a fresh Claude chat pane beside the focused pane of <paramref name="chatCard"/>.
+    /// The new pane keeps its own saved conversation so it does not overwrite the folder's main chat.
+    /// </summary>
+    public DocumentWorkspaceTabViewModel OpenAgentChatSplit(
+        DocumentWorkspaceTabViewModel chatCard,
+        WorkspaceSplitOrientation orientation)
+    {
+        var root = chatCard.RootTab;
+        var focused = root.FocusedPane ?? root;
+        if (focused.Document is not AgentChatTabViewModel current)
+        {
+            return focused;
+        }
+
+        var conversationId = Guid.NewGuid().ToString("N");
+        var normalized = WorkspacePath.Normalize(current.WorkingDirectory);
+        var chat = new AgentChatTabViewModel(
+            AgentChatTabViewModel.SplitKeyFor(normalized, conversationId),
+            current.Title,
+            normalized,
+            conversationId: conversationId)
+        {
+            ProjectId = current.ProjectId ?? root.ProjectId
+        };
+
+        var pane = focused.OpenInSplitPane(chat, orientation);
+        ActiveTab = root;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return pane;
+    }
+
     public void RefreshOpenWorkGraphs(Func<string, WorkGraphSnapshot?> snapshotLookup)
     {
         foreach (var tab in Tabs.ToList().OfType<WorkGraphTabViewModel>())
@@ -885,8 +1028,22 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         string label,
         string? startupCommand,
         string? agentBadge)
+        => OpenAgentCardBeside(origin, origin.InitialWorkingDirectory, zone, label, startupCommand, agentBadge, origin.WorktreeId);
+
+    /// <summary>
+    /// Opens one more terminal card beside <paramref name="origin"/> (a terminal or a Chat card)
+    /// and starts <paramref name="startupCommand"/> in it.
+    /// </summary>
+    public TerminalTabViewModel OpenAgentCardBeside(
+        WorkspaceTabViewModel origin,
+        string workingDirectory,
+        TileDropZone zone,
+        string label,
+        string? startupCommand,
+        string? agentBadge,
+        string? worktreeId = null)
     {
-        var directory = WorkspacePath.Normalize(origin.InitialWorkingDirectory);
+        var directory = WorkspacePath.Normalize(workingDirectory);
         var key = $"card:{Guid.NewGuid():N}";
         var apiUrl = string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl)
             ? "http://127.0.0.1:0"
@@ -904,9 +1061,10 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             env["PYLON_AGENT"] = agentBadge;
         }
 
-        if (!string.IsNullOrWhiteSpace(origin.WorktreeId))
+        var effectiveWorktreeId = worktreeId ?? (origin as TerminalTabViewModel)?.WorktreeId ?? origin.AreaWorktreeId;
+        if (!string.IsNullOrWhiteSpace(effectiveWorktreeId))
         {
-            env["PYLON_WORKTREE_ID"] = origin.WorktreeId;
+            env["PYLON_WORKTREE_ID"] = effectiveWorktreeId;
         }
 
         var tab = new TerminalTabViewModel(
@@ -918,7 +1076,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             env,
             bot: null,
             label: label,
-            worktreeId: origin.WorktreeId,
+            worktreeId: effectiveWorktreeId,
             overrideLaunchCommand: startupCommand,
             overrideAgentBadge: agentBadge);
 
@@ -1874,6 +2032,16 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                         TerminalSplitWorkingDirectory: termSplitWorkDir,
                         TerminalLayout: termLayout));
                 }
+            }
+            else if (tab is DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel chatDoc } chatCard)
+            {
+                entries.Add(new PersistedTabEntry(
+                    chatCard.TabKey,
+                    PersistedTabKind.AgentChat,
+                    chatDoc.Title,
+                    WorkingDirectory: chatDoc.WorkingDirectory,
+                    Label: chatCard.ProjectName,
+                    IsInSplitPane: isInSplitPane));
             }
             else if (tab is WorkGraphTabViewModel graphTab)
             {

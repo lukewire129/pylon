@@ -28,7 +28,8 @@
                      ShowClose="True" />
 
         <StackPanel Grid.Row="1" Margin="20,10,20,12">
-            <TextBlock Text="새 낙서장에서 시작할 에이전트를 선택하세요."
+            <TextBlock x:Name="PromptText"
+                       Text="새 낙서장에서 시작할 에이전트를 선택하세요."
                        FontSize="{StaticResource FontSizeCaption}"
                        Foreground="{DynamicResource TextSecondaryBrush}"
                        Margin="0,0,0,12" />

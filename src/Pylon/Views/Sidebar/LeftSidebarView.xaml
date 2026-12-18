@@ -348,7 +348,7 @@
                                                                 PreviewMouseMove="OnProjectPreviewMouseMove"
                                                                 PreviewMouseLeftButtonUp="OnProjectPreviewMouseLeftButtonUp"
                                                                 ContextMenuOpening="OnProjectButtonContextMenuOpening"
-                                                                ToolTip="클릭: 터미널 열기 · 드래그: 그룹 이동 · 우클릭: 메뉴"
+                                                                ToolTip="클릭: 작업공간 열기 · 드래그: 그룹 이동 · 우클릭: 메뉴"
                                                                 AutomationProperties.Name="{Binding Project.Name}">
                                                             <Button.Style>
                                                                 <Style TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">

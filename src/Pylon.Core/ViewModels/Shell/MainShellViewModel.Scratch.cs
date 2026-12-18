@@ -29,6 +29,7 @@ public sealed partial class MainShellViewModel
         new("claude", "Claude Code", "claude CLI로 시작합니다."),
         new("codex", "Codex", "codex CLI로 시작합니다."),
         new("agy", "Antigravity", "agy CLI로 시작합니다."),
+        new("grok", "Grok", "grok CLI로 시작합니다."),
         new("shell", "일반 터미널", "에이전트 없이 빈 PowerShell로 시작합니다.")
     ];
 
@@ -91,7 +92,7 @@ public sealed partial class MainShellViewModel
         var trimmed = raw.Trim().ToLowerInvariant();
         return trimmed switch
         {
-            "claude" or "codex" or "agy" or "shell" => trimmed,
+            "claude" or "codex" or "agy" or "grok" or "shell" => trimmed,
             _ => null
         };
     }

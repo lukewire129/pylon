@@ -9,6 +9,7 @@ public enum WorkspaceTabKind
     WorkGraph,
     AgentTerminal,
     PowerShellTerminal,
+    AgentChat,
     DocumentWorkspace,
     CodeViewer,
     MarkdownViewer,
@@ -47,7 +48,7 @@ public abstract partial class WorkspaceTabViewModel : ObservableObject
     private bool _isPreview;
 
     public virtual AgentType? TabAgentType => null;
-    public virtual bool HasTabAgentLogo => TabAgentType is AgentType.Claude or AgentType.Codex or AgentType.Agy;
+    public virtual bool HasTabAgentLogo => TabAgentType is AgentType.Claude or AgentType.Codex or AgentType.Agy or AgentType.Grok;
     public virtual bool ShowTabHeaderCloseButton => Kind is not (
         WorkspaceTabKind.PowerShellTerminal
         or WorkspaceTabKind.AgentTerminal

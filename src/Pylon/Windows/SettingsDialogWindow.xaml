@@ -327,6 +327,35 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Section 3: Agent open mode -->
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,10"
+                                Margin="0,0,0,12">
+                            <DockPanel>
+                                <ComboBox DockPanel.Dock="Right"
+                                          Width="170"
+                                          VerticalAlignment="Center"
+                                          ItemsSource="{Binding AgentOpenModeOptions}"
+                                          SelectedItem="{Binding SelectedAgentOpenModeOption, Mode=TwoWay}"
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.AutomationId="SettingsAgentOpenModeComboBox" />
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="에이전트 열기"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="프로젝트와 워크트리를 Chat 또는 터미널로 엽니다. Chat 모드에서는 시작할 때 설치된 에이전트를 고릅니다."
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,3,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <!-- Section 3: Default agent -->
                         <Border Background="{DynamicResource AppCanvasBrush}"
                                 BorderBrush="{DynamicResource AppBorderBrush}"

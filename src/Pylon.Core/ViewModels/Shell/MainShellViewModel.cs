@@ -284,6 +284,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Sidebar.BranchCreated += OnBranchCreated;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
         InitScratch();
+        InitAgentOpenMode();
         InitDaemonSettings();
         InitQuotaAgentOptions();
 
@@ -557,7 +558,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 ? _workspaceState.GetProject(Workspace.ActiveProjectId)
                 : _workspaceState.GetAllProjects().FirstOrDefault());
 
-    public string EmptyWorkspaceActionLabel => "터미널 열기";
+    public string EmptyWorkspaceActionLabel => IsChatOpenMode ? "시작하기" : "터미널 열기";
 
     [RelayCommand]
     public void OpenCurrentWorkspaceTerminal()
@@ -565,24 +566,14 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         if (!string.IsNullOrWhiteSpace(Sidebar.SelectedWorktreeId) &&
             _workspaceState.GetWorktree(Sidebar.SelectedWorktreeId) is { } wt)
         {
-            _ = OpenWorkspaceTerminalAsync(wt.Path, wt.Name, wt.ProjectId, wt.Id, openNew: () =>
-            {
-                var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(wt.Path);
-                OpenPowerShellForPath(wt.Path, wt.Name, resumeCmd, resumeId, wt.ProjectId);
-                StatusMessage = $"터미널 열기: {wt.Name}";
-            });
+            _ = OpenWorkspaceInCurrentModeAsync(wt.Path, wt.Name, wt.ProjectId, wt.Id);
             return;
         }
 
         var project = ResolveCurrentProject();
         if (project is not null)
         {
-            _ = OpenWorkspaceTerminalAsync(project.RootPath, project.Name, project.Id, worktreeId: null, openNew: () =>
-            {
-                var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
-                OpenPowerShellForPath(project.RootPath, project.Name, resumeCmd, resumeId, project.Id);
-                StatusMessage = $"터미널 열기: {project.Name}";
-            });
+            _ = OpenWorkspaceInCurrentModeAsync(project.RootPath, project.Name, project.Id, worktreeId: null);
             return;
         }
 
@@ -769,19 +760,40 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         var activeTerm = Workspace.ActiveTab as TerminalTabViewModel;
         var focusedPane = activeTerm?.FocusedPane ?? activeTerm;
+        var activeChat = Workspace.ActiveTab as DocumentWorkspaceTabViewModel;
+        var focusedChatPane = activeChat?.FocusedPane ?? activeChat;
+        var chatFocused = focusedChatPane?.Document is AgentChatTabViewModel;
 
         switch (action)
         {
             case "splitHorizontal":
-                focusedPane?.SplitHorizontalCommand.Execute(null);
+                if (chatFocused && activeChat is not null)
+                {
+                    SplitFocusedChat(activeChat, WorkspaceSplitOrientation.Horizontal);
+                }
+                else
+                {
+                    focusedPane?.SplitHorizontalCommand.Execute(null);
+                }
                 break;
             case "splitVertical":
-                focusedPane?.SplitVerticalCommand.Execute(null);
+                if (chatFocused && activeChat is not null)
+                {
+                    SplitFocusedChat(activeChat, WorkspaceSplitOrientation.Vertical);
+                }
+                else
+                {
+                    focusedPane?.SplitVerticalCommand.Execute(null);
+                }
                 break;
             case "prevPane":
                 if (focusedPane is not null)
                 {
                     focusedPane.FocusRelativePane(-1);
+                }
+                else if (chatFocused && focusedChatPane is not null)
+                {
+                    focusedChatPane.FocusRelativePane(-1);
                 }
                 else
                 {
@@ -792,6 +804,10 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 if (focusedPane is not null)
                 {
                     focusedPane.FocusRelativePane(1);
+                }
+                else if (chatFocused && focusedChatPane is not null)
+                {
+                    focusedChatPane.FocusRelativePane(1);
                 }
                 else
                 {
@@ -808,6 +824,10 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 if (focusedPane is not null)
                 {
                     focusedPane.CloseCurrentPaneCommand.Execute(null);
+                }
+                else if (chatFocused && focusedChatPane is not null)
+                {
+                    focusedChatPane.CloseCurrentPane();
                 }
                 else if (Workspace.ActiveTab is not null)
                 {
@@ -1743,7 +1763,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 _scratchRootPath,
                 _defaultAgent,
                 GetDisabledQuotaAgentsForPersistence(),
-                _daemonOrphanIdleMinutes);
+                _daemonOrphanIdleMinutes,
+                _agentOpenMode);
 
             _workspaceState.PersistState(uiState);
         }
@@ -1798,6 +1819,18 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                             resumeCmd,
                             resumeSessionId,
                             ResolveProjectIdForPath(restoredDir));
+                    }
+
+                    break;
+
+                case PersistedTabKind.AgentChat when !string.IsNullOrWhiteSpace(entry.WorkingDirectory):
+                    if (Directory.Exists(entry.WorkingDirectory))
+                    {
+                        Workspace.OpenOrFocusAgentChat(
+                            entry.WorkingDirectory,
+                            entry.Title,
+                            ResolveProjectIdForPath(entry.WorkingDirectory),
+                            entry.Label);
                     }
 
                     break;
@@ -1963,16 +1996,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             }
         }
 
-        _ = OpenWorkspaceTerminalAsync(project.RootPath, project.Name, project.Id, worktreeId: null, openNew: () =>
-        {
-            // Reached only when no terminal is open or still running in the daemon there, so a terminal the user
-            // detached keeps coming back as a terminal.
-            var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(project.RootPath);
-            OpenPowerShellForPath(project.RootPath, project.Name, resumeCmd, resumeId, project.Id);
-            StatusMessage = !string.IsNullOrWhiteSpace(resumeCmd)
-                ? $"작업공간 에이전트 복구: {project.Name}"
-                : $"작업공간 터미널 열기: {project.Name}";
-        });
+        _ = OpenWorkspaceInCurrentModeAsync(project.RootPath, project.Name, project.Id, worktreeId: null);
     }
 
     private int _workspaceTerminalRequest;
@@ -2065,6 +2089,13 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Workspace.SwitchProjectScope(worktree.ProjectId, worktree.Id);
         LastViewStore.Write(worktree.ProjectId, worktree.Id, "app");
         _ = Inspector.LoadWorktreeAsync(worktree);
+        if (IsChatOpenMode)
+        {
+            _workspaceState.SetWorktreeStatus(worktree.Id, WorkStatus.InProgress);
+            _ = OpenWorkspaceInCurrentModeAsync(worktree.Path, worktree.Name, worktree.ProjectId, worktree.Id);
+            return;
+        }
+
         ResumeWorktreeInTerminal(worktree.Id);
     }
 

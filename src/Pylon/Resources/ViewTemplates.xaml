@@ -51,4 +51,8 @@
         <wsViews:GitDiffTabView />
     </DataTemplate>
 
+    <DataTemplate DataType="{x:Type wsVm:AgentChatTabViewModel}">
+        <wsViews:AgentChatTabView />
+    </DataTemplate>
+
 </ResourceDictionary>

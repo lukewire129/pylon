@@ -42,6 +42,9 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
 
     public string DocumentTitle => Document.Title;
     public string DocumentSubtitle => Document.Subtitle;
+    public bool IsChatDocument => Document is AgentChatTabViewModel;
+    public override AgentType? TabAgentType => Document.TabAgentType;
+    public override bool HasTabAgentLogo => Document.HasTabAgentLogo;
     public bool IsDocumentDirty => Document switch
     {
         CodeViewerTabViewModel c => c.IsDirty,
@@ -121,6 +124,9 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
         Document = newDocument;
         Subtitle = newDocument.Subtitle;
         WireDocumentEvents(newDocument);
+        OnPropertyChanged(nameof(IsChatDocument));
+        OnPropertyChanged(nameof(TabAgentType));
+        OnPropertyChanged(nameof(HasTabAgentLogo));
     }
 
     public void OpenOrReplaceInFocusedPane(WorkspaceTabViewModel newDocument)
@@ -172,6 +178,55 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
         RefreshAllPaneStates();
         RootTab.SplitPaneChanged?.Invoke(RootTab, EventArgs.Empty);
         return child;
+    }
+
+    public DocumentWorkspaceTabViewModel? FindNeighborPane(string direction)
+    {
+        var horizontal = SplitPaneOrientation == WorkspaceSplitOrientation.Horizontal;
+        if (direction is "right" && horizontal && SplitPaneDocument is not null)
+        {
+            return SplitPaneDocument;
+        }
+
+        if (direction is "down" && !horizontal && SplitPaneDocument is not null)
+        {
+            return SplitPaneDocument;
+        }
+
+        if (IsSplitChild && ParentPane is { } parent)
+        {
+            var parentHorizontal = parent.SplitPaneOrientation == WorkspaceSplitOrientation.Horizontal;
+            if (direction is "left" && parentHorizontal)
+            {
+                return parent;
+            }
+
+            if (direction is "up" && !parentHorizontal)
+            {
+                return parent;
+            }
+        }
+
+        return null;
+    }
+
+    public void FocusRelativePane(int delta)
+    {
+        var panes = RootTab.EnumeratePanes().ToList();
+        if (panes.Count == 0)
+        {
+            return;
+        }
+
+        var current = RootTab.FocusedPane ?? RootTab;
+        var index = panes.FindIndex(p => ReferenceEquals(p, current));
+        if (index < 0)
+        {
+            index = 0;
+        }
+
+        var next = panes[(index + delta % panes.Count + panes.Count) % panes.Count];
+        RootTab.SetFocusedPane(next);
     }
 
     public void RequestDropFile(FileTreeNode fileNode, WorkspaceSplitOrientation orientation)
@@ -358,7 +413,7 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
         }
     }
 
-    private IEnumerable<DocumentWorkspaceTabViewModel> EnumeratePanes()
+    public IEnumerable<DocumentWorkspaceTabViewModel> EnumeratePanes()
     {
         var current = this;
         while (current is not null)
@@ -398,11 +453,15 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
     {
         if (e.PropertyName is nameof(Title) or nameof(Subtitle)
             or nameof(CodeViewerTabViewModel.IsDirty)
-            or nameof(MarkdownViewerTabViewModel.IsDirty))
+            or nameof(MarkdownViewerTabViewModel.IsDirty)
+            or nameof(TabAgentType)
+            or nameof(HasTabAgentLogo))
         {
             OnPropertyChanged(nameof(DocumentTitle));
             OnPropertyChanged(nameof(DocumentSubtitle));
             OnPropertyChanged(nameof(IsDocumentDirty));
+            OnPropertyChanged(nameof(TabAgentType));
+            OnPropertyChanged(nameof(HasTabAgentLogo));
         }
     }
 }

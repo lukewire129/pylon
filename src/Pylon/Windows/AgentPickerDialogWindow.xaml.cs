@@ -11,13 +11,25 @@ public partial class AgentPickerDialogWindow : FluentWindow
     public bool RememberAsDefault => RememberCheckBox.IsChecked == true;
 
     public AgentPickerDialogWindow(Window owner)
+        : this(
+            owner,
+            MainShellViewModel.DefaultAgentOptions.Where(o => !string.IsNullOrEmpty(o.Key)).ToList(),
+            "새 낙서장에서 시작할 에이전트를 선택하세요.",
+            showRemember: true)
+    {
+    }
+
+    public AgentPickerDialogWindow(
+        Window owner,
+        IReadOnlyList<DefaultAgentOption> choices,
+        string prompt,
+        bool showRemember)
     {
         InitializeComponent();
         Owner = owner;
+        PromptText.Text = prompt;
+        RememberCheckBox.Visibility = showRemember ? Visibility.Visible : Visibility.Collapsed;
 
-        var choices = MainShellViewModel.DefaultAgentOptions
-            .Where(o => !string.IsNullOrEmpty(o.Key))
-            .ToList();
         AgentListBox.ItemsSource = choices;
         if (choices.Count > 0)
         {

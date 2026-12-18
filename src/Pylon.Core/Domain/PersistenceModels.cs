@@ -43,7 +43,8 @@ public sealed record AppUiState(
     string? ScratchRootPath = null,
     string? DefaultAgent = null,
     List<string>? DisabledQuotaAgents = null,
-    int? DaemonOrphanIdleMinutes = null);
+    int? DaemonOrphanIdleMinutes = null,
+    string? AgentOpenMode = null);
 
 public sealed record AppPersistedState(
     int SchemaVersion,
