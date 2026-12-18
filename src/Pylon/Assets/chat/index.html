@@ -40,12 +40,6 @@
                font: 14px/1.65 var(--font); overflow: hidden; }
 
   #app { display: flex; flex-direction: column; height: 100%; }
-  header { padding: 8px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; }
-  header .title { font-weight: 600; white-space: nowrap; }
-  header .model { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  header .spacer { flex: 1; }
-  header .path { color: var(--muted); font: 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; text-align: right; min-width: 0; }
-  header button { padding: 3px 10px; font-size: 12px; }
 
   #log { flex: 1; overflow-y: auto; padding: 20px 0 8px; }
   .col { max-width: 820px; margin: 0 auto; padding: 0 20px; }
@@ -57,6 +51,11 @@
   .row.assistant { justify-content: flex-start; }
   .bubble { max-width: 78%; background: var(--user-bg); border-radius: 14px 14px 4px 14px;
             padding: 9px 14px; white-space: pre-wrap; word-break: break-word; }
+  /* 답변 중에 보내서 지금 턴이 끝나기를 기다리는 메시지: 아래쪽에 따로 모아 흐리게 보여준다 */
+  .row.user.queued { flex-direction: column; align-items: flex-end; gap: 3px; }
+  .row.user.queued .bubble { background: transparent; border: 1px dashed var(--muted); color: var(--muted); }
+  .row.user.queued .qtag { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+  .row.user.queued .qtag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); animation: pulse 1.4s infinite; }
   .stack { max-width: 100%; min-width: 0; width: 100%; display: flex; flex-direction: column; gap: 8px; }
   .text { word-break: break-word; }
   .text.err, .notice.err { color: var(--err); }
@@ -106,7 +105,17 @@
 
   /* 권한 요청 */
   .perm { border-top: 1px solid var(--border); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); padding: 10px 12px; }
-  .perm .q { font-size: 13px; margin-bottom: 8px; }
+  .perm { padding: 8px 12px; }
+  .perm .q { font-size: 13px; margin-bottom: 6px; display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+  .perm .q .qt { flex: none; font-weight: 600; }
+  .perm .q .qd { color: var(--muted); font: 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .perm .btns button { padding: 3px 12px; font-size: 12.5px; }
+  .perm.decided { padding: 4px 12px; background: transparent; }
+  .standalone-perm.decided { border-color: var(--border); }
+  .plan.folded { max-height: 96px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+  .perm button.more { margin: 2px 0 6px; padding: 1px 6px; font-size: 11.5px; }
+  #status.perm-wait { cursor: pointer; color: var(--warn); }
+  #status.perm-wait .dot { background: var(--warn); }
   .perm .btns { display: flex; gap: 8px; flex-wrap: wrap; }
   .perm .done { color: var(--muted); font-size: 12.5px; }
   .standalone-perm { border: 1px solid var(--warn); border-radius: 10px; }
@@ -129,13 +138,22 @@
   button.danger { background: var(--err); }
   button:disabled { opacity: .4; cursor: default; }
 
-  /* 권한 모드: 입력창 오른쪽 버튼 + 위로 열리는 팝업 */
-  .modewrap { position: relative; align-self: center; }
-  .modebtn { background: transparent; color: var(--muted); border: 1px solid var(--border); padding: 3px 9px; font-size: 12px; border-radius: 999px; }
-  .modebtn:hover, .modebtn.open { color: var(--text); background: var(--surface2); }
-  .modebtn .caret { margin-left: 5px; font-size: 10px; }
-  .modebtn.plan { color: var(--accent); border-color: var(--accent); }
-  .modemenu { position: absolute; right: 0; bottom: calc(100% + 10px); width: 290px; background: var(--surface);
+  /* 입력창 아래 한 줄: 권한 모드 · 모델 / effort · 대화 버튼 */
+  .toolbar { display: flex; align-items: center; gap: 2px; margin-top: 6px; padding: 0 2px; min-width: 0; }
+  .toolbar .spacer { flex: 1; min-width: 8px; }
+  .toolbar .slash { color: var(--border); font-size: 12px; padding: 0 1px; user-select: none; }
+  .toolbar .tsep { width: 1px; height: 14px; background: var(--border); margin: 0 6px; }
+  button.tb { background: transparent; color: var(--muted); border: 0; border-radius: 6px; padding: 3px 8px;
+              font-size: 12px; line-height: 1.5; white-space: nowrap; transition: background .12s, color .12s; }
+  button.tb:hover, button.tb.open { background: var(--surface2); color: var(--text); }
+  #modelBtn, #effortBtn { font-family: var(--mono); font-size: 11.5px; }
+  #effortBtn.unknown { opacity: .6; }
+
+  /* 권한 모드: 위로 열리는 팝업 */
+  .modewrap { position: relative; }
+  .modebtn .caret { margin-left: 4px; font-size: 9px; opacity: .7; }
+  .modebtn.plan, .modebtn.auto { color: var(--accent); }
+  .modemenu { position: absolute; left: 0; bottom: calc(100% + 8px); width: 290px; background: var(--surface);
               border: 1px solid var(--border); border-radius: 10px; padding: 4px; z-index: 5;
               box-shadow: 0 8px 24px rgba(0,0,0,.35); }
   .modemenu.hidden { display: none; }
@@ -202,26 +220,32 @@
 </head>
 <body>
 <div id="app">
-  <header>
-    <span class="model" id="model"></span>
-    <span class="spacer"></span>
-    <button id="history" class="ghost" title="이 폴더의 이전 Claude 대화를 불러옵니다">이전 대화</button>
-    <button id="chatsend" class="ghost" title="다른 Chat으로 메시지를 보냅니다">Chat 보내기</button>
-    <button id="handoff" class="ghost" title="다른 Chat으로 작업을 넘깁니다">핸드오프</button>
-    <button id="newchat" class="ghost" title="지금 대화를 비우고 새로 시작합니다">새 대화</button>
-  </header>
-  <div id="log"><div class="col" id="msgs"><div class="empty" id="empty">무엇을 도와드릴까요?</div></div></div>
+  <div id="log">
+    <div class="col" id="msgs"><div class="empty" id="empty">무엇을 도와드릴까요?</div></div>
+    <div class="col" id="queue"></div>
+  </div>
   <footer><div class="col">
     <div id="status" class="hidden"><span class="dot"></span><span id="statusText">응답 대기 중…</span></div>
     <div class="composer">
       <div id="slashMenu" class="slashmenu hidden" role="listbox"></div>
       <textarea id="input" rows="1" placeholder="메시지를 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈)"></textarea>
-      <div class="modewrap">
-        <button id="modeBtn" class="modebtn" title="Permission mode (Shift+Tab to switch)"><span id="modeLabel">Default</span><span class="caret">▾</span></button>
-        <div id="modeMenu" class="modemenu hidden" role="menu"></div>
-      </div>
       <button id="stop" class="danger" style="display:none">중지</button>
       <button id="send" disabled>보내기</button>
+    </div>
+    <div class="toolbar">
+      <div class="modewrap">
+        <button id="modeBtn" class="tb modebtn" title="권한 모드 (Shift+Tab 으로 전환)"><span id="modeLabel">Default</span><span class="caret">▾</span></button>
+        <div id="modeMenu" class="modemenu hidden" role="menu"></div>
+      </div>
+      <span class="tsep"></span>
+      <button id="modelBtn" class="tb" title="모델 선택 (/model)"><span id="modelLabel">Default</span></button>
+      <span class="slash">/</span>
+      <button id="effortBtn" class="tb" title="effort 선택 (/effort)"><span id="effortLabel">effort</span></button>
+      <span class="spacer"></span>
+      <button id="history" class="tb" title="이 폴더의 이전 Claude 대화를 불러옵니다">이전 대화</button>
+      <button id="chatsend" class="tb" title="다른 Chat으로 메시지를 보냅니다">Chat 보내기</button>
+      <button id="handoff" class="tb" title="다른 Chat으로 작업을 넘깁니다">핸드오프</button>
+      <button id="newchat" class="tb" title="지금 대화를 비우고 새로 시작합니다">새 대화</button>
     </div>
   </div></footer>
 </div>
@@ -353,9 +377,65 @@
 
   function reset() {
     msgs.innerHTML = '<div class="empty" id="empty">무엇을 도와드릴까요?</div>';
+    $('queue').innerHTML = '';
     blocks = {}; tools = {}; perms = {}; lastRow = null;
     setBusy(false);
   }
+
+  // 답변 중에 보낸 메시지: 응답이 이어서 그려지는 자리를 흩뜨리지 않게 맨 아래 대기열에 따로 둔다.
+  function queuedRow(text) {
+    clearEmpty();
+    var row = el('div', 'row user queued');
+    row.appendChild(el('div', 'bubble', text));
+    row.appendChild(el('div', 'qtag', '대기 중 · 지금 답변이 끝나면 이어서 처리합니다'));
+    $('queue').appendChild(row);
+  }
+  // 턴이 끝나면 대기열의 메시지를 대화로 옮긴다. 다음 응답은 그 아래에 이어진다.
+  function flushQueue() {
+    var rows = $('queue').querySelectorAll('.row');
+    if (!rows.length) return;
+    Array.prototype.forEach.call(rows, function (row) {
+      row.classList.remove('queued');
+      var tag = row.querySelector('.qtag'); if (tag) tag.remove();
+      msgs.appendChild(row);
+    });
+    lastRow = null;
+  }
+
+  // ---- 답하지 않은 권한 요청: 상태줄에 개수를 보이고, 누르면 가장 오래된 요청으로 이동한다 ----
+  function pendingPerms() {
+    var list = [];
+    for (var id in perms) { if (perms[id] && !perms[id].classList.contains('decided') && perms[id].isConnected) list.push(perms[id]); }
+    return list;
+  }
+  function updatePendingPerms() {
+    var n = pendingPerms().length;
+    $('status').classList.toggle('perm-wait', n > 0);
+    if (n) setBusy(true, n > 1 ? '승인 대기 중 · ' + n + '건 (눌러서 이동)' : '승인 대기 중 (눌러서 이동)');
+    else if (busy) setBusy(true, '응답 중…');
+  }
+  $('status').addEventListener('click', function () {
+    var first = pendingPerms()[0];
+    if (first && first.scrollIntoView) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
+
+  // ---- 입력창 아래 모델 / effort 표시 ----
+  var info = { model: null, effort: null };
+  function prettyModel(v) {
+    if (!v || v === 'default') return 'Default';
+    var core = String(v).replace(/^claude-/, '').replace(/-\d{8}$/, '');   // claude-opus-5-5 → opus-5-5
+    var m = /^([a-z]+)-(\d+(?:-\d+)*)(.*)$/.exec(core);
+    if (!m) return v;
+    return m[1].charAt(0).toUpperCase() + m[1].slice(1) + ' ' + m[2].replace(/-/g, '.') + m[3];
+  }
+  function renderInfo() {
+    $('modelLabel').textContent = prettyModel(info.model || currentModel);
+    $('modelBtn').title = '모델 선택 (/model)' + (info.model ? ' · ' + info.model : '');
+    $('effortLabel').textContent = info.effort || 'effort';
+    $('effortBtn').classList.toggle('unknown', !info.effort);
+    $('effortBtn').title = info.effort ? 'effort 선택 (/effort)' : 'effort 선택 (/effort) · 첫 메시지를 보내면 현재 값이 표시됩니다';
+  }
+  function refreshInfo() { post({ type: 'sessionInfo' }); }
 
   function stickBottom(fn) {
     var near = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
@@ -392,7 +472,10 @@
   function setBusy(v, label) {
     busy = v;
     $('status').classList.toggle('hidden', !v);
-    if (label) $('statusText').textContent = label;
+    if (!v) $('status').classList.remove('perm-wait');
+    // 답하지 않은 권한 요청이 있는 동안에는 다른 진행 문구로 덮지 않는다
+    var holdPerm = v && $('status').classList.contains('perm-wait') && label && label.indexOf('승인') < 0;
+    if (label && !holdPerm) $('statusText').textContent = label;
     stopBtn.style.display = v ? '' : 'none';
   }
 
@@ -445,12 +528,20 @@
     init: function (m) {
       setModeUI(m.mode || '');
       currentModel = m.model || 'default';
+      info = { model: null, effort: null };
+      renderInfo();
+      refreshInfo();
       setTheme(m.theme);
+    },
+    sessionInfo: function (m) {
+      if (m.model) info.model = m.model;
+      info.effort = m.effort || info.effort;
+      renderInfo();
     },
     busy: function (m) { setBusy(!!m.value, m.label); },
     slashCatalog: function (m) { slash.catalog = m; slash.loading = false; if (slash.open) updateSlash(); renderModels(); },
     mcpStatus: function (m) { renderMcp(m.servers || []); },
-    model: function (m) { currentModel = m.value || 'default'; if (m.resolved) $('model').textContent = m.resolved; },
+    model: function (m) { currentModel = m.value || 'default'; info.model = m.resolved || null; renderInfo(); refreshInfo(); },
     notice: function (m) {
       slash.loading = false;
       if (slash.open) renderSlash();
@@ -463,8 +554,8 @@
     chatTransfer: function (m) { finishChatTransfer(m); },
     theme: function (m) { setTheme(m.mode); },
 
-    userMessage: function (m) { stickBottom(function () { userRow(m.text); }); },
-    session: function (m) { if (m.model) $('model').textContent = m.model; },
+    userMessage: function (m) { stickBottom(function () { if (m.queued) queuedRow(m.text); else userRow(m.text); }); },
+    session: function (m) { if (m.model) { info.model = m.model; renderInfo(); } refreshInfo(); },
     status: function (m) { if (m.state === 'requesting') setBusy(true, '응답 대기 중…'); },
 
     blockStart: function (m) {
@@ -513,24 +604,33 @@
 
     permission: function (m) {
       stickBottom(function () {
+        // 도구 카드는 접은 채로 두고 한 줄 질문과 버튼만 보인다. 입력 내용은 카드를 눌러 펼쳐 본다.
         var t = m.toolId ? ensureTool(m.toolId, m.tool, null) : null;
-        if (t) { showInput(t, m.input); t.card.classList.add('open'); }
+        if (t) showInput(t, m.input);
         var isPlan = m.tool === 'ExitPlanMode';
         var box = el('div', t ? 'perm' : 'perm standalone-perm');
         if (isPlan && m.input && m.input.plan) {
-          var plan = el('div', 'text plan');
+          var plan = el('div', 'text plan folded');
           plan.innerHTML = render(String(m.input.plan));
-          box.appendChild(plan);
+          var more = el('button', 'tb more', '계획 전체 보기 ▾');
+          more.onclick = function () {
+            var folded = plan.classList.toggle('folded');
+            more.textContent = folded ? '계획 전체 보기 ▾' : '접기 ▴';
+          };
+          box.append(plan, more);
         }
         var q = el('div', 'q');
-        q.textContent = isPlan ? '이 계획대로 진행할까요?'
-                               : (m.tool || '도구') + ' 사용을 허용할까요?' + (m.description ? '  ·  ' + m.description : '');
+        var what = isPlan ? '' : (m.description || toolSummary(m.tool, m.input));
+        q.appendChild(el('span', 'qt', isPlan ? '이 계획대로 진행할까요?' : (m.tool || '도구') + ' 사용을 허용할까요?'));
+        if (what) { var qd = el('span', 'qd', what); qd.title = what; q.appendChild(qd); }
         var btns = el('div', 'btns');
         function decide(allow, remember, label) {
           return function () {
             box.innerHTML = '';
+            box.classList.add('decided');
             box.appendChild(el('div', 'done', label));
             post({ type: 'permission', requestId: m.requestId, allow: allow, remember: remember });
+            updatePendingPerms();
           };
         }
         var yes = el('button', null, isPlan ? '계획 승인' : '허용'); yes.onclick = decide(true, false, isPlan ? '계획을 승인했습니다' : '허용했습니다');
@@ -544,12 +644,13 @@
         box.append(q, btns);
         (t ? t.body.parentNode : assistantStack()).appendChild(box);
         perms[m.requestId] = box;
-        setBusy(true, '승인 대기 중…');
+        updatePendingPerms();
       });
     },
     permissionCancel: function (m) {
       var box = perms[m.requestId];
-      if (box) { box.innerHTML = ''; box.appendChild(el('div', 'done', '요청이 취소되었습니다')); }
+      if (box) { box.innerHTML = ''; box.classList.add('decided'); box.appendChild(el('div', 'done', '요청이 취소되었습니다')); }
+      updatePendingPerms();
     },
 
     turnEnd: function (m) {
@@ -561,14 +662,17 @@
         if (m.durationMs != null) bits.push((m.durationMs / 1000).toFixed(1) + '초');
         if (bits.length && m.numTurns !== 0) msgs.appendChild(el('div', 'meta', bits.join(' · ')));
         lastRow = null;
+        flushQueue();
       });
+      refreshInfo();   // /effort, /model 같은 명령도 턴으로 끝나므로 여기서 표시를 맞춘다
     },
 
     error: function (m) {
-      stickBottom(function () { setBusy(false); assistantStack().appendChild(el('div', 'notice err', m.message)); lastRow = null; });
+      stickBottom(function () { setBusy(false); assistantStack().appendChild(el('div', 'notice err', m.message)); lastRow = null; flushQueue(); });
     },
     exited: function (m) {
       stickBottom(function () {
+        flushQueue();
         var wasBusy = busy;
         setBusy(false);
         if (wasBusy || m.code) {
@@ -686,10 +790,95 @@
     closeSlash();
     if (it.kind === 'pylon') { input.value = ''; input.dispatchEvent(new Event('input')); it.run(); return; }
     if (!fillOnly && !it.hint) { input.value = '/' + it.name; send(); return; }
-    input.value = '/' + it.name + ' ';
+    // 인자 힌트에 고를 수 있는 값이 있으면 (예: <low|medium|high>, [on|off]) 선택 팝업을 띄운다
+    if (!fillOnly && openArgPicker('/' + it.name, it.hint)) { input.value = ''; input.dispatchEvent(new Event('input')); return; }
+    fillCommand('/' + it.name + ' ');
+  }
+
+  function fillCommand(text) {
+    input.value = text;
     input.dispatchEvent(new Event('input'));
     closeSlash();
     input.focus();
+  }
+
+  // ---- 인자 선택 팝업: 명령의 argumentHint 에서 선택지를 읽는다 ----
+  // 힌트를 괄호 균형을 지키며 최상위 묶음으로 나눈다. "<a|b c> [--x]" → ["<a|b c>", "[--x]"]
+  function hintGroups(hint) {
+    var groups = [], depth = 0, cur = '';
+    for (var i = 0; i < hint.length; i++) {
+      var ch = hint[i];
+      if (ch === '<' || ch === '[' || ch === '(') depth++;
+      else if (ch === '>' || ch === ']' || ch === ')') depth = Math.max(0, depth - 1);
+      if (ch === ' ' && depth === 0) { if (cur) groups.push(cur); cur = ''; } else cur += ch;
+    }
+    if (cur) groups.push(cur);
+    return groups;
+  }
+  function splitTop(s, sep) {
+    var parts = [], depth = 0, cur = '';
+    for (var i = 0; i < s.length; i++) {
+      var ch = s[i];
+      if (ch === '<' || ch === '[' || ch === '(') depth++;
+      else if (ch === '>' || ch === ']' || ch === ')') depth = Math.max(0, depth - 1);
+      if (ch === sep && depth === 0) { parts.push(cur.trim()); cur = ''; } else cur += ch;
+    }
+    parts.push(cur.trim());
+    return parts;
+  }
+  // 첫 인자 묶음이 선택지(a|b|…)이면 { optional, options:[{value, sub, free}], rest } 를, 아니면 null 을 돌려준다.
+  function parseArgChoices(hint) {
+    var groups = hintGroups((hint || '').trim());
+    if (!groups.length) return null;
+    var g = groups[0], open = g[0], close = g[g.length - 1];
+    if (!((open === '<' && close === '>') || (open === '[' && close === ']'))) return null;
+    var alts = splitTop(g.slice(1, -1), '|');
+    if (alts.length < 2) return null;
+    var options = [];
+    alts.forEach(function (a) {
+      if (!a) return;
+      if (a[0] === '<' || a[0] === '[') { options.push({ value: a, free: true }); return; }   // <tokens> 같은 자리표시자는 직접 입력
+      var sp = a.indexOf(' ');
+      options.push(sp < 0 ? { value: a } : { value: a.slice(0, sp), sub: a.slice(sp + 1).trim() });
+    });
+    if (!options.some(function (o) { return !o.free; })) return null;
+    return { optional: open === '[', options: options, rest: groups.slice(1).join(' ') };
+  }
+
+  function openArgPicker(prefix, hint) {
+    var spec = parseArgChoices(hint);
+    if (!spec) return false;
+    openPanel2('args', prefix);
+    var body = $('panel2Body'); body.innerHTML = '';
+    function addRow(title, desc, onPick) {
+      var row = el('div', 'prow');
+      row.appendChild(el('span', 'check', ''));
+      var txt = el('div');
+      txt.appendChild(el('div', 'pt', title));
+      if (desc) txt.appendChild(el('div', 'pd', desc));
+      row.appendChild(txt);
+      row.addEventListener('click', function () { closePanel2(); onPick(); });
+      body.appendChild(row);
+    }
+    if (spec.optional) addRow('(값 없이 실행)', prefix, function () { finishArg(prefix, ''); });
+    spec.options.forEach(function (o) {
+      if (o.free) { addRow('직접 입력…', o.value, function () { fillCommand(prefix + ' '); }); return; }
+      var cmd = prefix + ' ' + o.value;
+      addRow(o.value, o.sub ? cmd + ' ' + o.sub : cmd, function () {
+        if (o.sub && openArgPicker(cmd, o.sub)) return;   // ultracode [on|off] 처럼 한 단계 더 고를 것이 있으면 이어서 연다
+        finishArg(cmd, o.sub ? '' : spec.rest);
+      });
+    });
+    navReset(body);
+    return true;
+  }
+  // 뒤에 더 넣을 인자가 남아 있으면 입력창에 채우고, 없으면 바로 보낸다.
+  function finishArg(cmd, rest) {
+    if (rest) { fillCommand(cmd + ' '); return; }
+    var draft = input.value;   // 아래 바의 effort 버튼처럼 입력 중에 열었으면 쓰던 글을 지키고 명령만 보낸다
+    input.value = cmd;
+    send();
+    if (draft.trim()) { input.value = draft; input.dispatchEvent(new Event('input')); }
   }
 
   // ---- 공용 패널 (모델 선택 / MCP) ----
@@ -702,6 +891,21 @@
   function closePanel2() { panel2Kind = null; clearTimeout(mcpTimer); $('overlay2').classList.add('hidden'); }
   $('closePanel2').addEventListener('click', closePanel2);
   $('overlay2').addEventListener('click', function (e) { if (e.target === $('overlay2')) closePanel2(); });
+
+  // 입력창 아래 모델 / effort 버튼
+  var EFFORT_HINT = '<low|medium|high|xhigh|max|auto>';
+  function openEffortPicker() {
+    var cmd = slash.catalog && slash.catalog.commands.filter(function (c) { return c.name === 'effort'; })[0];
+    openArgPicker('/effort', (cmd && cmd.hint) || EFFORT_HINT);
+    // 지금 effort 에 ✓ 를 표시하고 커서를 둔다
+    Array.prototype.forEach.call($('panel2Body').querySelectorAll('.prow'), function (row) {
+      var t = row.querySelector('.pt');
+      if (t && info.effort && t.textContent === info.effort) row.querySelector('.check').textContent = '✓';
+    });
+    navReset($('panel2Body'));
+  }
+  $('modelBtn').addEventListener('click', function () { openModelPicker(); });
+  $('effortBtn').addEventListener('click', function () { openEffortPicker(); });
 
   function openModelPicker() {
     openPanel2('model', '모델 선택');
@@ -876,6 +1080,7 @@
   var MODES = [
     { v: 'default',     label: 'Ask',     title: 'Ask before edits', desc: 'Asks for approval before each edit or command.' },
     { v: 'acceptEdits', label: 'Accept',  title: 'Accept edits',     desc: 'Edits files without asking. Still asks before running commands.' },
+    { v: 'auto',        label: 'Auto',    title: 'Auto mode',        desc: 'Approves safe edits and commands on its own. Asks only for risky actions.' },
     { v: 'plan',        label: 'Plan',    title: 'Plan mode',        desc: 'Explores and proposes a plan. Nothing is changed until you approve.' },
     { v: '',            label: 'Default', title: 'Use my Claude settings', desc: 'Follows the permission mode set in your Claude Code settings.' }
   ];
@@ -883,9 +1088,10 @@
 
   function setModeUI(v) {
     currentMode = v || '';
-    var m = MODES.filter(function (x) { return x.v === currentMode; })[0] || MODES[3];
+    var m = MODES.filter(function (x) { return x.v === currentMode; })[0] || MODES[MODES.length - 1];
     $('modeLabel').textContent = m.label;
     $('modeBtn').classList.toggle('plan', currentMode === 'plan');
+    $('modeBtn').classList.toggle('auto', currentMode === 'auto');
     var menu = $('modeMenu');
     menu.innerHTML = '';
     MODES.forEach(function (x) {
@@ -1004,11 +1210,11 @@
     hostKeys = true;
     post({ type: 'prefixStart' });
   }, true);
-  // Shift+Tab: Ask → Accept → Plan → Ask … ("Default"에서는 Ask로)
+  // Shift+Tab: Ask → Accept → Auto → Plan → Ask … ("Default"에서는 Ask로)
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.isComposing) return;
     e.preventDefault();
-    var order = ['default', 'acceptEdits', 'plan'];
+    var order = ['default', 'acceptEdits', 'auto', 'plan'];
     var next = order[(order.indexOf(currentMode) + 1) % order.length];
     closeModeMenu();
     setModeUI(next);

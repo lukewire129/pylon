@@ -101,12 +101,20 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             return;
         }
 
+        bool queued;
         lock (_gate)
         {
+            queued = _turnRunning;   // 답변 중에 보낸 메시지는 지금 턴이 끝난 뒤에 처리된다
             _turnRunning = true;
         }
 
-        Publish(new JsonObject { ["type"] = "userMessage", ["text"] = trimmed });
+        var userMessage = new JsonObject { ["type"] = "userMessage", ["text"] = trimmed };
+        if (queued)
+        {
+            userMessage["queued"] = true;
+        }
+
+        Publish(userMessage);
         Publish(new JsonObject { ["type"] = "busy", ["value"] = true, ["label"] = "응답 대기 중…" });
         if (OutgoingMessageHook is { } hook)
         {
@@ -163,6 +171,9 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     public void RequestSlashCatalog() => RunTransient(session => session.LoadCatalogAsync());
 
     public void RequestMcpStatus() => RunTransient(session => session.LoadMcpStatusAsync());
+
+    /// <summary>입력창 아래에 보일 모델 / effort 를 화면에 보낸다. claude 를 새로 띄우지는 않는다.</summary>
+    public void RequestSessionInfo() => RunTransient(session => session.LoadSessionInfoAsync());
 
     /// <summary>MCP 서버를 재연결(reconnect)하거나 켜고 끈다(toggle). 끝나면 최신 서버 상태를 화면에 보낸다.</summary>
     public void McpAction(string action, string server, bool enabled)

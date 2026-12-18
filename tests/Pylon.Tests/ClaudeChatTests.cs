@@ -151,6 +151,7 @@ public sealed class ClaudeChatTests : IDisposable
     [InlineData(null, true)]
     [InlineData("default", true)]
     [InlineData("acceptEdits", true)]
+    [InlineData("auto", true)]
     [InlineData("plan", true)]
     [InlineData("bypassPermissions", false)]   // 화면에서는 모든 권한 우회를 제공하지 않는다
     [InlineData("nonsense", false)]
