@@ -191,8 +191,9 @@
 
       const queryParams = new URLSearchParams(window.location.search);
       const initialMode = queryParams.get('theme') === 'light' ? 'light' : 'dark';
-      const parsedOsBuild = parseInt(queryParams.get('osBuild') || '', 10);
-      const osBuildNumber = Number.isFinite(parsedOsBuild) && parsedOsBuild > 0 ? parsedOsBuild : 22621;
+      const parsedConptyBuild = parseInt(queryParams.get('conptyBuild') || '', 10);
+      // Build of the ConPTY in use (the bundled OpenConsole counts as current Windows 11), not of the OS.
+      const conptyBuildNumber = Number.isFinite(parsedConptyBuild) && parsedConptyBuild > 0 ? parsedConptyBuild : 22621;
       document.documentElement.setAttribute('data-theme', initialMode);
 
       const term = new window.Terminal({
@@ -206,7 +207,7 @@
         allowTransparency: false,
         windowsPty: {
           backend: 'conpty',
-          buildNumber: osBuildNumber
+          buildNumber: conptyBuildNumber
         },
         // Handle OSC 8 hyperlinks (e.g. Claude Code / Codex / agy links) through the host
         // instead of xterm.js's default confirm("...dangerous") + window.open() popup.
@@ -404,7 +405,7 @@
 
       function sendShiftEnter(afterComposition) {
         const send = function () {
-          postToHost({ type: 'input', data: agentActive || osBuildNumber < 22000 ? ESC_ENTER : WIN32_SHIFT_ENTER });
+          postToHost({ type: 'input', data: agentActive || conptyBuildNumber < 22000 ? ESC_ENTER : WIN32_SHIFT_ENTER });
         };
         // A Hangul syllable just flushed or committed on xterm's timer needs to land in the PTY first.
         if (afterComposition) {

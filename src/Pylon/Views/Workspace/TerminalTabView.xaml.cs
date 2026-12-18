@@ -264,9 +264,11 @@ public partial class TerminalTabView : UserControl
             TerminalWebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
 
             var themeParam = App.ThemeService?.CurrentTheme == AppThemeMode.Light ? "light" : "dark";
-            var osBuild = Environment.OSVersion.Version.Build;
+            // The ConPTY build, not the OS build: with the bundled OpenConsole even Windows 10 behaves like Windows 11
+            // (xterm.js reflow, win32-input-mode Shift+Enter).
+            var conptyBuild = Pylon.Core.Services.ConPtyApi.EffectiveBuild;
             var canClose = _boundVm?.CanCloseSelf == true ? 1 : 0;
-            TerminalWebView.CoreWebView2.Navigate($"https://{VirtualHostName}/terminal.html?theme={themeParam}&osBuild={osBuild}&canClose={canClose}");
+            TerminalWebView.CoreWebView2.Navigate($"https://{VirtualHostName}/terminal.html?theme={themeParam}&conptyBuild={conptyBuild}&canClose={canClose}");
             _isWebViewReady = true;
         }
         catch (Exception ex)

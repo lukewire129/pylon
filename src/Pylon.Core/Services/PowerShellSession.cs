@@ -64,6 +64,8 @@ public sealed class PowerShellSession : IPowerShellSession
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
     private IntPtr _pseudoConsoleHandle;
+    // The ConPTY that created _pseudoConsoleHandle; it must also resize and close it.
+    private ConPtyApi _ptyApi = ConPtyApi.Inbox;
     private IntPtr _processHandle;
     private IntPtr _threadHandle;
     private int _processId;
@@ -76,6 +78,9 @@ public sealed class PowerShellSession : IPowerShellSession
     private int _currentRows;
     private volatile bool _isRunning;
     private bool _disposed;
+
+    /// <summary>Whether the running pseudo-console is the bundled OpenConsole (false: the one built into Windows).</summary>
+    public bool UsesBundledConPty => _ptyApi.IsBundled;
 
     public event EventHandler<string>? OutputReceived;
     public event EventHandler<int>? Exited;
@@ -181,8 +186,8 @@ public sealed class PowerShellSession : IPowerShellSession
 
             if (_pseudoConsoleHandle != IntPtr.Zero && _isRunning)
             {
-                var size = new Coord((short)clampedCols, (short)clampedRows);
-                NativeMethods.ResizePseudoConsole(_pseudoConsoleHandle, size);
+                var size = new ConPtyApi.Coord((short)clampedCols, (short)clampedRows);
+                _ptyApi.Resize(_pseudoConsoleHandle, size);
             }
         }
     }
@@ -231,14 +236,23 @@ public sealed class PowerShellSession : IPowerShellSession
         }
 
         IntPtr hPC = IntPtr.Zero;
+        var ptyApi = ConPtyApi.Preferred;
         IntPtr attrList = IntPtr.Zero;
         IntPtr envBlockPtr = IntPtr.Zero;
         var attrListInitialized = false;
 
         try
         {
-            var size = new Coord((short)_currentCols, (short)_currentRows);
-            var hr = NativeMethods.CreatePseudoConsole(size, ptyInputRead, ptyOutputWrite, 0, out hPC);
+            var size = new ConPtyApi.Coord((short)_currentCols, (short)_currentRows);
+            var hr = ptyApi.Create(size, ptyInputRead, ptyOutputWrite, 0, out hPC);
+            if ((hr != 0 || hPC == IntPtr.Zero) && ptyApi.IsBundled)
+            {
+                // The bundled OpenConsole could not start (blocked, damaged install): run on the inbox ConPTY.
+                ptyApi = ConPtyApi.Inbox;
+                hPC = IntPtr.Zero;
+                hr = ptyApi.Create(size, ptyInputRead, ptyOutputWrite, 0, out hPC);
+            }
+
             if (hr != 0 || hPC == IntPtr.Zero)
             {
                 throw new Win32Exception(hr, $"CreatePseudoConsole 실패 (HRESULT: 0x{hr:X8}).");
@@ -305,6 +319,7 @@ public sealed class PowerShellSession : IPowerShellSession
             ptyOutputWrite.Dispose();
 
             _pseudoConsoleHandle = hPC;
+            _ptyApi = ptyApi;
             _processHandle = processInfo.hProcess;
             _threadHandle = processInfo.hThread;
             _processId = processInfo.dwProcessId;
@@ -331,7 +346,7 @@ public sealed class PowerShellSession : IPowerShellSession
         {
             if (hPC != IntPtr.Zero)
             {
-                NativeMethods.ClosePseudoConsole(hPC);
+                ptyApi.Close(hPC);
             }
 
             ptyInputRead.Dispose();
@@ -409,6 +424,7 @@ public sealed class PowerShellSession : IPowerShellSession
         }
 
         IntPtr ptyToClose = IntPtr.Zero;
+        var ptyApi = ConPtyApi.Inbox;
         var shouldRaise = false;
 
         lock (_sync)
@@ -417,6 +433,7 @@ public sealed class PowerShellSession : IPowerShellSession
             {
                 _isRunning = false;
                 ptyToClose = _pseudoConsoleHandle;
+                ptyApi = _ptyApi;
                 _pseudoConsoleHandle = IntPtr.Zero;
                 shouldRaise = !_disposed;
             }
@@ -424,7 +441,7 @@ public sealed class PowerShellSession : IPowerShellSession
 
         if (ptyToClose != IntPtr.Zero)
         {
-            NativeMethods.ClosePseudoConsole(ptyToClose);
+            ptyApi.Close(ptyToClose);
         }
 
         if (shouldRaise)
@@ -436,6 +453,7 @@ public sealed class PowerShellSession : IPowerShellSession
     private void StopInternal()
     {
         IntPtr ptyHandle;
+        ConPtyApi ptyApi;
         IntPtr procHandle;
         IntPtr threadHandle;
         int pid;
@@ -449,6 +467,7 @@ public sealed class PowerShellSession : IPowerShellSession
         {
             _isRunning = false;
             ptyHandle = _pseudoConsoleHandle;
+            ptyApi = _ptyApi;
             procHandle = _processHandle;
             threadHandle = _threadHandle;
             pid = _processId;
@@ -503,7 +522,7 @@ public sealed class PowerShellSession : IPowerShellSession
         // Closing the pseudo-console while the reader thread is still active lets ConPTY flush and deliver EOF cleanly.
         if (ptyHandle != IntPtr.Zero)
         {
-            NativeMethods.ClosePseudoConsole(ptyHandle);
+            ptyApi.Close(ptyHandle);
         }
 
         if (readerThread is not null && readerThread.IsAlive)
@@ -624,19 +643,6 @@ public sealed class PowerShellSession : IPowerShellSession
         return "powershell.exe";
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly struct Coord
-    {
-        public readonly short X;
-        public readonly short Y;
-
-        public Coord(short x, short y)
-        {
-            X = x;
-            Y = y;
-        }
-    }
-
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct StartupInfoW
     {
@@ -685,20 +691,6 @@ public sealed class PowerShellSession : IPowerShellSession
             out SafeFileHandle hWritePipe,
             IntPtr lpPipeAttributes,
             int nSize);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern int CreatePseudoConsole(
-            Coord size,
-            SafeFileHandle hInput,
-            SafeFileHandle hOutput,
-            uint dwFlags,
-            out IntPtr phPC);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern int ResizePseudoConsole(IntPtr hPC, Coord size);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern void ClosePseudoConsole(IntPtr hPC);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

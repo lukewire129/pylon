@@ -17,6 +17,7 @@ public static class TerminalKeys
     public const string Win32ShiftEnter = "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_";
 
     // ConPTY reads win32-input-mode sequences from Windows 11 on; older builds would print them as text.
+    // Callers pass the ConPTY build (ConPtyApi.EffectiveBuild): the bundled OpenConsole reads them on Windows 10 too.
     private const int FirstBuildWithWin32Input = 22000;
 
     /// <summary>
@@ -32,7 +33,7 @@ public static class TerminalKeys
         agentActive || osBuild < FirstBuildWithWin32Input ? EscEnter : Win32ShiftEnter;
 
     public static string ShiftEnter(bool agentActive) =>
-        ShiftEnter(agentActive, Environment.OSVersion.Version.Build);
+        ShiftEnter(agentActive, Pylon.Core.Services.ConPtyApi.EffectiveBuild);
 
     private const ushort VkBack = 0x08, VkTab = 0x09, VkReturn = 0x0D, VkEscape = 0x1B,
         VkPrior = 0x21, VkNext = 0x22, VkEnd = 0x23, VkHome = 0x24,
@@ -72,7 +73,7 @@ public static class TerminalKeys
     }
 
     public static string FromKey(ushort vk, char ch, bool ctrl, bool shift, bool alt, bool agentActive) =>
-        FromKey(vk, ch, ctrl, shift, alt, agentActive, Environment.OSVersion.Version.Build);
+        FromKey(vk, ch, ctrl, shift, alt, agentActive, Pylon.Core.Services.ConPtyApi.EffectiveBuild);
 
     /// <summary>A sequence written so a person can read it: control characters as ESC, CR, ^B, ...</summary>
     public static string Describe(string sequence)

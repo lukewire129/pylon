@@ -12,6 +12,46 @@ namespace Pylon.Tests;
 public sealed class ConPtyAndPersistenceTests
 {
     [Fact]
+    public async Task ConPtySession_RunsOnTheBundledOpenConsole()
+    {
+        Assert.True(
+            ConPtyApi.FindBundledFiles(AppContext.BaseDirectory) is not null,
+            "conpty.dll / <arch>\\OpenConsole.exe are missing from the build output.");
+        Assert.NotNull(ConPtyApi.Bundled);
+
+        var marker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var output = new StringBuilder();
+        using var session = new PowerShellSession(new PowerShellSessionOptions(
+            Path.GetTempPath(), new Dictionary<string, string>(), InitialCols: 100, InitialRows: 28));
+        session.OutputReceived += (_, chunk) =>
+        {
+            lock (output)
+            {
+                output.Append(chunk);
+                if (StripAnsi(output.ToString()).Contains("BUNDLED_OK_7", StringComparison.Ordinal))
+                {
+                    marker.TrySetResult();
+                }
+            }
+        };
+
+        session.Start();
+        Assert.True(session.UsesBundledConPty);
+
+        // conpty.dll starts OpenConsole.exe from the build output instead of the system conhost.
+        var hostPath = Path.GetFullPath(ConPtyApi.FindBundledFiles(AppContext.BaseDirectory)!.Value.Host);
+        Assert.Contains(System.Diagnostics.Process.GetProcessesByName("OpenConsole"), p =>
+        {
+            try { return string.Equals(p.MainModule?.FileName, hostPath, StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
+        });
+
+        session.Resize(120, 30);
+        await session.SendInputAsync("Write-Output (\"BUNDLED_\" + \"OK_7\")\r");
+        Assert.Same(marker.Task, await Task.WhenAny(marker.Task, Task.Delay(TimeSpan.FromSeconds(15))));
+    }
+
+    [Fact]
     public async Task ConPtySession_SupportsRawInput_Resize_AndRealWorkingDirectoryOutput()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"pylon-conpty-{Guid.NewGuid():N}");
