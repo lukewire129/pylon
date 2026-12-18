@@ -20,12 +20,11 @@ public static class TerminalKeys
     private const int FirstBuildWithWin32Input = 22000;
 
     /// <summary>
-    /// Whether the running agent reads ESC+CR as "new line". Claude Code, Codex and Grok do. Antigravity (agy)
-    /// does not: it only reacts to a real Shift+Enter key event, which is what Windows Terminal passes on.
+    /// Whether the running agent reads ESC+CR as "new line". Every agent does, Antigravity (agy) included:
+    /// agy (bubbletea v2) treats the win32 Shift+Enter key event as plain Enter and submits, as tried through ConPTY.
     /// Pass the result as <c>agentActive</c> to <see cref="ShiftEnter(bool, int)"/> / <see cref="FromKey(ushort, char, bool, bool, bool, bool, int)"/>.
     /// </summary>
-    public static bool UsesEscEnter(Pylon.Core.Domain.AgentType? agent) =>
-        agent.HasValue && agent.Value != Pylon.Core.Domain.AgentType.Agy;
+    public static bool UsesEscEnter(Pylon.Core.Domain.AgentType? agent) => agent.HasValue;
 
     /// <summary>What to send to the pane for Shift+Enter, so it adds a line instead of submitting.</summary>
     public static string ShiftEnter(bool agentActive, int osBuild) =>
