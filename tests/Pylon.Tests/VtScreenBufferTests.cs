@@ -298,4 +298,34 @@ public sealed class VtScreenBufferTests
         Assert.DoesNotContain(">4;", b.InputModes());
         Assert.DoesNotContain(">5u", b.InputModes());
     }
+
+    [Fact]
+    public void BracketedPasteMode_TracksDecset2004_AndRoundTripsInInputModes()
+    {
+        var b = new VtScreenBuffer(40, 5);
+        Assert.False(b.UsesBracketedPaste);
+
+        b.Feed("\x1b[?2004h");
+        Assert.True(b.UsesBracketedPaste);
+        Assert.Contains("\x1b[?2004h", b.InputModes());
+
+        var copy = new VtScreenBuffer(40, 5);
+        copy.Feed(b.InputModes());
+        Assert.True(copy.UsesBracketedPaste);
+
+        b.Feed("\x1b[?2004l");
+        Assert.False(b.UsesBracketedPaste);
+        Assert.DoesNotContain("2004", b.InputModes());
+    }
+
+    [Fact]
+    public void Reset_ClearsBracketedPasteMode()
+    {
+        var b = new VtScreenBuffer(20, 5);
+        b.Feed("\x1b[?2004h");
+        Assert.True(b.UsesBracketedPaste);
+
+        b.Reset();
+        Assert.False(b.UsesBracketedPaste);
+    }
 }

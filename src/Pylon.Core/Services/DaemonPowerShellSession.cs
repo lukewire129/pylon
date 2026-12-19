@@ -463,6 +463,10 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
     public string ShellDisplayName { get; private set; } = "PowerShell";
     public bool WasReattached { get; private set; }
     public string? InitialActiveAgent { get; private set; }
+    /// <summary>PTY size the attach replay was laid out for. 0 when the daemon did not report one.</summary>
+    public int SnapshotCols { get; private set; }
+    /// <summary>PTY size the attach replay was laid out for. 0 when the daemon did not report one.</summary>
+    public int SnapshotRows { get; private set; }
     public string SessionKey { get; }
     public string PipeName => _pipeName;
 
@@ -578,6 +582,8 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                     _isRunning = response.IsRunning ?? true;
                     WasReattached = response.Reattached ?? false;
                     InitialActiveAgent = response.ActiveAgent;
+                    SnapshotCols = response.Cols ?? 0;
+                    SnapshotRows = response.Rows ?? 0;
                     if (!string.IsNullOrWhiteSpace(response.ShellDisplayName))
                     {
                         ShellDisplayName = response.ShellDisplayName;
