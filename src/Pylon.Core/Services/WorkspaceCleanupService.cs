@@ -29,8 +29,9 @@ public sealed record WorkspaceCleanupResult(bool Succeeded, string Message, bool
 
 /// <summary>
 /// Shared by the WPF app and the `pylon` TUI so both apply the same safety rules:
-/// never clean a workspace still open somewhere, never the main checkout, refuse while there are
-/// uncommitted changes or commits main/master doesn't have (they'd be lost with the branch).
+/// never clean a workspace still open somewhere, never the main checkout, refuse uncommitted changes
+/// or detached commits main/master doesn't have. A named branch ahead of main/master may remove its
+/// folder only while keeping the local branch untouched; merged branches are removed with the folder.
 /// </summary>
 public sealed class WorkspaceCleanupService
 {
@@ -79,9 +80,17 @@ public sealed class WorkspaceCleanupService
 
         if (diff.Count > 0)
         {
-            return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, false, title,
-                $"브랜치 '{branch}'가 {diff.BaseBranch}와 다릅니다 ({diff.BaseBranch}에 없는 커밋 {diff.Count}개). " +
-                "병합하거나 확인한 뒤 다시 시도해 주세요. 정리하지 않았습니다.");
+            if (string.IsNullOrWhiteSpace(worktree.BranchName))
+            {
+                return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, false, title,
+                    $"현재 브랜치가 없고 {diff.BaseBranch}에 없는 커밋 {diff.Count}개가 있어 정리하지 않았습니다. " +
+                    "브랜치를 만들거나 병합한 뒤 다시 시도해 주세요.");
+            }
+
+            return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, true, title,
+                $"브랜치 '{branch}'에 {diff.BaseBranch}에 없는 커밋 {diff.Count}개가 있습니다.\n\n" +
+                $"폴더 {worktree.Path}만 삭제하고, 브랜치 '{branch}'는 메인 저장소에 남겨 둘까요?\n" +
+                $"나중에 다시 쓰려면: git switch {branch}");
         }
 
         return new WorkspaceCleanupCheck(WorkspaceCleanupKind.RemoveWorktree, true, title,
@@ -103,8 +112,9 @@ public sealed class WorkspaceCleanupService
     }
 
     /// <summary>
-    /// Removes the worktree on disk (never forced) and its branch when main/master already has all of its
-    /// commits (otherwise only when git considers it merged). State is not touched.
+    /// Removes the worktree on disk (never forced), and deletes its branch only when main/master already
+    /// has all of its commits. Unmerged branches are always left untouched (never passed to git branch -d,
+    /// which would also delete a branch pushed to its own upstream). State is not touched.
     /// </summary>
     public async Task<WorkspaceCleanupResult> RemoveWorktreeAsync(
         WorktreeModel worktree,
@@ -145,17 +155,19 @@ public sealed class WorkspaceCleanupService
         }
 
         var branchDeleted = false;
-        if (!string.IsNullOrWhiteSpace(worktree.BranchName))
+        if (branchInMain && !string.IsNullOrWhiteSpace(worktree.BranchName))
         {
             // Every commit is in main/master: safe to force (`-d` alone would also check the main checkout's
-            // current branch, which may be something else). Otherwise `-d` keeps unmerged branches.
-            var branchResult = await _git.DeleteLocalBranchAsync(project.RootPath, worktree.BranchName, force: branchInMain, cancellationToken).ConfigureAwait(false);
+            // current branch, which may be something else).
+            var branchResult = await _git.DeleteLocalBranchAsync(project.RootPath, worktree.BranchName, force: true, cancellationToken).ConfigureAwait(false);
             branchDeleted = branchResult.Succeeded;
         }
 
         var message = branchDeleted
             ? $"워크트리 '{worktree.Name}'의 폴더와 브랜치 '{worktree.BranchName}'를 삭제했습니다."
-            : $"워크트리 '{worktree.Name}'를 정리했습니다. 브랜치 '{worktree.BranchName}'는 병합되지 않아 남겨 두었습니다.";
+            : !string.IsNullOrWhiteSpace(worktree.BranchName)
+                ? $"워크트리 '{worktree.Name}' 폴더를 삭제했습니다. 브랜치 '{worktree.BranchName}'는 메인 저장소에 남겨 두었습니다."
+                : $"워크트리 '{worktree.Name}' 폴더를 삭제했습니다.";
         return new WorkspaceCleanupResult(true, message, branchDeleted);
     }
 
