@@ -201,38 +201,8 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
         InitializeDefaults();
     }
 
-    private static bool DefaultCliInstalledDetector(string command)
-    {
-        if (PylonPluginInstallerService.IsExecutableOnPath(command))
-        {
-            return true;
-        }
-
-        if (string.Equals(command, "grok", StringComparison.OrdinalIgnoreCase))
-        {
-            return ResolveLocalGrokExecutablePath() is not null;
-        }
-
-        return false;
-    }
-
-    private static string? ResolveLocalGrokExecutablePath()
-    {
-        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(userProfile))
-        {
-            return null;
-        }
-
-        var exePath = Path.Combine(userProfile, ".grok", "bin", "grok.exe");
-        if (File.Exists(exePath))
-        {
-            return exePath;
-        }
-
-        var unixPath = Path.Combine(userProfile, ".grok", "bin", "grok");
-        return File.Exists(unixPath) ? unixPath : null;
-    }
+    private static bool DefaultCliInstalledDetector(string command) =>
+        Pylon.Core.Chat.AgentCliLocator.IsInstalled(command);
 
     private void InitializeDefaults()
     {
@@ -1021,9 +991,7 @@ public sealed partial class AgentQuotaService : IAgentQuotaService
 
     private static async Task<string?> RunGrokUsageJsonCliAsync(CancellationToken cancellationToken)
     {
-        var fileName = PylonPluginInstallerService.IsExecutableOnPath("grok")
-            ? "grok"
-            : ResolveLocalGrokExecutablePath() ?? "grok";
+        var fileName = Pylon.Core.Chat.AgentCliLocator.FindGrok() ?? "grok";
 
         var psi = new ProcessStartInfo
         {

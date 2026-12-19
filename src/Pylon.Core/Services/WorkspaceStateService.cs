@@ -262,7 +262,8 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             LastSelectedWorkId: null,
             IsAllScope: true,
             OpenTabs: [],
-            ActiveTabKey: null);
+            ActiveTabKey: null,
+            DisabledQuotaAgents: AgentTypeMetadata.AllQuotaAgentsDisabled());
         _lastUiState = initialUi;
 
         if (_appStateStore is not null)

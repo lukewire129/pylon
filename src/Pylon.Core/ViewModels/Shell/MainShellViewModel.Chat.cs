@@ -27,7 +27,7 @@ public sealed partial class MainShellViewModel
     /// Tests replace PATH probing. Production uses the same lookup as plugin install, plus the default
     /// install folders of grok (~/.grok/bin) and agy that are not always on PATH.
     /// </summary>
-    public Func<string, bool> IsCliInstalled { get; set; } = AgentCliLocator.IsInstalled;
+    public Func<string, bool> IsCliInstalled { get; set; } = command => AgentCliLocator.IsInstalled(command);
 
     /// <summary>
     /// Shown when Chat/Terminal mode starts a new conversation and more than one agent is installed.

@@ -62,11 +62,15 @@ public partial class MainShellViewModel
     public bool HasGlobalMcpServers => GlobalMcpServers.Count > 0;
     public string GlobalSkillsEmptyText =>
         _allGlobalSkills.Count == 0
-            ? "전역 경로(~/.agents, ~/.claude, ~/.codex, ~/.gemini, ~/.config/opencode)에 설치된 스킬이 없습니다."
+            ? HasAnyInstalledExtensionAgent
+                ? "설치된 에이전트의 전역 경로에 스킬이 없습니다."
+                : "설치된 에이전트 CLI가 없어 스킬을 표시하지 않습니다."
             : "선택한 에이전트 또는 검색 조건에 맞는 스킬이 없습니다.";
     public string GlobalMcpEmptyText =>
         _allGlobalMcpServers.Count == 0
-            ? "전역 설정 파일에 등록된 MCP 서버가 없습니다."
+            ? HasAnyInstalledExtensionAgent
+                ? "설치된 에이전트의 전역 설정 파일에 등록된 MCP 서버가 없습니다."
+                : "설치된 에이전트 CLI가 없어 MCP 서버를 표시하지 않습니다."
             : "선택한 에이전트 또는 검색 조건에 맞는 MCP 서버가 없습니다.";
 
     partial void OnSkillSearchTextChanged(string value) => ApplyGlobalSkillFilter();
@@ -101,12 +105,22 @@ public partial class MainShellViewModel
     public void RefreshGlobalExtensions()
     {
         _allGlobalSkills.Clear();
-        _allGlobalSkills.AddRange(_agentExtensionsService.GetGlobalSkills());
+        _allGlobalSkills.AddRange(_agentExtensionsService.GetGlobalSkills().Where(skill => IsVisibleExtensionAgent(skill.Agent)));
+        if (!IsVisibleSkillFilter(SelectedSkillAgentFilter))
+        {
+            SelectedSkillAgentFilter = "all";
+        }
+
         RebuildSkillFilterTabs();
         ApplyGlobalSkillFilter();
 
         _allGlobalMcpServers.Clear();
-        _allGlobalMcpServers.AddRange(_agentExtensionsService.GetGlobalMcpServers());
+        _allGlobalMcpServers.AddRange(_agentExtensionsService.GetGlobalMcpServers().Where(server => IsVisibleExtensionAgent(server.Agent)));
+        if (!IsVisibleMcpFilter(SelectedMcpAgentFilter))
+        {
+            SelectedMcpAgentFilter = "all";
+        }
+
         RebuildMcpFilterTabs();
         ApplyGlobalMcpFilter();
 
@@ -175,6 +189,11 @@ public partial class MainShellViewModel
         SkillFilterTabs.Clear();
         foreach (var (key, displayName) in SkillAgentOrder)
         {
+            if (!IsVisibleSkillFilter(key))
+            {
+                continue;
+            }
+
             var count = key == "all"
                 ? _allGlobalSkills.Count
                 : _allGlobalSkills.Count(s => string.Equals(s.Agent, key, StringComparison.OrdinalIgnoreCase));
@@ -192,6 +211,11 @@ public partial class MainShellViewModel
         McpFilterTabs.Clear();
         foreach (var (key, displayName) in McpAgentOrder)
         {
+            if (!IsVisibleMcpFilter(key))
+            {
+                continue;
+            }
+
             var count = key == "all"
                 ? _allGlobalMcpServers.Count
                 : _allGlobalMcpServers.Count(m => string.Equals(m.Agent, key, StringComparison.OrdinalIgnoreCase));
@@ -262,4 +286,25 @@ public partial class MainShellViewModel
         OnPropertyChanged(nameof(HasGlobalMcpServers));
         OnPropertyChanged(nameof(GlobalMcpEmptyText));
     }
+
+    private bool HasAnyInstalledExtensionAgent =>
+        SkillAgentOrder.Any(tab => tab.Key is not "all" and not "shared" && IsCliInstalled(tab.Key));
+
+    private bool IsVisibleExtensionAgent(string agent)
+    {
+        if (string.Equals(agent, "shared", StringComparison.OrdinalIgnoreCase))
+        {
+            return HasAnyInstalledExtensionAgent;
+        }
+
+        return IsCliInstalled(agent);
+    }
+
+    private bool IsVisibleSkillFilter(string key) =>
+        string.Equals(key, "all", StringComparison.OrdinalIgnoreCase)
+        || (string.Equals(key, "shared", StringComparison.OrdinalIgnoreCase) && HasAnyInstalledExtensionAgent)
+        || IsCliInstalled(key);
+
+    private bool IsVisibleMcpFilter(string key) =>
+        string.Equals(key, "all", StringComparison.OrdinalIgnoreCase) || IsCliInstalled(key);
 }

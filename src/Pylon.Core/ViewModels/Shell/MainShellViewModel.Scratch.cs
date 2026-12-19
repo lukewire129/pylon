@@ -35,10 +35,16 @@ public sealed partial class MainShellViewModel
 
     public string? DefaultAgent => _defaultAgent;
 
+    public IReadOnlyList<DefaultAgentOption> VisibleDefaultAgentOptions =>
+        DefaultAgentOptions.Where(IsVisibleScratchAgentOption).ToList();
+
+    public IReadOnlyList<DefaultAgentOption> ListScratchAgentChoices() =>
+        DefaultAgentOptions.Where(o => !string.IsNullOrEmpty(o.Key) && IsVisibleScratchAgentOption(o)).ToList();
+
     public DefaultAgentOption SelectedDefaultAgentOption
     {
-        get => DefaultAgentOptions.FirstOrDefault(o => string.Equals(o.Key, _defaultAgent ?? string.Empty, StringComparison.OrdinalIgnoreCase))
-            ?? DefaultAgentOptions[0];
+        get => VisibleDefaultAgentOptions.FirstOrDefault(o => string.Equals(o.Key, _defaultAgent ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            ?? VisibleDefaultAgentOptions[0];
         set
         {
             if (value is null)
@@ -81,6 +87,11 @@ public sealed partial class MainShellViewModel
         OnPropertyChanged(nameof(SelectedDefaultAgentOption));
         PersistAppState(force: true);
     }
+
+    private bool IsVisibleScratchAgentOption(DefaultAgentOption option) =>
+        string.IsNullOrEmpty(option.Key)
+        || string.Equals(option.Key, "shell", StringComparison.OrdinalIgnoreCase)
+        || IsCliInstalled(option.Key);
 
     private static string? NormalizeDefaultAgent(string? raw)
     {
@@ -257,6 +268,14 @@ public sealed partial class MainShellViewModel
         try
         {
             var agent = _defaultAgent;
+            if (!string.IsNullOrWhiteSpace(agent)
+                && !string.Equals(agent, "shell", StringComparison.OrdinalIgnoreCase)
+                && !IsCliInstalled(agent)
+                && PickAgentForScratch is not null)
+            {
+                agent = null;
+            }
+
             if (string.IsNullOrWhiteSpace(agent))
             {
                 if (PickAgentForScratch is not null)
@@ -268,7 +287,9 @@ public sealed partial class MainShellViewModel
                         return;
                     }
 
-                    agent = NormalizeDefaultAgent(picked.Value.Agent) ?? "claude";
+                    agent = NormalizeDefaultAgent(picked.Value.Agent)
+                        ?? ListScratchAgentChoices().FirstOrDefault()?.Key
+                        ?? "shell";
                     if (picked.Value.RememberAsDefault)
                     {
                         SetDefaultAgent(agent);
@@ -276,7 +297,7 @@ public sealed partial class MainShellViewModel
                 }
                 else
                 {
-                    agent = "claude";
+                    agent = ListScratchAgentChoices().FirstOrDefault(o => IsCliInstalled(o.Key))?.Key ?? "shell";
                 }
             }
 

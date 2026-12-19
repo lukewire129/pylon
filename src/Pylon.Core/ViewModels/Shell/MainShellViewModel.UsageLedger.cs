@@ -66,6 +66,14 @@ public sealed partial class MainShellViewModel
                 }
             }
         }
+        else if (!_workspaceState.HasLoadedPersistedState)
+        {
+            // Fresh install: keep the feature available, but leave every usage chip off until the user opts in.
+            foreach (var key in AgentTypeMetadata.QuotaAgentKeys)
+            {
+                _disabledQuotaAgents.Add(key);
+            }
+        }
 
         ApplyQuotaAgentFilterToService();
         RebuildQuotaAgentOptions();
