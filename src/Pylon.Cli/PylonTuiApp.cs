@@ -304,6 +304,7 @@ internal static class PylonTuiApp
         var renderLock = new object();
         var dirty = true;
         var isRefreshing = 0;
+        var screenPainter = new TuiIncrementalPainter();
 
         (int TopH, int DividerRow, int BottomStart, int BottomH) SidebarSplit(int bodyHeight)
         {
@@ -1722,7 +1723,6 @@ internal static class PylonTuiApp
             GetWorkspaceBounds(out var wsX, out var wsY, out var wsW, out var wsH, out var leftW, out var bodyHeight);
 
             var sb = new StringBuilder(width * height * 2);
-            sb.Append("\x1b[?25l\x1b[?7l");
 
             int cursorRow = -1;
             int cursorCol = -1;
@@ -2126,13 +2126,14 @@ internal static class PylonTuiApp
                 sb.Append($"\x1b[{by + 4 + visibleCount};{bx + 1}H{BgElevated}{FgBorderFocus}╰{new string('─', innerW)}╯\x1b[0m");
             }
 
-            sb.Append("\x1b[?7h");
-            if (cursorRow > 0 && cursorCol > 0 && !prefixActive && detachedOverlay is null)
+            var cursorVisible = cursorRow > 0 && cursorCol > 0 && !prefixActive && detachedOverlay is null;
+            var layoutKey = $"{width}x{height}|sb:{showSidebar}|lw:{leftW}|div:{dividers.Count}|menu:{contextMenu is not null}|overlay:{detachedOverlay is not null}";
+            var frame = TuiScreenFrame.FromAnsi(width, height, sb.ToString(), cursorRow, cursorCol, cursorVisible);
+            var paint = screenPainter.Paint(frame, layoutKey);
+            if (paint is not null)
             {
-                sb.Append($"\x1b[{cursorRow};{cursorCol}H\x1b[?25h");
+                Console.Write(paint);
             }
-
-            Console.Write(sb.ToString());
         }
 
         FileSystemWatcher? stateWatcher = null;
@@ -2227,6 +2228,7 @@ internal static class PylonTuiApp
                     lastWidth = curW;
                     lastHeight = curH;
                     SyncAllPaneSizes();
+                    screenPainter.Invalidate();
                     dirty = true;
                 }
 
@@ -2250,6 +2252,7 @@ internal static class PylonTuiApp
                     if (rec.EventType == Win32Console.WINDOW_BUFFER_SIZE_EVENT)
                     {
                         SyncAllPaneSizes();
+                        screenPainter.Invalidate();
                         dirty = true;
                         continue;
                     }
