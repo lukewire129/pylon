@@ -41,7 +41,7 @@ var command = args.Length == 0 ? string.Empty : args[0].Trim().ToLowerInvariant(
 
 if (args.Length == 0)
 {
-    return await PylonTuiApp.RunAsync();
+    return await RunTuiWithGuardAsync(args);
 }
 
 switch (command)
@@ -52,7 +52,10 @@ switch (command)
         return 0;
 
     case "tui":
-        return await PylonTuiApp.RunAsync();
+        return await RunTuiWithGuardAsync(args.Skip(1).ToArray());
+
+    case "allow-nested":
+        return await RunTuiWithGuardAsync(args);
 
     case "ui":
     case "app":
@@ -275,6 +278,12 @@ static async Task<int> HandleDaemonCommandAsync(string[] subArgs)
             }
 
             var sessionKey = targetSession.SessionKey;
+            if (PylonNestedSessionGuard.IsSelfSessionAttach(sessionKey))
+            {
+                Console.Error.WriteLine($"Cannot attach to current terminal session '{sessionKey}' recursively.");
+                return 1;
+            }
+
             EnableVirtualTerminalOutput();
             var prevOutEnc = Console.OutputEncoding;
             var prevInEnc = Console.InputEncoding;
@@ -405,6 +414,18 @@ static async Task<int> HandleDaemonCommandAsync(string[] subArgs)
     }
 }
 
+static async Task<int> RunTuiWithGuardAsync(string[] tuiArgs)
+{
+    var check = PylonNestedSessionGuard.CheckTuiLaunch(tuiArgs);
+    if (check.IsBlocked)
+    {
+        Console.Error.WriteLine(check.Message);
+        return 1;
+    }
+
+    return await PylonTuiApp.RunAsync();
+}
+
 static int LaunchDetachedDesktopUi(string[] forwardArgs)
 {
     var uiExe = ResolveDesktopUiExecutable();
@@ -419,12 +440,13 @@ static int LaunchDetachedDesktopUi(string[] forwardArgs)
         var psi = new ProcessStartInfo
         {
             FileName = uiExe,
-            UseShellExecute = true,
+            UseShellExecute = false,
             WorkingDirectory = Environment.CurrentDirectory
         };
-        if (forwardArgs.Length > 0)
+        PylonNestedSessionGuard.StripPylonSessionMarkers(psi.Environment);
+        foreach (var arg in forwardArgs)
         {
-            psi.Arguments = string.Join(" ", forwardArgs.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
+            psi.ArgumentList.Add(arg);
         }
 
         Process.Start(psi);
@@ -1193,7 +1215,7 @@ static void PrintUsage()
     Console.WriteLine("Pylon CLI — Terminal Workspace, Agent Hook & PTY Daemon Manager");
     Console.WriteLine();
     Console.WriteLine("Usage:");
-    Console.WriteLine("  pylon                                      Launch terminal workspace TUI (left sidebar + live terminal)");
+    Console.WriteLine("  pylon [--allow-nested]                     Launch terminal workspace TUI (left sidebar + live terminal)");
     Console.WriteLine("  pylon --ui | --app                         Launch Pylon desktop UI (detached, returns prompt immediately)");
     Console.WriteLine("  pylon --install <claude|codex|agy|all>     Install Pylon lifecycle hooks");
     Console.WriteLine("  pylon --uninstall <claude|codex|agy|all>   Remove Pylon lifecycle hooks");
