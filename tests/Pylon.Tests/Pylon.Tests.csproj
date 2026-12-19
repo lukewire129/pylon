@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Pylon.Core\Pylon.Core.csproj" />
+    <ProjectReference Include="..\..\src\Pylon.Cli\Pylon.Cli.csproj" />
   </ItemGroup>
 
 </Project>

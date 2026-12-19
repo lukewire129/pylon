@@ -13,4 +13,8 @@
     <ProjectReference Include="..\Pylon.Core\Pylon.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pylon.Tests" />
+  </ItemGroup>
+
 </Project>
