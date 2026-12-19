@@ -290,7 +290,7 @@ public sealed class AgentSessionAndActivityTests
     }
 
     [Fact]
-    public async Task Cleanup_RefusesDirtyWorktree_OrBranchWithCommitsMainLacks_AndNeverTouchesMain()
+    public async Task Cleanup_RefusesDirtyOrDetachedAhead_AllowsFolderOnlyForNamedBranchAhead_AndNeverTouchesMain()
     {
         var (project, worktree, root) = CleanupFixture();
         try
@@ -308,8 +308,15 @@ public sealed class AgentSessionAndActivityTests
             git.ChangedFiles = [];
             git.CommitsNotInMain = ("main", 2);
             var ahead = await service.CheckWorktreeAsync(worktree, project);
-            Assert.False(ahead.CanProceed);
+            Assert.True(ahead.CanProceed);
+            Assert.True(ahead.AsksFirst);
             Assert.Contains("main에 없는 커밋 2개", ahead.Message);
+            Assert.Contains("만 삭제", ahead.Message);
+            Assert.Contains($"브랜치 '{worktree.BranchName}'는 메인 저장소에 남겨", ahead.Message);
+
+            var detachedAhead = await service.CheckWorktreeAsync(worktree with { BranchName = "" }, project);
+            Assert.False(detachedAhead.CanProceed);
+            Assert.Contains("브랜치가 없고", detachedAhead.Message);
 
             git.CommitsNotInMain = null; // neither main nor master: nothing to compare with, so keep it
             Assert.False((await service.CheckWorktreeAsync(worktree, project)).CanProceed);
@@ -487,17 +494,19 @@ public sealed class AgentSessionAndActivityTests
     }
 
     [Fact]
-    public async Task Cleanup_BranchWithOwnCommits_IsOnlyDeletedIfGitConsidersItMerged()
+    public async Task Cleanup_BranchWithOwnCommits_RemovesFolderAndKeepsBranch()
     {
         var (project, worktree, root) = CleanupFixture();
         try
         {
-            var git = new FakeGitService { CommitsNotInMain = ("main", 1), NextDeleteBranchResult = new GitOperationResult(false, "not fully merged") };
+            var git = new FakeGitService { CommitsNotInMain = ("main", 1) };
             var result = await new WorkspaceCleanupService(git).RemoveWorktreeAsync(worktree, project);
 
             Assert.True(result.Succeeded);
             Assert.False(result.BranchDeleted);
-            Assert.False(git.DeleteBranchCalls.Single().Force); // `git branch -d`
+            Assert.Equal((project.RootPath, worktree.Path, false), git.RemoveWorktreeCalls.Single()); // folder: never forced
+            Assert.Empty(git.DeleteBranchCalls); // never call `git branch -d` either (would drop a pushed PR branch)
+            Assert.Contains($"브랜치 '{worktree.BranchName}'는 메인 저장소에 남겨", result.Message);
         }
         finally
         {
