@@ -125,6 +125,12 @@ public sealed class VtScreenBuffer
     public bool UsesEnhancedKeyboard =>
         (_kittyKeyboardStack.Count > 0 && _kittyKeyboardStack.Peek() != 0) || _modifyOtherKeys > 0;
 
+    /// <summary>
+    /// True while the program has enabled bracketed paste (DECSET 2004). Pasted text must then be
+    /// wrapped in CSI 200~ / 201~ so a multi-line paste is not submitted line by line.
+    /// </summary>
+    public bool UsesBracketedPaste => _bracketedPaste;
+
     /// <summary>Lines scrolled back from the live bottom (0 = following live output).</summary>
     public int ScrollOffset { get; private set; }
 
