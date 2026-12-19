@@ -7,6 +7,7 @@ using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins;
+using Pylon.Core.Plugins.AgentStart;
 using Pylon.Core.Plugins.InstructionHealth;
 using Pylon.Core.Scratch;
 
@@ -942,6 +943,7 @@ public class InstructionHealthTests
             _ => throw new InvalidOperationException("no"),
             _ => false, (_, _) => Task.FromResult(false), briefs.Path);
         Assert.Equal(InstructionHealthStartKind.Refused, noAgent.Kind);
+        Assert.Equal(AgentStartCli.NoneInstalledMessage, noAgent.Message);
         Assert.False(asked);
 
         var unknown = await InstructionHealthStart.TryStartAsync(

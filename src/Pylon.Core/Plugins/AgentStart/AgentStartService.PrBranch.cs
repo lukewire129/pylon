@@ -75,7 +75,7 @@ public sealed partial class AgentStartService
             }
         }
 
-        var agents = new[] { AgentType.Claude, AgentType.Codex }.Where(_isAgentInstalled).ToList();
+        var agents = AgentStartCli.InstalledAgents(_isAgentInstalled);
         var availableWorks = _workspace.GetWorks()
             .Where(w => w.Status != WorkStatus.Completed)
             .ToList();
@@ -91,7 +91,7 @@ public sealed partial class AgentStartService
 
         if (agents.Count == 0)
         {
-            return Blocked("claude 또는 codex가 설치되어 있지 않습니다.");
+            return Blocked(AgentStartCli.NoneInstalledMessage);
         }
 
         if (item.FromFork)

@@ -173,8 +173,11 @@ public sealed class AgentStartTests : IDisposable
     }
 
     private AgentStartService CreateService(WorkspaceStateService state, FakeOpener opener, bool agents = true)
+        => CreateService(state, opener, _ => agents);
+
+    private AgentStartService CreateService(WorkspaceStateService state, FakeOpener opener, Func<AgentType, bool> isInstalled)
     {
-        var service = new AgentStartService(state, new GitService(), _ => agents, Path.Combine(_root, "ctx"), Path.Combine(_root, "works"));
+        var service = new AgentStartService(state, new GitService(), isInstalled, Path.Combine(_root, "ctx"), Path.Combine(_root, "works"));
         service.TerminalOpener = opener;
         return service;
     }
@@ -321,7 +324,46 @@ public sealed class AgentStartTests : IDisposable
         var plan = await service.PrepareAsync(RealItem(AgentStartKind.Issue, 1));
 
         Assert.False(plan.CanStart);
-        Assert.Contains("claude", plan.BlockReason);
+        Assert.Equal(AgentStartCli.NoneInstalledMessage, plan.BlockReason);
+        Assert.Empty(plan.Agents);
+    }
+
+    [Fact]
+    public async Task OnlyCodexInstalled_OffersCodex_AndDoesNotShowTheMissingCliWarning()
+    {
+        var (state, _, _) = CreateRepos();
+        var service = CreateService(state, new FakeOpener(), agent => agent == AgentType.Codex);
+
+        var plan = await service.PrepareAsync(RealItem(AgentStartKind.PullRequest, 5));
+
+        Assert.True(plan.CanStart, plan.BlockReason);
+        Assert.Equal([AgentType.Codex], plan.Agents);
+        Assert.Null(plan.BlockReason);
+    }
+
+    [Fact]
+    public async Task OnlyClaudeInstalled_OffersClaude()
+    {
+        var (state, _, _) = CreateRepos();
+        var service = CreateService(state, new FakeOpener(), agent => agent == AgentType.Claude);
+
+        var plan = await service.PrepareAsync(RealItem(AgentStartKind.Issue, 1));
+
+        Assert.True(plan.CanStart, plan.BlockReason);
+        Assert.Equal([AgentType.Claude], plan.Agents);
+    }
+
+    [Fact]
+    public async Task OtherInstalledAgents_DoNotSatisfyTheClaudeOrCodexCheck()
+    {
+        var (state, _, _) = CreateRepos();
+        var service = CreateService(state, new FakeOpener(), agent => agent is AgentType.Agy or AgentType.Grok);
+
+        var plan = await service.PrepareAsync(RealItem(AgentStartKind.Issue, 1));
+
+        Assert.False(plan.CanStart);
+        Assert.Equal(AgentStartCli.NoneInstalledMessage, plan.BlockReason);
+        Assert.Empty(plan.Agents);
     }
 
     [Fact]
@@ -415,6 +457,34 @@ public sealed class AgentStartTests : IDisposable
     {
         var dir = Path.Combine(_root, "ctx");
         return Directory.Exists(dir) ? Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).ToArray() : [];
+    }
+
+    [Fact]
+    public async Task TrafficFix_NoAgentInstalled_BlocksStart()
+    {
+        var (state, _, _) = CreateRepos();
+        PushHeadBranch("fix-ci", "red");
+        var service = CreateService(state, new FakeOpener(), agents: false);
+
+        var plan = await service.PrepareAsync(TrafficItem());
+
+        Assert.False(plan.CanStart);
+        Assert.True(plan.OnPrBranch);
+        Assert.Equal(AgentStartCli.NoneInstalledMessage, plan.BlockReason);
+        Assert.Empty(plan.Agents);
+    }
+
+    [Fact]
+    public async Task TrafficFix_OnlyCodexInstalled_CanStart()
+    {
+        var (state, _, _) = CreateRepos();
+        PushHeadBranch("fix-ci", "red");
+        var service = CreateService(state, new FakeOpener(), agent => agent == AgentType.Codex);
+
+        var plan = await service.PrepareAsync(TrafficItem());
+
+        Assert.True(plan.CanStart, plan.BlockReason);
+        Assert.Equal([AgentType.Codex], plan.Agents);
     }
 
     [Fact]
