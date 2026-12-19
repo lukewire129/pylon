@@ -104,7 +104,7 @@ public static class InstructionHealthStart
             : isAgentInstalled(AgentType.Codex) ? AgentType.Codex : (AgentType?)null;
         if (agent is null)
         {
-            return Refuse("claude 또는 codex가 설치되어 있지 않습니다.");
+            return Refuse(AgentStartCli.NoneInstalledMessage);
         }
 
         if (confirm is null)
@@ -176,41 +176,7 @@ public static class InstructionHealthStart
         }
     }
 
-    public static bool LooksInstalled(AgentType agent)
-    {
-        var names = agent switch
-        {
-            AgentType.Claude => new[] { "claude.exe", "claude" },
-            AgentType.Codex => new[] { "codex.exe", "codex" },
-            _ => Array.Empty<string>()
-        };
-        if (names.Length == 0)
-        {
-            return false;
-        }
-
-        EnvironmentPath.Refresh();
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-                     .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            foreach (var name in names)
-            {
-                try
-                {
-                    if (File.Exists(Path.Combine(dir.Trim('"'), name)))
-                    {
-                        return true;
-                    }
-                }
-                catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
-                {
-                    // A malformed PATH entry is ignored.
-                }
-            }
-        }
-
-        return false;
-    }
+    public static bool LooksInstalled(AgentType agent) => AgentStartCli.IsInstalled(agent);
 
     /// <summary>The briefing the agent reads. It describes the finding and does not include the instruction file.</summary>
     public static string BuildBrief(InstructionHealthTree tree, InstructionHealthFindingRow finding)

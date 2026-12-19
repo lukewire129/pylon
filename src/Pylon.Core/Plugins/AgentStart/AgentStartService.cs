@@ -61,7 +61,7 @@ public sealed partial class AgentStartService : IAgentStartService
         _worksRoot = worksRoot;
         _workspace = workspace;
         _git = git;
-        _isAgentInstalled = isAgentInstalled ?? DefaultIsAgentInstalled;
+        _isAgentInstalled = isAgentInstalled ?? AgentStartCli.IsInstalled;
         _contextRoot = contextRoot ?? Path.Combine(PylonPaths.UserRootDirectory, "start-contexts");
     }
 
@@ -100,7 +100,7 @@ public sealed partial class AgentStartService : IAgentStartService
             }
         }
 
-        var agents = new[] { AgentType.Claude, AgentType.Codex }.Where(_isAgentInstalled).ToList();
+        var agents = AgentStartCli.InstalledAgents(_isAgentInstalled);
         string? block = null;
         if (project is null)
         {
@@ -108,7 +108,7 @@ public sealed partial class AgentStartService : IAgentStartService
         }
         else if (agents.Count == 0)
         {
-            block = "claude 또는 codex가 설치되어 있지 않습니다.";
+            block = AgentStartCli.NoneInstalledMessage;
         }
 
         var baseRef = isPr ? (item.IsGitLab ? $"refs/pylon/mr/{item.Number}" : $"refs/pylon/pr/{item.Number}") : (project?.DefaultBranch ?? "main");
@@ -337,33 +337,5 @@ public sealed partial class AgentStartService : IAgentStartService
     private static void DeleteQuietly(string path)
     {
         try { File.Delete(path); } catch { /* best effort */ }
-    }
-
-    private static bool DefaultIsAgentInstalled(AgentType agent)
-    {
-        var exe = agent switch { AgentType.Claude => "claude.exe", AgentType.Codex => "codex.exe", _ => null };
-        if (exe is null)
-        {
-            return false;
-        }
-
-        EnvironmentPath.Refresh();
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-                     .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            try
-            {
-                if (File.Exists(Path.Combine(dir.Trim('"'), exe)))
-                {
-                    return true;
-                }
-            }
-            catch
-            {
-                // Malformed PATH entry.
-            }
-        }
-
-        return false;
     }
 }
