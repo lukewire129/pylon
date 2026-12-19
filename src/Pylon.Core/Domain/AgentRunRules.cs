@@ -48,6 +48,16 @@ public static class AgentRunRules
 
     public static string NormalizeEvent(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant();
 
+    public static bool IsLifecycleEvent(string evt) => evt is
+        "prompt_submit" or "user_prompt_submit" or "running" or
+        ToolResumeEvent or
+        "notification" or "waiting" or BlockedEvent or
+        IdlePromptEvent or
+        "stop" or "turn_complete" or "completed" or
+        "failed" or "error" or
+        SessionStartEvent or
+        SessionEndEvent or "exit";
+
     public static AgentType? ParseAgent(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant() switch
     {
         "claude" or "claude-code" => AgentType.Claude,

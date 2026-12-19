@@ -167,12 +167,7 @@ public sealed class PylonFrontendPipeServer : IDisposable
         _cts.Dispose();
     }
 
-    private NamedPipeServerStream CreateServerStream() => new(
-        PipeName,
-        PipeDirection.InOut,
-        NamedPipeServerStream.MaxAllowedServerInstances,
-        PipeTransmissionMode.Byte,
-        PipeOptions.Asynchronous);
+    private NamedPipeServerStream CreateServerStream() => NamedPipeSecurity.CreateUserOnlyServer(PipeName);
 
     private async Task AcceptLoopAsync(
         NamedPipeServerStream? pendingServer,

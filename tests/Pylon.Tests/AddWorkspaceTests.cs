@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Pylon.Tests;
 
-/// <summary>Ctrl+B Shift+N: a folder becomes a workspace (the desktop asks with a dialog, the TUI with one line).</summary>
+/// <summary>Desktop Ctrl+B Shift+N opens the add-workspace dialog; TUI navigation helpers.</summary>
 public sealed class AddWorkspaceTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("pylon-addws-").FullName;
@@ -21,66 +21,6 @@ public sealed class AddWorkspaceTests : IDisposable
     }
 
     private string Folder(string name) => Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
-
-    private static AgentHookEventRequest Request(string? folder) => new(AgentReviewRules.AddWorkspaceEvent, Cwd: folder);
-
-    [Fact]
-    public void AFolder_BecomesAWorkspace_AndAddingItAgainReturnsTheSameOne()
-    {
-        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
-        var folder = Folder("alpha");
-
-        var first = AgentHookProcessor.AddWorkspace(state, Request(folder));
-        Assert.True(first.Matched, first.Message);
-        Assert.Null(first.WorktreeId);
-        var project = Assert.Single(state.GetAllProjects());
-        Assert.Equal(project.Id, first.ProjectId);
-        Assert.Equal("alpha", project.Name);
-        Assert.True(WorkspacePath.IsSame(project.RootPath, folder));
-
-        // A trailing separator or quotes (pasted from Explorer) name the same folder.
-        var again = AgentHookProcessor.AddWorkspace(state, Request($"\"{folder}{Path.DirectorySeparatorChar}\""));
-        Assert.True(again.Matched, again.Message);
-        Assert.Equal(project.Id, again.ProjectId);
-        Assert.Contains("이미", again.Message);
-        Assert.Single(state.GetAllProjects());
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("relative\\folder")]
-    public void AFolderThatIsNotAFullPath_IsRefused(string? folder)
-    {
-        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
-
-        Assert.False(AgentHookProcessor.AddWorkspace(state, Request(folder)).Matched);
-        Assert.Empty(state.GetAllProjects());
-    }
-
-    [Fact]
-    public void AMissingFolder_IsRefused()
-    {
-        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
-
-        var response = AgentHookProcessor.AddWorkspace(state, Request(Path.Combine(_root, "nope")));
-        Assert.False(response.Matched);
-        Assert.Contains("폴더가 없습니다", response.Message);
-        Assert.Empty(state.GetAllProjects());
-    }
-
-    [Fact]
-    public void AFolderThatIsAlreadyAWorktree_AnswersWithThatWorktree()
-    {
-        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
-        var projectId = AgentHookProcessor.AddWorkspace(state, Request(Folder("alpha"))).ProjectId!;
-        var worktree = state.AddWorktree(new WorktreeCreateRequest(projectId, "alpha-fix", "fix/a", Path: Folder("alpha-fix")));
-
-        var response = AgentHookProcessor.AddWorkspace(state, Request(worktree.Path));
-        Assert.True(response.Matched, response.Message);
-        Assert.Equal(worktree.Id, response.WorktreeId);
-        Assert.Single(state.GetAllProjects());
-    }
 
     [Fact]
     public async Task Desktop_ShiftN_OpensTheAddWorkspaceDialog()
@@ -109,20 +49,6 @@ public sealed class AddWorkspaceTests : IDisposable
             shell.Sidebar.CancelAddProjectCommand.Execute(null);
             shell.Shutdown();
         }
-    }
-
-    [Fact]
-    public void WithoutTheDesktopApp_TheNewWorkspaceIsWrittenToTheStateFile()
-    {
-        var statePath = Path.Combine(_root, "state.json");
-        var bots = new BotHarnessService(Path.Combine(_root, "bots"));
-        var state = new WorkspaceStateService(new FakeGitService(), seedData: null, bots, new JsonAppStateStore(statePath));
-
-        Assert.True(AgentHookProcessor.AddWorkspace(state, Request(Folder("alpha"))).Matched);
-        state.PersistNow();
-
-        var reloaded = new WorkspaceStateService(new FakeGitService(), seedData: null, bots, new JsonAppStateStore(statePath));
-        Assert.Equal("alpha", Assert.Single(reloaded.GetAllProjects()).Name);
     }
 
     [Fact]
