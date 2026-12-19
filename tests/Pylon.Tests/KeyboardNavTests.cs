@@ -23,6 +23,7 @@ public class KeyboardNavTests
     public async Task Walking_workspaces_only_moves_the_mark_and_Enter_switches()
     {
         var root = Directory.CreateTempSubdirectory("pylon-nav-");
+        MainShellViewModel? shell = null;
         try
         {
             var git = new GitService();
@@ -33,7 +34,7 @@ public class KeyboardNavTests
 
             var dispatcher = new ImmediateUiDispatcher();
             var api = new FakeLocalApiInfo();
-            var shell = new MainShellViewModel(
+            shell = new MainShellViewModel(
                 state, api, dispatcher,
                 new LeftSidebarViewModel(state, new FakeFolderPickerService()),
                 new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), api),
@@ -88,12 +89,37 @@ public class KeyboardNavTests
             var terminal = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
             Assert.True(WorkspacePath.IsSame(terminal.InitialWorkingDirectory,
                 order[targetIndex].Worktree?.Path ?? order[targetIndex].Project.RootPath));
-
-            shell.Shutdown(); // releases the folder watchers before the temp folder is deleted
         }
         finally
         {
-            root.Delete(recursive: true);
+            // Always shut down so folder watchers, inspector git.exe, and background loads
+            // release the temp worktree even when an assertion fails mid-test.
+            shell?.Shutdown();
+            DeleteTempDirectory(root.FullName);
+        }
+    }
+
+    /// <summary>
+    /// Windows can keep a directory locked for a short time after FileSystemWatcher.Dispose
+    /// or after git.exe exits, even once Shutdown has cancelled the inspector load.
+    /// </summary>
+    private static void DeleteTempDirectory(string path)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                }
+
+                return;
+            }
+            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 20)
+            {
+                Thread.Sleep(50);
+            }
         }
     }
 }
