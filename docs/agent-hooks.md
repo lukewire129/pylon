@@ -16,7 +16,7 @@ dotnet run --project src/Pylon.Cli -- uninstall all
 
 ## 토큰 0 상태/세션 추적
 
-Pylon 터미널 세션(`PYLON_API_URL`, `PYLON_API_TOKEN`)에서 실행된 에이전트의 `session_id`, `transcript_path`, 실시간 상태(`Running` / `Waiting` / `Completed`)를 `/api/hooks/agent`로 자동 보고합니다.
+Pylon 터미널 세션에서 실행된 에이전트의 `session_id`, `transcript_path`, 실시간 상태(`Running` / `Waiting` / `Completed`)를 훅 Named Pipe(`pylon-hooks`)로 자동 보고합니다.
 
 ## 훅 이벤트
 

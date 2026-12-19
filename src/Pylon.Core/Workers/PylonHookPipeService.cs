@@ -37,7 +37,7 @@ public sealed record PipeHookEnvelope(
 }
 
 /// <summary>
-/// Shared hook event processor used by both Named Pipe IPC and HTTP hook endpoints.
+/// Hook event processor used by Named Pipe IPC for agent lifecycle state reporting.
 /// </summary>
 public sealed class AgentHookProcessor
 {
@@ -76,32 +76,12 @@ public sealed class AgentHookProcessor
             return new AgentHookEventResponse(cleared, payload.WorktreeId, WorktreeRunStatus.Idle, Message: "reviewed", ProjectId: payload.ProjectId);
         }
 
-        if (string.Equals(payload.Event?.Trim(), AgentReviewRules.CreateWorktreeEvent, StringComparison.OrdinalIgnoreCase))
-        {
-            return CreateWorktree(_workspaceState, payload);
-        }
-
-        if (string.Equals(payload.Event?.Trim(), AgentReviewRules.AddWorkspaceEvent, StringComparison.OrdinalIgnoreCase))
-        {
-            return AddWorkspace(_workspaceState, payload);
-        }
-
-        if (string.Equals(payload.Event?.Trim(), AgentReviewRules.ForgetWorktreeEvent, StringComparison.OrdinalIgnoreCase))
-        {
-            var removed = !string.IsNullOrWhiteSpace(payload.WorktreeId) && _workspaceState.DeleteWorktree(payload.WorktreeId);
-            return new AgentHookEventResponse(removed, payload.WorktreeId, WorktreeRunStatus.Idle, Message: "forgotten");
-        }
-
-        if (string.Equals(payload.Event?.Trim(), AgentReviewRules.ForgetProjectEvent, StringComparison.OrdinalIgnoreCase))
-        {
-            // Same guard as the cleanup check: never drop a project that still has worktrees.
-            var removed = !string.IsNullOrWhiteSpace(payload.ProjectId) &&
-                          _workspaceState.GetAllWorktrees().All(w => !string.Equals(w.ProjectId, payload.ProjectId, StringComparison.OrdinalIgnoreCase)) &&
-                          _workspaceState.DeleteProject(payload.ProjectId);
-            return new AgentHookEventResponse(removed, null, WorktreeRunStatus.Idle, Message: "forgotten", ProjectId: payload.ProjectId);
-        }
-
         var facts = ToFacts(payload);
+        if (!AgentRunRules.IsLifecycleEvent(facts.Event))
+        {
+            return new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: $"Unsupported hook event '{facts.Event}'.");
+        }
+
         NotifyAgentObserved(payload.TerminalKey, facts);
 
         var (worktree, project) = AgentRunRules.ResolveTarget(
@@ -245,75 +225,24 @@ public sealed class AgentHookProcessor
     }
 
     /// <summary>
-    /// Registers the folder in <see cref="AgentHookEventRequest.Cwd"/> as a workspace, the way the desktop's
-    /// "작업공간 추가" does (shared with the TUI's offline path). The folder must be an absolute path that exists:
-    /// the sender resolves it, because a relative path would mean something else in this process.
-    /// A folder that is already a workspace or a worktree is answered with that one, so the caller can open it.
-    /// </summary>
-    public static AgentHookEventResponse AddWorkspace(IWorkspaceStateService state, AgentHookEventRequest payload)
-    {
-        static AgentHookEventResponse Fail(string message) => new(false, null, WorktreeRunStatus.Idle, Message: message);
-
-        var folder = payload.Cwd?.Trim().Trim('"');
-        if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder))
-        {
-            return Fail("작업공간으로 추가할 폴더의 전체 경로가 필요합니다.");
-        }
-
-        string full;
-        try
-        {
-            full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return Fail($"폴더 경로가 올바르지 않습니다: {folder}");
-        }
-
-        if (!Directory.Exists(full))
-        {
-            return Fail($"폴더가 없습니다: {full}");
-        }
-
-        if (state.GetAllWorktrees().FirstOrDefault(w => WorkspacePath.IsSame(w.Path, full)) is { } worktree)
-        {
-            return new AgentHookEventResponse(true, worktree.Id, WorktreeRunStatus.Idle,
-                Message: $"'{worktree.Name}'은(는) 이미 등록된 워크트리입니다.", ProjectId: worktree.ProjectId);
-        }
-
-        var known = state.GetAllProjects().Any(p => WorkspacePath.IsSame(p.RootPath, full));
-        try
-        {
-            var project = state.RegisterLocalProjectAsync(full, activeWorkId: null).GetAwaiter().GetResult();
-            return new AgentHookEventResponse(true, null, WorktreeRunStatus.Idle,
-                Message: known ? $"'{project.Name}'은(는) 이미 작업공간입니다." : $"작업공간 '{project.Name}'을(를) 추가했습니다.",
-                ProjectId: project.Id);
-        }
-        catch (Exception ex)
-        {
-            return Fail($"작업공간을 추가하지 못했습니다: {ex.Message}");
-        }
-    }
-
-    /// <summary>
-    /// Creates a new branch + worktree for a project and registers it (shared with the TUI's offline path).
+    /// Creates a new branch + worktree for a project and registers it (in-process helper for the desktop app).
     /// Does not run .pylon/setup.ps1. That file is whatever the new checkout contains, and this path has
     /// no confirmation UI, so the script stays unrun. The desktop shell is the only launcher, and it asks first.
     /// </summary>
-    public static AgentHookEventResponse CreateWorktree(IWorkspaceStateService state, AgentHookEventRequest payload)
+    public static AgentHookEventResponse CreateWorktree(IWorkspaceStateService state, string? projectId, string? branchName)
     {
-        var branch = payload.BranchName?.Trim();
-        if (string.IsNullOrWhiteSpace(payload.ProjectId) || string.IsNullOrWhiteSpace(branch))
+        var branch = branchName?.Trim();
+        if (string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(branch))
         {
             return new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: "프로젝트와 브랜치 이름이 필요합니다.");
         }
 
         var name = branch.Replace('/', '-').Replace('\\', '-');
-        var (wt, git) = state.CreateGitWorktreeAsync(payload.ProjectId, name, branch, createNewBranch: true,
+        var (wt, git) = state.CreateGitWorktreeAsync(projectId, name, branch, createNewBranch: true,
             baseBranch: null, targetPath: null, purpose: null, workId: null).GetAwaiter().GetResult();
         return wt is null
-            ? new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: $"워크트리를 만들지 못했습니다: {git.Message}", ProjectId: payload.ProjectId)
-            : new AgentHookEventResponse(true, wt.Id, WorktreeRunStatus.Idle, Message: $"워크트리 '{wt.Name}' ({wt.BranchName}) 생성 완료", ProjectId: payload.ProjectId);
+            ? new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: $"워크트리를 만들지 못했습니다: {git.Message}", ProjectId: projectId)
+            : new AgentHookEventResponse(true, wt.Id, WorktreeRunStatus.Idle, Message: $"워크트리 '{wt.Name}' ({wt.BranchName}) 생성 완료", ProjectId: projectId);
     }
 
     private void NotifyAgentObserved(string? terminalKey, AgentHookFacts facts)
@@ -398,12 +327,7 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                var server = new NamedPipeServerStream(
-                    PipeName,
-                    PipeDirection.InOut,
-                    NamedPipeServerStream.MaxAllowedServerInstances,
-                    PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
+                var server = NamedPipeSecurity.CreateUserOnlyServer(PipeName);
 
                 try
                 {

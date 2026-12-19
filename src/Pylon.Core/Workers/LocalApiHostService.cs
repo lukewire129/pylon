@@ -20,7 +20,6 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
     public const string TokenHeaderName = "X-Pylon-Token";
 
     private readonly IWorkspaceStateService _workspaceState;
-    private readonly AgentHookProcessor _hookProcessor;
     private readonly IWorktreeContextService _worktreeContextService;
     private readonly IPylonPluginInstallerService _pluginInstaller;
     private readonly IAgentQuotaService _agentQuotaService;
@@ -42,7 +41,6 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
     {
         _workspaceState = workspaceState;
         _worktreeContextService = worktreeContextService ?? new WorktreeContextService();
-        _hookProcessor = new AgentHookProcessor(_workspaceState, _worktreeContextService);
         _pluginInstaller = pluginInstaller ?? new PylonPluginInstallerService();
         _agentQuotaService = agentQuotaService ?? new AgentQuotaService();
         _publishRuntimeFile = publishRuntimeFile;
@@ -120,13 +118,6 @@ public sealed class LocalApiHostService : BackgroundService, ILocalApiInfo
             return wt is null
                 ? Results.NotFound(new { error = $"Worktree '{id}' not found." })
                 : Results.Ok(wt);
-        });
-
-        // Pylon Agent Lifecycle Hooks (0-token state/session tracking + cross-agent context handoff)
-        app.MapPost("/api/hooks/agent", (AgentHookEventRequest payload) =>
-        {
-            var response = _hookProcessor.Handle(payload);
-            return Results.Ok(response);
         });
 
         app.MapGet("/api/quotas", () => Results.Ok(_agentQuotaService.GetInstalledAgentQuotas()));

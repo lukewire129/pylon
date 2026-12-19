@@ -18,7 +18,7 @@ namespace Pylon.Cli;
 /// - Win32 console mouse clicks & scroll wheel
 /// - Ctrl+B → v (vertical split left|right), - (horizontal split top/bottom), x (close pane)
 /// - Ctrl+B → ↑/↓/←/→ (2D spatial focus across panes and sidebar)
-/// - Ctrl+B → w / a (pick a workspace / agent with the arrows, Enter switches), Shift+N (add a folder as a workspace)
+/// - Ctrl+B → w / a (pick a workspace / agent with the arrows, Enter switches)
 /// - Ctrl+B → L / Shift+L (toggle sidebar), Q (detach & exit)
 /// - True 2D VT screen buffer per pane with ANSI colors, accurate cursor, and card title bars.
 /// </summary>
@@ -288,12 +288,8 @@ internal static class PylonTuiApp
         var navStartIndex = -1;       // selection to put back when the walk is cancelled
         var navHidSidebar = false;    // the sidebar was hidden and is shown only for the walk
 
-        // Bottom-line question/notice (e.g. "clean up this worktree?"). OnYes null = notice, any key dismisses.
-        (string Title, string Message, Func<Task>? OnYes)? pendingPrompt = null;
-
-        // Right-click menu on a sidebar entry, and a one-line text input (e.g. new branch name).
+        // Right-click menu on a sidebar entry.
         (int X, int Y, List<(string Label, Action Run)> Items, int Selected)? contextMenu = null;
-        (string Title, StringBuilder Text, Func<string, Task> Submit)? textInput = null;
         // Startup overlay listing detached daemon sessions (ClientCount == 0) so the user can attach or kill them.
         (List<DaemonSessionInfo> Sessions, int Selected)? detachedOverlay = null;
 
@@ -718,170 +714,8 @@ internal static class PylonTuiApp
                 ("터미널 열기", () => AttachEntry(entry))
             };
 
-            var (wtId, projId) = AgentActivityBoard.ParseKey(entry.BoardKey);
-            if (projId is not null && CurrentBranch(entry.WorkingDirectory) is not null)
-            {
-                var project = knownProjects.FirstOrDefault(p => string.Equals(p.Id, projId, StringComparison.OrdinalIgnoreCase));
-                items.Add(("워크트리 추가…", () =>
-                {
-                    textInput = ($"'{project?.Name ?? entry.Label.Trim()}'에 만들 새 브랜치 이름", new StringBuilder(),
-                        branch => CreateWorktreeAsync(projId, branch));
-                    dirty = true;
-                }));
-            }
-
-            if (wtId is not null)
-            {
-                var key = entry.BoardKey;
-                items.Add(("워크트리 정리…", () => _ = OfferCleanupAfterCloseAsync(key, explicitRequest: true)));
-            }
-
             contextMenu = (mouseX, mouseY, items, 0);
             dirty = true;
-        }
-
-        // The running app owns state.json, so it makes the worktree when it's up; otherwise this process does.
-        // Either way this only registers the worktree. .pylon/setup.ps1 is not run here: there is no
-        // confirmation UI, and an unapproved branch script must not start.
-        async Task<AgentHookEventResponse> RequestWorktreeAsync(string projectId, string branch)
-        {
-            try
-            {
-                var response = await AgentReviewNotifier.SendToAppAsync(AgentReviewRules.CreateWorktreeEvent, null, projectId, branch);
-                if (response is null)
-                {
-                    var localState = new WorkspaceStateService(new GitService(), seedData: null, new BotHarnessService(), new JsonAppStateStore());
-                    response = AgentHookProcessor.CreateWorktree(localState,
-                        new AgentHookEventRequest(AgentReviewRules.CreateWorktreeEvent, ProjectId: projectId, BranchName: branch));
-                }
-
-                return response;
-            }
-            catch (Exception ex)
-            {
-                return new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: $"워크트리를 만들지 못했습니다: {ex.Message}");
-            }
-        }
-
-        // New branch + worktree. The running app owns state.json, so it does the work when it's up;
-        // otherwise this process creates and registers it directly. Then it opens like a click would.
-        async Task CreateWorktreeAsync(string projectId, string branch)
-        {
-            branch = branch.Trim();
-            if (branch.Length == 0) return;
-            pendingPrompt = ("워크트리 추가", $"'{branch}' 만드는 중…", null);
-            dirty = true;
-
-            var response = await RequestWorktreeAsync(projectId, branch);
-
-            pendingPrompt = ("워크트리 추가", response.Message ?? string.Empty, null);
-            dirty = true;
-            if (!response.Matched || string.IsNullOrWhiteSpace(response.WorktreeId)) return;
-
-            await OpenWhenListedAsync(AgentActivityBoard.WorktreeKey(response.WorktreeId));
-        }
-
-        // The app persists asynchronously; wait until the new workspace shows up in state.json, then open it.
-        async Task OpenWhenListedAsync(string key)
-        {
-            for (var attempt = 0; attempt < 20; attempt++)
-            {
-                await ReloadEntriesAsync();
-                SidebarEntry? created;
-                lock (renderLock)
-                {
-                    created = entries.FirstOrDefault(e => !e.IsHeader && string.Equals(e.BoardKey, key, StringComparison.OrdinalIgnoreCase));
-                    if (created is not null) selectedIndex = entries.IndexOf(created);
-                }
-
-                if (created is not null)
-                {
-                    AttachEntry(created);
-                    return;
-                }
-
-                await Task.Delay(250);
-            }
-        }
-
-        // Where "add a workspace" points when nothing is typed: the folder the focused shell stands in (read from
-        // its prompt, so a cd counts), else the focused card's folder, else where pylon was started.
-        string DefaultWorkspaceFolder()
-        {
-            if (focusedPane is { } pane)
-            {
-                string? atPrompt;
-                lock (renderLock)
-                {
-                    atPrompt = pane.Buffer.ShellPromptFolder();
-                }
-
-                if (atPrompt is not null && Directory.Exists(atPrompt)) return atPrompt;
-                if (Directory.Exists(pane.WorkingDirectory)) return pane.WorkingDirectory;
-            }
-
-            return Environment.CurrentDirectory;
-        }
-
-        // The last two folders of a path: the prompt line is one row, and the typed text has to fit beside it.
-        static string ShortFolder(string folder)
-        {
-            var parts = folder.TrimEnd('\\', '/').Split('\\', '/');
-            return parts.Length <= 3 ? folder : $"…\\{parts[^2]}\\{parts[^1]}";
-        }
-
-        // Ctrl+B Shift+N: registers a folder as a workspace (what the desktop's "작업공간 추가" does) and opens it.
-        // The running app owns state.json, so it registers the folder when it's up; otherwise this process does.
-        async Task AddWorkspaceAsync(string typed, string baseFolder)
-        {
-            string folder;
-            try
-            {
-                var text = typed.Trim().Trim('"');
-                if (text == "~" || text.StartsWith("~\\", StringComparison.Ordinal) || text.StartsWith("~/", StringComparison.Ordinal))
-                {
-                    text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + text[1..];
-                }
-
-                folder = Path.GetFullPath(text.Length == 0 ? baseFolder : text, baseFolder); // a relative path is relative to the shell
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-            {
-                pendingPrompt = ("작업공간 추가", $"폴더 경로가 올바르지 않습니다: {typed}", null);
-                dirty = true;
-                return;
-            }
-
-            pendingPrompt = ("작업공간 추가", $"'{folder}' 추가하는 중…", null);
-            dirty = true;
-
-            AgentHookEventResponse response;
-            try
-            {
-                var request = new AgentHookEventRequest(AgentReviewRules.AddWorkspaceEvent, Cwd: folder);
-                var fromApp = await AgentReviewNotifier.SendRequestToAppAsync(request);
-                if (fromApp is null)
-                {
-                    var localState = new WorkspaceStateService(new GitService(), seedData: null, new BotHarnessService(), new JsonAppStateStore());
-                    fromApp = AgentHookProcessor.AddWorkspace(localState, request);
-                    if (fromApp.Matched) localState.PersistNow(); // no app to save it for us
-                }
-
-                response = fromApp;
-            }
-            catch (Exception ex)
-            {
-                response = new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: $"작업공간을 추가하지 못했습니다: {ex.Message}");
-            }
-
-            pendingPrompt = ("작업공간 추가", response.Message ?? string.Empty, null);
-            dirty = true;
-            if (!response.Matched) return;
-
-            var key = !string.IsNullOrWhiteSpace(response.WorktreeId) ? AgentActivityBoard.WorktreeKey(response.WorktreeId)
-                : !string.IsNullOrWhiteSpace(response.ProjectId) ? AgentActivityBoard.ProjectKey(response.ProjectId)
-                : null;
-            if (key is not null) await OpenWhenListedAsync(key);
         }
 
         void DetachAllPanes(TuiTileNode? node)
@@ -1219,38 +1053,9 @@ internal static class PylonTuiApp
             return pane;
         }
 
-        // Starts an agent in a workspace's folder without showing it: the daemon keeps the session, the sidebar lists
-        // it, and opening that workspace attaches to it. Returns false when the daemon did not take it.
-        async Task<bool> StartDetachedSessionAsync(string sessionKey, string directory, string launchCommand, string? worktreeId)
-        {
-            var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["PYLON_SESSION"] = "1" };
-            if (worktreeId is not null)
-            {
-                env["PYLON_WORKTREE_ID"] = worktreeId;
-            }
-
-            var session = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
-                directory, env, StartupCommand: launchCommand, InitialCols: 120, InitialRows: 32, SessionKey: sessionKey));
-            await Task.Run(session.Start);
-            session.Detach();
-
-            for (var attempt = 0; attempt < 10; attempt++)
-            {
-                var live = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 500);
-                if (live.Any(x => x.IsRunning && string.Equals(x.SessionKey, sessionKey, StringComparison.OrdinalIgnoreCase)))
-                {
-                    return true;
-                }
-
-                await Task.Delay(200);
-            }
-
-            return false;
-        }
-
         // `pylon card open` from an agent in one of the cards shown here: another card beside it (an existing one
-        // that way is reused), or a new worktree whose agent starts in the background.
-        async Task<AgentHookEventResponse> OpenCardForAgentAsync(AgentHookEventRequest req)
+        // that way is reused). Creating a new worktree with --branch is desktop-app only.
+        Task<AgentHookEventResponse> OpenCardForAgentAsync(AgentHookEventRequest req)
         {
             static AgentHookEventResponse Fail(string message) =>
                 new(false, null, WorktreeRunStatus.Idle, Message: message);
@@ -1258,14 +1063,19 @@ internal static class PylonTuiApp
             var handoff = req.HandoffFile?.Trim();
             if (!string.IsNullOrWhiteSpace(handoff) && !File.Exists(handoff))
             {
-                return Fail($"넘길 요약 파일이 없습니다: {handoff}");
+                return Task.FromResult(Fail($"넘길 요약 파일이 없습니다: {handoff}"));
             }
 
             var shell = CardOpenRules.IsShell(req.AgentType);
             var wantsBranch = !string.IsNullOrWhiteSpace(req.BranchName);
-            if (shell && (wantsBranch || !string.IsNullOrWhiteSpace(handoff)))
+            if (wantsBranch)
             {
-                return Fail("--shell은 --dir과만 쓸 수 있고 --handoff와는 함께 쓸 수 없습니다.");
+                return Task.FromResult(Fail("TUI에서는 --branch로 새 워크트리를 만들 수 없습니다. 데스크톱 앱에서 실행하거나 --dir을 사용해 주세요."));
+            }
+
+            if (shell && !string.IsNullOrWhiteSpace(handoff))
+            {
+                return Task.FromResult(Fail("--shell은 --dir과만 쓸 수 있고 --handoff와는 함께 쓸 수 없습니다."));
             }
 
             GetWorkspaceBounds(out var wsX, out var wsY, out var wsW, out var wsH, out _, out _);
@@ -1279,7 +1089,7 @@ internal static class PylonTuiApp
                 string.Equals(p.SessionKey, req.OriginKey, StringComparison.OrdinalIgnoreCase));
             if (origin is null)
             {
-                return Fail(AgentReviewRules.OriginNotHereMessage);
+                return Task.FromResult(Fail(AgentReviewRules.OriginNotHereMessage));
             }
 
             var originWorktreeId = AgentActivityBoard.ParseKey(origin.BoardKey).WorktreeId;
@@ -1290,72 +1100,18 @@ internal static class PylonTuiApp
                   ?? AgentType.Claude;
             var badge = AgentTypeMetadata.ToBadgeText(agent);
 
-            if (wantsBranch)
-            {
-                var projectId = AgentActivityBoard.ParseKey(origin.BoardKey).ProjectId;
-                if (originWorktreeId is not null)
-                {
-                    projectId = knownWorktrees.FirstOrDefault(w => string.Equals(w.Id, originWorktreeId, StringComparison.OrdinalIgnoreCase))?.ProjectId;
-                }
-
-                if (string.IsNullOrWhiteSpace(projectId))
-                {
-                    return Fail("새 작업을 만들 프로젝트를 알 수 없습니다. 프로젝트나 워크트리 터미널 안에서 실행해 주세요.");
-                }
-
-                var branchLaunch = CardOpenRules.BuildLaunchCommand(agent, handoff);
-                if (branchLaunch is null)
-                {
-                    return Fail(CardOpenRules.UnsupportedAgentMessage(agent));
-                }
-
-                var created = await RequestWorktreeAsync(projectId, req.BranchName!);
-                if (!created.Matched || string.IsNullOrWhiteSpace(created.WorktreeId))
-                {
-                    return created;
-                }
-
-                // The new worktree reaches state.json a moment later; its folder is what the session needs.
-                string? path = null;
-                for (var attempt = 0; attempt < 20 && path is null; attempt++)
-                {
-                    path = stateStore.Load()?.Worktrees.FirstOrDefault(w => string.Equals(w.Id, created.WorktreeId, StringComparison.OrdinalIgnoreCase))?.Path;
-                    if (string.IsNullOrWhiteSpace(path))
-                    {
-                        path = null;
-                        await Task.Delay(250);
-                    }
-                }
-
-                if (path is null)
-                {
-                    return Fail($"{created.Message} 다만 폴더를 찾지 못해 에이전트는 시작하지 못했습니다.");
-                }
-
-                var sessionKey = TerminalSessionKey.ForFolder(NormalizePath(path));
-                if (!await StartDetachedSessionAsync(sessionKey, path, branchLaunch, created.WorktreeId))
-                {
-                    return Fail($"{created.Message} 다만 에이전트 세션을 시작하지 못했습니다.");
-                }
-
-                _ = Task.Run(ReloadEntriesAsync);
-                return new AgentHookEventResponse(true, created.WorktreeId, WorktreeRunStatus.Idle,
-                    Message: $"{created.Message}. {badge}를 시작했습니다 (사이드바에서 열 수 있습니다).",
-                    ProjectId: projectId, SessionKey: sessionKey);
-            }
-
             var zone = CardOpenRules.ParseDirection(req.Direction);
             if (zone == TileDropZone.Center)
             {
-                return Fail("방향은 left / right / up / down 중 하나여야 합니다.");
+                return Task.FromResult(Fail("방향은 left / right / up / down 중 하나여야 합니다."));
             }
 
             var neighbor = CardOpenRules.FindNeighbor(
                 rects.Select(r => (r.Pane, r.X, r.Y, r.Width, r.Height)).ToList(), origin, zone);
             if (neighbor is not null)
             {
-                return new AgentHookEventResponse(true, null, WorktreeRunStatus.Idle,
-                    Message: $"그 방향에 있는 카드를 재사용합니다: {neighbor.Title}", SessionKey: neighbor.SessionKey);
+                return Task.FromResult(new AgentHookEventResponse(true, null, WorktreeRunStatus.Idle,
+                    Message: $"그 방향에 있는 카드를 재사용합니다: {neighbor.Title}", SessionKey: neighbor.SessionKey));
             }
 
             string? launch = null;
@@ -1364,15 +1120,15 @@ internal static class PylonTuiApp
                 launch = CardOpenRules.BuildLaunchCommand(agent, handoff);
                 if (launch is null)
                 {
-                    return Fail(CardOpenRules.UnsupportedAgentMessage(agent));
+                    return Task.FromResult(Fail(CardOpenRules.UnsupportedAgentMessage(agent)));
                 }
             }
 
             var pane = OpenPaneBeside(origin, zone, $"{origin.Title} · {(shell ? "shell" : badge)}", launch);
-            return pane is null
+            return Task.FromResult(pane is null
                 ? Fail("카드를 여는 사이에 요청한 카드가 닫혔습니다.")
                 : new AgentHookEventResponse(true, null, WorktreeRunStatus.Idle,
-                    Message: $"새 카드를 열었습니다 ({(shell ? "shell" : badge)}, {req.Direction}, 기준 카드: {origin.Title} [{origin.SessionKey}]).", SessionKey: pane.SessionKey);
+                    Message: $"새 카드를 열었습니다 ({(shell ? "shell" : badge)}, {req.Direction}, 기준 카드: {origin.Title} [{origin.SessionKey}]).", SessionKey: pane.SessionKey));
         }
 
         void CloseFocusedPane()
@@ -1383,7 +1139,6 @@ internal static class PylonTuiApp
             }
 
             var closedPane = focusedPane;
-            var closedBoardKey = focusedPane.BoardKey;
             TerminalPane? nextFocus;
             lock (renderLock)
             {
@@ -1399,7 +1154,7 @@ internal static class PylonTuiApp
             SyncAllPaneSizes();
             dirty = true;
             SaveLayout();
-            _ = EndClosedPaneSessionThenOfferCleanupAsync(closedPane, closedBoardKey, removedFromSharedLayout: focusedPane is not null);
+            _ = EndClosedPaneSessionAsync(closedPane, removedFromSharedLayout: focusedPane is not null);
         }
 
         // Closing a card ends its shell (and any agent in it) like closing a tab in the app, unless the app
@@ -1407,7 +1162,7 @@ internal static class PylonTuiApp
         // When removedFromSharedLayout is true, SaveLayout removed this pane from layouts.json so the app will
         // drop its view too — kill it directly instead of both sides detaching and leaking an orphan session.
         // Quitting the TUI is different: every card detaches so the sessions can be picked up again.
-        async Task EndClosedPaneSessionThenOfferCleanupAsync(TerminalPane pane, string? boardKey, bool removedFromSharedLayout)
+        async Task EndClosedPaneSessionAsync(TerminalPane pane, bool removedFromSharedLayout)
         {
             if (removedFromSharedLayout)
             {
@@ -1425,153 +1180,6 @@ internal static class PylonTuiApp
                 {
                     pane.Session.Dispose(); // tells the daemon to kill the session
                 }
-            }
-
-            await OfferCleanupAfterCloseAsync(boardKey);
-        }
-
-        // Last card of a main repo closed: offer to drop it from the list (files untouched).
-        // Non-main worktrees are never auto-cleaned when their last card closes; they are only cleaned up on
-        // explicit request from the sidebar menu (same rules as the WPF app via WorkspaceCleanupService).
-        async Task OfferCleanupAfterCloseAsync(string? boardKey, bool explicitRequest = false)
-        {
-            void Notice(string title, string message)
-            {
-                if (!explicitRequest) return;
-                pendingPrompt = (title, message, null);
-                dirty = true;
-            }
-
-            try
-            {
-                if (string.IsNullOrWhiteSpace(boardKey)) return;
-                if (explicitRequest)
-                {
-                    // Asked from the menu: close this workspace's cards first (their shells stay until confirmed).
-                    lock (renderLock)
-                    {
-                        foreach (var pane in EnumeratePanes(rootTile).Where(p => string.Equals(p.BoardKey, boardKey, StringComparison.OrdinalIgnoreCase)).ToList())
-                        {
-                            RemoveLeaf(ref rootTile, pane, out var next);
-                            pane.Session.Detach(); // shells end only if the cleanup is confirmed below
-                            if (ReferenceEquals(focusedPane, pane)) focusedPane = next ?? FirstLeafPane(rootTile);
-                        }
-
-                        if (focusedPane is null) focus = FocusRegion.Sidebar;
-                    }
-
-                    SyncAllPaneSizes();
-                    dirty = true;
-                    SaveLayout();
-                }
-
-                lock (renderLock)
-                {
-                    if (EnumeratePanes(rootTile).Any(p => string.Equals(p.BoardKey, boardKey, StringComparison.OrdinalIgnoreCase))) return;
-                }
-
-                var (wtId, projId) = AgentActivityBoard.ParseKey(boardKey);
-                var wt = wtId is null ? null : knownWorktrees.FirstOrDefault(w => string.Equals(w.Id, wtId, StringComparison.OrdinalIgnoreCase));
-                var project = knownProjects.FirstOrDefault(p => string.Equals(p.Id, wt?.ProjectId ?? projId, StringComparison.OrdinalIgnoreCase));
-                if (project is null) return;
-                if (wt is not null && WorkspaceCleanupService.IsMainCheckout(wt, project))
-                {
-                    if (explicitRequest)
-                    {
-                        Notice($"워크트리 '{wt.Name}' 정리", "main 저장소는 정리하지 않습니다.");
-                        return;
-                    }
-
-                    wt = null;
-                    boardKey = AgentActivityBoard.ProjectKey(project.Id);
-                }
-
-                // Closing the last terminal card of a non-main worktree never cleans up or removes the worktree automatically.
-                if (wt is not null && !explicitRequest)
-                {
-                    return;
-                }
-
-                // Give the detach a moment, then see what's still running for this workspace.
-                await Task.Delay(300);
-                var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
-                var mine = sessions
-                    .Where(s => s.IsRunning && string.Equals(
-                        AgentActivityBoard.ResolveBoardKeyForDirectory(s.WorkingDirectory, knownProjects, knownWorktrees),
-                        boardKey, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                if (WorkspaceCleanupService.IsWorkspaceInUse(sessions, boardKey, knownProjects, knownWorktrees))
-                {
-                    Notice("정리 보류", "이 작업공간이 아직 다른 화면에 열려 있거나 에이전트가 실행 중이라 정리하지 않았습니다.");
-                    return; // still open in the app, or an agent is working there
-                }
-
-                var cleanup = new WorkspaceCleanupService(new GitService());
-                WorkspaceCleanupCheck check;
-                if (wt is not null)
-                {
-                    check = await cleanup.CheckWorktreeAsync(wt, project);
-                }
-                else
-                {
-                    var wtCount = knownWorktrees.Count(w =>
-                        string.Equals(w.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) &&
-                        !WorkspaceCleanupService.IsMainCheckout(w, project));
-                    check = WorkspaceCleanupService.CheckProject(project, wtCount);
-                }
-
-                if (!check.CanProceed)
-                {
-                    if (check.Kind == WorkspaceCleanupKind.RemoveWorktree)
-                    {
-                        pendingPrompt = (check.Title, check.Message, null);
-                        dirty = true;
-                    }
-                    return;
-                }
-
-                var targetWt = wt;
-                async Task RunCleanupAsync()
-                {
-                    foreach (var s in mine)
-                    {
-                        await PylonTerminalDaemonClient.KillSessionAsync(s.SessionKey);
-                    }
-
-                    string message;
-                    if (targetWt is not null)
-                    {
-                        var result = await cleanup.RemoveWorktreeAsync(targetWt, project);
-                        if (result.Succeeded)
-                        {
-                            await AgentReviewNotifier.SendStateEventAsync(AgentReviewRules.ForgetWorktreeEvent, targetWt.Id, null);
-                        }
-                        message = result.Message;
-                    }
-                    else
-                    {
-                        await AgentReviewNotifier.SendStateEventAsync(AgentReviewRules.ForgetProjectEvent, null, project.Id);
-                        message = $"작업공간 '{project.Name}'을(를) 목록에서 제거했습니다. (파일은 그대로)";
-                    }
-
-                    pendingPrompt = (check.Title, message, null);
-                    dirty = true;
-                    await ReloadEntriesAsync();
-                }
-
-                if (check.AsksFirst)
-                {
-                    pendingPrompt = (check.Title, check.Message, RunCleanupAsync);
-                    dirty = true;
-                }
-                else
-                {
-                    await RunCleanupAsync(); // nothing would be lost: remove it now, then say what was done
-                }
-            }
-            catch
-            {
-                // Cleanup is an offer; never break the UI over it.
             }
         }
 
@@ -2420,32 +2028,16 @@ internal static class PylonTuiApp
             if (statusPlainLen > 0) statusPlainLen += 1; // right padding
 
             // Determine left-aligned message/command space inside the right area.
-            var hideStatusForMessage = textInput is not null || pendingPrompt is not null || prefixActive;
+            var hideStatusForMessage = prefixActive;
             var msgSpace = hideStatusForMessage
                 ? rightWidth
                 : Math.Max(0, rightWidth - (statusPlainLen > 0 ? statusPlainLen + 2 : 0));
 
-            if (textInput is { } input)
-            {
-                var head = $"  {input.Title}: ";
-                const string inputKeys = "▏  [Enter] 확인  [Esc] 취소";
-                var typedText = TailThatFits(input.Text.ToString(), Math.Max(0, msgSpace - DisplayCols(head) - DisplayCols(inputKeys)));
-                sb.Append(BgElevated).Append(FgPrimary)
-                  .Append(PadOrTruncatePlain(head + typedText + inputKeys, msgSpace));
-            }
-            else if (pendingPrompt is { } prompt)
-            {
-                var flat = prompt.Message.Replace("\r", string.Empty).Replace("\n\n", " · ").Replace("\n", " · ");
-                var keys = prompt.OnYes is null ? "  [아무 키] 닫기" : "  [y] 진행  [n] 취소";
-                sb.Append(BgElevated).Append(FgWait).Append("  ● ")
-                  .Append(FgPrimary)
-                  .Append(PadOrTruncatePlain($"{prompt.Title}: {flat}{keys}", Math.Max(0, msgSpace - 4)));
-            }
-            else if (prefixActive)
+            if (prefixActive)
             {
                 sb.Append(BgElevated).Append(FgAccent).Append("  Ctrl+B")
                   .Append(FgSecondary)
-                  .Append(PadOrTruncatePlain("  v 세로 · - 가로 · x 닫기 · ↑↓←→ 이동 · w 작업공간 · a 에이전트 · Shift+N 추가 · L 사이드바 · Q 종료 · Esc 취소", Math.Max(0, msgSpace - 8)));
+                  .Append(PadOrTruncatePlain("  v 세로 · - 가로 · x 닫기 · ↑↓←→ 이동 · w 작업공간 · a 에이전트 · L 사이드바 · Q 종료 · Esc 취소", Math.Max(0, msgSpace - 8)));
             }
             else if (navSection is not null)
             {
@@ -2529,7 +2121,7 @@ internal static class PylonTuiApp
             }
 
             sb.Append("\x1b[?7h");
-            if (cursorRow > 0 && cursorCol > 0 && !prefixActive && textInput is null && detachedOverlay is null)
+            if (cursorRow > 0 && cursorCol > 0 && !prefixActive && detachedOverlay is null)
             {
                 sb.Append($"\x1b[{cursorRow};{cursorCol}H\x1b[?25h");
             }
@@ -2908,31 +2500,6 @@ internal static class PylonTuiApp
                         continue;
                     }
 
-                    if (textInput is { } typing)
-                    {
-                        if (vk == Win32Console.VK_ESCAPE)
-                        {
-                            textInput = null;
-                        }
-                        else if (vk == Win32Console.VK_RETURN)
-                        {
-                            textInput = null;
-                            var value = typing.Text.ToString();
-                            _ = Task.Run(() => typing.Submit(value));
-                        }
-                        else if (vk == Win32Console.VK_BACK)
-                        {
-                            if (typing.Text.Length > 0) typing.Text.Length--;
-                        }
-                        else if (!char.IsControl(rec.KeyEvent.UnicodeChar) && typing.Text.Length < 260)
-                        {
-                            typing.Text.Append(rec.KeyEvent.UnicodeChar);
-                        }
-
-                        dirty = true;
-                        continue;
-                    }
-
                     if (detachedOverlay is { } detNav)
                     {
                         var keyChar = rec.KeyEvent.UnicodeChar;
@@ -3001,24 +2568,6 @@ internal static class PylonTuiApp
                         }
 
                         dirty = true;
-                        continue;
-                    }
-
-                    if (pendingPrompt is { } answering)
-                    {
-                        pendingPrompt = null;
-                        dirty = true;
-                        var yes = rec.KeyEvent.UnicodeChar is 'y' or 'Y' or 'ㅛ' || vk == 0x59;
-                        if (answering.OnYes is not null && yes)
-                        {
-                            pendingPrompt = (answering.Title, "정리하는 중…", null);
-                            var onYes = answering.OnYes;
-                            _ = Task.Run(async () =>
-                            {
-                                try { await onYes(); }
-                                catch (Exception ex) { pendingPrompt = (answering.Title, $"정리 실패: {ex.Message}", null); dirty = true; }
-                            });
-                        }
                         continue;
                     }
 
@@ -3130,19 +2679,6 @@ internal static class PylonTuiApp
                                 SyncAllPaneSizes();
                             }
 
-                            dirty = true;
-                            continue;
-                        }
-
-                        // Shift+N: add a workspace. There is no folder picker here, so the folder is typed on one line;
-                        // left empty it is where the focused shell stands (the user cd'd there), else that card's folder.
-                        // The desktop app does the same with its dialog (ExecutePrefixCommand "addWorkspace").
-                        if ((vk == Win32Console.VK_N || scan == Win32Console.SCAN_N) &&
-                            (ke.dwControlKeyState & Win32Console.SHIFT_PRESSED) != 0)
-                        {
-                            var baseFolder = DefaultWorkspaceFolder();
-                            textInput = ($"추가할 작업공간 폴더 (비우면 {ShortFolder(baseFolder)})", new StringBuilder(),
-                                typed => AddWorkspaceAsync(typed, baseFolder));
                             dirty = true;
                             continue;
                         }

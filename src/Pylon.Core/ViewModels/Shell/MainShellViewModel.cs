@@ -3036,9 +3036,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             return Fail(CardOpenRules.UnsupportedAgentMessage(agent));
         }
 
-        var created = AgentHookProcessor.CreateWorktree(
-            _workspaceState,
-            new AgentHookEventRequest(AgentReviewRules.CreateWorktreeEvent, ProjectId: projectId, BranchName: request.BranchName));
+        var created = AgentHookProcessor.CreateWorktree(_workspaceState, projectId, request.BranchName);
         if (!created.Matched || string.IsNullOrWhiteSpace(created.WorktreeId))
         {
             return created;

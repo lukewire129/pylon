@@ -178,12 +178,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 NamedPipeServerStream? pipe = null;
                 try
                 {
-                    pipe = new NamedPipeServerStream(
-                        _pipeName,
-                        PipeDirection.InOut,
-                        NamedPipeServerStream.MaxAllowedServerInstances,
-                        PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous);
+                    pipe = NamedPipeSecurity.CreateUserOnlyServer(_pipeName);
 
                     await pipe.WaitForConnectionAsync(token).ConfigureAwait(false);
                     var connectedPipe = pipe;
@@ -954,35 +949,6 @@ public sealed class PylonTerminalDaemonServer : IDisposable
     {
         if (_stateStore is null || string.IsNullOrWhiteSpace(evt))
         {
-            return;
-        }
-
-        if (evt == AgentReviewRules.ForgetWorktreeEvent && !string.IsNullOrWhiteSpace(wtId))
-        {
-            _stateStore.Update(state =>
-            {
-                var wts = state.Worktrees.ToList();
-                return wts.RemoveAll(w => string.Equals(w.Id, wtId, StringComparison.OrdinalIgnoreCase)) > 0
-                    ? state with { Worktrees = wts }
-                    : null;
-            });
-            return;
-        }
-
-        if (evt == AgentReviewRules.ForgetProjectEvent && !string.IsNullOrWhiteSpace(projId))
-        {
-            _stateStore.Update(state =>
-            {
-                if (state.Worktrees.Any(w => string.Equals(w.ProjectId, projId, StringComparison.OrdinalIgnoreCase)))
-                {
-                    return null;
-                }
-
-                var ps = state.Projects.ToList();
-                return ps.RemoveAll(p => string.Equals(p.Id, projId, StringComparison.OrdinalIgnoreCase)) > 0
-                    ? state with { Projects = ps }
-                    : null;
-            });
             return;
         }
 

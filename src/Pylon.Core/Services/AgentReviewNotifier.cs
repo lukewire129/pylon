@@ -16,7 +16,7 @@ public static class AgentReviewNotifier
     public static Task<bool> NotifyReviewedAsync(string? worktreeId, string? projectId, CancellationToken cancellationToken = default) =>
         SendStateEventAsync(AgentReviewRules.ReviewedEvent, worktreeId, projectId, cancellationToken);
 
-    /// <summary>Delivers a state event (reviewed / forget_worktree / forget_project) to whoever owns state.json right now.</summary>
+    /// <summary>Delivers a review-state event (<see cref="AgentReviewRules.ReviewedEvent"/>) to whoever owns state.json right now.</summary>
     public static async Task<bool> SendStateEventAsync(string eventName, string? worktreeId, string? projectId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(worktreeId) && string.IsNullOrWhiteSpace(projectId))

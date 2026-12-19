@@ -134,17 +134,7 @@ public static class AgentReviewRules
 {
     public const string ReviewedEvent = "reviewed";
 
-    /// <summary>Drop a worktree / project from Pylon's list (sent by the TUI after cleanup; no disk changes).</summary>
-    public const string ForgetWorktreeEvent = "forget_worktree";
-    public const string ForgetProjectEvent = "forget_project";
-
-    /// <summary>Create a git worktree for a project (from the TUI; the running app owns state.json).</summary>
-    public const string CreateWorktreeEvent = "create_worktree";
-
-    /// <summary>Register a folder as a workspace (from the TUI's Ctrl+B Shift+N; the folder is sent as cwd).</summary>
-    public const string AddWorkspaceEvent = "add_workspace";
-
-    /// <summary>An agent asks the running app for another card (`pylon card open`): beside its own card, or in a new worktree.</summary>
+    /// <summary>An agent asks the running app for another card (`pylon card open`): beside its own card, or in a new worktree (desktop app only).</summary>
     public const string OpenCardEvent = "open_card";
 
     /// <summary>

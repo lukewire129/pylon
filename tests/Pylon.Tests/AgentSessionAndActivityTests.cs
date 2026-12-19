@@ -534,11 +534,10 @@ public sealed class AgentSessionAndActivityTests
             var git = new FakeGitService();
             var state = new WorkspaceStateService(git, seedData: null, new BotHarnessService(Path.Combine(dir, "bots")), store);
 
-            var missing = AgentHookProcessor.CreateWorktree(state, new AgentHookEventRequest(AgentReviewRules.CreateWorktreeEvent, ProjectId: "p1"));
+            var missing = AgentHookProcessor.CreateWorktree(state, projectId: "p1", branchName: null);
             Assert.False(missing.Matched);
 
-            var created = AgentHookProcessor.CreateWorktree(state,
-                new AgentHookEventRequest(AgentReviewRules.CreateWorktreeEvent, ProjectId: "p1", BranchName: "feat/login"));
+            var created = AgentHookProcessor.CreateWorktree(state, projectId: "p1", branchName: "feat/login");
             Assert.True(created.Matched, created.Message);
             var wt = state.GetWorktree(created.WorktreeId!);
             Assert.NotNull(wt);
