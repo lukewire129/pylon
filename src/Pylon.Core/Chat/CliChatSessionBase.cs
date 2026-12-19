@@ -163,6 +163,7 @@ public abstract class CliChatSessionBase : IAgentChatSession
                 startInfo.StandardInputEncoding = new UTF8Encoding(false);
             }
 
+            ChatRunStateTranslator.StripPylonHookEnvironment(startInfo);
             foreach (var arg in args)
             {
                 startInfo.ArgumentList.Add(arg);

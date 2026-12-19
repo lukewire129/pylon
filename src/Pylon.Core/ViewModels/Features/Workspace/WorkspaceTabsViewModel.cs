@@ -131,6 +131,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     public event EventHandler<TerminalTabViewModel>? TabDetached;
     public event EventHandler<string>? ShellActionRequested;
     public event EventHandler? TerminalAgentsChanged;
+    public event EventHandler<(AgentChatTabViewModel Chat, AgentHookFacts Facts)>? ChatRunEvent;
     public event EventHandler<string>? TerminalFileOpenRequested;
     public event EventHandler<(DocumentWorkspaceTabViewModel TargetPane, FileTreeNode FileNode, WorkspaceSplitOrientation Orientation)>? DocumentFileDropRequested;
     public event EventHandler<(string BotId, string WorkingDirectory)>? BotWorkingDirectoryChanged;
@@ -622,6 +623,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         {
             ProjectId = effectiveProjectId
         };
+        chat.RunEvent += (_, facts) => ChatRunEvent?.Invoke(this, (chat, facts));
         if (!string.IsNullOrWhiteSpace(resumeSessionId))
         {
             chat.LoadPreviousSession(resumeSessionId);
@@ -728,6 +730,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         {
             ProjectId = current.ProjectId ?? root.ProjectId
         };
+        chat.RunEvent += (_, facts) => ChatRunEvent?.Invoke(this, (chat, facts));
 
         var pane = focused.OpenInSplitPane(chat, orientation);
         ActiveTab = root;

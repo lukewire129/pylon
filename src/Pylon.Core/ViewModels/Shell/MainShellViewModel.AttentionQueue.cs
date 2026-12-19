@@ -66,6 +66,17 @@ public sealed partial class MainShellViewModel
             return new AttentionQueueOpenResult(AttentionQueueOpenKind.Focused, "입력 대기 항목으로 이동했습니다.");
         }
 
+        var existingChat = OnUiThread(() => Workspace.FindAgentChatForDirectory(path));
+        if (existingChat is not null)
+        {
+            OnUiThread(() =>
+            {
+                ShowQueueChat(worktree, project, existingChat, label);
+                return true;
+            });
+            return new AttentionQueueOpenResult(AttentionQueueOpenKind.Focused, "입력 대기 항목으로 이동했습니다.");
+        }
+
         DaemonSessionInfo? live = null;
         if (OnUiThread(() => Workspace.UsesTerminalDaemon) && !string.IsNullOrWhiteSpace(path))
         {
@@ -145,6 +156,17 @@ public sealed partial class MainShellViewModel
         SelectQueuePlace(worktree, project);
         MarkQueueSeen(worktree, project);
         Workspace.FocusTerminal(tab);
+        StatusMessage = $"입력 대기 항목으로 이동: {label}";
+    }
+
+    private void ShowQueueChat(WorktreeModel? worktree, ProjectModel? project, DocumentWorkspaceTabViewModel chatCard, string label)
+    {
+        var projectId = worktree?.ProjectId ?? project?.Id;
+        var path = worktree?.Path ?? project?.RootPath ?? string.Empty;
+        Workspace.SwitchProjectScope(projectId, worktree?.Id);
+        SelectQueuePlace(worktree, project);
+        MarkQueueSeen(worktree, project);
+        Workspace.OpenOrFocusAgentChat(path, chatCard.Document.Title, projectId, label, returnToWorkspace: true);
         StatusMessage = $"입력 대기 항목으로 이동: {label}";
     }
 
