@@ -116,7 +116,11 @@ public partial class MainWindow : FluentWindow
                 System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
         _viewModel.PickAgentForScratch = () =>
         {
-            var dialog = new AgentPickerDialogWindow(this);
+            var dialog = new AgentPickerDialogWindow(
+                this,
+                _viewModel.ListScratchAgentChoices(),
+                "새 낙서장에서 시작할 에이전트를 선택하세요.",
+                showRemember: true);
             return dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.SelectedAgentKey)
                 ? (dialog.SelectedAgentKey, dialog.RememberAsDefault)
                 : null;

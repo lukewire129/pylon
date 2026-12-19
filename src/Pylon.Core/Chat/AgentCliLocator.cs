@@ -3,63 +3,175 @@ using Pylon.Core.Services;
 namespace Pylon.Core.Chat;
 
 /// <summary>
-/// agy / grok 실행 파일을 찾는다. GUI 앱의 오래된 PATH를 피하려고 레지스트리 PATH를 먼저 합치고,
-/// PATH 에 없으면 각 CLI 가 기본으로 설치되는 자리를 본다 (grok: ~/.grok/bin, agy: %LOCALAPPDATA%\agy\bin).
+/// Optional roots used when looking up an agent CLI. Tests pass explicit folders so detection
+/// does not depend on the machine PATH or the real user profile.
+/// </summary>
+public sealed record AgentCliSearch(
+    string? PathEnv = null,
+    string? UserProfile = null,
+    string? LocalAppData = null,
+    string? AppData = null)
+{
+    public static AgentCliSearch FromEnvironment() => new(
+        PathEnv: EnvironmentPath.Refresh(),
+        UserProfile: Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        LocalAppData: Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        AppData: Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+}
+
+/// <summary>
+/// Finds installed agent CLIs from real binaries: PATH entries (including Windows npm shims)
+/// and each tool's default install folder. A leftover config directory such as ~/.claude is
+/// not treated as an installation signal.
 /// </summary>
 public static class AgentCliLocator
 {
-    public static string? FindAgy() =>
-        FindOnPath("agy") ?? FirstExisting(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe"));
+    public static readonly string[] SupportedCommands = ["claude", "codex", "agy", "grok", "opencode"];
 
-    public static string? FindGrok()
-    {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return FindOnPath("grok") ?? FirstExisting(
-            Path.Combine(home, ".grok", "bin", "grok.exe"),
-            Path.Combine(home, ".grok", "bin", "grok"));
-    }
+    private static readonly string[] WindowsShimExtensions = [".exe", ".cmd", ".bat", ".ps1", ""];
 
-    /// <summary>Chat 모드에서 고를 수 있게 설치 여부를 확인한다. grok 은 PATH 밖의 기본 설치 자리도 인정한다.</summary>
-    public static bool IsInstalled(string command)
+    public static string? FindAgy(AgentCliSearch? search = null) => Find("agy", search);
+
+    public static string? FindGrok(AgentCliSearch? search = null) => Find("grok", search);
+
+    /// <summary>True when a supported agent CLI binary is present on this PC.</summary>
+    public static bool IsInstalled(string command, AgentCliSearch? search = null) =>
+        Find(command, search) is not null;
+
+    /// <summary>PATH-only lookup used by callers that already handle default install folders.</summary>
+    public static bool IsOnPath(string command, string? pathEnv = null) =>
+        FindOnPath(Normalize(command), pathEnv ?? EnvironmentPath.Refresh()) is not null;
+
+    public static string? Find(string command, AgentCliSearch? search = null)
     {
-        if (PylonPluginInstallerService.IsExecutableOnPath(command))
+        var name = Normalize(command);
+        if (name.Length == 0)
         {
-            return true;
+            return null;
         }
 
-        return command.Trim().ToLowerInvariant() switch
-        {
-            "grok" => FindGrok() is not null,
-            "agy" => FindAgy() is not null,
-            _ => false
-        };
+        var roots = search ?? AgentCliSearch.FromEnvironment();
+        var pathEnv = roots.PathEnv ?? EnvironmentPath.Refresh();
+        return FindOnPath(name, pathEnv) ?? FindInStandardLocations(name, roots);
     }
 
-    private static string? FindOnPath(string name)
+    public static IReadOnlyList<string> ListInstalled(
+        IEnumerable<string>? commands = null,
+        AgentCliSearch? search = null)
     {
-        var pathVar = EnvironmentPath.Refresh();
+        var roots = search ?? AgentCliSearch.FromEnvironment();
+        return (commands ?? SupportedCommands)
+            .Where(command => IsInstalled(command, roots))
+            .Select(Normalize)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static string? FindOnPath(string name, string pathVar)
+    {
+        if (string.IsNullOrWhiteSpace(pathVar))
+        {
+            return null;
+        }
+
         foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
-            foreach (var candidateName in new[] { name + ".exe", name + ".cmd" })
+            var found = FirstExistingInDirectory(dir.Trim().Trim('"'), name);
+            if (found is not null)
             {
-                try
-                {
-                    var candidate = Path.Combine(dir.Trim().Trim('"'), candidateName);
-                    if (File.Exists(candidate))
-                    {
-                        return candidate;
-                    }
-                }
-                catch (ArgumentException)
-                {
-                    // 잘못된 PATH 항목.
-                }
+                return found;
             }
         }
 
         return null;
     }
 
-    private static string? FirstExisting(params string[] paths) => paths.FirstOrDefault(File.Exists);
+    private static string? FindInStandardLocations(string name, AgentCliSearch roots)
+    {
+        var candidates = new List<string>();
+        var home = roots.UserProfile;
+        var localAppData = roots.LocalAppData;
+        var appData = roots.AppData;
+
+        if (!string.IsNullOrWhiteSpace(home))
+        {
+            AddCandidates(candidates, Path.Combine(home, ".local", "bin"), name);
+        }
+
+        if (!string.IsNullOrWhiteSpace(appData))
+        {
+            AddCandidates(candidates, Path.Combine(appData, "npm"), name);
+        }
+
+        switch (name)
+        {
+            case "grok" when !string.IsNullOrWhiteSpace(home):
+                AddCandidates(candidates, Path.Combine(home, ".grok", "bin"), name);
+                break;
+            case "agy" when !string.IsNullOrWhiteSpace(localAppData):
+                AddCandidates(candidates, Path.Combine(localAppData, "agy", "bin"), name);
+                break;
+            case "opencode" when !string.IsNullOrWhiteSpace(home):
+                AddCandidates(candidates, Path.Combine(home, ".opencode", "bin"), name);
+                break;
+        }
+
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private static void AddCandidates(List<string> candidates, string directory, string name)
+    {
+        foreach (var fileName in CandidateFileNames(name))
+        {
+            candidates.Add(Path.Combine(directory, fileName));
+        }
+    }
+
+    private static string? FirstExistingInDirectory(string directory, string name)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return null;
+        }
+
+        try
+        {
+            foreach (var fileName in CandidateFileNames(name))
+            {
+                var candidate = Path.Combine(directory, fileName);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Malformed PATH entry.
+        }
+        catch (IOException)
+        {
+            // Unreadable directory.
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> CandidateFileNames(string name)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var ext in WindowsShimExtensions)
+            {
+                yield return name + ext;
+            }
+
+            yield break;
+        }
+
+        yield return name;
+    }
+
+    private static string Normalize(string? command) =>
+        (command ?? string.Empty).Trim().ToLowerInvariant();
 }

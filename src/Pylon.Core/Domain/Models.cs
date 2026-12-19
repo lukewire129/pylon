@@ -13,6 +13,11 @@ public enum AgentType
 
 public static class AgentTypeMetadata
 {
+    /// <summary>Agents whose 5-hour / 7-day usage can appear in the status bar.</summary>
+    public static readonly string[] QuotaAgentKeys = ["claude", "codex", "agy", "grok"];
+
+    public static List<string> AllQuotaAgentsDisabled() => [.. QuotaAgentKeys];
+
     public static string ToBadgeText(AgentType agentType)
     {
         return agentType switch

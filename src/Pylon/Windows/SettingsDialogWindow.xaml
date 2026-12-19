@@ -246,7 +246,7 @@
                                            FontSize="{StaticResource FontSizeSubtitle}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="설치된 CLI가 상단에 표시되며, 훅 설치 시 열린 터미널이 자동 재시작됩니다."
+                                <TextBlock Text="이 PC에 설치된 에이전트 CLI만 표시되며, 훅 설치 시 열린 터미널이 자동 재시작됩니다."
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            Margin="0,2,0,0" />
@@ -259,7 +259,15 @@
                                 CornerRadius="6"
                                 Padding="12,8"
                                 Margin="0,0,0,18">
-                            <ItemsControl ItemsSource="{Binding PluginStatuses}">
+                            <StackPanel>
+                            <TextBlock Text="{Binding PluginStatusesEmptyText}"
+                                       Visibility="{Binding HasPluginStatuses, Converter={StaticResource InverseBoolToVisibility}}"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       FontSize="{StaticResource FontSizeSmall}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,6" />
+                            <ItemsControl ItemsSource="{Binding PluginStatuses}"
+                                          Visibility="{Binding HasPluginStatuses, Converter={StaticResource BoolToVisibility}}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Grid Margin="0,6">
@@ -325,6 +333,7 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                            </StackPanel>
                         </Border>
 
                         <!-- Section 2: Usage Quota Agents -->
@@ -417,7 +426,7 @@
                                 <ComboBox DockPanel.Dock="Right"
                                           Width="170"
                                           VerticalAlignment="Center"
-                                          ItemsSource="{Binding DefaultAgentOptions}"
+                                          ItemsSource="{Binding VisibleDefaultAgentOptions}"
                                           SelectedItem="{Binding SelectedDefaultAgentOption, Mode=TwoWay}"
                                           DisplayMemberPath="Label"
                                           AutomationProperties.AutomationId="SettingsDefaultAgentComboBox" />
@@ -549,7 +558,7 @@
                                    FontSize="{StaticResource FontSizeSubtitle}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <TextBlock Text="PC 전역 경로(~/.agents, ~/.claude, ~/.codex, ~/.gemini, ~/.config/opencode)에 설치된 스킬을 관리합니다."
+                        <TextBlock Text="이 PC에 설치된 에이전트의 전역 스킬만 표시합니다. 설정 폴더만 남아 있는 에이전트는 제외됩니다."
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    Margin="0,2,0,0" />
@@ -740,7 +749,7 @@
                                    FontSize="{StaticResource FontSizeSubtitle}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <TextBlock Text="Claude, Codex, Antigravity, OpenCode 전역 설정 파일에 등록된 MCP 서버를 관리합니다."
+                        <TextBlock Text="이 PC에 설치된 에이전트의 전역 MCP 서버만 표시합니다. 설정 폴더만 남아 있는 에이전트는 제외됩니다."
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    Margin="0,2,0,0" />

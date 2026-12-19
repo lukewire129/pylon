@@ -122,9 +122,9 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
     public IReadOnlyList<PylonPluginTargetStatus> GetStatus()
     {
         var hookExists = File.Exists(HookScriptPath);
-        var claudeCli = IsExecutableOnPath("claude");
-        var codexCli = IsExecutableOnPath("codex");
-        var agyCli = IsExecutableOnPath("agy");
+        var claudeCli = Pylon.Core.Chat.AgentCliLocator.IsInstalled("claude");
+        var codexCli = Pylon.Core.Chat.AgentCliLocator.IsInstalled("codex");
+        var agyCli = Pylon.Core.Chat.AgentCliLocator.IsInstalled("agy");
 
         var claudeInstalled = hookExists && FileContainsMarker(ClaudeSettingsPath);
         var items = new List<PylonPluginTargetStatus>
@@ -155,44 +155,8 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             .ToList();
     }
 
-    public static bool IsExecutableOnPath(string commandName)
-    {
-        try
-        {
-            var pathEnv = EnvironmentPath.Refresh();
-            if (string.IsNullOrWhiteSpace(pathEnv))
-            {
-                return false;
-            }
-
-            string[] exts = OperatingSystem.IsWindows()
-                ? [".exe", ".cmd", ".bat", ".ps1", ""]
-                : [""];
-
-            foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var trimmed = dir.Trim().Trim('"');
-                if (string.IsNullOrWhiteSpace(trimmed) || !Directory.Exists(trimmed))
-                {
-                    continue;
-                }
-
-                foreach (var ext in exts)
-                {
-                    if (File.Exists(Path.Combine(trimmed, commandName + ext)))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        catch
-        {
-            // Best-effort PATH lookup
-        }
-
-        return false;
-    }
+    public static bool IsExecutableOnPath(string commandName) =>
+        Pylon.Core.Chat.AgentCliLocator.IsOnPath(commandName);
 
     /// <summary>True when the hook script on disk is exactly the one this build writes.</summary>
     public bool IsHookScriptCurrent() =>

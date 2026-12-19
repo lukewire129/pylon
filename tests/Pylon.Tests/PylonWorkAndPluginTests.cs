@@ -566,6 +566,7 @@ trust_level = "trusted"
                 gitService: git,
                 worktreeContextService: contextService,
                 pluginInstaller: installer);
+            shell.IsCliInstalled = _ => true;
 
             // 1. Open terminal on worktree -> initially no context usage
             shell.ResumeWorktreeInTerminal(wt.Id);
