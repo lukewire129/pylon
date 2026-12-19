@@ -577,6 +577,7 @@ static int RunDoctorKeys()
     Console.WriteLine("끝내려면 Esc를 두 번 누르세요.");
     Console.WriteLine();
     Console.WriteLine("  Shift+Enter를 눌렀는데 '누른 키'가 Enter로만 나오면, 이 터미널이 Shift를 넘기지 않는 것입니다.");
+    Console.WriteLine("  Shift+Tab은 에이전트 패인으로 ESC [Z (backtab)를 보냅니다. Tab만 나오면 Shift가 빠진 것입니다.");
     Console.WriteLine("  한글은 글자가 완성된 뒤에 한 줄로 나옵니다.");
     Console.WriteLine();
     Console.WriteLine($"  {PadCells("누른 키", 22)}{PadCells("셸로 보냄", 34)}에이전트로 보냄");
@@ -1230,7 +1231,7 @@ static void PrintUsage()
     Console.WriteLine("  pylon card open --dir left|right|up|down [--agent A | --shell] [--handoff F] [--json]  Open a card beside this one (reuses one already there)");
     Console.WriteLine("  pylon card open --branch <name> [--agent A] [--handoff F]          Make a new worktree and start the agent there");
     Console.WriteLine("  pylon doctor [--report <file>]             Check state file, running Pylon builds, hooks, PATH");
-    Console.WriteLine("  pylon doctor --keys                        Show what each key press sends to a pane (Shift+Enter, Ctrl keys, ...)");
+    Console.WriteLine("  pylon doctor --keys                        Show what each key press sends to a pane (Shift+Enter, Shift+Tab, Ctrl keys, ...)");
     Console.WriteLine("  pylon doctor --clean [--yes]               Also delete old backups, stale logs and orphaned context snapshots");
     Console.WriteLine("  pylon --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");
     Console.WriteLine("  pylon --daemon attach [index|query]        Mirror a running Pylon terminal session");
@@ -1270,7 +1271,11 @@ static string MapConsoleKeyToVt(ConsoleKeyInfo key) => key.Key switch
 {
     ConsoleKey.Enter => "\r",
     ConsoleKey.Backspace => "\x7f",
-    ConsoleKey.Tab => "\t",
+    ConsoleKey.Tab => key.Modifiers.HasFlag(ConsoleModifiers.Shift)
+        && !key.Modifiers.HasFlag(ConsoleModifiers.Control)
+        && !key.Modifiers.HasFlag(ConsoleModifiers.Alt)
+            ? Pylon.Core.Terminal.TerminalKeys.BackTab
+            : "\t",
     ConsoleKey.Escape => "\x1b",
     ConsoleKey.UpArrow => "\x1b[A",
     ConsoleKey.DownArrow => "\x1b[B",

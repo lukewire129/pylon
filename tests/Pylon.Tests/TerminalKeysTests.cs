@@ -113,12 +113,134 @@ public sealed class TerminalKeysTests
     }
 
     [Fact]
+    public void FromKey_MapsTabAndShiftTab()
+    {
+        const ushort tab = 0x09;
+        // Plain Tab stays HT, whether the console gave '\t' or no character.
+        Assert.Equal("\t", TerminalKeys.FromKey(tab, '\t', ctrl: false, shift: false, alt: false, agentActive: true, osBuild: 26100));
+        Assert.Equal("\t", TerminalKeys.FromKey(tab, '\0', ctrl: false, shift: false, alt: false, agentActive: false, osBuild: 26100));
+        // Shift+Tab is backtab for both the shell and an agent TUI; agentActive does not change it.
+        Assert.Equal(TerminalKeys.BackTab, TerminalKeys.FromKey(tab, '\0', ctrl: false, shift: true, alt: false, agentActive: true, osBuild: 26100));
+        Assert.Equal(TerminalKeys.BackTab, TerminalKeys.FromKey(tab, '\t', ctrl: false, shift: true, alt: false, agentActive: false, osBuild: 26100));
+        Assert.Equal("\x1b[Z", TerminalKeys.BackTab);
+        // Hosts that only deliver the character still count as Tab when Shift is set and vk is missing.
+        Assert.Equal(TerminalKeys.BackTab, TerminalKeys.FromKey(0, '\t', ctrl: false, shift: true, alt: false, agentActive: true, osBuild: 26100));
+        Assert.Equal("\t", TerminalKeys.FromKey(0, '\t', ctrl: false, shift: false, alt: false, agentActive: true, osBuild: 26100));
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]   // Ctrl+Tab
+    [InlineData(false, false, true)]   // Alt+Tab
+    [InlineData(true, true, false)]    // Ctrl+Shift+Tab
+    [InlineData(false, true, true)]    // Alt+Shift+Tab
+    [InlineData(true, true, true)]     // Ctrl+Alt+Shift+Tab
+    public void FromKey_TabWithCtrlOrAlt_StaysPlainTab(bool ctrl, bool shift, bool alt)
+    {
+        Assert.Equal("\t", TerminalKeys.FromKey(0x09, '\0', ctrl, shift, alt, agentActive: true, osBuild: 26100));
+        Assert.Equal("\t", TerminalKeys.FromKey(0x09, '\t', ctrl, shift, alt, agentActive: false, osBuild: 19045));
+    }
+
+    [Fact]
     public void Describe_NamesControlCharacters()
     {
         Assert.Equal("ESC CR", TerminalKeys.Describe(TerminalKeys.EscEnter));
         Assert.Equal("ESC [A", TerminalKeys.Describe("\x1b[A"));
+        Assert.Equal("ESC [Z", TerminalKeys.Describe(TerminalKeys.BackTab));
+        Assert.Equal("TAB", TerminalKeys.Describe("\t"));
         Assert.Equal("^C", TerminalKeys.Describe("\x03"));
         Assert.Equal("(보내지 않음)", TerminalKeys.Describe(""));
+    }
+
+    // CSI Z written to ConPTY must reach a VT-input child as backtab, not as plain Tab.
+    // win32-input-mode Shift+Tab is the GUI path; both should land as ESC [ Z for agent TUIs.
+    [Fact]
+    public async Task BackTab_ThroughConPty_ReachesVtChildAsCsiZ()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "pylon-backtab-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var dumpScript = Path.Combine(tempDir, "dump-vt-input.ps1");
+            File.WriteAllText(dumpScript, """
+                $src = @'
+                using System;
+                using System.Runtime.InteropServices;
+                public static class VtDump {
+                  [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n);
+                  [DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+                  [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);
+                  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool ReadFile(IntPtr h, byte[] b, int n, out int r, IntPtr o);
+                }
+                '@
+                Add-Type -TypeDefinition $src
+                $h = [VtDump]::GetStdHandle(-10)
+                [uint32]$mode = 0
+                [void][VtDump]::GetConsoleMode($h, [ref]$mode)
+                # Raw VT input, matching agent TUIs that read stdin as a byte stream.
+                [void][VtDump]::SetConsoleMode($h, 0x0200)
+                [Console]::Out.WriteLine('VTREADY')
+                [Console]::Out.Flush()
+                $buf = New-Object byte[] 32
+                while ($true) {
+                  $read = 0
+                  [void][VtDump]::ReadFile($h, $buf, $buf.Length, [ref]$read, [IntPtr]::Zero)
+                  if ($read -gt 0) {
+                    $hex = -join ($buf[0..($read-1)] | ForEach-Object { $_.ToString('X2') })
+                    [Console]::Out.WriteLine('GOT ' + $hex)
+                    [Console]::Out.Flush()
+                  }
+                }
+                """);
+
+            var output = new System.Text.StringBuilder();
+            using var session = new Pylon.Core.Services.PowerShellSession(new Pylon.Core.Services.PowerShellSessionOptions(
+                tempDir,
+                new Dictionary<string, string>(),
+                StartupCommand: $"& '{dumpScript.Replace("'", "''")}'",
+                InitialCols: 100,
+                InitialRows: 28));
+            session.OutputReceived += (_, chunk) => { lock (output) { output.Append(chunk); } };
+            session.Start();
+
+            string Snapshot() { lock (output) { return output.ToString(); } }
+            async Task<bool> WaitForAsync(string text, int ms)
+            {
+                for (var waited = 0; waited < ms; waited += 100)
+                {
+                    if (Snapshot().Contains(text, StringComparison.Ordinal)) return true;
+                    await Task.Delay(100);
+                }
+                return Snapshot().Contains(text, StringComparison.Ordinal);
+            }
+
+            Assert.True(await WaitForAsync("VTREADY", 15000), "VT dump child did not start:\n" + Snapshot());
+
+            await session.SendInputAsync("\t");
+            Assert.True(await WaitForAsync("GOT 09", 5000), "plain Tab did not arrive as HT:\n" + Snapshot());
+
+            await session.SendInputAsync(TerminalKeys.BackTab);
+            Assert.True(await WaitForAsync("GOT 1B5B5A", 5000), "CSI Z did not arrive as backtab:\n" + Snapshot());
+
+            // GUI xterm.js win32-input-mode: VK_TAB press/release with SHIFT_PRESSED.
+            await session.SendInputAsync("\x1b[9;15;0;1;16;1_\x1b[9;15;0;0;0;1_");
+            var backTabCount = 0;
+            for (var waited = 0; waited < 5000; waited += 100)
+            {
+                backTabCount = Snapshot().Split("GOT 1B5B5A").Length - 1;
+                if (backTabCount >= 2) break;
+                await Task.Delay(100);
+            }
+            Assert.True(backTabCount >= 2, "win32 Shift+Tab did not arrive as backtab:\n" + Snapshot());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
     }
 
     [Fact]

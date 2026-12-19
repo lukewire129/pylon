@@ -11,6 +11,12 @@ public static class TerminalKeys
     public const string EscEnter = "\x1b\r";
 
     /// <summary>
+    /// Backtab (Shift+Tab) in VT: CSI Z. Unlike Enter, Tab and Shift+Tab are distinct in plain VT,
+    /// so ConPTY can deliver this to agent TUIs (agy, Claude Code, Codex) without win32-input-mode.
+    /// </summary>
+    public const string BackTab = "\x1b[Z";
+
+    /// <summary>
     /// A real Shift+Enter key press and release in ConPTY's win32-input-mode form
     /// (CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _). The shell sees the Shift flag, so PSReadLine adds a line.
     /// </summary>
@@ -59,11 +65,18 @@ public static class TerminalKeys
             return EscEnter;
         }
 
+        // Console hosts report Shift+Tab as VK_TAB with Shift set (UnicodeChar is often '\0', not '\t').
+        // Agent TUIs (agy, Claude Code, Codex) cycle execution modes on backtab (CSI Z), not on plain Tab.
+        var isTab = vk == VkTab || ch == '\t';
+        if (isTab)
+        {
+            return shift && !ctrl && !alt ? BackTab : "\t";
+        }
+
         return vk switch
         {
             VkReturn => "\r",
             VkBack => "\x7f",
-            VkTab => "\t",
             VkEscape => "\x1b",
             VkUp => "\x1b[A",
             VkDown => "\x1b[B",
