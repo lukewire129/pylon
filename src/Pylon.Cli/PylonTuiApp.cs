@@ -526,6 +526,12 @@ internal static class PylonTuiApp
                 SessionKey: sessionKey));
 
             var pane = new TerminalPane(title, workingDir, sessionKey, session, buf) { BoardKey = boardKey };
+            if (PylonNestedSessionGuard.IsSelfSessionAttach(sessionKey))
+            {
+                buf.Feed($"\r\n[Pylon] Skipped attaching to current terminal session '{sessionKey}' to prevent a recursive loop.\r\n");
+                return pane;
+            }
+
             session.OutputReceived += (_, chunk) =>
             {
                 if (string.IsNullOrEmpty(chunk)) return;
