@@ -1878,6 +1878,9 @@ public sealed class GitService : IGitService
         }
         finally
         {
+            // Dispose() does not end git.exe. On Windows a live process whose
+            // WorkingDirectory is the inspected folder keeps that directory locked.
+            TryKillProcess(process);
             process?.Dispose();
         }
     }
@@ -1894,8 +1897,10 @@ public sealed class GitService : IGitService
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
-                process.WaitForExit(ProcessKillWaitTimeoutMs);
             }
+
+            // Wait even after a normal exit so the working-directory handle is released.
+            process.WaitForExit(ProcessKillWaitTimeoutMs);
         }
         catch
         {
