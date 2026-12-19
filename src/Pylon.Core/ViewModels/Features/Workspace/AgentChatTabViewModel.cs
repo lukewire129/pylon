@@ -21,6 +21,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     private readonly List<Action<string>> _sinks = new();
     private List<JsonObject> _log;
     private readonly ClaudeUsageTracker _usage = new();
+    private readonly ChatRunStateTranslator _runTranslator;
     private IAgentChatSession? _session;
     private string? _sessionId;
     private string? _permissionMode;
@@ -32,6 +33,9 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     /// Tests set this so a send is recorded in the log without starting the Claude process.
     /// </summary>
     public Action<string>? OutgoingMessageHook { get; set; }
+
+    /// <summary>Tests set this to inject a fake <see cref="IAgentChatSession"/>.</summary>
+    public Func<AgentType, string, IAgentChatSession>? SessionFactory { get; set; }
 
     public string WorkingDirectory { get; }
 
@@ -69,11 +73,15 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         _sessionId = saved.SessionId;
         _permissionMode = ClaudeChatSession.IsValidPermissionMode(saved.PermissionMode) ? saved.PermissionMode : null;
         _model = string.IsNullOrWhiteSpace(saved.Model) ? null : saved.Model;
+        _runTranslator = new ChatRunStateTranslator(Agent, tabKey, _sessionId);
         RebuildUsage();
     }
 
     /// <summary>이 대화에서 쓴 비용 집계가 바뀌었다. 백그라운드 스레드에서 올 수 있다.</summary>
     public event EventHandler? UsageChanged;
+
+    /// <summary>대화 스트림에서 사이드바·입력 대기 큐에 반영할 실행 상태 변화가 생겼다. 백그라운드 스레드에서 올 수 있다.</summary>
+    public event EventHandler<AgentHookFacts>? RunEvent;
 
     public ClaudeUsageSnapshot Usage
     {
@@ -134,6 +142,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             lock (_gate)
             {
                 _turnRunning = false;
+                _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
             }
 
             Publish(new JsonObject { ["type"] = "busy", ["value"] = false });
@@ -158,8 +167,20 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
 
     public string? LastUserText() => ClaudeChatTranscript.LastUserText(SnapshotLog());
 
-    public void RespondPermission(string requestId, bool allow, bool remember) =>
+    public void RespondPermission(string requestId, bool allow, bool remember)
+    {
         _session?.RespondPermission(requestId, allow, remember);
+        AgentHookFacts? facts;
+        lock (_gate)
+        {
+            facts = _runTranslator.OnPermissionResponded(requestId, DateTimeOffset.UtcNow);
+        }
+
+        if (facts is not null)
+        {
+            RunEvent?.Invoke(this, facts);
+        }
+    }
 
     public void Interrupt() => _session?.Interrupt();
 
@@ -264,10 +285,18 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     public void NewConversation()
     {
         _session?.StartNewConversation();
+        AgentHookFacts? facts;
         lock (_gate)
         {
             _sessionId = null;
             _turnRunning = false;
+            _runTranslator.SetSessionId(null);
+            facts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
+        }
+
+        if (facts is not null)
+        {
+            RunEvent?.Invoke(this, facts);
         }
 
         ReplaceLog(new List<JsonObject>());
@@ -311,10 +340,18 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             if (!same)
             {
                 _session?.ResumeFrom(sessionId);
+                AgentHookFacts? endedFacts;
                 lock (_gate)
                 {
                     _sessionId = sessionId;
                     _turnRunning = false;
+                    _runTranslator.SetSessionId(sessionId);
+                    endedFacts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
+                }
+
+                if (endedFacts is not null)
+                {
+                    RunEvent?.Invoke(this, endedFacts);
                 }
 
                 ReplaceLog(new List<JsonObject>());
@@ -331,10 +368,18 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
 
         var events = ClaudeTranscriptReader.ReadEvents(path);
         _session?.ResumeFrom(sessionId);
+        AgentHookFacts? facts;
         lock (_gate)
         {
             _sessionId = sessionId;
             _turnRunning = false;
+            _runTranslator.SetSessionId(sessionId);
+            facts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
+        }
+
+        if (facts is not null)
+        {
+            RunEvent?.Invoke(this, facts);
         }
 
         ReplaceLog(events);
@@ -363,6 +408,18 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     {
         _session?.Dispose();
         _session = null;
+        AgentHookFacts? facts;
+        lock (_gate)
+        {
+            _turnRunning = false;
+            facts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
+        }
+
+        if (facts is not null)
+        {
+            RunEvent?.Invoke(this, facts);
+        }
+
         SaveNow();
     }
 
@@ -372,7 +429,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         {
             if (_session is null)
             {
-                _session = AgentChatAgents.Create(Agent, WorkingDirectory);
+                _session = (SessionFactory ?? AgentChatAgents.Create)(Agent, WorkingDirectory);
                 _session.Restore(_sessionId, _permissionMode, _model);
                 _session.UiEvent += Publish;
             }
@@ -392,6 +449,8 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         var json = evt.ToJsonString();
         Action<string>[] sinks;
         var usageChanged = false;
+        var clearBusyOnProcessEnd = false;
+        AgentHookFacts? runFacts;
         lock (_gate)
         {
             if (type is "turnEnd" or "exited" or "processEnd")
@@ -404,11 +463,17 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             {
                 _turnRunning = false;
             }
+            else if (type == "processEnd")
+            {
+                clearBusyOnProcessEnd = _turnRunning;
+                _turnRunning = false;
+            }
             else if (type == "session" && evt["sessionId"]?.GetValue<string>() is { Length: > 0 } sid)
             {
                 _sessionId = sid;
             }
 
+            runFacts = _runTranslator.TranslateEvent(evt, DateTimeOffset.UtcNow);
             AppendToLog(evt);
             sinks = _sinks.ToArray();
         }
@@ -416,6 +481,15 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         foreach (var sink in sinks)
         {
             sink(json);
+            if (clearBusyOnProcessEnd)
+            {
+                sink("""{"type":"busy","value":false}""");
+            }
+        }
+
+        if (runFacts is not null)
+        {
+            RunEvent?.Invoke(this, runFacts);
         }
 
         if (usageChanged)

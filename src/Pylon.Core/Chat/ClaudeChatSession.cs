@@ -400,6 +400,7 @@ public sealed class ClaudeChatSession : IAgentChatSession
                 StandardOutputEncoding = new UTF8Encoding(false),
                 StandardErrorEncoding = new UTF8Encoding(false)
             };
+            ChatRunStateTranslator.StripPylonHookEnvironment(startInfo);
             foreach (var arg in BuildArguments(SessionId, PermissionMode, Model))
             {
                 startInfo.ArgumentList.Add(arg);

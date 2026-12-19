@@ -314,6 +314,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Sidebar.AgentActivityKillRequested += OnSidebarAgentActivityKillRequested;
         Workspace.ShellActionRequested += OnWorkspaceShellActionRequested;
         Workspace.TerminalAgentsChanged += (_, _) => SyncLiveTerminalAgentsToSidebar();
+        Workspace.ChatRunEvent += OnChatRunEvent;
         Workspace.DocumentFileDropRequested += OnDocumentFileDropRequested;
         Workspace.BotWorkingDirectoryChanged += OnBotWorkingDirectoryChanged;
         Workspace.WorktreeSessionTitleChanged += OnWorktreeSessionTitleChanged;
@@ -3586,6 +3587,27 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         }, CancellationToken.None);
     }
 
+    private void OnChatRunEvent(object? sender, (AgentChatTabViewModel Chat, AgentHookFacts Facts) args)
+    {
+        var (chat, facts) = args;
+        var (worktree, project) = AgentRunRules.ResolveTarget(
+            worktreeId: null,
+            projectId: chat.ProjectId,
+            cwd: chat.WorkingDirectory,
+            _workspaceState.GetAllWorktrees(),
+            _workspaceState.GetAllProjects());
+        if (worktree is not null)
+        {
+            _workspaceState.ApplyAgentHook(worktree.Id, facts);
+            return;
+        }
+
+        if (project is not null)
+        {
+            _workspaceState.ApplyAgentHookToProject(project.Id, facts);
+        }
+    }
+
     private void SyncLiveTerminalAgentsToSidebar()
     {
         var live = new List<(string Key, AgentType AgentType)>();
@@ -3604,6 +3626,22 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             else if (!string.IsNullOrWhiteSpace(tab.ProjectId))
             {
                 live.Add(($"proj:{tab.ProjectId}", agent.Value));
+            }
+        }
+
+        var openChats = Workspace.ListOpenAgentChats();
+        if (openChats.Count > 0)
+        {
+            var projects = _workspaceState.GetAllProjects();
+            var worktrees = _workspaceState.GetAllWorktrees();
+            foreach (var chat in openChats)
+            {
+                var key = AgentActivityBoard.ResolveBoardKeyForDirectory(chat.WorkingDirectory, projects, worktrees)
+                    ?? (!string.IsNullOrWhiteSpace(chat.ProjectId) ? AgentActivityBoard.ProjectKey(chat.ProjectId) : null);
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    live.Add((key, chat.Agent));
+                }
             }
         }
 
@@ -3669,6 +3707,14 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         foreach (var tab in matchingTabs)
         {
             Workspace.CloseTab(tab);
+        }
+
+        var targetPath = !string.IsNullOrWhiteSpace(item.WorktreeId)
+            ? _workspaceState.GetWorktree(item.WorktreeId)?.Path
+            : _workspaceState.GetProject(item.ProjectId)?.RootPath;
+        if (!string.IsNullOrWhiteSpace(targetPath) && Workspace.FindAgentChatForDirectory(targetPath) is { } matchingChatCard)
+        {
+            Workspace.CloseTab(matchingChatCard);
         }
 
         if (!string.IsNullOrWhiteSpace(detachedSessionKey))

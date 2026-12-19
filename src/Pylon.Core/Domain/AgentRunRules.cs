@@ -53,6 +53,7 @@ public static class AgentRunRules
         "claude" or "claude-code" => AgentType.Claude,
         "codex" or "openai-codex" => AgentType.Codex,
         "agy" or "antigravity" or "antigravity-cli" => AgentType.Agy,
+        "grok" or "grok-build" or "grokbuild" => AgentType.Grok,
         "copilot" => AgentType.Copilot,
         _ => null
     };
