@@ -1269,7 +1269,7 @@
   // 링크(data-target)와 코드 복사 버튼은 이벤트 위임으로 처리한다.
   document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[data-target]');
-    if (a) { e.preventDefault(); post({ type: 'openLink', target: a.getAttribute('data-target') }); return; }
+    if (a) { e.preventDefault(); post({ type: 'openLink', target: a.getAttribute('data-target'), ctrl: Boolean(e.ctrlKey || e.metaKey) }); return; }
     var c = e.target.closest && e.target.closest('.copy');
     if (c) {
       var code = c.parentNode.querySelector('pre');

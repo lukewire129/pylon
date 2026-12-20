@@ -10,7 +10,9 @@ public sealed class WebView2EnvironmentProvider
     public static readonly Color AppCanvasBackgroundColor = Color.FromArgb(255, 17, 20, 26);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _browserGate = new(1, 1);
     private CoreWebView2Environment? _environment;
+    private CoreWebView2Environment? _browserEnvironment;
 
     public async Task<CoreWebView2Environment> GetEnvironmentAsync()
     {
@@ -53,6 +55,42 @@ public sealed class WebView2EnvironmentProvider
         }
     }
 
+    /// <summary>
+    /// Separate WebView2 user-data profile for the built-in browser and local HTML/PDF/image viewer,
+    /// isolating cookies, storage, and web content from Pylon's internal terminal/chat/plugin views.
+    /// </summary>
+    public async Task<CoreWebView2Environment> GetBrowserEnvironmentAsync()
+    {
+        if (_browserEnvironment is not null)
+        {
+            return _browserEnvironment;
+        }
+
+        await _browserGate.WaitAsync();
+        try
+        {
+            if (_browserEnvironment is null)
+            {
+                var userDataFolder = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Pylon",
+                    "WebView2Browser");
+                Directory.CreateDirectory(userDataFolder);
+
+                _browserEnvironment = await CoreWebView2Environment.CreateAsync(
+                    browserExecutableFolder: null,
+                    userDataFolder: userDataFolder,
+                    options: null);
+            }
+
+            return _browserEnvironment;
+        }
+        finally
+        {
+            _browserGate.Release();
+        }
+    }
+
     public async Task InitializeWebViewAsync(WebView2 webView, Color? backgroundColor = null)
     {
         webView.DefaultBackgroundColor = backgroundColor ?? App.ThemeAdapter?.CurrentCanvasDrawingColor ?? AppCanvasBackgroundColor;
@@ -63,5 +101,18 @@ public sealed class WebView2EnvironmentProvider
         settings.AreDefaultContextMenusEnabled = false;
         settings.IsStatusBarEnabled = false;
         settings.AreDevToolsEnabled = true;
+    }
+
+    public async Task InitializeBrowserWebViewAsync(WebView2 webView, Color? backgroundColor = null)
+    {
+        webView.DefaultBackgroundColor = backgroundColor ?? App.ThemeAdapter?.CurrentCanvasDrawingColor ?? AppCanvasBackgroundColor;
+        var env = await GetBrowserEnvironmentAsync();
+        await webView.EnsureCoreWebView2Async(env);
+
+        var settings = webView.CoreWebView2.Settings;
+        settings.AreDefaultContextMenusEnabled = true;
+        settings.IsStatusBarEnabled = true;
+        settings.AreDevToolsEnabled = true;
+        settings.IsWebMessageEnabled = false;
     }
 }

@@ -444,6 +444,35 @@
                             </DockPanel>
                         </Border>
 
+                        <!-- Section 3b: Web link open mode -->
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,10"
+                                Margin="0,0,0,12">
+                            <DockPanel>
+                                <ComboBox DockPanel.Dock="Right"
+                                          Width="170"
+                                          VerticalAlignment="Center"
+                                          ItemsSource="{Binding WebLinkOpenModeOptions}"
+                                          SelectedItem="{Binding SelectedWebLinkOpenModeOption, Mode=TwoWay}"
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.AutomationId="SettingsWebLinkOpenModeComboBox" />
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="웹 링크 열기"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="터미널(Ctrl+클릭)이나 채팅(클릭)에서 웹 URL을 열 때 Pylon 내장 브라우저와 외부 기본 브라우저 중 선택합니다. 채팅에서 Ctrl+클릭하면 반대 브라우저로 엽니다."
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,3,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <!-- Section 3: Scratch folder -->
                         <Border Background="{DynamicResource AppCanvasBrush}"
                                 BorderBrush="{DynamicResource AppBorderBrush}"

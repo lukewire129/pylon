@@ -1270,6 +1270,73 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         return container;
     }
 
+    public DocumentWorkspaceTabViewModel OpenOrFocusBrowser(
+        string? initialUrl,
+        string? projectId,
+        string? projectName,
+        bool createNewCard = false)
+    {
+        var effectiveProjectId = string.IsNullOrWhiteSpace(projectId) ? ActiveProjectId : projectId.Trim();
+        var effectiveProjectName = string.IsNullOrWhiteSpace(projectName) ? "Workspace" : projectName.Trim();
+        var baseCardKey = $"browser:{(effectiveProjectId ?? effectiveProjectName).ToLowerInvariant()}{AreaKeySuffix(effectiveProjectId)}";
+
+        if (!createNewCard && FindTab<DocumentWorkspaceTabViewModel>(baseCardKey) is { } existing)
+        {
+            var focusedWeb = existing.FocusedPane?.Document as WebBrowserTabViewModel
+                ?? existing.Document as WebBrowserTabViewModel;
+            if (focusedWeb is not null && !focusedWeb.IsLocalFile)
+            {
+                if (!string.IsNullOrWhiteSpace(initialUrl))
+                {
+                    focusedWeb.NavigateTo(initialUrl);
+                }
+            }
+            else
+            {
+                var browserTab = new WebBrowserTabViewModel($"web:{Guid.NewGuid():N}", initialUrl)
+                {
+                    ProjectId = effectiveProjectId
+                };
+                existing.OpenOrReplaceInFocusedPane(browserTab);
+            }
+
+            FocusExistingOrRestoreVisible(existing);
+            TabsChanged?.Invoke(this, EventArgs.Empty);
+            return existing;
+        }
+
+        var cardKey = FindTab<DocumentWorkspaceTabViewModel>(baseCardKey) is null
+            ? baseCardKey
+            : $"{baseCardKey}:{Guid.NewGuid():N}";
+        var innerBrowser = new WebBrowserTabViewModel($"web:{Guid.NewGuid():N}", initialUrl)
+        {
+            ProjectId = effectiveProjectId
+        };
+
+        var container = new DocumentWorkspaceTabViewModel(
+            cardKey,
+            effectiveProjectName,
+            effectiveProjectId,
+            innerBrowser);
+        WireDocumentWorkspace(container);
+        Tabs.Add(container);
+
+        var hasOpenPrimaryTerminal = PrimaryTabs.Any(t =>
+            !ReferenceEquals(t, container) &&
+            t is TerminalTabViewModel);
+        if (hasOpenPrimaryTerminal && !HasSplitTab)
+        {
+            OpenInSplitPane(container, placeOnRight: true, WorkspaceSplitOrientation.Horizontal);
+        }
+        else
+        {
+            ActiveTab = container;
+        }
+
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return container;
+    }
+
     public DocumentWorkspaceTabViewModel OpenFileAsDroppedTile(
         FileTreeNode node,
         string content,
@@ -1303,12 +1370,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         string? readOnlyReason)
     {
         var isMarkdown = string.Equals(node.Extension, ".md", StringComparison.OrdinalIgnoreCase);
-        var key = $"{(isMarkdown ? "md" : "code")}:{node.WorktreeId}:{node.RelativePath}".ToLowerInvariant();
-
         if (isMarkdown)
         {
+            var mdKey = $"md:{node.WorktreeId}:{node.RelativePath}".ToLowerInvariant();
             var mdTab = new MarkdownViewerTabViewModel(
-                key,
+                mdKey,
                 node.Name,
                 node.FullPath,
                 content,
@@ -1322,6 +1388,26 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return mdTab;
         }
 
+        if (!node.IsVirtual && WebBrowserTabViewModel.ClassifyExtension(node.Extension) is { } webKind)
+        {
+            var webKey = $"webfile:{node.WorktreeId}:{node.RelativePath}".ToLowerInvariant();
+            var webTab = new WebBrowserTabViewModel(
+                webKey,
+                node.Name,
+                node.FullPath,
+                node.Extension,
+                webKind,
+                content,
+                node.IsVirtual,
+                _fileSystem,
+                ResolveMappingRootPath(node),
+                isForcedReadOnly,
+                readOnlyReason);
+            webTab.FileSaved += (_, savedPath) => FileSaved?.Invoke(this, savedPath);
+            return webTab;
+        }
+
+        var key = $"code:{node.WorktreeId}:{node.RelativePath}".ToLowerInvariant();
         var codeTab = new CodeViewerTabViewModel(
             key,
             node.Name,
@@ -1334,6 +1420,40 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             readOnlyReason);
         codeTab.FileSaved += (_, savedPath) => FileSaved?.Invoke(this, savedPath);
         return codeTab;
+    }
+
+    private static string? ResolveMappingRootPath(FileTreeNode node)
+    {
+        if (string.IsNullOrWhiteSpace(node.FullPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var full = Path.GetFullPath(node.FullPath);
+            if (!string.IsNullOrWhiteSpace(node.RelativePath))
+            {
+                var normalizedRel = node.RelativePath
+                    .Replace('/', Path.DirectorySeparatorChar)
+                    .TrimStart(Path.DirectorySeparatorChar);
+                var suffix = Path.DirectorySeparatorChar + normalizedRel;
+                if (full.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var candidateRoot = full[..^suffix.Length];
+                    if (Directory.Exists(candidateRoot))
+                    {
+                        return candidateRoot;
+                    }
+                }
+            }
+
+            return Path.GetDirectoryName(full);
+        }
+        catch
+        {
+            return Path.GetDirectoryName(node.FullPath);
+        }
     }
 
     private void WireDocumentWorkspace(DocumentWorkspaceTabViewModel tab)
@@ -1445,6 +1565,42 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return mdTab;
         }
 
+        if (!node.IsVirtual && WebBrowserTabViewModel.ClassifyExtension(node.Extension) is { } webKind)
+        {
+            var webKey = $"webfile:{node.WorktreeId}:{node.RelativePath}".ToLowerInvariant();
+            if (FindTab<WebBrowserTabViewModel>(webKey) is { } existingWeb)
+            {
+                if (existingWeb.SupportsCodeEditing)
+                {
+                    existingWeb.ReloadFromDiskContent(content, isForcedReadOnly, readOnlyReason);
+                }
+                else
+                {
+                    existingWeb.NotifyExternalFileChanged();
+                }
+
+                ActiveTab = existingWeb;
+                return existingWeb;
+            }
+
+            var webTab = new WebBrowserTabViewModel(
+                webKey,
+                node.Name,
+                node.FullPath,
+                node.Extension,
+                webKind,
+                content,
+                node.IsVirtual,
+                _fileSystem,
+                ResolveMappingRootPath(node),
+                isForcedReadOnly,
+                readOnlyReason);
+            webTab.FileSaved += (_, savedPath) => FileSaved?.Invoke(this, savedPath);
+            webTab.IsPreview = true;
+            InsertOrReplacePreviewDocumentTab(webTab);
+            return webTab;
+        }
+
         if (FindTab<CodeViewerTabViewModel>(key) is { } existingCode)
         {
             existingCode.ReloadFromDiskContent(content, isForcedReadOnly, readOnlyReason);
@@ -1474,7 +1630,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             t.IsPreview &&
             !ReferenceEquals(t, SplitTab) &&
             ((t is CodeViewerTabViewModel code && !code.IsDirty) ||
-             (t is MarkdownViewerTabViewModel md && !md.IsDirty)));
+             (t is MarkdownViewerTabViewModel md && !md.IsDirty) ||
+             (t is WebBrowserTabViewModel web && !web.IsDirty)));
 
         var replaceIndex = reusable is not null ? Tabs.IndexOf(reusable) : -1;
         if (reusable is not null && replaceIndex >= 0)
@@ -1823,6 +1980,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         {
             CodeViewerTabViewModel { IsVirtual: false } code => code.FilePath,
             MarkdownViewerTabViewModel { IsVirtual: false } md => md.FilePath,
+            WebBrowserTabViewModel { IsLocalFile: true, IsVirtual: false } web => web.FilePath,
             _ => null
         };
 

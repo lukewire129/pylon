@@ -230,9 +230,24 @@ public partial class AgentChatTabView : UserControl
 
                 case "openLink":
                     var target = root.TryGetProperty("target", out var tg) ? tg.GetString() : null;
+                    var isCtrlClick = root.TryGetProperty("ctrl", out var ctrlProp) &&
+                        ctrlProp.ValueKind == JsonValueKind.True;
                     if (!IsExecutableTarget(target))
                     {
-                        Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
+                        if (Adapters.LinkLauncher.ResolveExistingFile(target, _boundVm?.WorkingDirectory) is { } filePath &&
+                            Shell() is { } fileShell)
+                        {
+                            fileShell.OpenFileInPylon(filePath);
+                        }
+                        else if (WebBrowserTabViewModel.TryParseHttpUrl(target, out var httpUrl) &&
+                                 Shell() is { } webShell)
+                        {
+                            webShell.OpenClickedWebLink(httpUrl, invertPreference: isCtrlClick);
+                        }
+                        else
+                        {
+                            Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
+                        }
                     }
 
                     break;
@@ -293,7 +308,8 @@ public partial class AgentChatTabView : UserControl
     }
 
     private MainShellViewModel? Shell() =>
-        (Window.GetWindow(this) as Pylon.Windows.MainWindow)?.ViewModel;
+        (Window.GetWindow(this) as Pylon.Windows.MainWindow)?.ViewModel
+        ?? (Application.Current?.MainWindow as Pylon.Windows.MainWindow)?.ViewModel;
 
     private void PostChatPeers()
     {

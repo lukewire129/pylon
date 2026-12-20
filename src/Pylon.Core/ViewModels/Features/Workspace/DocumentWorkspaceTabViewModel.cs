@@ -18,6 +18,7 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
     [NotifyPropertyChangedFor(nameof(DocumentTitle))]
     [NotifyPropertyChangedFor(nameof(DocumentSubtitle))]
     [NotifyPropertyChangedFor(nameof(IsDocumentDirty))]
+    [NotifyPropertyChangedFor(nameof(IsBrowserDocument))]
     private WorkspaceTabViewModel _document;
 
     [ObservableProperty]
@@ -43,12 +44,14 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
     public string DocumentTitle => Document.Title;
     public string DocumentSubtitle => Document.Subtitle;
     public bool IsChatDocument => Document is AgentChatTabViewModel;
+    public bool IsBrowserDocument => Document is WebBrowserTabViewModel;
     public override AgentType? TabAgentType => Document.TabAgentType;
     public override bool HasTabAgentLogo => Document.HasTabAgentLogo;
     public bool IsDocumentDirty => Document switch
     {
         CodeViewerTabViewModel c => c.IsDirty,
         MarkdownViewerTabViewModel m => m.IsDirty,
+        WebBrowserTabViewModel w => w.IsDirty,
         _ => false
     };
 
@@ -125,6 +128,7 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
         Subtitle = newDocument.Subtitle;
         WireDocumentEvents(newDocument);
         OnPropertyChanged(nameof(IsChatDocument));
+        OnPropertyChanged(nameof(IsBrowserDocument));
         OnPropertyChanged(nameof(TabAgentType));
         OnPropertyChanged(nameof(HasTabAgentLogo));
     }
@@ -454,6 +458,7 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
         if (e.PropertyName is nameof(Title) or nameof(Subtitle)
             or nameof(CodeViewerTabViewModel.IsDirty)
             or nameof(MarkdownViewerTabViewModel.IsDirty)
+            or nameof(WebBrowserTabViewModel.IsDirty)
             or nameof(TabAgentType)
             or nameof(HasTabAgentLogo))
         {

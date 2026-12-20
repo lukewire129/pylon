@@ -128,6 +128,21 @@
                             </StackPanel>
                         </ui:Button>
 
+                        <ui:Button x:Name="OpenBrowserTileButton"
+                                   Command="{Binding OpenBrowserTileCommand}"
+                                   Appearance="Transparent"
+                                   MinHeight="26"
+                                   Padding="6,3"
+                                   Margin="0,0,4,0"
+                                   shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                   ToolTip="내장 브라우저 타일 열기"
+                                   AutomationProperties.AutomationId="TitleBarOpenBrowserButton"
+                                   AutomationProperties.Name="내장 브라우저 열기">
+                            <ui:SymbolIcon Symbol="Globe20"
+                                           FontSize="15"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </ui:Button>
+
                         <ui:Button x:Name="LeftSidebarToggleButton"
                                    Command="{Binding ToggleLeftSidebarCommand}"
                                    Appearance="Transparent"

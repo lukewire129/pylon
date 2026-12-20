@@ -137,6 +137,14 @@ public partial class MainWindow : FluentWindow
                 ? dialog.SelectedAgentKey
                 : null;
         };
+        _viewModel.PickWebLinkOpenTarget = url =>
+        {
+            var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive && window.IsVisible)
+                ?? this;
+            var dialog = new LinkOpenPickerDialogWindow(owner, url);
+            return dialog.ShowDialog() == true ? dialog.SelectedChoice : null;
+        };
+        _viewModel.OpenExternalUrl = url => Adapters.LinkLauncher.Open(url, null);
         if (App.Automations is { } automations)
         {
             // Asked from the automation loop's thread, or from the sidebar menu on this one.

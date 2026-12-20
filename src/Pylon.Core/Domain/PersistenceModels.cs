@@ -46,7 +46,8 @@ public sealed record AppUiState(
     string? DefaultAgent = null,
     List<string>? DisabledQuotaAgents = null,
     int? DaemonOrphanIdleMinutes = null,
-    string? AgentOpenMode = null);
+    string? AgentOpenMode = null,
+    string? WebLinkOpenMode = null);
 
 public sealed record AppPersistedState(
     int SchemaVersion,

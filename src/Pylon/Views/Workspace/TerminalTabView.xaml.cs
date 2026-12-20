@@ -447,15 +447,25 @@ public partial class TerminalTabView : UserControl
 
     private void OpenTerminalLink(string? target)
     {
-        // Ctrl+click: web URLs -> default browser; files -> a Pylon tab; folders -> shell.
+        // Ctrl+click: files -> a Pylon tab; web URLs -> user's browser preference (ask/internal/external); folders -> shell.
         if (_boundVm is not null && Adapters.LinkLauncher.ResolveExistingFile(target, _boundVm.WorkingDirectory) is { } filePath)
         {
             _boundVm.RequestOpenFileInPylon(filePath);
+            return;
         }
-        else
+
+        if (WebBrowserTabViewModel.TryParseHttpUrl(target, out var httpUrl))
         {
-            Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
+            var mainWindow = (Window.GetWindow(this) as Pylon.Windows.MainWindow)
+                ?? (Application.Current?.MainWindow as Pylon.Windows.MainWindow);
+            if (mainWindow?.ViewModel is { } shell)
+            {
+                shell.OpenClickedWebLink(httpUrl);
+                return;
+            }
         }
+
+        Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
     }
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)

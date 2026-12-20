@@ -13,6 +13,7 @@ public enum WorkspaceTabKind
     DocumentWorkspace,
     CodeViewer,
     MarkdownViewer,
+    WebBrowser,
     GitDiff,
     GitHistory,
     AutomationHistory

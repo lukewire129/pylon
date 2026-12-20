@@ -1,0 +1,928 @@
+using System.ComponentModel;
+using System.IO;
+using System.Net;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Pylon.Adapters;
+using Pylon.Core.Domain;
+using Pylon.Core.ViewModels.Features.Workspace;
+
+namespace Pylon.Views.Workspace;
+
+public partial class WebBrowserTabView : UserControl
+{
+    private readonly DispatcherTimer _previewDebounceTimer;
+    private readonly Dictionary<string, string> _mappedHosts = new(StringComparer.OrdinalIgnoreCase);
+    private WebBrowserTabViewModel? _boundVm;
+    private bool _isInitializing;
+    private bool _isWebViewInitialized;
+    private bool _isSyncingEditorText;
+    private bool _isDisposed;
+    private bool _isShowingStartPage;
+
+    public WebBrowserTabView()
+    {
+        InitializeComponent();
+        BrowserWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
+
+        _previewDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(220)
+        };
+        _previewDebounceTimer.Tick += OnPreviewDebounceTick;
+
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+        DataContextChanged += OnDataContextChanged;
+    }
+
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        AttachViewModel(DataContext as WebBrowserTabViewModel);
+        if (App.ThemeService is not null)
+        {
+            App.ThemeService.ThemeChanged -= OnThemeChanged;
+            App.ThemeService.ThemeChanged += OnThemeChanged;
+        }
+
+        SyncEditorFromViewModel();
+        ApplyViewModeLayout();
+        ApplyEditorTheme();
+
+        if (!_isWebViewInitialized)
+        {
+            if (_isInitializing)
+            {
+                return;
+            }
+
+            _isInitializing = true;
+            try
+            {
+                await App.WebViewEnvironment.InitializeBrowserWebViewAsync(BrowserWebView, GetCurrentCanvasColor());
+                if (_isDisposed || BrowserWebView.CoreWebView2 is null)
+                {
+                    return;
+                }
+
+                var core = BrowserWebView.CoreWebView2;
+                core.NavigationStarting += OnNavigationStarting;
+                core.NavigationCompleted += OnNavigationCompleted;
+                core.SourceChanged += OnSourceChanged;
+                core.HistoryChanged += OnHistoryChanged;
+                core.DocumentTitleChanged += OnDocumentTitleChanged;
+                core.NewWindowRequested += OnNewWindowRequested;
+                _isWebViewInitialized = true;
+            }
+            catch
+            {
+                return;
+            }
+            finally
+            {
+                _isInitializing = false;
+            }
+        }
+
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        LoadInitialContent();
+
+        if (_boundVm is { ShowAddressBar: true } vm && string.IsNullOrWhiteSpace(vm.CurrentUrl))
+        {
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (!_isDisposed && AddressBarTextBox.IsVisible)
+                {
+                    AddressBarTextBox.Focus();
+                    AddressBarTextBox.SelectAll();
+                }
+            }, DispatcherPriority.Input);
+        }
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        _isDisposed = true;
+        _previewDebounceTimer.Stop();
+        _previewDebounceTimer.Tick -= OnPreviewDebounceTick;
+        DetachViewModel();
+
+        if (App.ThemeService is not null)
+        {
+            App.ThemeService.ThemeChanged -= OnThemeChanged;
+        }
+
+        try
+        {
+            if (BrowserWebView.CoreWebView2 is { } core)
+            {
+                core.NavigationStarting -= OnNavigationStarting;
+                core.NavigationCompleted -= OnNavigationCompleted;
+                core.SourceChanged -= OnSourceChanged;
+                core.HistoryChanged -= OnHistoryChanged;
+                core.DocumentTitleChanged -= OnDocumentTitleChanged;
+                core.NewWindowRequested -= OnNewWindowRequested;
+            }
+
+            BrowserWebView.Dispose();
+        }
+        catch
+        {
+            // Ignore shutdown disposal races.
+        }
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        AttachViewModel(e.NewValue as WebBrowserTabViewModel);
+        SyncEditorFromViewModel();
+        ApplyViewModeLayout();
+        ApplyEditorTheme();
+
+        if (_isWebViewInitialized)
+        {
+            LoadInitialContent();
+        }
+    }
+
+    private void AttachViewModel(WebBrowserTabViewModel? vm)
+    {
+        if (ReferenceEquals(_boundVm, vm))
+        {
+            return;
+        }
+
+        DetachViewModel();
+        _boundVm = vm;
+        if (_boundVm is not null)
+        {
+            _boundVm.PropertyChanged += OnViewModelPropertyChanged;
+            _boundVm.NavigateRequested += OnNavigateRequested;
+            _boundVm.GoBackRequested += OnGoBackRequested;
+            _boundVm.GoForwardRequested += OnGoForwardRequested;
+            _boundVm.ReloadRequested += OnReloadRequested;
+            _boundVm.OpenDevToolsRequested += OnOpenDevToolsRequested;
+            _boundVm.OpenExternalRequested += OnOpenExternalRequested;
+            _boundVm.SourcePreviewUpdated += OnSourcePreviewUpdated;
+        }
+    }
+
+    private void DetachViewModel()
+    {
+        if (_boundVm is not null)
+        {
+            _boundVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _boundVm.NavigateRequested -= OnNavigateRequested;
+            _boundVm.GoBackRequested -= OnGoBackRequested;
+            _boundVm.GoForwardRequested -= OnGoForwardRequested;
+            _boundVm.ReloadRequested -= OnReloadRequested;
+            _boundVm.OpenDevToolsRequested -= OnOpenDevToolsRequested;
+            _boundVm.OpenExternalRequested -= OnOpenExternalRequested;
+            _boundVm.SourcePreviewUpdated -= OnSourcePreviewUpdated;
+            _boundVm = null;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(WebBrowserTabViewModel.ViewMode))
+        {
+            Dispatcher.Invoke(() =>
+            {
+                ApplyViewModeLayout();
+                if (_boundVm?.ShowPreview == true)
+                {
+                    RefreshLocalPreview(forceReload: false);
+                }
+
+                if (_boundVm?.ShowEditor == true)
+                {
+                    SourceEditor.Focus();
+                }
+            });
+            return;
+        }
+
+        if (e.PropertyName == nameof(WebBrowserTabViewModel.SourceContent))
+        {
+            Dispatcher.Invoke(SyncEditorFromViewModel);
+        }
+    }
+
+    private void OnNavigateRequested(object? sender, string target)
+    {
+        Dispatcher.Invoke(() => NavigateTarget(target));
+    }
+
+    private void OnGoBackRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            if (!_isDisposed && BrowserWebView.CoreWebView2 is { CanGoBack: true } core)
+            {
+                core.GoBack();
+            }
+        });
+    }
+
+    private void OnGoForwardRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            if (!_isDisposed && BrowserWebView.CoreWebView2 is { CanGoForward: true } core)
+            {
+                core.GoForward();
+            }
+        });
+    }
+
+    private void OnReloadRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            if (_isDisposed || BrowserWebView.CoreWebView2 is null || _boundVm is null)
+            {
+                return;
+            }
+
+            if (_boundVm.IsLocalFile)
+            {
+                RefreshLocalPreview(forceReload: true);
+            }
+            else if (!_isShowingStartPage)
+            {
+                BrowserWebView.CoreWebView2.Reload();
+            }
+        });
+    }
+
+    private void OnOpenDevToolsRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            if (!_isDisposed && BrowserWebView.CoreWebView2 is { } core)
+            {
+                core.OpenDevToolsWindow();
+            }
+        });
+    }
+
+    private void OnOpenExternalRequested(object? sender, string target)
+    {
+        Dispatcher.Invoke(() => LinkLauncher.Open(target, null));
+    }
+
+    private void OnSourcePreviewUpdated(object? sender, EventArgs e)
+    {
+        if (_isDisposed || _boundVm?.ShowPreview != true)
+        {
+            return;
+        }
+
+        _previewDebounceTimer.Stop();
+        _previewDebounceTimer.Start();
+    }
+
+    private void OnPreviewDebounceTick(object? sender, EventArgs e)
+    {
+        _previewDebounceTimer.Stop();
+        if (_isDisposed || _boundVm is null || !_boundVm.ShowPreview)
+        {
+            return;
+        }
+
+        RefreshLocalPreview(forceReload: false);
+    }
+
+    private void OnSourceEditorTextChanged(object? sender, EventArgs e)
+    {
+        if (_isSyncingEditorText || _boundVm is null || _boundVm.IsReadOnly)
+        {
+            return;
+        }
+
+        if (!string.Equals(_boundVm.SourceContent, SourceEditor.Text, StringComparison.Ordinal))
+        {
+            _boundVm.SourceContent = SourceEditor.Text;
+        }
+    }
+
+    private void OnSourceEditorPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            if (_boundVm is not null)
+            {
+                _ = _boundVm.SaveAsync();
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void OnAddressBarKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && _boundVm is not null)
+        {
+            _boundVm.NavigateAddressBar();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && _boundVm is not null)
+        {
+            _boundVm.AddressBarText = _boundVm.CurrentUrl;
+            BrowserWebView.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private void OnAddressBarGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        AddressBarTextBox.SelectAll();
+    }
+
+    private void OnAddressBarPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!AddressBarTextBox.IsKeyboardFocusWithin)
+        {
+            AddressBarTextBox.Focus();
+            AddressBarTextBox.SelectAll();
+            e.Handled = true;
+        }
+    }
+
+    private void OnThemeChanged(object? sender, AppThemeMode mode)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        Dispatcher.Invoke(() =>
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            ApplyEditorTheme();
+            BrowserWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
+            if (_isWebViewInitialized && _boundVm is not null)
+            {
+                if (_isShowingStartPage)
+                {
+                    NavigateToStartPage();
+                }
+                else if (_boundVm.ContentKind == WebBrowserContentKind.Image)
+                {
+                    RefreshLocalPreview(forceReload: false);
+                }
+            }
+        });
+    }
+
+    private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (_isDisposed || _boundVm is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(e.Uri) && !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
+        {
+            _isShowingStartPage = false;
+        }
+
+        PushNavigationState(isNavigating: true);
+    }
+
+    private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        PushNavigationState(isNavigating: false);
+    }
+
+    private void OnSourceChanged(object? sender, CoreWebView2SourceChangedEventArgs e)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        PushNavigationState(isNavigating: _boundVm?.IsNavigating ?? false);
+    }
+
+    private void OnHistoryChanged(object? sender, object e)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        PushNavigationState(isNavigating: _boundVm?.IsNavigating ?? false);
+    }
+
+    private void OnDocumentTitleChanged(object? sender, object e)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        PushNavigationState(isNavigating: _boundVm?.IsNavigating ?? false);
+    }
+
+    private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        e.Handled = true;
+        if (_isDisposed || BrowserWebView.CoreWebView2 is null || string.IsNullOrWhiteSpace(e.Uri))
+        {
+            return;
+        }
+
+        if (WebBrowserTabViewModel.TryParseHttpUrl(e.Uri, out var httpUrl))
+        {
+            BrowserWebView.CoreWebView2.Navigate(httpUrl);
+        }
+    }
+
+    private void PushNavigationState(bool isNavigating)
+    {
+        if (_isDisposed || _boundVm is null || BrowserWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        var core = BrowserWebView.CoreWebView2;
+        var source = _isShowingStartPage ? string.Empty : core.Source;
+        var title = _isShowingStartPage ? string.Empty : core.DocumentTitle;
+        _boundVm.OnNavigationStateChanged(source, title, core.CanGoBack, core.CanGoForward, isNavigating);
+    }
+
+    private void LoadInitialContent()
+    {
+        if (_isDisposed || _boundVm is null || BrowserWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        if (_boundVm.IsLocalFile)
+        {
+            RefreshLocalPreview(forceReload: true);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_boundVm.CurrentUrl))
+        {
+            NavigateToStartPage();
+            return;
+        }
+
+        NavigateTarget(_boundVm.CurrentUrl);
+    }
+
+    private void NavigateTarget(string target)
+    {
+        if (_isDisposed || BrowserWebView.CoreWebView2 is null || string.IsNullOrWhiteSpace(target))
+        {
+            return;
+        }
+
+        if (File.Exists(target))
+        {
+            var ext = Path.GetExtension(target);
+            var virtualUrl = EnsureVirtualHostUrl(target, Path.GetDirectoryName(target));
+            _isShowingStartPage = false;
+            if (WebBrowserTabViewModel.ClassifyExtension(ext) == WebBrowserContentKind.Image)
+            {
+                BrowserWebView.NavigateToString(BuildImageViewerHtml(virtualUrl, Path.GetFileName(target), CurrentTheme()));
+            }
+            else
+            {
+                BrowserWebView.CoreWebView2.Navigate(virtualUrl);
+            }
+            return;
+        }
+
+        if (Uri.TryCreate(target, UriKind.Absolute, out var uri) &&
+            (uri.Scheme is "http" or "https" or "about"))
+        {
+            _isShowingStartPage = false;
+            BrowserWebView.CoreWebView2.Navigate(uri.AbsoluteUri);
+        }
+    }
+
+    private void RefreshLocalPreview(bool forceReload)
+    {
+        if (_isDisposed || _boundVm is null || !_boundVm.IsLocalFile || string.IsNullOrWhiteSpace(_boundVm.FilePath) || BrowserWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        var filePath = _boundVm.FilePath;
+        if (!File.Exists(filePath))
+        {
+            _isShowingStartPage = false;
+            BrowserWebView.NavigateToString(BuildErrorHtml("파일을 찾을 수 없습니다.", filePath, CurrentTheme()));
+            return;
+        }
+
+        var virtualUrl = EnsureVirtualHostUrl(filePath, _boundVm.MappingRootPath);
+        _isShowingStartPage = false;
+
+        switch (_boundVm.ContentKind)
+        {
+            case WebBrowserContentKind.Html:
+                if (_boundVm.IsDirty)
+                {
+                    var baseHref = GetBaseDirectoryHref(virtualUrl);
+                    var htmlWithBase = WebBrowserTabViewModel.InjectBaseHref(_boundVm.SourceContent, baseHref);
+                    BrowserWebView.NavigateToString(htmlWithBase);
+                }
+                else
+                {
+                    var targetUrl = forceReload ? AppendCacheBuster(virtualUrl) : virtualUrl;
+                    BrowserWebView.CoreWebView2.Navigate(targetUrl);
+                }
+                break;
+
+            case WebBrowserContentKind.Svg:
+                if (_boundVm.IsDirty)
+                {
+                    BrowserWebView.NavigateToString(BuildInlineSvgViewerHtml(_boundVm.SourceContent, _boundVm.Title, CurrentTheme()));
+                }
+                else
+                {
+                    BrowserWebView.NavigateToString(BuildImageViewerHtml(AppendCacheBuster(virtualUrl), _boundVm.Title, CurrentTheme()));
+                }
+                break;
+
+            case WebBrowserContentKind.Image:
+                BrowserWebView.NavigateToString(BuildImageViewerHtml(AppendCacheBuster(virtualUrl), _boundVm.Title, CurrentTheme()));
+                break;
+
+            case WebBrowserContentKind.Pdf:
+            default:
+                BrowserWebView.CoreWebView2.Navigate(forceReload ? AppendCacheBuster(virtualUrl) : virtualUrl);
+                break;
+        }
+    }
+
+    private string EnsureVirtualHostUrl(string filePath, string? preferredRootFolder)
+    {
+        var url = WebBrowserTabViewModel.BuildVirtualHostUrl(filePath, preferredRootFolder, out var hostName, out var mappedFolder);
+        if (BrowserWebView.CoreWebView2 is { } core)
+        {
+            if (!_mappedHosts.TryGetValue(hostName, out var existingFolder) ||
+                !string.Equals(existingFolder, mappedFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                core.SetVirtualHostNameToFolderMapping(
+                    hostName,
+                    mappedFolder,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                _mappedHosts[hostName] = mappedFolder;
+            }
+        }
+
+        return url;
+    }
+
+    private void NavigateToStartPage()
+    {
+        if (_isDisposed || BrowserWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        _isShowingStartPage = true;
+        BrowserWebView.NavigateToString(BuildStartPageHtml(CurrentTheme()));
+    }
+
+    private void SyncEditorFromViewModel()
+    {
+        if (_boundVm is null || !_boundVm.SupportsCodeEditing)
+        {
+            return;
+        }
+
+        if (string.Equals(SourceEditor.Text, _boundVm.SourceContent, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _isSyncingEditorText = true;
+        SourceEditor.Text = _boundVm.SourceContent;
+        _isSyncingEditorText = false;
+    }
+
+    private void ApplyViewModeLayout()
+    {
+        if (_boundVm is null || !_boundVm.SupportsCodeEditing)
+        {
+            EditorColumn.Width = new GridLength(0);
+            EditorColumn.MinWidth = 0;
+            SplitterColumn.Width = new GridLength(0);
+            PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
+            PreviewColumn.MinWidth = 0;
+            return;
+        }
+
+        switch (_boundVm.ViewMode)
+        {
+            case MarkdownViewMode.Edit:
+                EditorColumn.Width = new GridLength(1, GridUnitType.Star);
+                EditorColumn.MinWidth = 0;
+                SplitterColumn.Width = new GridLength(0);
+                PreviewColumn.Width = new GridLength(0);
+                PreviewColumn.MinWidth = 0;
+                break;
+
+            case MarkdownViewMode.Split:
+                EditorColumn.Width = new GridLength(1, GridUnitType.Star);
+                EditorColumn.MinWidth = 220;
+                SplitterColumn.Width = new GridLength(4);
+                PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
+                PreviewColumn.MinWidth = 220;
+                break;
+
+            default:
+                EditorColumn.Width = new GridLength(0);
+                EditorColumn.MinWidth = 0;
+                SplitterColumn.Width = new GridLength(0);
+                PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
+                PreviewColumn.MinWidth = 0;
+                break;
+        }
+    }
+
+    private void ApplyEditorTheme()
+    {
+        if (_boundVm is null || !_boundVm.SupportsCodeEditing)
+        {
+            return;
+        }
+
+        var mode = CurrentTheme();
+        var syntaxExt = _boundVm.ContentKind == WebBrowserContentKind.Svg ? ".xml" : ".html";
+        WpfThemeAdapter.ApplyAvalonEditorTheme(SourceEditor, syntaxExt, mode);
+    }
+
+    private static string GetBaseDirectoryHref(string virtualUrl)
+    {
+        var lastSlash = virtualUrl.LastIndexOf('/');
+        return lastSlash >= 0 ? virtualUrl[..(lastSlash + 1)] : virtualUrl;
+    }
+
+    private static string AppendCacheBuster(string url)
+    {
+        var sep = url.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+        return $"{url}{sep}_pylon_r={DateTimeOffset.UtcNow.Ticks}";
+    }
+
+    private static AppThemeMode CurrentTheme() => App.ThemeService?.CurrentTheme ?? AppThemeMode.Dark;
+
+    private static System.Drawing.Color GetCurrentCanvasColor() =>
+        App.ThemeAdapter?.CurrentCanvasDrawingColor ?? WpfThemeAdapter.DarkCanvasDrawingColor;
+
+    private static string BuildStartPageHtml(AppThemeMode mode)
+    {
+        var isLight = mode == AppThemeMode.Light;
+        var bg = isLight ? "#F8FAFC" : "#11141A";
+        var surface = isLight ? "#FFFFFF" : "#181C24";
+        var border = isLight ? "#E2E8F0" : "#272D3A";
+        var text = isLight ? "#0F172A" : "#E6EDF3";
+        var muted = isLight ? "#64748B" : "#8B949E";
+        var accent = isLight ? "#0284C7" : "#38BDF8";
+
+        return $$"""
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>Pylon 내장 브라우저</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: {{bg}}; color: {{text}};
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .card {
+    width: min(520px, 90vw);
+    background: {{surface}};
+    border: 1px solid {{border}};
+    border-radius: 12px;
+    padding: 28px 28px 24px;
+  }
+  h1 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
+  p { margin: 0 0 18px; font-size: 13px; color: {{muted}}; line-height: 1.5; }
+  .section-label {
+    font-size: 11px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.04em; color: {{muted}}; margin-bottom: 10px;
+  }
+  .links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  a.quick {
+    display: block; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid {{border}}; background: {{bg}};
+    color: {{text}}; text-decoration: none;
+    font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px;
+    transition: border-color 0.12s ease;
+  }
+  a.quick:hover { border-color: {{accent}}; color: {{accent}}; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Pylon 내장 브라우저</h1>
+    <p>상단 주소창에 로컬 개발 서버 주소(예: <code>localhost:5173</code>), 웹 URL, 또는 로컬 HTML · PDF · 이미지 경로를 입력해 바로 띄울 수 있습니다.</p>
+    <div class="section-label">자주 쓰는 로컬 개발 서버</div>
+    <div class="links">
+      <a class="quick" href="http://localhost:3000">localhost:3000</a>
+      <a class="quick" href="http://localhost:5173">localhost:5173</a>
+      <a class="quick" href="http://localhost:8080">localhost:8080</a>
+      <a class="quick" href="http://127.0.0.1:8000">127.0.0.1:8000</a>
+    </div>
+  </div>
+</body>
+</html>
+""";
+    }
+
+    private static string BuildImageViewerHtml(string imageUrl, string title, AppThemeMode mode)
+    {
+        var isLight = mode == AppThemeMode.Light;
+        var bg = isLight ? "#F1F5F9" : "#0E1117";
+        var checkerA = isLight ? "#E2E8F0" : "#1B202A";
+        var checkerB = isLight ? "#F8FAFC" : "#141820";
+        var badgeBg = isLight ? "rgba(255,255,255,0.9)" : "rgba(24,28,36,0.9)";
+        var border = isLight ? "#CBD5E1" : "#2B3240";
+        var text = isLight ? "#334155" : "#CBD5E1";
+        var safeTitle = WebUtility.HtmlEncode(title);
+        var safeUrl = WebUtility.HtmlEncode(imageUrl);
+
+        return $$"""
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>{{safeTitle}}</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: {{bg}};
+    font-family: "Segoe UI", system-ui, sans-serif;
+    overflow: auto;
+  }
+  .stage {
+    min-width: 100%; min-height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px; box-sizing: border-box;
+  }
+  .frame {
+    display: inline-flex;
+    background-image: linear-gradient(45deg, {{checkerA}} 25%, transparent 25%),
+                      linear-gradient(-45deg, {{checkerA}} 25%, transparent 25%),
+                      linear-gradient(45deg, transparent 75%, {{checkerA}} 75%),
+                      linear-gradient(-45deg, transparent 75%, {{checkerA}} 75%);
+    background-color: {{checkerB}};
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    border: 1px solid {{border}};
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  img {
+    display: block;
+    max-width: calc(100vw - 48px);
+    max-height: calc(100vh - 48px);
+    object-fit: contain;
+    cursor: zoom-in;
+  }
+  body.actual img {
+    max-width: none;
+    max-height: none;
+    cursor: zoom-out;
+  }
+  .meta {
+    position: fixed; right: 12px; bottom: 12px;
+    padding: 4px 10px; border-radius: 6px;
+    background: {{badgeBg}}; border: 1px solid {{border}};
+    color: {{text}}; font-size: 11.5px;
+    font-family: "Cascadia Code", Consolas, monospace;
+    user-select: none;
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="frame">
+      <img id="img" src="{{safeUrl}}" alt="{{safeTitle}}" />
+    </div>
+  </div>
+  <div id="meta" class="meta">로딩 중...</div>
+  <script>
+    const img = document.getElementById('img');
+    const meta = document.getElementById('meta');
+    function updateMeta() {
+      const mode = document.body.classList.contains('actual') ? '100%' : '화면 맞춤';
+      meta.textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' px · ' + mode;
+    }
+    img.addEventListener('load', updateMeta);
+    img.addEventListener('error', () => { meta.textContent = '이미지를 불러올 수 없습니다.'; });
+    img.addEventListener('click', () => {
+      document.body.classList.toggle('actual');
+      updateMeta();
+    });
+  </script>
+</body>
+</html>
+""";
+    }
+
+    private static string BuildInlineSvgViewerHtml(string svgMarkup, string title, AppThemeMode mode)
+    {
+        var isLight = mode == AppThemeMode.Light;
+        var bg = isLight ? "#F1F5F9" : "#0E1117";
+        var border = isLight ? "#CBD5E1" : "#2B3240";
+        var safeTitle = WebUtility.HtmlEncode(title);
+
+        return $$"""
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>{{safeTitle}}</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: {{bg}};
+    display: flex; align-items: center; justify-content: center;
+    overflow: auto;
+  }
+  .wrap {
+    padding: 24px;
+    border: 1px solid {{border}};
+    border-radius: 6px;
+    max-width: calc(100vw - 48px);
+    max-height: calc(100vh - 48px);
+  }
+  .wrap svg { max-width: 100%; max-height: calc(100vh - 96px); display: block; }
+</style>
+</head>
+<body>
+  <div class="wrap">{{svgMarkup}}</div>
+</body>
+</html>
+""";
+    }
+
+    private static string BuildErrorHtml(string heading, string detail, AppThemeMode mode)
+    {
+        var isLight = mode == AppThemeMode.Light;
+        var bg = isLight ? "#F8FAFC" : "#11141A";
+        var text = isLight ? "#0F172A" : "#E6EDF3";
+        var muted = isLight ? "#64748B" : "#8B949E";
+
+        return $$"""
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<style>
+  body {
+    margin: 0; height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    background: {{bg}}; color: {{text}};
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  p { color: {{muted}}; font-size: 13px; max-width: 80vw; word-break: break-all; text-align: center; }
+</style>
+</head>
+<body>
+  <h3>{{WebUtility.HtmlEncode(heading)}}</h3>
+  <p>{{WebUtility.HtmlEncode(detail)}}</p>
+</body>
+</html>
+""";
+    }
+}

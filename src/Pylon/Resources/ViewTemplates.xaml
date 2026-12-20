@@ -51,6 +51,10 @@
         <wsViews:MarkdownViewerTabView />
     </DataTemplate>
 
+    <DataTemplate DataType="{x:Type wsVm:WebBrowserTabViewModel}">
+        <wsViews:WebBrowserTabView />
+    </DataTemplate>
+
     <DataTemplate DataType="{x:Type wsVm:GitDiffTabViewModel}">
         <wsViews:GitDiffTabView />
     </DataTemplate>

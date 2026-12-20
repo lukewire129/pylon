@@ -293,6 +293,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         InitScratch();
         InitAutomations();
         InitAgentOpenMode();
+        InitWebLinkOpenMode();
         InitDaemonSettings();
         InitQuotaAgentOptions();
 
@@ -1781,7 +1782,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 _defaultAgent,
                 GetDisabledQuotaAgentsForPersistence(),
                 _daemonOrphanIdleMinutes,
-                _agentOpenMode);
+                _agentOpenMode,
+                _webLinkOpenMode);
 
             _workspaceState.PersistState(uiState);
         }
@@ -4337,6 +4339,28 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                     mdTab.ReadOnlyReason,
                     () => mdTab.IsDirty,
                     result => mdTab.ReloadFromDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason));
+            }
+            else if (tab is WebBrowserTabViewModel { IsLocalFile: true, FilePath: not null } webTab)
+            {
+                if (webTab.IsDirty)
+                {
+                    continue;
+                }
+
+                if (webTab.SupportsCodeEditing)
+                {
+                    await ReloadFileTabFromDiskAsync(
+                        webTab.FilePath,
+                        webTab.SavedContent,
+                        webTab.IsReadOnly,
+                        webTab.ReadOnlyReason,
+                        () => webTab.IsDirty,
+                        result => webTab.ReloadFromDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason));
+                }
+                else
+                {
+                    _dispatcher.Invoke(webTab.NotifyExternalFileChanged);
+                }
             }
         }
     }
