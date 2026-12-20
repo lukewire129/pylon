@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -9,8 +10,8 @@ using Pylon.Core.Services;
 namespace Pylon.Windows;
 
 /// <summary>
-/// Makes or edits a bot automation without writing its file by hand. What is saved is the same file the bot
-/// would write (<c>automations/&lt;name&gt;.md</c>), so the bot can still read and change it.
+/// Two-pane automation manager and editor for one bot: left side lists the bot's automations,
+/// right side creates a new automation or edits/controls the selected one.
 /// </summary>
 public partial class AutomationEditorDialogWindow : Window
 {
@@ -19,12 +20,26 @@ public partial class AutomationEditorDialogWindow : Window
         public override string ToString() => Label;
     }
 
+    private sealed record AutomationListRow(AutomationInfo Info)
+    {
+        public string Name => Info.Definition.Name;
+        public string Subtitle => Info.StatusText;
+        public string StatusDotKey => !Info.Definition.IsValid ? "error"
+            : Info.IsRunning ? "running"
+            : Info.IsApproved ? "on"
+            : "off";
+    }
+
     private readonly BotAutomationService _automations;
     private readonly ProjectModel _bot;
-    private readonly string? _previousName;
     private readonly CheckBox[] _dayChecks;
     private static readonly DayOfWeek[] DayOrder =
         [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+
+    private AutomationInfo? _selectedInfo;
+    private string? _previousName;
+    private bool _suppressSelectionChange;
+    private bool _anyChange;
 
     private AutomationEditorDialogWindow(Window owner, BotAutomationService automations, ProjectModel bot, AutomationInfo? existing)
     {
@@ -34,48 +49,27 @@ public partial class AutomationEditorDialogWindow : Window
         _automations = automations;
         _bot = bot;
         _dayChecks = [MonCheck, TueCheck, WedCheck, ThuCheck, FriCheck, SatCheck, SunCheck];
-
-        var draft = existing is { Definition.IsValid: true } ? AutomationDraft.From(existing.Definition) : null;
-        _previousName = draft?.Name;
-        TitleText.Text = draft is null ? "새 자동화" : "자동화 편집";
         BotText.Text = $"봇 '{bot.Name}'";
 
-        var choices = new List<WorkspaceChoice> { new(null, "봇 폴더 (기본) — 화면 없이 혼자 실행") };
-        choices.AddRange(automations.Workspaces().Select(p => new WorkspaceChoice(p.RootPath, $"{p.Name} — {p.RootPath}")));
-        if (draft?.Workspace is { } path && !choices.Any(c => c.Path is not null && WorkspacePath.IsSame(c.Path, path)))
+        RefreshList(selectName: existing?.Definition.Name, preserveCreateMode: existing is null);
+        if (existing is null)
         {
-            choices.Add(new WorkspaceChoice(path, $"{path} (등록되지 않은 작업공간)"));
+            EnterCreateMode(focusName: false);
         }
 
-        WorkspaceCombo.ItemsSource = choices;
-        WorkspaceCombo.SelectedItem = draft?.Workspace is { } selected
-            ? choices.First(c => c.Path is not null && WorkspacePath.IsSame(c.Path, selected))
-            : choices[0];
-
-        if (draft is not null)
-        {
-            NameTextBox.Text = draft.Name;
-            PromptTextBox.Text = draft.Prompt;
-            PermissionCombo.SelectedIndex = (int)draft.Permission;
-            TimeoutTextBox.Text = ((int)draft.Timeout.TotalMinutes).ToString(CultureInfo.InvariantCulture);
-            SwitchOnCheck.IsChecked = existing!.IsApproved;
-            LoadSchedule(draft.Schedule);
-        }
-        else
-        {
-            ScheduleKindCombo.SelectedIndex = 2; // 매일
-        }
-
-        UpdateSchedulePanels();
-        UpdateWorkspaceHint();
+        _automations.Changed += OnAutomationsChanged;
+        Closed += (_, _) => _automations.Changed -= OnAutomationsChanged;
         Loaded += (_, _) =>
         {
-            NameTextBox.Focus();
-            NameTextBox.SelectAll();
+            if (_selectedInfo is null)
+            {
+                NameTextBox.Focus();
+                NameTextBox.SelectAll();
+            }
         };
     }
 
-    /// <summary>Shows the editor. True when an automation was saved.</summary>
+    /// <summary>Shows the automation manager popup. True when any automation was saved or changed.</summary>
     public static bool Show(Window? owner, BotAutomationService automations, ProjectModel bot, AutomationInfo? existing = null)
     {
         if (owner is null)
@@ -83,7 +77,417 @@ public partial class AutomationEditorDialogWindow : Window
             return false;
         }
 
-        return new AutomationEditorDialogWindow(owner, automations, bot, existing).ShowDialog() == true;
+        var dialog = new AutomationEditorDialogWindow(owner, automations, bot, existing);
+        dialog.ShowDialog();
+        return dialog._anyChange;
+    }
+
+    private void OnAutomationsChanged()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            var currentName = _selectedInfo?.Definition.Name;
+            RefreshList(selectName: currentName, preserveCreateMode: currentName is null);
+            if (currentName is not null && _selectedInfo is not null)
+            {
+                UpdateExistingActions(_selectedInfo);
+            }
+        });
+    }
+
+    private void RefreshList(string? selectName, bool preserveCreateMode)
+    {
+        IReadOnlyList<AutomationInfo> items;
+        try
+        {
+            items = _automations.List(_bot.RootPath);
+        }
+        catch
+        {
+            items = [];
+        }
+
+        var rows = items.Select(i => new AutomationListRow(i)).ToList();
+        ListHeaderText.Text = rows.Count == 0 ? "자동화 목록" : $"자동화 목록 ({rows.Count})";
+        EmptyListText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        _suppressSelectionChange = true;
+        try
+        {
+            AutomationListBox.ItemsSource = rows;
+            if (!preserveCreateMode && !string.IsNullOrWhiteSpace(selectName))
+            {
+                var match = rows.FirstOrDefault(r => string.Equals(r.Name, selectName, StringComparison.OrdinalIgnoreCase));
+                AutomationListBox.SelectedItem = match;
+                if (match is not null)
+                {
+                    LoadIntoEditor(match.Info);
+                }
+                else
+                {
+                    EnterCreateMode(focusName: false);
+                }
+            }
+            else if (preserveCreateMode)
+            {
+                AutomationListBox.SelectedItem = null;
+            }
+        }
+        finally
+        {
+            _suppressSelectionChange = false;
+        }
+    }
+
+    private void PopulateWorkspaces(string? selectedWorkspacePath)
+    {
+        var choices = new List<WorkspaceChoice> { new(null, "봇 폴더 (기본) — 화면 없이 혼자 실행") };
+        choices.AddRange(_automations.Workspaces().Select(p => new WorkspaceChoice(p.RootPath, $"{p.Name} — {p.RootPath}")));
+        if (selectedWorkspacePath is { } path && !choices.Any(c => c.Path is not null && WorkspacePath.IsSame(c.Path, path)))
+        {
+            choices.Add(new WorkspaceChoice(path, $"{path} (등록되지 않은 작업공간)"));
+        }
+
+        WorkspaceCombo.ItemsSource = choices;
+        WorkspaceCombo.SelectedItem = selectedWorkspacePath is { } selected
+            ? choices.First(c => c.Path is not null && WorkspacePath.IsSame(c.Path, selected))
+            : choices[0];
+    }
+
+    private void EnterCreateMode(bool focusName)
+    {
+        _selectedInfo = null;
+        _previousName = null;
+
+        _suppressSelectionChange = true;
+        try
+        {
+            AutomationListBox.SelectedItem = null;
+        }
+        finally
+        {
+            _suppressSelectionChange = false;
+        }
+
+        TitleText.Text = "새 자동화";
+        ExistingActionsPanel.Visibility = Visibility.Collapsed;
+        InvalidBanner.Visibility = Visibility.Collapsed;
+        FormFieldsPanel.Visibility = Visibility.Visible;
+        SaveButton.IsEnabled = true;
+        SaveButton.Content = "저장";
+
+        NameTextBox.Text = string.Empty;
+        PromptTextBox.Text = string.Empty;
+        PermissionCombo.SelectedIndex = 1;
+        TimeoutTextBox.Text = ((int)AutomationFiles.DefaultTimeout.TotalMinutes).ToString(CultureInfo.InvariantCulture);
+        SwitchOnCheck.IsChecked = true;
+        ScheduleKindCombo.SelectedIndex = 2; // 매일
+        TimeTextBox.Text = "09:00";
+        IntervalTextBox.Text = "30";
+        IntervalUnitCombo.SelectedIndex = 0;
+        foreach (var check in _dayChecks)
+        {
+            check.IsChecked = false;
+        }
+
+        PopulateWorkspaces(null);
+        UpdateSchedulePanels();
+        UpdateWorkspaceHint();
+        ClearMessages();
+
+        if (focusName)
+        {
+            NameTextBox.Focus();
+        }
+    }
+
+    private void LoadIntoEditor(AutomationInfo info)
+    {
+        _selectedInfo = info;
+        ClearMessages();
+
+        if (!info.Definition.IsValid)
+        {
+            _previousName = info.Definition.Name;
+            TitleText.Text = $"오류 · {info.Definition.Name}";
+            ExistingActionsPanel.Visibility = Visibility.Collapsed;
+            InvalidBanner.Visibility = Visibility.Visible;
+            InvalidReasonText.Text = info.Definition.Error ?? "자동화 파일을 읽을 수 없습니다.";
+            FormFieldsPanel.Visibility = Visibility.Collapsed;
+            SaveButton.IsEnabled = false;
+            return;
+        }
+
+        var draft = AutomationDraft.From(info.Definition);
+        _previousName = draft.Name;
+        TitleText.Text = $"자동화 편집 · {draft.Name}";
+        InvalidBanner.Visibility = Visibility.Collapsed;
+        FormFieldsPanel.Visibility = Visibility.Visible;
+        SaveButton.IsEnabled = true;
+        SaveButton.Content = "저장";
+
+        UpdateExistingActions(info);
+
+        NameTextBox.Text = draft.Name;
+        PromptTextBox.Text = draft.Prompt;
+        PermissionCombo.SelectedIndex = (int)draft.Permission;
+        TimeoutTextBox.Text = ((int)draft.Timeout.TotalMinutes).ToString(CultureInfo.InvariantCulture);
+        SwitchOnCheck.IsChecked = info.IsApproved;
+        PopulateWorkspaces(draft.Workspace);
+        LoadSchedule(draft.Schedule);
+        UpdateSchedulePanels();
+        UpdateWorkspaceHint();
+    }
+
+    private void UpdateExistingActions(AutomationInfo info)
+    {
+        if (!info.Definition.IsValid)
+        {
+            ExistingActionsPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ExistingActionsPanel.Visibility = Visibility.Visible;
+        RunNowButton.IsEnabled = !info.IsRunning;
+        RunNowButton.Content = info.IsRunning ? "실행 중…" : "지금 실행";
+        DeferButton.IsEnabled = info.IsApproved && !info.IsRunning && info.Definition.Schedule.Kind != AutomationScheduleKind.Manual;
+        DeferButton.Content = info.IsDeferred ? "미뤄짐…" : "미루기…";
+        MigrateButton.IsEnabled = !info.IsRunning;
+        ToggleApprovedButton.Content = info.IsApproved ? "끄기" : "켜기…";
+    }
+
+    private void OnAutomationSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSelectionChange)
+        {
+            return;
+        }
+
+        if (AutomationListBox.SelectedItem is AutomationListRow row)
+        {
+            LoadIntoEditor(row.Info);
+        }
+    }
+
+    private void OnNewAutomationClick(object sender, RoutedEventArgs e) => EnterCreateMode(focusName: true);
+
+    private void OnRunNowClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedInfo is not { Definition.IsValid: true } info || info.IsRunning)
+        {
+            return;
+        }
+
+        ClearMessages();
+        ShowFeedback($"'{info.Definition.Name}' 실행을 시작했습니다.");
+        _anyChange = true;
+        _ = Task.Run(() => _automations.RunNowAsync(_bot, info.Definition.Name));
+    }
+
+    private void OnDeferClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement anchor ||
+            _selectedInfo is not { Definition.IsValid: true, IsApproved: true, IsRunning: false } info ||
+            info.Definition.Schedule.Kind == AutomationScheduleKind.Manual)
+        {
+            return;
+        }
+
+        var menu = new ContextMenu
+        {
+            PlacementTarget = anchor,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+        };
+
+        void AddOption(string header, Func<DateTimeOffset?> action)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) =>
+            {
+                ClearMessages();
+                var next = action();
+                _anyChange = true;
+                RefreshList(selectName: info.Definition.Name, preserveCreateMode: false);
+                var nextText = next is { } dt ? dt.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture) : "-";
+                ShowFeedback($"'{info.Definition.Name}' 일정을 미뤘습니다. (다음 실행: {nextText})");
+            };
+            menu.Items.Add(item);
+        }
+
+        AddOption("오늘 건너뛰기 (내일부터)", () => _automations.DeferToday(info.Definition));
+        AddOption("이번 회차만 건너뛰기", () => _automations.SkipNext(info.Definition));
+        menu.Items.Add(new Separator());
+        AddOption("1시간 뒤로 미루기", () => _automations.Snooze(info.Definition, TimeSpan.FromHours(1)));
+        AddOption("3시간 뒤로 미루기", () => _automations.Snooze(info.Definition, TimeSpan.FromHours(3)));
+        menu.Items.Add(new Separator());
+        AddOption("3일 미루기", () => _automations.DeferDays(info.Definition, 3));
+        AddOption("1주일 미루기", () => _automations.DeferDays(info.Definition, 7));
+
+        if (info.IsDeferred)
+        {
+            menu.Items.Add(new Separator());
+            var clearItem = new MenuItem { Header = "미루기 해제 (원래 일정대로)" };
+            clearItem.Click += (_, _) =>
+            {
+                ClearMessages();
+                _automations.ClearDeferral(info.Definition);
+                _anyChange = true;
+                RefreshList(selectName: info.Definition.Name, preserveCreateMode: false);
+                ShowFeedback($"'{info.Definition.Name}' 미루기를 해제했습니다.");
+            };
+            menu.Items.Add(clearItem);
+        }
+
+        menu.IsOpen = true;
+    }
+
+    private void OnMigrateClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement anchor || _selectedInfo is not { IsRunning: false } info)
+        {
+            return;
+        }
+
+        var targets = _automations.OtherBots(_bot);
+        var menu = new ContextMenu
+        {
+            PlacementTarget = anchor,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+        };
+
+        if (targets.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "이관할 다른 고정 낙서장이 없습니다", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var target in targets)
+            {
+                var dest = target;
+                var item = new MenuItem { Header = $"'{dest.Name}'(으)로 이관…" };
+                item.Click += (_, _) =>
+                {
+                    if (System.Windows.MessageBox.Show(
+                            this,
+                            $"자동화 '{info.Definition.Name}'과(와) 실행 이력을 '{dest.Name}' 낙서장으로 이관할까요?",
+                            "자동화 이관",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Question,
+                            MessageBoxResult.No) != MessageBoxResult.Yes)
+                    {
+                        return;
+                    }
+
+                    ClearMessages();
+                    var (_, error) = _automations.Move(_bot, info.Definition, dest);
+                    if (error is not null)
+                    {
+                        ShowError(error);
+                        return;
+                    }
+
+                    _anyChange = true;
+                    RefreshList(selectName: null, preserveCreateMode: true);
+                    EnterCreateMode(focusName: false);
+                    ShowFeedback($"'{info.Definition.Name}' 자동화를 '{dest.Name}' 낙서장으로 이관했습니다.");
+                };
+                menu.Items.Add(item);
+            }
+        }
+
+        menu.IsOpen = true;
+    }
+
+    private void OnToggleApprovedClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedInfo is not { Definition.IsValid: true } info)
+        {
+            return;
+        }
+
+        ClearMessages();
+        if (info.IsApproved)
+        {
+            _automations.Disable(info.Definition);
+            SwitchOnCheck.IsChecked = false;
+            ShowFeedback($"'{info.Definition.Name}' 자동화를 껐습니다.");
+            _anyChange = true;
+        }
+        else if (_automations.RequestApproval(_bot, info.Definition))
+        {
+            SwitchOnCheck.IsChecked = true;
+            ShowFeedback($"'{info.Definition.Name}' 자동화를 켰습니다.");
+            _anyChange = true;
+        }
+
+        RefreshList(selectName: info.Definition.Name, preserveCreateMode: false);
+    }
+
+    private void OnDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedInfo is not { } info)
+        {
+            return;
+        }
+
+        if (System.Windows.MessageBox.Show(
+                this,
+                $"자동화 '{info.Definition.Name}'을(를) 지울까요? 지난 실행 기록은 남습니다.",
+                "자동화 삭제",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question,
+                MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        if (_automations.Delete(info.Definition) is { } error)
+        {
+            ShowError(error);
+            return;
+        }
+
+        _anyChange = true;
+        RefreshList(selectName: null, preserveCreateMode: true);
+        EnterCreateMode(focusName: true);
+        ShowFeedback($"'{info.Definition.Name}' 자동화를 삭제했습니다.");
+    }
+
+    private void OnOpenFolderClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            OpenWithShell(Directory.CreateDirectory(AutomationFiles.FolderOf(_bot.RootPath)).FullName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowError($"자동화 폴더를 열지 못했습니다: {ex.Message}");
+        }
+    }
+
+    private void OnOpenSelectedFileClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedInfo is { } info && File.Exists(info.Definition.FilePath))
+        {
+            OpenWithShell(info.Definition.FilePath);
+        }
+    }
+
+    private static void OpenWithShell(string path)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore shell open failures.
+        }
     }
 
     private void LoadSchedule(AutomationSchedule schedule)
@@ -196,7 +600,7 @@ public partial class AutomationEditorDialogWindow : Window
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
-        ErrorText.Visibility = Visibility.Collapsed;
+        ClearMessages();
         if (ReadSchedule() is not { } schedule)
         {
             return;
@@ -230,29 +634,45 @@ public partial class AutomationEditorDialogWindow : Window
         }
 
         var draft = new AutomationDraft(NameTextBox.Text.Trim(), schedule, permission, timeout, workspace, PromptTextBox.Text);
-        var (_, error) = _automations.Save(_bot, draft, _previousName, SwitchOnCheck.IsChecked == true);
-        if (error is not null)
+        var (saved, error) = _automations.Save(_bot, draft, _previousName, SwitchOnCheck.IsChecked == true);
+        if (error is not null || saved is null)
         {
-            ShowError(error);
+            ShowError(error ?? "자동화를 저장하지 못했습니다.");
             return;
         }
 
-        DialogResult = true;
+        _anyChange = true;
+        RefreshList(selectName: saved.Name, preserveCreateMode: false);
+        ShowFeedback($"'{saved.Name}' 자동화를 저장했습니다.");
+    }
+
+    private void ClearMessages()
+    {
+        ErrorText.Visibility = Visibility.Collapsed;
+        FeedbackText.Visibility = Visibility.Collapsed;
     }
 
     private void ShowError(string message)
     {
+        FeedbackText.Visibility = Visibility.Collapsed;
         ErrorText.Text = message;
         ErrorText.Visibility = Visibility.Visible;
     }
 
-    private void OnCancelClick(object sender, RoutedEventArgs e) => DialogResult = false;
+    private void ShowFeedback(string message)
+    {
+        ErrorText.Visibility = Visibility.Collapsed;
+        FeedbackText.Text = message;
+        FeedbackText.Visibility = Visibility.Visible;
+    }
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
-            DialogResult = false;
+            Close();
             e.Handled = true;
         }
     }

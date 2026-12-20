@@ -1,4 +1,10 @@
+using System.Text;
+using Pylon.Core.Domain;
+
 namespace Pylon.Core.Scratch;
+
+/// <summary>A registered Pylon workspace exposed in a scratch pad's harness so the bot can target it in automations.</summary>
+public sealed record ScratchWorkspaceEntry(string Name, string RootPath);
 
 internal static class ScratchTemplates
 {
@@ -15,7 +21,10 @@ internal static class ScratchTemplates
 
         ## 자동화
 
-        사용자가 "매일 9시에 ~해 줘"처럼 정해진 때에 할 일을 부탁하면 `automations/<이름>.md` 파일을 만든다. Pylon이 그 파일을 보고 사용자에게 켤지 물은 뒤, 때가 되면 이 폴더에서 너를 한 번 혼자 실행한다. 그때 사용자는 보고 있지 않다.
+        사용자가 대화에서 자동화를 만들어 달라고 하거나("매일 9시에 ~해 줘", "평일 18시에 <작업공간>에서 ~해 줘"), 기존 자동화를 고치거나 지우거나 목록·실행 결과를 물으면 아래 규칙에 따라 `automations/<이름>.md` 파일을 직접 관리한다.
+        사용자는 사이드바의 낙서 우클릭 → `자동화…` 팝업에서 수기로 만들거나 편집할 수도 있고, 여기서 프롬프트로 바로 요청할 수도 있다.
+
+        ### 파일 형식 (`automations/<이름>.md`)
 
         ```
         ---
@@ -25,16 +34,60 @@ internal static class ScratchTemplates
         그때 할 일을 여기에 적는다. 그때의 너는 지금 대화를 모르니, 필요한 것을 빠짐없이 적는다.
         ```
 
-        - `schedule`: `daily 09:00`, `weekdays 09:00`, `mon,wed,fri 18:30`, `every 30m`, `every 2h`, `manual`(사용자가 직접 실행할 때만)
-        - `permission`: `read`(파일을 고치지 않고 명령도 실행하지 않음), `edit`(이 폴더의 파일을 고칠 수 있음. 적지 않으면 이것), `full`(확인 없이 모든 작업. 사용자가 분명히 요청했을 때만 쓴다)
-        - `timeout`: 한 번에 걸려도 되는 시간. 적지 않으면 `10m`, 가장 길게 `60m`.
-        - `workspace`: 적지 않으면 이 폴더에서 화면 없이 실행한다. 사용자가 특정 작업공간(프로젝트)에서 하라고 하면 그 폴더의 전체 경로를 적는다. 그러면 Pylon이 그 작업공간의 터미널을 열고 에이전트를 시작하는 데까지만 한다. Pylon에 등록된 작업공간이어야 한다.
-        - 파일 이름은 영문 소문자, 숫자, `-`만 쓴다.
-        - 사용자는 봇 메뉴의 "자동화 > 새 자동화…"에서 직접 만들 수도 있다.
-        - 파일을 고치면 사용자가 다시 승인해야 실행된다. 고쳤으면 사용자에게 그렇게 알린다.
-        - 실행 결과는 Pylon이 `.memory/automations/<이름>/`에 남긴다. 사용자가 결과를 물으면 거기서 읽는다.
-        - 고정하지 않은 낙서에서는 자동화가 실행되지 않는다. 사용자에게 먼저 낙서를 고정하라고 알린다.
+        - `schedule`: `daily 09:00`, `weekdays 09:00`, `weekends 10:00`, `mon,wed,fri 18:30`, `every 30m`, `every 2h`, `manual`(사용자가 직접 실행할 때만). 간격은 5분 이상이어야 한다.
+        - `permission`: `read`(파일을 고치지 않고 명령도 실행하지 않음), `edit`(이 폴더 또는 작업공간의 파일을 고칠 수 있음. 적지 않으면 이것), `full`(확인 없이 모든 작업. 사용자가 분명히 요청했을 때만 쓴다).
+        - `timeout`: 한 번에 걸려도 되는 시간. 적지 않으면 `10m`, 1분~60분(`60m`). `workspace`를 쓸 때는 생략한다.
+        - `workspace`: 적지 않으면 이 봇 폴더에서 화면 없이 혼자 실행한다. 사용자가 특정 작업공간(프로젝트)에서 실행하라고 하면 아래 '등록된 작업공간' 목록에서 해당 폴더의 전체 경로를 찾아 적는다. 그러면 Pylon이 정해진 때에 그 작업공간의 터미널을 열고 에이전트를 시작하는 데까지만 한다.
+        - 파일 이름은 영문 소문자, 숫자, `-`만 쓴다(40자 이하, 첫 글자는 영문이나 숫자). 한글 요청이면 의미를 담은 영문 슬러그(예: `daily-summary`, `pr-review`)로 짓는다.
+
+        ### 대화로 처리할 때 지켜야 할 점
+
+        - **생성**: 사용자가 일정·할 일·권한·작업공간을 자연어로 말하면 바로 `automations/<이름>.md`를 작성한다. 본문에는 당시 대화 맥락 없이도 혼자 실행할 수 있게 조건과 출력 형식을 구체적으로 적는다.
+        - **수정 / 삭제**: 사용자가 자동화 수정이나 삭제를 요청하면 해당 `automations/<이름>.md`를 수정하거나 삭제한다.
+        - **승인 안내**: 새 파일을 만들거나 기존 파일을 고치면 Pylon이 사용자에게 승인 여부를 묻는다(자동 실행되지 않는다). 작성·수정 후에는 설정한 이름, 일정, 실행 위치, 권한을 짧게 요약하고 Pylon에서 승인하면 켜진다고 알린다.
+        - **고정 안내**: 고정하지 않은 낙서에서는 자동화가 실행되지 않는다. `.memory/bot.json`의 `pinned`가 `false`이면 먼저 사이드바에서 낙서를 고정하라고 알린다.
+        - **조회 / 결과 확인**: 목록은 `automations/*.md`에서 읽고, 실행 이력과 로그는 `.memory/automations/<이름>/history.jsonl` 및 `.memory/automations/<이름>/*.md`에서 읽는다.
         """;
+
+    public static string BuildAgentInstructions(IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null)
+    {
+        if (workspaces is null || workspaces.Count == 0)
+        {
+            return AgentInstructions;
+        }
+
+        var normalized = new List<ScratchWorkspaceEntry>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in workspaces
+                     .Where(w => !string.IsNullOrWhiteSpace(w.Name) && !string.IsNullOrWhiteSpace(w.RootPath))
+                     .OrderBy(w => w.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var path = WorkspacePath.Normalize(entry.RootPath);
+            if (seen.Add(path))
+            {
+                normalized.Add(new ScratchWorkspaceEntry(entry.Name.Trim(), path));
+            }
+        }
+
+        if (normalized.Count == 0)
+        {
+            return AgentInstructions;
+        }
+
+        var sb = new StringBuilder(AgentInstructions)
+            .AppendLine()
+            .AppendLine()
+            .AppendLine("### 등록된 작업공간 (workspace 항목에 사용)")
+            .AppendLine()
+            .AppendLine("사용자가 아래 이름 중 하나를 언급하면 `workspace:`에 해당 전체 경로를 적는다.")
+            .AppendLine();
+        foreach (var entry in normalized)
+        {
+            sb.Append("- ").Append(entry.Name).Append(": `").Append(entry.RootPath).AppendLine("`");
+        }
+
+        return sb.ToString().TrimEnd();
+    }
 
     public const string DefaultSoul = """
         # SOUL

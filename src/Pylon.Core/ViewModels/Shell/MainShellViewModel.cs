@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
@@ -36,6 +37,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private readonly ILocalApiInfo _localApiInfo;
     private readonly IUiDispatcher _dispatcher;
     private readonly SharedTerminalLayoutSync? _layoutSync;
+    private readonly BotAutomationService? _automationService;
     private readonly IThemeService _themeService;
     private readonly IBotHarnessService _botHarnessService;
     private readonly IFileSystemService _fileSystem;
@@ -229,11 +231,13 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         IAgentExtensionsService? agentExtensionsService = null,
         IWorkspaceFileWatcherService? workspaceFileWatcher = null,
         IDiffService? diffService = null,
-        WorkspaceLayoutStore? sharedLayouts = null)
+        WorkspaceLayoutStore? sharedLayouts = null,
+        BotAutomationService? automationService = null)
     {
         _workspaceState = workspaceState;
         _localApiInfo = localApiInfo;
         _dispatcher = dispatcher;
+        _automationService = automationService;
         _themeService = themeService ?? new ThemeService();
         _botHarnessService = botHarnessService ?? new BotHarnessService();
         _fileSystem = fileSystem ?? new FileSystemService();
@@ -287,6 +291,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Sidebar.BranchCreated += OnBranchCreated;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
         InitScratch();
+        InitAutomations();
         InitAgentOpenMode();
         InitDaemonSettings();
         InitQuotaAgentOptions();
@@ -1738,6 +1743,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         }
 
         _isShuttingDown = true;
+        DisposeAutomations();
         _layoutSync?.Dispose();
         StopPrTrafficRefresh();
         _daemonAgentPollCts.Cancel();
@@ -2000,7 +2006,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         {
             try
             {
-                ScratchFolder.WriteHarness(project.RootPath);
+                RefreshScratchHarness(project.RootPath);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -4179,6 +4185,10 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                     await Inspector.RefreshCurrentTargetQuietlyAsync();
                     await ReloadOpenDiffTabsForRootAsync(currentPath);
                     await ReloadOpenFileTabsForRootAsync(currentPath);
+                    if (ScratchFolder.IsScratch(currentPath))
+                    {
+                        Sidebar.RefreshScratchAutomations();
+                    }
                 }
             }
             catch

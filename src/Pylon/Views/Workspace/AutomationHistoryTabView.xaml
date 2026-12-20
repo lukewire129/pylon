@@ -1,0 +1,471 @@
+<UserControl x:Class="Pylon.Views.Workspace.AutomationHistoryTabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             Background="{DynamicResource AppCanvasBrush}">
+    <UserControl.Resources>
+        <Style x:Key="HistoryStatusDotStyle" TargetType="Ellipse">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="8" />
+            <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="running">
+                    <Setter Property="Fill" Value="{DynamicResource StatusInfoBrush}" />
+                </Trigger>
+                <Trigger Property="Tag" Value="on">
+                    <Setter Property="Fill" Value="{DynamicResource StatusSuccessBrush}" />
+                </Trigger>
+                <Trigger Property="Tag" Value="failed">
+                    <Setter Property="Fill" Value="{DynamicResource StatusDangerBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="OutcomeBadgeBorderStyle" TargetType="Border">
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="7,2" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppBorderStrongBrush}" />
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="succeeded">
+                    <Setter Property="Background" Value="{DynamicResource DiffInsertedBgBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource StatusSuccessBrush}" />
+                </Trigger>
+                <Trigger Property="Tag" Value="terminal">
+                    <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource StatusInfoBrush}" />
+                </Trigger>
+                <Trigger Property="Tag" Value="failed">
+                    <Setter Property="Background" Value="{DynamicResource StatusDangerSubtleBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource StatusDangerBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="OutcomeBadgeTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="succeeded">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                </Trigger>
+                <Trigger Property="Tag" Value="terminal">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
+                </Trigger>
+                <Trigger Property="Tag" Value="failed">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusDangerBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="DayTileButtonStyle" TargetType="Button">
+            <Setter Property="Margin" Value="3" />
+            <Setter Property="MinHeight" Value="58" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Background" Value="{DynamicResource AppElevatedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="TileBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="8,6">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TileBorder" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding StatusKey}" Value="succeeded">
+                    <Setter Property="Background" Value="{DynamicResource DiffInsertedBgBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource StatusSuccessBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKey}" Value="startedinterminal">
+                    <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource StatusInfoBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKey}" Value="failed">
+                    <Setter Property="Background" Value="{DynamicResource StatusDangerSubtleBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource StatusDangerBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKey}" Value="partial">
+                    <Setter Property="Background" Value="{DynamicResource StatusWarningSubtleBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource StatusWarningBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKey}" Value="future">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+                    <Setter Property="Opacity" Value="0.45" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsToday}" Value="True">
+                    <Setter Property="BorderThickness" Value="2" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="DayBadgeTextStyle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}" />
+            <Setter Property="FontSize" Value="{StaticResource FontSizeSmall}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding StatusKey}" Value="succeeded">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKey}" Value="startedinterminal">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKey}" Value="failed">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusDangerBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKey}" Value="partial">
+                    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header Toolbar -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource AppSurfaceBrush}"
+                BorderBrush="{DynamicResource AppBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="16,12">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:Button Content="지금 실행"
+                               Icon="{ui:SymbolIcon Play16}"
+                               Appearance="Primary"
+                               Padding="10,4"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               IsEnabled="{Binding CanRunNow}"
+                               Command="{Binding RunNowCommand}"
+                               Margin="0,0,6,0" />
+                    <ui:Button Content="{Binding DeferButtonText}"
+                               Appearance="Secondary"
+                               Padding="10,4"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               IsEnabled="{Binding CanDefer}"
+                               Click="OnDeferClick"
+                               Margin="0,0,6,0" />
+                    <ui:Button Content="이관…"
+                               Appearance="Secondary"
+                               Padding="10,4"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               IsEnabled="{Binding CanMigrate}"
+                               Click="OnMigrateClick"
+                               Margin="0,0,6,0" />
+                    <ui:Button Content="편집…"
+                               Icon="{ui:SymbolIcon Edit20}"
+                               Appearance="Secondary"
+                               Padding="10,4"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Command="{Binding EditAutomationCommand}"
+                               Margin="0,0,6,0" />
+                    <ui:Button Content="새로고침"
+                               Icon="{ui:SymbolIcon ArrowClockwise16}"
+                               Appearance="Secondary"
+                               Padding="10,4"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Command="{Binding RefreshCommand}" />
+                </StackPanel>
+
+                <StackPanel VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Style="{StaticResource HistoryStatusDotStyle}"
+                                 Tag="{Binding StatusDotKey}"
+                                 Margin="0,0,8,0"
+                                 VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding AutomationName}"
+                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                   FontSize="{StaticResource FontSizeSubtitle}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding StatusText}"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Margin="10,0,0,0"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,4,0,0"
+                               TextTrimming="CharacterEllipsis">
+                        <Run Text="{Binding ScheduleText, Mode=OneWay}" />
+                        <Run Text=" · " />
+                        <Run Text="{Binding PlaceText, Mode=OneWay}" />
+                    </TextBlock>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Main Scrollable Content -->
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="20,16,20,20">
+            <ScrollViewer.Resources>
+                <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+            </ScrollViewer.Resources>
+
+            <StackPanel MaxWidth="820" HorizontalAlignment="Stretch">
+                <!-- Error Banner if file is invalid/deleted -->
+                <Border Visibility="{Binding ErrorMessage, Converter={StaticResource StringToVisibility}}"
+                        Background="{DynamicResource StatusDangerSubtleBrush}"
+                        BorderBrush="{DynamicResource StatusDangerBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="12,10"
+                        Margin="0,0,0,14">
+                    <TextBlock Text="{Binding ErrorMessage}"
+                               TextWrapping="Wrap"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Foreground="{DynamicResource StatusDangerBrush}" />
+                </Border>
+
+                <!-- 4-Week Navigation & Legend -->
+                <DockPanel Margin="0,0,0,10">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource StatusSuccessBrush}" Margin="0,0,4,0" VerticalAlignment="Center" />
+                        <TextBlock Text="성공" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,10,0" />
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource StatusWarningBrush}" Margin="0,0,4,0" VerticalAlignment="Center" />
+                        <TextBlock Text="일부 실패" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,10,0" />
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource StatusDangerBrush}" Margin="0,0,4,0" VerticalAlignment="Center" />
+                        <TextBlock Text="실패" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,10,0" />
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource StatusInfoBrush}" Margin="0,0,4,0" VerticalAlignment="Center" />
+                        <TextBlock Text="터미널" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,10,0" />
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource TextMutedBrush}" Margin="0,0,4,0" VerticalAlignment="Center" />
+                        <TextBlock Text="미실행" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:Button Content="이전 4주"
+                                   Icon="{ui:SymbolIcon ChevronLeft16}"
+                                   Appearance="Secondary"
+                                   Padding="8,4"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Command="{Binding PreviousFourWeeksCommand}" />
+                        <TextBlock Text="{Binding RangeLabel}"
+                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="12,0" />
+                        <ui:Button Content="다음 4주"
+                                   Icon="{ui:SymbolIcon ChevronRight16}"
+                                   Appearance="Secondary"
+                                   Padding="8,4"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   IsEnabled="{Binding CanGoNext}"
+                                   Command="{Binding NextFourWeeksCommand}" />
+                        <ui:Button Content="최근 4주"
+                                   Appearance="Secondary"
+                                   Padding="8,4"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   Visibility="{Binding CanGoNext, Converter={StaticResource BoolToVisibility}}"
+                                   Command="{Binding JumpToCurrentCommand}"
+                                   Margin="6,0,0,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- 4-Week Summary Line -->
+                <TextBlock Text="{Binding SummaryText}"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           Margin="2,0,0,10" />
+
+                <!-- 4-Week (4x7) Calendar Grid -->
+                <Border Background="{DynamicResource AppSurfaceBrush}"
+                        BorderBrush="{DynamicResource AppBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12,10,12,12">
+                    <StackPanel>
+                        <!-- Day-of-week header -->
+                        <UniformGrid Columns="7" Margin="0,0,0,6">
+                            <TextBlock Text="월" HorizontalAlignment="Center" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="화" HorizontalAlignment="Center" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="수" HorizontalAlignment="Center" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="목" HorizontalAlignment="Center" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="금" HorizontalAlignment="Center" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="토" HorizontalAlignment="Center" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock Text="일" HorizontalAlignment="Center" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                        </UniformGrid>
+
+                        <ItemsControl ItemsSource="{Binding Days}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="7" Rows="4" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource DayTileButtonStyle}"
+                                            Command="{Binding DataContext.SelectDayCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            ToolTip="{Binding TooltipText}"
+                                            AutomationProperties.Name="{Binding DateText}">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="*" />
+                                            </Grid.RowDefinitions>
+                                            <DockPanel Grid.Row="0">
+                                                <Border DockPanel.Dock="Right"
+                                                        Width="5"
+                                                        Height="5"
+                                                        CornerRadius="3"
+                                                        Background="{DynamicResource AccentPrimaryBrush}"
+                                                        Visibility="{Binding IsToday, Converter={StaticResource BoolToVisibility}}"
+                                                        VerticalAlignment="Center"
+                                                        ToolTip="오늘" />
+                                                <TextBlock Text="{Binding DayLabel}"
+                                                           FontFamily="{DynamicResource MonoFontFamily}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </DockPanel>
+                                            <TextBlock Grid.Row="1"
+                                                       Text="{Binding SummaryBadgeText}"
+                                                       Style="{StaticResource DayBadgeTextStyle}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,4,0,0" />
+                                            <Border Grid.Row="1"
+                                                    Height="2"
+                                                    CornerRadius="1"
+                                                    VerticalAlignment="Bottom"
+                                                    Margin="4,0,4,-2"
+                                                    Background="{DynamicResource AccentPrimaryBrush}">
+                                                <Border.Visibility>
+                                                    <MultiBinding Converter="{StaticResource ActiveTabToVisibility}">
+                                                        <Binding />
+                                                        <Binding Path="DataContext.SelectedDay" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                                    </MultiBinding>
+                                                </Border.Visibility>
+                                            </Border>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- Selected Day Runs Detail -->
+                <Border Background="{DynamicResource AppSurfaceBrush}"
+                        BorderBrush="{DynamicResource AppBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="14,12"
+                        Margin="0,14,0,0"
+                        Visibility="{Binding HasSelectedDay, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,8">
+                            <ui:Button DockPanel.Dock="Right"
+                                       Content="기록 폴더 열기"
+                                       Icon="{ui:SymbolIcon FolderOpen16}"
+                                       Appearance="Secondary"
+                                       Padding="8,3"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Command="{Binding OpenRunsFolderCommand}" />
+                            <TextBlock Text="{Binding SelectedDayTitle}"
+                                       FontSize="{StaticResource FontSizeSmall}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                        </DockPanel>
+
+                        <TextBlock Text="이 날짜에는 실행 기록이 없습니다."
+                                   Visibility="{Binding HasSelectedDayRuns, Converter={StaticResource InverseBoolToVisibility}}"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Margin="0,4,0,2" />
+
+                        <ItemsControl ItemsSource="{Binding SelectedDayRuns}"
+                                      Visibility="{Binding HasSelectedDayRuns, Converter={StaticResource BoolToVisibility}}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource AppCanvasBrush}"
+                                            BorderBrush="{DynamicResource AppBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="10,8"
+                                            Margin="0,0,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0"
+                                                    Style="{StaticResource OutcomeBadgeBorderStyle}"
+                                                    Tag="{Binding OutcomeKey}"
+                                                    VerticalAlignment="Center"
+                                                    Margin="0,0,10,0">
+                                                <TextBlock Text="{Binding OutcomeBadgeText}"
+                                                           Style="{StaticResource OutcomeBadgeTextStyle}"
+                                                           Tag="{Binding OutcomeKey}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding ShortTimeText}"
+                                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                                       FontSize="{StaticResource FontSizeSmall}"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,10,0" />
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{Binding ResultText}"
+                                                       FontSize="{StaticResource FontSizeSmall}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="3"
+                                                       Text="{Binding DurationText}"
+                                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="10,0,10,0" />
+                                            <ui:Button Grid.Column="4"
+                                                       Content="로그 열기"
+                                                       Icon="{ui:SymbolIcon DocumentText24}"
+                                                       Appearance="Secondary"
+                                                       Padding="8,3"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       Visibility="{Binding HasRunFile, Converter={StaticResource BoolToVisibility}}"
+                                                       Command="{Binding DataContext.OpenRunLogCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                       CommandParameter="{Binding}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

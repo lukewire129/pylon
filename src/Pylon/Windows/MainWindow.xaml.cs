@@ -68,6 +68,7 @@ public partial class MainWindow : FluentWindow
         _viewModel.Sidebar.PropertyChanged += OnSidebarPropertyChanged;
         _viewModel.Sidebar.ProjectClicked += OnSidebarWorkspaceClicked;
         _viewModel.Sidebar.WorktreeClicked += OnSidebarWorkspaceClicked;
+        _viewModel.Sidebar.AutomationClicked += OnSidebarWorkspaceClicked;
         _viewModel.PropertyChanged += OnShellPropertyChanged;
         if (App.PluginSidebar is { } pluginSidebar)
         {
@@ -144,6 +145,7 @@ public partial class MainWindow : FluentWindow
                     System.Windows.MessageBoxButton.YesNo,
                     System.Windows.MessageBoxImage.Question,
                     System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes);
+            _viewModel.OpenAutomationEditor = (bot, info) => AutomationEditorDialogWindow.Show(this, automations, bot, info);
         }
 
         _viewModel.NotifyWorkspaceCleanup = (title, message) =>
@@ -1050,6 +1052,7 @@ public partial class MainWindow : FluentWindow
         _viewModel.Sidebar.PropertyChanged -= OnSidebarPropertyChanged;
         _viewModel.Sidebar.ProjectClicked -= OnSidebarWorkspaceClicked;
         _viewModel.Sidebar.WorktreeClicked -= OnSidebarWorkspaceClicked;
+        _viewModel.Sidebar.AutomationClicked -= OnSidebarWorkspaceClicked;
         _viewModel.PropertyChanged -= OnShellPropertyChanged;
         if (App.PluginSidebar is { } pluginSidebar)
         {

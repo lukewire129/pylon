@@ -340,6 +340,14 @@ public partial class LeftSidebarView : UserControl
             }
         };
         menu.Items.Add(exportPadItem);
+
+        if (!pad.IsPinned)
+        {
+            menu.Items.Add(new Separator());
+            var deletePadItem = new MenuItem { Header = "낙서 삭제…" };
+            deletePadItem.Click += (_, _) => sidebar.RequestScratchDelete(project);
+            menu.Items.Add(deletePadItem);
+        }
     }
 
     private void OnScratchHeaderMenuClick(object sender, RoutedEventArgs e)
@@ -423,7 +431,7 @@ public partial class LeftSidebarView : UserControl
         menu.IsOpen = true;
     }
 
-    // A pinned pad is a bot: its automations (files in its automations folder) are listed here.
+    // A pinned pad is a bot: flat "자동화…" menu item opens the two-pane automation manager popup.
     private static void AddAutomationItems(ContextMenu menu, ProjectModel bot, Window? owner)
     {
         if (App.Automations is not { } automations)
@@ -431,10 +439,10 @@ public partial class LeftSidebarView : UserControl
             return;
         }
 
-        IReadOnlyList<AutomationInfo> list;
+        var count = 0;
         try
         {
-            list = automations.List(bot.RootPath);
+            count = automations.List(bot.RootPath).Count;
         }
         catch
         {
@@ -442,107 +450,54 @@ public partial class LeftSidebarView : UserControl
         }
 
         menu.Items.Add(new Separator());
-        var root = new MenuItem { Header = list.Count == 0 ? "자동화" : $"자동화 ({list.Count})" };
-        var create = new MenuItem { Header = "새 자동화…" };
-        create.Click += (_, _) => AutomationEditorDialogWindow.Show(owner, automations, bot);
-        root.Items.Add(create);
-        root.Items.Add(new Separator());
-        if (list.Count == 0)
-        {
-            root.Items.Add(new MenuItem { Header = "아직 없습니다. 봇에게 \"매일 9시에 …해 줘\"라고 말해도 됩니다.", IsEnabled = false });
-        }
-
-        foreach (var info in list)
-        {
-            var definition = info.Definition;
-            var item = new MenuItem { Header = $"{definition.Name} · {info.StatusText}" };
-            if (!definition.IsValid)
-            {
-                item.IsEnabled = false;
-                root.Items.Add(item);
-                continue;
-            }
-
-            item.Items.Add(new MenuItem { Header = $"{definition.Schedule.Describe()} · {definition.PermissionText}", IsEnabled = false });
-            item.Items.Add(new MenuItem { Header = definition.PlaceText, IsEnabled = false });
-
-            var runNow = new MenuItem { Header = "지금 실행", IsEnabled = !info.IsRunning };
-            runNow.Click += (_, _) => _ = Task.Run(() => automations.RunNowAsync(bot, definition.Name));
-            item.Items.Add(runNow);
-
-            if (info.IsApproved)
-            {
-                var off = new MenuItem { Header = "끄기" };
-                off.Click += (_, _) => automations.Disable(definition);
-                item.Items.Add(off);
-            }
-            else
-            {
-                var on = new MenuItem { Header = "켜기…" };
-                on.Click += (_, _) => automations.RequestApproval(bot, definition);
-                item.Items.Add(on);
-            }
-
-            if (info.LastRunFile is { } runFile)
-            {
-                var when = info.LastRunAt?.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture);
-                var last = new MenuItem { Header = $"최근 결과 열기 ({info.LastResult} · {when})" };
-                last.Click += (_, _) => OpenWithShell(runFile);
-                item.Items.Add(last);
-            }
-
-            item.Items.Add(new Separator());
-            var edit = new MenuItem { Header = "편집…" };
-            edit.Click += (_, _) => AutomationEditorDialogWindow.Show(owner, automations, bot, info);
-            item.Items.Add(edit);
-
-            var delete = new MenuItem { Header = "삭제…" };
-            delete.Click += (_, _) =>
-            {
-                if (owner is null ||
-                    MessageBox.Show(owner, $"자동화 '{definition.Name}'을(를) 지울까요? 지난 실행 기록은 남습니다.", "자동화 삭제",
-                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
-                {
-                    return;
-                }
-
-                if (automations.Delete(definition) is { } error)
-                {
-                    MessageBox.Show(owner, error, "자동화 삭제", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-            };
-            item.Items.Add(delete);
-
-            root.Items.Add(item);
-        }
-
-        root.Items.Add(new Separator());
-        var openFolder = new MenuItem { Header = "자동화 폴더 열기" };
-        openFolder.Click += (_, _) =>
-        {
-            try
-            {
-                OpenWithShell(Directory.CreateDirectory(AutomationFiles.FolderOf(bot.RootPath)).FullName);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Nothing to open.
-            }
-        };
-        root.Items.Add(openFolder);
-        menu.Items.Add(root);
+        var openAutomations = new MenuItem { Header = count == 0 ? "자동화…" : $"자동화 ({count})…" };
+        openAutomations.Click += (_, _) => AutomationEditorDialogWindow.Show(owner, automations, bot);
+        menu.Items.Add(openAutomations);
     }
 
-    private static void OpenWithShell(string path)
+    private void OnScratchAutomationContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        try
+        if (sender is not Button btn ||
+            btn.ContextMenu is not { } menu ||
+            btn.DataContext is not SidebarAutomationItem item ||
+            DataContext is not LeftSidebarViewModel sidebar ||
+            App.Automations is not { } automations)
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            return;
         }
-        catch
+
+        var owner = Window.GetWindow(this);
+        menu.Items.Clear();
+
+        var viewHistory = new MenuItem { Header = "실행 이력 보기" };
+        viewHistory.Click += (_, _) => sidebar.SelectAutomationCommand.Execute(item);
+        menu.Items.Add(viewHistory);
+
+        if (item.Info.Definition.IsValid)
         {
-            // No program for it, or the file is gone.
+            var runNow = new MenuItem { Header = "지금 실행", IsEnabled = !item.Info.IsRunning };
+            runNow.Click += (_, _) => _ = Task.Run(() => automations.RunNowAsync(item.Bot, item.Name));
+            menu.Items.Add(runNow);
+
+            if (item.Info.IsApproved && !item.Info.IsRunning && item.Info.Definition.Schedule.Kind != AutomationScheduleKind.Manual)
+            {
+                var deferToday = new MenuItem { Header = "오늘 건너뛰기 (내일부터)" };
+                deferToday.Click += (_, _) => automations.DeferToday(item.Info.Definition);
+                menu.Items.Add(deferToday);
+
+                if (item.Info.IsDeferred)
+                {
+                    var clearDefer = new MenuItem { Header = "미루기 해제" };
+                    clearDefer.Click += (_, _) => automations.ClearDeferral(item.Info.Definition);
+                    menu.Items.Add(clearDefer);
+                }
+            }
         }
+
+        menu.Items.Add(new Separator());
+        var manage = new MenuItem { Header = "자동화 편집…" };
+        manage.Click += (_, _) => AutomationEditorDialogWindow.Show(owner, automations, item.Bot, item.Info);
+        menu.Items.Add(manage);
     }
 
     private void OnProjectButtonContextMenuOpening(object sender, ContextMenuEventArgs e)

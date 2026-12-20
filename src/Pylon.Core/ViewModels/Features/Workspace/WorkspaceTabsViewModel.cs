@@ -597,6 +597,41 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Shows the 4-week execution history of one bot automation as a card (one per bot+automation,
+    /// with tiling and split support), refreshing its data.
+    /// </summary>
+    public DocumentWorkspaceTabViewModel OpenOrFocusAutomationHistory(
+        string botFolder,
+        string automationName,
+        string? projectId,
+        string projectName,
+        Func<AutomationHistoryTabViewModel> create)
+    {
+        var cardKey = $"automation-history-card:{AutomationHistoryTabViewModel.KeyFor(botFolder, automationName)}";
+        if (FindTab<DocumentWorkspaceTabViewModel>(cardKey) is { } existing)
+        {
+            FocusExistingOrRestoreVisible(existing);
+            TabsChanged?.Invoke(this, EventArgs.Empty);
+            if (existing.Document is AutomationHistoryTabViewModel shown)
+            {
+                shown.Refresh();
+            }
+
+            return existing;
+        }
+
+        var history = create();
+        var effectiveProjectId = string.IsNullOrWhiteSpace(projectId) ? ActiveProjectId : projectId.Trim();
+        history.ProjectId = effectiveProjectId;
+        var container = new DocumentWorkspaceTabViewModel(cardKey, projectName, effectiveProjectId, history);
+        WireDocumentWorkspace(container);
+        Tabs.Add(container);
+        ActiveTab = container;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return container;
+    }
+
+    /// <summary>
     /// Opens the Claude chat card for <paramref name="workingDirectory"/>, or focuses the one already open.
     /// One card per folder. Scratch pads follow the latest Claude session in that folder.
     /// </summary>

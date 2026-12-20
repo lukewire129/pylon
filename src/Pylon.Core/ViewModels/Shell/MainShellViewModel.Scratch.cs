@@ -66,6 +66,7 @@ public sealed partial class MainShellViewModel
         _defaultAgent = NormalizeDefaultAgent(_workspaceState.InitialUiState?.DefaultAgent);
         Sidebar.ScratchCreateRequested += (_, _) => _ = StartNewScratchAsync();
         Sidebar.ScratchPinChangeRequested += (_, args) => ChangeScratchPin(args.Project, args.Name);
+        Sidebar.ScratchDeleteRequested += (_, project) => _ = DeleteScratchPadAsync(project);
         Sidebar.ScratchImportZipRequested += (_, zipPath) => _ = ImportScratchFromZipAsync(zipPath);
         Sidebar.ScratchImportFolderRequested += (_, folderPath) => _ = ImportScratchFromDirectoryAsync(folderPath);
         Sidebar.ScratchExportAllRequested += (_, zipPath) => _ = ExportAllScratchAsync(zipPath);
@@ -108,11 +109,38 @@ public sealed partial class MainShellViewModel
         };
     }
 
+    private IReadOnlyList<ScratchWorkspaceEntry> GetRegisteredScratchWorkspaces() =>
+        _workspaceState.GetAllProjects()
+            .Where(p => p.IsRealPath && !string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(p => new ScratchWorkspaceEntry(p.Name, p.RootPath))
+            .ToList();
+
+    private void RefreshScratchHarness(string folder)
+    {
+        ScratchFolder.WriteHarness(folder, GetRegisteredScratchWorkspaces());
+    }
+
     private async Task SyncScratchAsync()
     {
         try
         {
             await ScratchWorkspace.SyncAsync(_workspaceState, ScratchRootDisplay);
+            var workspaces = GetRegisteredScratchWorkspaces();
+            foreach (var pad in _workspaceState.GetAllProjects()
+                         .Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase)
+                                     && Directory.Exists(p.RootPath)
+                                     && ScratchFolder.IsPinned(p.RootPath)))
+            {
+                try
+                {
+                    ScratchFolder.WriteHarness(pad.RootPath, workspaces);
+                }
+                catch
+                {
+                    // Best-effort refresh on startup sync.
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -302,6 +330,7 @@ public sealed partial class MainShellViewModel
             }
 
             var folder = ScratchFolder.Create(ScratchRootDisplay, agent: agent);
+            RefreshScratchHarness(folder);
             var project = await ScratchWorkspace.RegisterAsync(_workspaceState, folder);
             Sidebar.SelectedBotId = null;
             Sidebar.SelectedProjectId = project.Id;
@@ -329,15 +358,109 @@ public sealed partial class MainShellViewModel
             else
             {
                 ScratchFolder.Pin(project.RootPath, name);
+                RefreshScratchHarness(project.RootPath);
             }
 
             _workspaceState.RenameProject(project.Id, ScratchFolder.DisplayName(project.RootPath));
+            Sidebar.RefreshScratchAutomations();
             StatusMessage = string.IsNullOrWhiteSpace(name) ? $"낙서 고정 해제: {project.Name}" : $"낙서 고정: {name}";
         }
         catch (Exception ex)
         {
             StatusMessage = $"낙서 고정을 바꾸지 못했습니다: {ex.Message}";
         }
+    }
+
+    /// <summary>Deletes an unpinned scratch pad on explicit user request (closing any open cards for it first).</summary>
+    public async Task<bool> DeleteScratchPadAsync(ProjectModel project)
+    {
+        if (project is null ||
+            !string.Equals(project.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (ScratchFolder.IsPinned(project.RootPath))
+        {
+            StatusMessage = $"고정된 낙서는 먼저 고정을 해제한 뒤 삭제할 수 있습니다: {project.Name}";
+            return false;
+        }
+
+        var isUnderScratchRoot = ScratchFolder.IsDirectlyUnder(project.RootPath, ScratchRootDisplay);
+        if (ConfirmWorkspaceCleanup is not null)
+        {
+            var message = isUnderScratchRoot
+                ? $"'{project.Name}' 낙서를 폴더째 지웁니다.\n{project.RootPath}\n\n이 작업은 되돌릴 수 없습니다."
+                : $"'{project.Name}' 낙서를 목록에서 제거합니다.";
+            var confirmed = false;
+            _dispatcher.Invoke(() => confirmed = ConfirmWorkspaceCleanup("낙서 지우기", message));
+            if (!confirmed)
+            {
+                return false;
+            }
+        }
+
+        // Close any open cards (terminal, chat, history, files) for this scratch pad so no process locks the folder.
+        _dispatcher.Invoke(() =>
+        {
+            var projectTabs = Workspace.Tabs
+                .Where(t => string.Equals(t.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var tab in projectTabs)
+            {
+                Workspace.CloseTab(tab);
+            }
+        });
+
+        // Also terminate any detached daemon terminal still running inside this scratch pad folder.
+        if (Workspace.UsesTerminalDaemon)
+        {
+            try
+            {
+                var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
+                foreach (var session in sessions.Where(s => s.IsRunning && WorkspacePath.IsSameOrUnder(s.WorkingDirectory, project.RootPath)))
+                {
+                    await PylonTerminalDaemonClient.KillSessionAsync(session.SessionKey, timeoutMs: 800);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup before deleting the folder.
+            }
+        }
+
+        if (isUnderScratchRoot)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (Directory.Exists(project.RootPath))
+                    {
+                        Directory.Delete(project.RootPath, recursive: true);
+                    }
+
+                    break;
+                }
+                catch (Exception ex) when (attempt >= 4)
+                {
+                    _dispatcher.Invoke(() => StatusMessage = $"낙서 폴더를 지우지 못했습니다: {ex.Message}");
+                    return false;
+                }
+                catch
+                {
+                    await Task.Delay(300);
+                }
+            }
+        }
+
+        _workspaceState.DeleteProject(project.Id);
+        _dispatcher.Invoke(() =>
+        {
+            Sidebar.RefreshScratchAutomations();
+            StatusMessage = $"낙서를 지웠습니다: {project.Name}";
+        });
+        return true;
     }
 
     /// <summary>Last card of a scratch project closed: a pinned one stays; a throwaway one is deleted after asking.</summary>

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
@@ -64,8 +65,40 @@ public sealed class SidebarAgentActivityGroup
     }
 }
 
+/// <summary>One automation shown in the sub-tree under a pinned scratch pad.</summary>
+public sealed record SidebarAutomationItem(ProjectModel Bot, AutomationInfo Info)
+{
+    public string Name => Info.Definition.Name;
+    public string Key => Info.Definition.Key;
+
+    public string ScheduleText => !Info.Definition.IsValid ? "오류"
+        : Info.IsRunning ? "실행 중"
+        : !Info.IsApproved ? "꺼짐"
+        : Info.IsDeferred ? "미뤄짐"
+        : Info.Definition.Schedule.Describe();
+
+    public string StatusDotKey => !Info.Definition.IsValid ? "failed"
+        : Info.IsRunning ? "running"
+        : !Info.IsApproved ? "off"
+        : Info.LastResult is { } r &&
+          (r.Contains("실패", StringComparison.Ordinal) ||
+           r.Contains("시작하지 못함", StringComparison.Ordinal) ||
+           r.Contains("시간 초과", StringComparison.Ordinal))
+            ? "failed"
+            : "on";
+
+    public string TooltipText => $"{Info.Definition.Name} · {Info.StatusText}\n클릭: 실행 이력 보기 · 우클릭: 메뉴";
+}
+
 /// <summary>One row of the sidebar's 낙서장 section.</summary>
-public sealed record ScratchPadItem(ProjectModel Project, bool IsPinned);
+public sealed record ScratchPadItem(
+    ProjectModel Project,
+    bool IsPinned,
+    IReadOnlyList<SidebarAutomationItem>? Automations = null)
+{
+    public IReadOnlyList<SidebarAutomationItem> AutomationItems { get; } = Automations ?? [];
+    public bool HasAutomations => AutomationItems.Count > 0;
+}
 
 public sealed partial class ProjectGroupNodeViewModel : ObservableObject
 {
@@ -139,6 +172,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private readonly IFolderPickerService _folderPicker;
     private readonly IBotHarnessService _botHarnessService;
     private readonly IGitService _gitService;
+    private readonly BotAutomationService? _automationService;
     private readonly Dictionary<string, bool> _groupExpandedStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _refreshSync = new();
 
@@ -346,6 +380,9 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     [ObservableProperty]
     private string? _selectedWorktreeId;
 
+    [ObservableProperty]
+    private string? _selectedAutomationKey;
+
     public bool IsNewWorktreeMode => WorktreeDialogMode == WorktreeCreationMode.NewWorktree;
     public bool IsNewBranchOnlyMode => WorktreeDialogMode == WorktreeCreationMode.NewBranchOnly;
     public string WorktreeDialogConfirmButtonText => IsNewWorktreeMode ? "워크트리 생성" : "브랜치 생성";
@@ -354,6 +391,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     public event EventHandler<ProjectModel>? ProjectClicked;
     public event EventHandler<WorktreeModel>? WorktreeClicked;
     public event EventHandler<WorktreeModel>? WorktreeCreated;
+    public event EventHandler<SidebarAutomationItem>? AutomationClicked;
 
     /// <summary>"워크트리 정리..." from the worktree's context menu.</summary>
     public event EventHandler<WorktreeModel>? WorktreeCleanupRequested;
@@ -368,6 +406,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
     public event EventHandler? ScratchCreateRequested;
     public event EventHandler<(ProjectModel Project, string? Name)>? ScratchPinChangeRequested;
+    public event EventHandler<ProjectModel>? ScratchDeleteRequested;
     public event EventHandler<string>? ScratchImportZipRequested;
     public event EventHandler<string>? ScratchImportFolderRequested;
     public event EventHandler<string>? ScratchExportAllRequested;
@@ -390,6 +429,10 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     /// <summary>"고정하고 이름 붙이기" (name given) or "고정 해제" (name null) from a scratch item's context menu.</summary>
     public void RequestScratchPinChange(ProjectModel project, string? name)
         => ScratchPinChangeRequested?.Invoke(this, (project, name));
+
+    /// <summary>"낙서 삭제..." from an unpinned scratch item's context menu.</summary>
+    public void RequestScratchDelete(ProjectModel project)
+        => ScratchDeleteRequested?.Invoke(this, project);
 
     public void RequestScratchImportZip(string zipPath)
         => ScratchImportZipRequested?.Invoke(this, zipPath);
@@ -417,12 +460,14 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         IWorkspaceStateService workspaceState,
         IFolderPickerService folderPicker,
         IBotHarnessService? botHarnessService = null,
-        IGitService? gitService = null)
+        IGitService? gitService = null,
+        BotAutomationService? automationService = null)
     {
         _workspaceState = workspaceState;
         _folderPicker = folderPicker;
         _botHarnessService = botHarnessService ?? new BotHarnessService();
         _gitService = gitService ?? new GitService();
+        _automationService = automationService;
     }
 
     partial void OnNewBotNameChanged(string value)
@@ -544,17 +589,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         // Scratch pads have their own section; pinned first, then newest (folder names are timestamps).
-        ScratchPads.Clear();
-        foreach (var pad in _workspaceState.GetAllProjects()
-                     .Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
-                     .Select(p => new ScratchPadItem(p, ScratchFolder.IsPinned(p.RootPath)))
-                     .OrderByDescending(i => i.IsPinned)
-                     .ThenByDescending(i => Path.GetFileName(i.Project.RootPath), StringComparer.Ordinal))
-        {
-            ScratchPads.Add(pad);
-        }
-
-        HasNoScratchPads = ScratchPads.Count == 0;
+        RebuildScratchPadsCore();
 
         GroupedProjects.Clear();
         var hierarchy = _workspaceState.GetSidebarProjectHierarchy(workId)
@@ -908,6 +943,52 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
                SelectedProjectToAttachToWork is not null;
     }
 
+    public void RefreshScratchAutomations()
+    {
+        lock (_refreshSync)
+        {
+            RebuildScratchPadsCore();
+        }
+    }
+
+    private void RebuildScratchPadsCore()
+    {
+        ScratchPads.Clear();
+        foreach (var pad in _workspaceState.GetAllProjects()
+                     .Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
+                     .Select(BuildScratchPadItem)
+                     .OrderByDescending(i => i.IsPinned)
+                     .ThenByDescending(i => Path.GetFileName(i.Project.RootPath), StringComparer.Ordinal))
+        {
+            ScratchPads.Add(pad);
+        }
+
+        HasNoScratchPads = ScratchPads.Count == 0;
+    }
+
+    private ScratchPadItem BuildScratchPadItem(ProjectModel project)
+    {
+        var isPinned = ScratchFolder.IsPinned(project.RootPath);
+        if (!isPinned || _automationService is null)
+        {
+            return new ScratchPadItem(project, isPinned);
+        }
+
+        IReadOnlyList<SidebarAutomationItem> automations;
+        try
+        {
+            automations = _automationService.List(project.RootPath)
+                .Select(info => new SidebarAutomationItem(project, info))
+                .ToList();
+        }
+        catch
+        {
+            automations = [];
+        }
+
+        return new ScratchPadItem(project, isPinned, automations);
+    }
+
     [RelayCommand]
     private void SelectBot(BotModel? bot)
     {
@@ -919,6 +1000,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         SelectedBotId = bot.Id;
         SelectedProjectId = null;
         SelectedWorktreeId = null;
+        SelectedAutomationKey = null;
         BotClicked?.Invoke(this, bot);
     }
 
@@ -933,6 +1015,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         SelectedBotId = null;
         SelectedProjectId = project.Id;
         SelectedWorktreeId = null;
+        SelectedAutomationKey = null;
         ProjectClicked?.Invoke(this, project);
     }
 
@@ -947,7 +1030,23 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         SelectedBotId = null;
         SelectedProjectId = null;
         SelectedWorktreeId = worktree.Id;
+        SelectedAutomationKey = null;
         WorktreeClicked?.Invoke(this, worktree);
+    }
+
+    [RelayCommand]
+    private void SelectAutomation(SidebarAutomationItem? item)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        SelectedBotId = null;
+        SelectedProjectId = item.Bot.Id;
+        SelectedWorktreeId = null;
+        SelectedAutomationKey = item.Key;
+        AutomationClicked?.Invoke(this, item);
     }
 
     [RelayCommand]

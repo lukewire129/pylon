@@ -54,6 +54,7 @@ public sealed class ScratchTests : IDisposable
         Assert.Equal("20261211143205123", Path.GetFileName(folder));
         Assert.True(File.Exists(Path.Combine(folder, "CLAUDE.md")));
         Assert.Equal(File.ReadAllText(Path.Combine(folder, "CLAUDE.md")), File.ReadAllText(Path.Combine(folder, "AGENTS.md")));
+        Assert.Equal(File.ReadAllText(Path.Combine(folder, "CLAUDE.md")), File.ReadAllText(Path.Combine(folder, "GEMINI.md")));
         Assert.True(File.Exists(ScratchFolder.MemoryPath(folder, "SOUL.md")));
         Assert.True(File.Exists(ScratchFolder.MemoryPath(folder, "MEMORY.md")));
         Assert.True(ScratchFolder.IsScratch(folder));
@@ -177,6 +178,46 @@ public sealed class ScratchTests : IDisposable
         Assert.False(ScratchFolder.IsDirectlyUnder(ScratchRoot, ScratchRoot));
         Assert.False(ScratchFolder.IsDirectlyUnder(Path.Combine(folder, "nested"), ScratchRoot));
         Assert.False(ScratchFolder.IsDirectlyUnder(Path.Combine(Path.GetTempPath(), "elsewhere"), ScratchRoot));
+    }
+
+    [Fact]
+    public void WriteHarness_IncludesRegisteredWorkspaces_InClaudeAgentsAndGemini()
+    {
+        var folder = ScratchFolder.Create(ScratchRoot);
+        var workspaces = new List<ScratchWorkspaceEntry>
+        {
+            new("pylon", @"C:\src\pylon"),
+            new("api-server", @"C:\src\api-server")
+        };
+
+        ScratchFolder.WriteHarness(folder, workspaces);
+
+        var claude = File.ReadAllText(Path.Combine(folder, "CLAUDE.md"));
+        var agents = File.ReadAllText(Path.Combine(folder, "AGENTS.md"));
+        var gemini = File.ReadAllText(Path.Combine(folder, "GEMINI.md"));
+
+        Assert.Equal(claude, agents);
+        Assert.Equal(claude, gemini);
+        Assert.Contains("등록된 작업공간", claude);
+        Assert.Contains("pylon", claude);
+        Assert.Contains(@"C:\src\pylon", claude);
+        Assert.Contains("api-server", claude);
+    }
+
+    [Fact]
+    public void SessionStartContext_ForPinnedScratch_IncludesAutomationsSummary()
+    {
+        var folder = ScratchFolder.Create(ScratchRoot);
+        ScratchFolder.Pin(folder, "아침봇");
+        Directory.CreateDirectory(Path.Combine(folder, "automations"));
+        File.WriteAllText(Path.Combine(folder, "automations", "daily-brief.md"), "---\nschedule: daily 09:00\n---\n요약해 줘");
+
+        var context = ScratchContext.BuildSessionStartContext(folder, isResume: false)!;
+
+        Assert.Contains("자동화", context);
+        Assert.Contains("daily-brief", context);
+        Assert.Contains("매일 09:00", context);
+        Assert.True(context.Length <= ScratchContext.MaxChars);
     }
 
     [Fact]
@@ -585,6 +626,44 @@ public sealed class ScratchTests : IDisposable
         Assert.True(Directory.Exists(scratchProject.RootPath));
         Assert.Equal(scratchProject.Id, shell.Sidebar.SelectedProjectId);
         Assert.Equal(scratchProject.Id, shell.Workspace.ActiveProjectId);
+
+        shell.Shutdown();
+    }
+
+    [Fact]
+    public async Task PinThenUnpin_AllowsDeletingScratchPadFromContextMenuEvenWithoutOpenTabs()
+    {
+        var (shell, state, _) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        shell.ConfirmWorkspaceCleanup = (_, _) => true;
+        shell.Sidebar.NewScratchCommand.Execute(null);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is TerminalTabViewModel);
+
+        var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
+        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+
+        // Pin the scratch pad, then close its terminal (pinned pads stay alive when closed).
+        shell.Sidebar.RequestScratchPinChange(scratchProject, "임시봇");
+        Assert.True(ScratchFolder.IsPinned(scratchProject.RootPath));
+        shell.Workspace.CloseTabByUser(scratchTab);
+        await Task.Delay(80);
+        Assert.NotNull(state.GetProject(scratchProject.Id));
+        Assert.Empty(shell.Workspace.Tabs);
+
+        // Deleting while still pinned is refused.
+        Assert.False(await shell.DeleteScratchPadAsync(scratchProject));
+        Assert.True(Directory.Exists(scratchProject.RootPath));
+
+        // Unpin, then delete via sidebar request (works even with no open tabs).
+        shell.Sidebar.RequestScratchPinChange(scratchProject, null);
+        Assert.False(ScratchFolder.IsPinned(scratchProject.RootPath));
+
+        shell.Sidebar.RequestScratchDelete(scratchProject);
+        await WaitUntilAsync(() => state.GetProject(scratchProject.Id) is null);
+
+        Assert.False(Directory.Exists(scratchProject.RootPath));
+        Assert.Empty(shell.Sidebar.ScratchPads);
 
         shell.Shutdown();
     }

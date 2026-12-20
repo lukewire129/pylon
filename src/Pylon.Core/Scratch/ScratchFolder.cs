@@ -14,6 +14,9 @@ public static class ScratchFolder
     public const string BotFileName = "bot.json";
     public const string SoulFileName = "SOUL.md";
     public const string MemoryFileName = "MEMORY.md";
+    public const string ClaudeInstructionsFileName = "CLAUDE.md";
+    public const string AgentsInstructionsFileName = "AGENTS.md";
+    public const string GeminiInstructionsFileName = "GEMINI.md";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
@@ -47,23 +50,26 @@ public static class ScratchFolder
         return folder;
     }
 
-    /// <summary>Rewrites CLAUDE.md/AGENTS.md (Pylon-owned) and creates SOUL.md/MEMORY.md only when missing (user/agent-owned).</summary>
-    public static void WriteHarness(string folder)
+    /// <summary>Rewrites CLAUDE.md/AGENTS.md/GEMINI.md (Pylon-owned) and creates SOUL.md/MEMORY.md only when missing (user/agent-owned).</summary>
+    public static void WriteHarness(string folder, IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null)
     {
         Directory.CreateDirectory(Path.Combine(folder, MemoryDirectoryName));
-        File.WriteAllText(Path.Combine(folder, "CLAUDE.md"), ScratchTemplates.AgentInstructions);
-        File.WriteAllText(Path.Combine(folder, "AGENTS.md"), ScratchTemplates.AgentInstructions);
+        var instructions = ScratchTemplates.BuildAgentInstructions(workspaces);
+        var utf8 = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        File.WriteAllText(Path.Combine(folder, ClaudeInstructionsFileName), instructions, utf8);
+        File.WriteAllText(Path.Combine(folder, AgentsInstructionsFileName), instructions, utf8);
+        File.WriteAllText(Path.Combine(folder, GeminiInstructionsFileName), instructions, utf8);
 
         var soul = MemoryPath(folder, SoulFileName);
         if (!File.Exists(soul))
         {
-            File.WriteAllText(soul, ScratchTemplates.DefaultSoul);
+            File.WriteAllText(soul, ScratchTemplates.DefaultSoul, utf8);
         }
 
         var memory = MemoryPath(folder, MemoryFileName);
         if (!File.Exists(memory))
         {
-            File.WriteAllText(memory, ScratchTemplates.EmptyMemory);
+            File.WriteAllText(memory, ScratchTemplates.EmptyMemory, utf8);
         }
     }
 

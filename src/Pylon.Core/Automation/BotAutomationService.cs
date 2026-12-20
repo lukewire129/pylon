@@ -14,7 +14,9 @@ public sealed record AutomationRecord(
     DateTimeOffset? EnabledAt = null,
     DateTimeOffset? LastRunAt = null,
     string? LastResult = null,
-    string? LastRunFile = null);
+    string? LastRunFile = null,
+    DateTimeOffset? DeferredUntil = null,
+    DateTimeOffset? SnoozedUntil = null);
 
 /// <summary>
 /// The approvals and last runs of every automation. The file lives outside the bot folders on purpose: an agent
@@ -84,12 +86,16 @@ public sealed record AutomationInfo(
     DateTimeOffset? LastRunAt,
     string? LastResult,
     string? LastRunFile,
-    bool IsRunning)
+    bool IsRunning,
+    bool IsDeferred = false)
 {
     public string StatusText => !Definition.IsValid ? $"쓸 수 없음: {Definition.Error}"
         : IsRunning ? "실행 중"
         : !IsApproved ? "꺼짐"
-        : NextRunAt is { } next ? $"다음 실행 {next.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture)}"
+        : NextRunAt is { } next
+            ? (IsDeferred
+                ? $"미뤄짐 · {next.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture)}"
+                : $"다음 실행 {next.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture)}")
         : Definition.Schedule.Describe();
 }
 
@@ -100,7 +106,7 @@ public sealed record AutomationInfo(
 /// </summary>
 public sealed class BotAutomationService
 {
-    private const int KeptRunFiles = 20;
+    private const int KeptRunFiles = 60;
 
     private readonly IWorkspaceStateService _state;
     private readonly AutomationStore _store;
@@ -180,9 +186,152 @@ public sealed class BotAutomationService
             return $"파일을 지우지 못했습니다: {ex.Message}";
         }
 
-        _store.Update(definition.Key, r => r with { ApprovedHash = null, DeclinedHash = null });
+        _store.Update(definition.Key, r => r with
+        {
+            ApprovedHash = null,
+            DeclinedHash = null,
+            DeferredUntil = null,
+            SnoozedUntil = null
+        });
         Changed?.Invoke();
         return null;
+    }
+
+    /// <summary>Other pinned scratch pads that this bot's automations can be migrated to.</summary>
+    public IReadOnlyList<ProjectModel> OtherBots(ProjectModel sourceBot) =>
+        Bots()
+            .Where(b => !WorkspacePath.IsSame(b.RootPath, sourceBot.RootPath))
+            .OrderBy(b => b.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+    /// <summary>
+    /// Migrates an automation file, its execution history, and its approval/schedule state to another pinned scratch pad.
+    /// </summary>
+    public (AutomationDefinition? Moved, string? Error) Move(ProjectModel sourceBot, AutomationDefinition definition, ProjectModel targetBot)
+    {
+        if (WorkspacePath.IsSame(sourceBot.RootPath, targetBot.RootPath))
+        {
+            return (null, "같은 낙서장으로는 이관할 수 없습니다.");
+        }
+
+        if (!Directory.Exists(targetBot.RootPath) || !ScratchFolder.IsPinned(targetBot.RootPath))
+        {
+            return (null, $"'{targetBot.Name}'은(는) 고정된 낙서장이 아닙니다. 먼저 고정한 뒤 이관해 주세요.");
+        }
+
+        lock (_running)
+        {
+            if (_running.Contains(definition.Key))
+            {
+                return (null, "실행 중인 자동화는 이관할 수 없습니다. 실행이 끝난 뒤 다시 시도해 주세요.");
+            }
+        }
+
+        if (!File.Exists(definition.FilePath))
+        {
+            return (null, $"자동화 파일을 찾을 수 없습니다: {definition.Name}");
+        }
+
+        var targetFolder = AutomationFiles.FolderOf(targetBot.RootPath);
+        var targetFile = Path.Combine(targetFolder, definition.Name + ".md");
+        if (File.Exists(targetFile))
+        {
+            return (null, $"'{targetBot.Name}' 낙서장에 '{definition.Name}' 자동화가 이미 있습니다.");
+        }
+
+        try
+        {
+            Directory.CreateDirectory(targetFolder);
+            File.Move(definition.FilePath, targetFile);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (null, $"자동화 파일을 옮기지 못했습니다: {ex.Message}");
+        }
+
+        AutomationHistoryStore.MoveHistory(sourceBot.RootPath, targetBot.RootPath, definition.Name);
+
+        var moved = AutomationFiles.Parse(targetBot.RootPath, targetFile, File.ReadAllText(targetFile));
+        var oldRecord = _store.Get(definition.Key);
+        var movedLastRunFile = oldRecord.LastRunFile is { Length: > 0 } oldFile
+            ? Path.Combine(AutomationHistoryStore.RunsFolder(targetBot.RootPath, definition.Name), Path.GetFileName(oldFile))
+            : null;
+        if (movedLastRunFile is not null && !File.Exists(movedLastRunFile))
+        {
+            movedLastRunFile = null;
+        }
+
+        _store.Update(moved.Key, _ => oldRecord with { LastRunFile = movedLastRunFile });
+        _store.Update(definition.Key, _ => new AutomationRecord());
+        Changed?.Invoke();
+        return (moved, null);
+    }
+
+    /// <summary>Skips remaining scheduled runs for today so the next run happens starting tomorrow (or the next matching day).</summary>
+    public DateTimeOffset? DeferToday(AutomationDefinition definition) => DeferDays(definition, 1);
+
+    /// <summary>Skips scheduled runs for <paramref name="days"/> calendar days (1 = skip today, 3 = skip 3 days, etc.).</summary>
+    public DateTimeOffset? DeferDays(AutomationDefinition definition, int days)
+    {
+        if (!definition.IsValid || definition.Schedule.Kind == AutomationScheduleKind.Manual)
+        {
+            return null;
+        }
+
+        var count = Math.Max(1, days);
+        var localToday = _now().ToLocalTime().Date;
+        var resumeDay = localToday.AddDays(count);
+        var until = new DateTimeOffset(resumeDay, TimeZoneInfo.Local.GetUtcOffset(resumeDay)).AddTicks(-1);
+        var updated = _store.Update(definition.Key, r => r with { DeferredUntil = until, SnoozedUntil = null });
+        Changed?.Invoke();
+        return NextRun(definition, updated);
+    }
+
+    /// <summary>Skips only the single upcoming scheduled occurrence and moves to the one after it.</summary>
+    public DateTimeOffset? SkipNext(AutomationDefinition definition)
+    {
+        if (!definition.IsValid || definition.Schedule.Kind == AutomationScheduleKind.Manual)
+        {
+            return null;
+        }
+
+        var current = _store.Get(definition.Key);
+        var next = NextRun(definition, current);
+        if (next is null)
+        {
+            return null;
+        }
+
+        var now = _now();
+        var until = next.Value > now ? next.Value : now;
+        var updated = _store.Update(definition.Key, r => r with { DeferredUntil = until, SnoozedUntil = null });
+        Changed?.Invoke();
+        return NextRun(definition, updated);
+    }
+
+    /// <summary>Postpones the upcoming run by <paramref name="duration"/> (e.g. +1h or +3h) instead of skipping to tomorrow.</summary>
+    public DateTimeOffset? Snooze(AutomationDefinition definition, TimeSpan duration)
+    {
+        if (!definition.IsValid || definition.Schedule.Kind == AutomationScheduleKind.Manual || duration <= TimeSpan.Zero)
+        {
+            return null;
+        }
+
+        var now = _now();
+        var current = _store.Get(definition.Key);
+        var next = NextRun(definition, current);
+        var anchor = next is { } n && n > now ? n : now;
+        var target = anchor + duration;
+        var updated = _store.Update(definition.Key, r => r with { SnoozedUntil = target });
+        Changed?.Invoke();
+        return NextRun(definition, updated);
+    }
+
+    /// <summary>Clears any active deferral or snooze so the automation returns to its regular schedule.</summary>
+    public void ClearDeferral(AutomationDefinition definition)
+    {
+        _store.Update(definition.Key, r => r with { DeferredUntil = null, SnoozedUntil = null });
+        Changed?.Invoke();
     }
 
     /// <summary>A bot is a pinned scratch pad: a throwaway pad is deleted when closed, so it gets no schedule.</summary>
@@ -195,6 +344,15 @@ public sealed class BotAutomationService
     public IReadOnlyList<AutomationInfo> List(string botFolder) =>
         AutomationFiles.Scan(botFolder).Select(Describe).ToList();
 
+    public AutomationInfo? Get(string botFolder, string automationName) =>
+        AutomationFiles.Scan(botFolder)
+            .Where(d => string.Equals(d.Name, automationName, StringComparison.OrdinalIgnoreCase))
+            .Select(Describe)
+            .FirstOrDefault();
+
+    public IReadOnlyList<AutomationRunHistoryEntry> ReadHistory(string botFolder, string automationName) =>
+        AutomationHistoryStore.Read(botFolder, automationName);
+
     private AutomationInfo Describe(AutomationDefinition definition)
     {
         var record = _store.Get(definition.Key);
@@ -205,23 +363,52 @@ public sealed class BotAutomationService
             running = _running.Contains(definition.Key);
         }
 
+        var nextRun = approved ? NextRun(definition, record) : null;
+        var normalNext = approved ? NextRun(definition, record with { DeferredUntil = null, SnoozedUntil = null }) : null;
+        var isDeferred = approved && nextRun is not null && (normalNext is null || nextRun > normalNext);
+
         return new AutomationInfo(
             definition,
             approved,
-            approved ? NextRun(definition, record) : null,
+            nextRun,
             record.LastRunAt,
             record.LastResult,
             record.LastRunFile is { } file && File.Exists(file) ? file : null,
-            running);
+            running,
+            isDeferred);
     }
 
     private static DateTimeOffset? NextRun(AutomationDefinition definition, AutomationRecord record)
     {
+        if (definition.Schedule.Kind == AutomationScheduleKind.Manual)
+        {
+            return null;
+        }
+
         // Counted from the later of "last ran" and "switched on": switching on must not run something at once
         // just because its time of day already passed today.
-        var from = record.LastRunAt is { } last && record.EnabledAt is { } on ? (last > on ? last : on)
+        var baseFrom = record.LastRunAt is { } last && record.EnabledAt is { } on ? (last > on ? last : on)
             : record.LastRunAt ?? record.EnabledAt;
-        return from is null ? null : definition.Schedule.NextAfter(from.Value);
+        if (baseFrom is null)
+        {
+            return null;
+        }
+
+        var effectiveFrom = record.DeferredUntil is { } deferred && deferred > baseFrom.Value
+            ? deferred
+            : baseFrom.Value;
+        var scheduled = definition.Schedule.NextAfter(effectiveFrom);
+        if (scheduled is null)
+        {
+            return null;
+        }
+
+        if (record.SnoozedUntil is { } snoozed && snoozed > baseFrom.Value && snoozed > scheduled.Value)
+        {
+            return snoozed;
+        }
+
+        return scheduled;
     }
 
     /// <summary>Switches the automation on as it is written now. A later edit of the file needs a new approval.</summary>
@@ -233,7 +420,14 @@ public sealed class BotAutomationService
         }
 
         var now = _now();
-        _store.Update(definition.Key, r => r with { ApprovedHash = definition.Hash, DeclinedHash = null, EnabledAt = now });
+        _store.Update(definition.Key, r => r with
+        {
+            ApprovedHash = definition.Hash,
+            DeclinedHash = null,
+            EnabledAt = now,
+            DeferredUntil = null,
+            SnoozedUntil = null
+        });
         Changed?.Invoke();
     }
 
@@ -379,7 +573,23 @@ public sealed class BotAutomationService
             : new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, error);
 
         var runFile = TryWriteRunFile(definition, startedAt, result);
-        _store.Update(definition.Key, r => r with { LastRunAt = startedAt, LastResult = result.ResultText, LastRunFile = runFile });
+        AutomationHistoryStore.Append(
+            definition.BotFolder,
+            definition.Name,
+            new AutomationRunHistoryEntry(
+                startedAt,
+                AutomationHistoryStore.ClassifyOutcome(result),
+                result.ResultText,
+                Math.Max(0, (int)Math.Round(result.Duration.TotalSeconds)),
+                runFile));
+        _store.Update(definition.Key, r => r with
+        {
+            LastRunAt = startedAt,
+            LastResult = result.ResultText,
+            LastRunFile = runFile,
+            DeferredUntil = r.DeferredUntil > startedAt ? r.DeferredUntil : null,
+            SnoozedUntil = r.SnoozedUntil > startedAt ? r.SnoozedUntil : null
+        });
         if (!result.Started)
         {
             // The bot's dot shows that its automation could not start; a started one shows on the workspace's terminal.
@@ -457,7 +667,23 @@ public sealed class BotAutomationService
             }
 
             var runFile = TryWriteRunFile(definition, startedAt, result);
-            _store.Update(definition.Key, r => r with { LastRunAt = startedAt, LastResult = result.ResultText, LastRunFile = runFile });
+            AutomationHistoryStore.Append(
+                definition.BotFolder,
+                definition.Name,
+                new AutomationRunHistoryEntry(
+                    startedAt,
+                    AutomationHistoryStore.ClassifyOutcome(result),
+                    result.ResultText,
+                    Math.Max(0, (int)Math.Round(result.Duration.TotalSeconds)),
+                    runFile));
+            _store.Update(definition.Key, r => r with
+        {
+            LastRunAt = startedAt,
+            LastResult = result.ResultText,
+            LastRunFile = runFile,
+            DeferredUntil = r.DeferredUntil > startedAt ? r.DeferredUntil : null,
+            SnoozedUntil = r.SnoozedUntil > startedAt ? r.SnoozedUntil : null
+        });
             Report(bot, result.Succeeded ? "completed" : "failed", agent, terminalKey);
             return result;
         }

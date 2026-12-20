@@ -2,6 +2,10 @@ using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
+using Pylon.Core.ViewModels.Features.Inspector;
+using Pylon.Core.ViewModels.Features.Sidebar;
+using Pylon.Core.ViewModels.Features.Workspace;
+using Pylon.Core.ViewModels.Shell;
 using Xunit;
 
 namespace Pylon.Tests;
@@ -590,5 +594,223 @@ public sealed class BotAutomationTests : IDisposable
         Assert.StartsWith(start, AutomationTerminalLaunch.BuildLaunchCommand(agent, permission, @"C:\p\it's.md"));
         Assert.EndsWith(@"C:\p\it''s.md'", AutomationTerminalLaunch.BuildLaunchCommand(agent, permission, @"C:\p\it's.md"));
         Assert.Null(AutomationTerminalLaunch.BuildLaunchCommand("agy", permission, @"C:\p\a.md"));
+    }
+
+    [Fact]
+    public async Task RunHistory_RecordsJsonl_BackfillsLegacyMarkdown_AndBuildsFourWeekPages()
+    {
+        var f = await CreateAsync();
+        f.Now = Local(2026, 12, 20, 9, 0);
+        f.Service.Save(f.Bot, Draft("daily-sync"), previousName: null, switchOn: true);
+
+        // 1) Succeeded run on 2026-12-20
+        f.Runner.Next = new AutomationRunResult(true, 0, false, "완료", TimeSpan.FromSeconds(4), null);
+        await f.Service.RunNowAsync(f.Bot, "daily-sync");
+
+        // 2) Failed run on the same day -> Partial day status
+        f.Now = Local(2026, 12, 20, 15, 0);
+        f.Runner.Next = new AutomationRunResult(true, 1, false, "오류", TimeSpan.FromSeconds(2), null);
+        await f.Service.RunNowAsync(f.Bot, "daily-sync");
+
+        // 3) Legacy markdown log from 5 weeks ago (in previous 4-week page) without a history.jsonl entry
+        var legacyFolder = AutomationHistoryStore.RunsFolder(f.Bot.RootPath, "daily-sync");
+        Directory.CreateDirectory(legacyFolder);
+        var legacyPath = Path.Combine(legacyFolder, "20261110-090000.md");
+        File.WriteAllText(legacyPath, "# daily-sync · 2026-11-10 09:00:00\n\n- 결과: 성공\n- 걸린 시간: 7초\n\n예전 출력\n");
+
+        var entries = f.Service.ReadHistory(f.Bot.RootPath, "daily-sync");
+        Assert.Equal(3, entries.Count);
+        Assert.True(File.Exists(AutomationHistoryStore.HistoryFilePath(f.Bot.RootPath, "daily-sync")));
+
+        // Current 4-week page anchored on Sunday 2026-12-20 covers 2026-11-23 .. 2026-12-20.
+        var today = new DateOnly(2026, 12, 20);
+        var currentPage = AutomationHistoryStore.BuildFourWeekPage(entries, today, pageOffset: 0);
+        Assert.Equal(28, currentPage.Days.Count);
+        Assert.Equal(new DateOnly(2026, 11, 23), currentPage.StartDate);
+        Assert.Equal(new DateOnly(2026, 12, 20), currentPage.EndDate);
+        Assert.False(currentPage.CanGoNext);
+        Assert.Equal(2, currentPage.TotalRuns);
+        Assert.Equal(1, currentPage.SucceededCount);
+        Assert.Equal(1, currentPage.FailedCount);
+        Assert.Equal(1, currentPage.ActiveDaysCount);
+
+        var dec20 = currentPage.Days.Single(d => d.Date == new DateOnly(2026, 12, 20));
+        Assert.True(dec20.IsToday);
+        Assert.Equal(AutomationDayStatus.Partial, dec20.Status);
+        Assert.Equal("1/2", dec20.SummaryBadgeText);
+
+        // Previous 4-week page covers 2026-10-26 .. 2026-11-22 and contains the legacy 2026-11-10 run.
+        var prevPage = AutomationHistoryStore.BuildFourWeekPage(entries, today, pageOffset: -1);
+        Assert.True(prevPage.CanGoNext);
+        Assert.Equal(new DateOnly(2026, 10, 26), prevPage.StartDate);
+        Assert.Equal(new DateOnly(2026, 11, 22), prevPage.EndDate);
+        Assert.Equal(1, prevPage.TotalRuns);
+        Assert.Equal(1, prevPage.SucceededCount);
+        var nov10 = prevPage.Days.Single(d => d.Date == new DateOnly(2026, 11, 10));
+        Assert.Equal(AutomationDayStatus.Succeeded, nov10.Status);
+        Assert.Equal(legacyPath, nov10.LatestRunFilePath);
+    }
+
+    [Fact]
+    public async Task SidebarSubtree_ShowsPinnedBotAutomations_AndClickOpensHistoryTabAndLog()
+    {
+        var f = await CreateAsync();
+        f.Now = Local(2026, 12, 20, 9, 0);
+        f.Service.Save(f.Bot, Draft("morning-check"), previousName: null, switchOn: true);
+        f.Runner.Next = new AutomationRunResult(true, 0, false, "아침 점검 완료", TimeSpan.FromSeconds(3), null);
+        await f.Service.RunNowAsync(f.Bot, "morning-check");
+
+        var git = new FakeGitService();
+        var dispatcher = new ImmediateUiDispatcher();
+        var api = new FakeLocalApiInfo();
+        var sidebar = new LeftSidebarViewModel(f.State, new FakeFolderPickerService(), new BotHarnessService(Path.Combine(_root, "bots")), git, f.Service);
+        var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), api, new FileSystemService());
+        var inspector = new RightInspectorViewModel(f.State, git, new FileSystemService(), new DiffService());
+        var shell = new MainShellViewModel(
+            f.State, api, dispatcher, sidebar, workspace, inspector,
+            gitService: git, automationService: f.Service);
+
+        sidebar.RefreshForScope(null);
+
+        var padItem = Assert.Single(sidebar.ScratchPads);
+        Assert.True(padItem.HasAutomations);
+        var autoItem = Assert.Single(padItem.AutomationItems);
+        Assert.Equal("morning-check", autoItem.Name);
+        Assert.Equal("on", autoItem.StatusDotKey);
+
+        sidebar.SelectAutomationCommand.Execute(autoItem);
+
+        var docContainer = Assert.IsType<DocumentWorkspaceTabViewModel>(workspace.ActiveTab);
+        var historyVm = Assert.IsType<AutomationHistoryTabViewModel>(docContainer.Document);
+        Assert.Equal("morning-check", historyVm.AutomationName);
+        Assert.Equal(28, historyVm.Days.Count);
+        Assert.Equal(autoItem.Key, sidebar.SelectedAutomationKey);
+
+        // Navigate back 4 weeks and return.
+        historyVm.PreviousFourWeeksCommand.Execute(null);
+        Assert.Equal(-1, historyVm.PageOffset);
+        Assert.True(historyVm.CanGoNext);
+        historyVm.JumpToCurrentCommand.Execute(null);
+        Assert.Equal(0, historyVm.PageOffset);
+        Assert.False(historyVm.CanGoNext);
+
+        // Opening a run log opens it inside Pylon's workspace tabs.
+        var run = Assert.Single(f.Service.ReadHistory(f.Bot.RootPath, "morning-check"));
+        historyVm.OpenRunLogCommand.Execute(run);
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (!workspace.Tabs.Any(t => t is DocumentWorkspaceTabViewModel d && d.Document is MarkdownViewerTabViewModel) &&
+               DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(25);
+        }
+
+        Assert.Contains(workspace.Tabs, t => t is DocumentWorkspaceTabViewModel d && d.Document is MarkdownViewerTabViewModel);
+
+        shell.Shutdown();
+    }
+
+    [Fact]
+    public async Task Move_MigratesDefinitionHistoryAndApprovalToAnotherPinnedBot()
+    {
+        var f = await CreateAsync();
+        f.Now = Local(2026, 12, 20, 9, 0);
+
+        var targetDir = ScratchFolder.Create(Path.Combine(_root, "scratch"), f.Now.AddMinutes(1));
+        ScratchFolder.Pin(targetDir, "대상봇");
+        var targetBot = await ScratchWorkspace.RegisterAsync(f.State, targetDir);
+
+        var unpinnedDir = ScratchFolder.Create(Path.Combine(_root, "scratch"), f.Now.AddMinutes(2));
+        var unpinnedBot = await ScratchWorkspace.RegisterAsync(f.State, unpinnedDir);
+
+        f.Service.Save(f.Bot, Draft("weekly-digest"), previousName: null, switchOn: true);
+        f.Runner.Next = new AutomationRunResult(true, 0, false, "요약 완료", TimeSpan.FromSeconds(5), null);
+        await f.Service.RunNowAsync(f.Bot, "weekly-digest");
+
+        var original = Assert.Single(f.Service.List(f.Bot.RootPath));
+
+        // Unpinned target is refused.
+        var (_, unpinnedErr) = f.Service.Move(f.Bot, original.Definition, unpinnedBot);
+        Assert.NotNull(unpinnedErr);
+
+        // Self target is refused.
+        var (_, selfErr) = f.Service.Move(f.Bot, original.Definition, f.Bot);
+        Assert.NotNull(selfErr);
+
+        // Pinned target succeeds and carries file, approval, and history with remapped log path.
+        var (moved, err) = f.Service.Move(f.Bot, original.Definition, targetBot);
+        Assert.Null(err);
+        Assert.NotNull(moved);
+        Assert.Empty(f.Service.List(f.Bot.RootPath));
+
+        var targetInfo = Assert.Single(f.Service.List(targetBot.RootPath));
+        Assert.Equal("weekly-digest", targetInfo.Definition.Name);
+        Assert.True(targetInfo.IsApproved);
+        Assert.Equal("성공", targetInfo.LastResult);
+        Assert.NotNull(targetInfo.LastRunFile);
+        Assert.True(File.Exists(targetInfo.LastRunFile));
+        Assert.StartsWith(targetBot.RootPath, targetInfo.LastRunFile, StringComparison.OrdinalIgnoreCase);
+
+        var migratedHistory = f.Service.ReadHistory(targetBot.RootPath, "weekly-digest");
+        var entry = Assert.Single(migratedHistory);
+        Assert.True(entry.HasRunFile);
+        Assert.StartsWith(targetBot.RootPath, entry.RunFilePath!, StringComparison.OrdinalIgnoreCase);
+
+        // Duplicate name collision on target is refused.
+        f.Service.Save(f.Bot, Draft("weekly-digest"), previousName: null, switchOn: true);
+        var dup = Assert.Single(f.Service.List(f.Bot.RootPath));
+        var (_, dupErr) = f.Service.Move(f.Bot, dup.Definition, targetBot);
+        Assert.NotNull(dupErr);
+    }
+
+    [Fact]
+    public async Task DeferToday_Snooze_SkipNext_AndClearDeferral_ControlScheduledRuns()
+    {
+        var f = await CreateAsync();
+        f.Now = Local(2026, 12, 21, 8, 0); // Monday 08:00
+        Assert.True(AutomationSchedule.TryParse("daily 09:00", out var daily, out _));
+        f.Service.Save(f.Bot, new AutomationDraft("morning", daily, AutomationPermission.Edit, AutomationFiles.DefaultTimeout, null, "할 일"), null, switchOn: true);
+
+        var initial = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.Equal(Local(2026, 12, 21, 9, 0), initial.NextRunAt);
+        Assert.False(initial.IsDeferred);
+
+        // Defer today -> skips 12/21 09:00 and moves to 12/22 09:00.
+        var afterDeferToday = f.Service.DeferToday(initial.Definition);
+        Assert.Equal(Local(2026, 12, 22, 9, 0), afterDeferToday);
+        var deferredInfo = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.True(deferredInfo.IsDeferred);
+        Assert.StartsWith("미뤄짐 · ", deferredInfo.StatusText);
+
+        // At 09:30 today, TickAsync does NOT run it.
+        f.Now = Local(2026, 12, 21, 9, 30);
+        await f.Service.TickAsync();
+        Assert.Empty(f.Runner.Runs);
+
+        // Clear deferral -> returns to 12/21 09:00 (now due).
+        f.Service.ClearDeferral(initial.Definition);
+        var cleared = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.False(cleared.IsDeferred);
+        Assert.Equal(Local(2026, 12, 21, 9, 0), cleared.NextRunAt);
+
+        // Snooze 2 hours from now (09:30 -> 11:30).
+        var snoozedAt = f.Service.Snooze(initial.Definition, TimeSpan.FromHours(2));
+        Assert.Equal(Local(2026, 12, 21, 11, 30), snoozedAt);
+        Assert.True(Assert.Single(f.Service.List(f.Bot.RootPath)).IsDeferred);
+
+        // Still not due at 11:00; runs at 11:30 and clears deferral.
+        f.Now = Local(2026, 12, 21, 11, 0);
+        await f.Service.TickAsync();
+        Assert.Empty(f.Runner.Runs);
+
+        f.Now = Local(2026, 12, 21, 11, 30);
+        await f.Service.TickAsync();
+        Assert.Single(f.Runner.Runs);
+        var afterRun = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.False(afterRun.IsDeferred);
+        Assert.Equal(Local(2026, 12, 22, 9, 0), afterRun.NextRunAt);
+
+        // SkipNext moves 12/22 09:00 -> 12/23 09:00.
+        var skippedTo = f.Service.SkipNext(initial.Definition);
+        Assert.Equal(Local(2026, 12, 23, 9, 0), skippedTo);
     }
 }

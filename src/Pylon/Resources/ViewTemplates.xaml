@@ -31,6 +31,10 @@
         <wsViews:GitHistoryTabView />
     </DataTemplate>
 
+    <DataTemplate DataType="{x:Type wsVm:AutomationHistoryTabViewModel}">
+        <wsViews:AutomationHistoryTabView />
+    </DataTemplate>
+
     <DataTemplate DataType="{x:Type wsVm:DocumentWorkspaceTabViewModel}">
         <wsViews:DocumentWorkspaceTabView />
     </DataTemplate>
