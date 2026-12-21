@@ -32,24 +32,31 @@ public sealed class ChatMentionAndSwitchTests : IDisposable
     private string ScratchRoot => Path.Combine(_root, "scratch");
 
     [Fact]
-    public void Scratch_section_is_hidden_in_terminal_mode_and_visible_in_chat_mode()
+    public async Task Scratch_section_is_visible_in_both_terminal_and_chat_modes()
     {
         var (shell, _) = CreateShell();
 
         Assert.False(shell.IsChatOpenMode);
-        Assert.False(shell.Sidebar.IsScratchVisible);
+        Assert.True(shell.Sidebar.IsScratchVisible);
 
         shell.SetAgentOpenMode(MainShellViewModel.AgentOpenModeChat);
         Assert.True(shell.IsChatOpenMode);
         Assert.True(shell.Sidebar.IsScratchVisible);
 
         shell.SetAgentOpenMode(MainShellViewModel.AgentOpenModeTerminal);
-        Assert.False(shell.Sidebar.IsScratchVisible);
+        Assert.True(shell.Sidebar.IsScratchVisible);
 
         Assert.DoesNotContain(MainShellViewModel.DefaultAgentOptions, o => o.Key is "codex" or "shell");
         Assert.Contains(MainShellViewModel.DefaultAgentOptions, o => o.Key == "claude");
         Assert.Contains(MainShellViewModel.DefaultAgentOptions, o => o.Key == "agy");
         Assert.Contains(MainShellViewModel.DefaultAgentOptions, o => o.Key == "grok");
+
+        // Creating a new scratch pad still works while in Terminal mode and opens as a Chat card.
+        shell.SetDefaultAgent("claude");
+        shell.Sidebar.NewScratchCommand.Execute(null);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is DocumentWorkspaceTabViewModel);
+        var card = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+        Assert.IsType<AgentChatTabViewModel>(card.Document);
     }
 
     [Fact]
@@ -353,6 +360,17 @@ public sealed class ChatMentionAndSwitchTests : IDisposable
         shell.SetScratchRoot(ScratchRoot);
         shell.IsCliInstalled = key => key is "claude" or "agy" or "grok";
         return (shell, state);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 3000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (!predicate() && Environment.TickCount64 < deadline)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.True(predicate());
     }
 
     private sealed class FakeGuestSession : IAgentChatSession

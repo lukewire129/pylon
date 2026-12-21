@@ -258,4 +258,76 @@ public sealed class ClaudeChatTests : IDisposable
 
         Assert.Equal("acceptEdits", ((AgentChatTabViewModel)reopened.Document).PermissionMode);
     }
+
+    [Fact]
+    public void Compaction_summary_in_transcript_becomes_a_single_system_notice_instead_of_user_bubble()
+    {
+        var userProfile = Path.Combine(_root, "profile");
+        var workDir = Path.Combine(_root, "scratch-compact");
+        var projectDir = ClaudeSessionCatalog.ProjectDirectoryFor(workDir, userProfile);
+        Directory.CreateDirectory(projectDir);
+
+        var sessionFile = Path.Combine(projectDir, "sess-1.jsonl");
+        File.WriteAllLines(sessionFile,
+        [
+            """{"type":"system","subtype":"compact_boundary"}""",
+            """{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context. Summary: ..."}}""",
+            """{"type":"user","message":{"role":"user","content":"코멘트 확인해줘"}}""",
+            """{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"확인했습니다."}]}}"""
+        ]);
+
+        // Session list preview skips the compaction summary and picks the real human prompt.
+        var sessions = ClaudeSessionCatalog.List(workDir, userProfile);
+        var info = Assert.Single(sessions);
+        Assert.Equal("코멘트 확인해줘", info.Preview);
+
+        // Transcript reader emits a single deduplicated systemNotice (not userMessage) for compaction.
+        var events = ClaudeTranscriptReader.ReadEvents(sessionFile);
+        var notices = events.Where(e => e["type"]?.GetValue<string>() == "systemNotice").ToList();
+        var users = events.Where(e => e["type"]?.GetValue<string>() == "userMessage").ToList();
+
+        Assert.Single(notices);
+        Assert.Equal(ClaudeTranscriptReader.CompactionNoticeText, notices[0]["text"]?.GetValue<string>());
+        Assert.Single(users);
+        Assert.Equal("코멘트 확인해줘", users[0]["text"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public void Cached_chat_snapshot_normalizes_old_compaction_user_message_into_system_notice()
+    {
+        var dir = Path.Combine(_root, "cached-compact");
+        ClaudeChatStore.Default.Save(dir, new ClaudeChatSnapshot(
+            "sess-old",
+            null,
+            [
+                new JsonObject
+                {
+                    ["type"] = "userMessage",
+                    ["text"] = "This session is being continued from a previous conversation that ran out of context.\nSummary: ..."
+                },
+                new JsonObject
+                {
+                    ["type"] = "userMessage",
+                    ["text"] = "실제 질문"
+                }
+            ]));
+
+        var loaded = ClaudeChatStore.Default.Load(dir);
+        Assert.Equal(2, loaded.Events.Count);
+        Assert.Equal("systemNotice", loaded.Events[0]["type"]?.GetValue<string>());
+        Assert.Equal(ClaudeTranscriptReader.CompactionNoticeText, loaded.Events[0]["text"]?.GetValue<string>());
+        Assert.Equal("userMessage", loaded.Events[1]["type"]?.GetValue<string>());
+        Assert.Equal("실제 질문", loaded.Events[1]["text"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public void Live_compact_boundary_stream_event_translates_to_system_notice()
+    {
+        var translator = new ClaudeStreamTranslator();
+        var events = translator.Translate("""{"type":"system","subtype":"compact_boundary"}""");
+
+        var evt = Assert.Single(events);
+        Assert.Equal("systemNotice", evt["type"]?.GetValue<string>());
+        Assert.Equal(ClaudeTranscriptReader.CompactionNoticeText, evt["text"]?.GetValue<string>());
+    }
 }

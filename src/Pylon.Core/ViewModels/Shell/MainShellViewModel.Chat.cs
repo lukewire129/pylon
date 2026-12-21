@@ -75,7 +75,7 @@ public sealed partial class MainShellViewModel
     private void InitAgentOpenMode()
     {
         _agentOpenMode = NormalizeAgentOpenMode(_workspaceState.InitialUiState?.AgentOpenMode);
-        Sidebar.IsScratchVisible = IsChatOpenMode;
+        Sidebar.IsScratchVisible = true;
     }
 
     public void SetAgentOpenMode(string? mode)
@@ -87,7 +87,7 @@ public sealed partial class MainShellViewModel
         }
 
         _agentOpenMode = normalized;
-        Sidebar.IsScratchVisible = IsChatOpenMode;
+        Sidebar.IsScratchVisible = true;
         OnPropertyChanged(nameof(AgentOpenMode));
         OnPropertyChanged(nameof(IsChatOpenMode));
         OnPropertyChanged(nameof(SelectedAgentOpenModeOption));

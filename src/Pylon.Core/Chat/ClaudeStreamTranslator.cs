@@ -91,6 +91,9 @@ public sealed class ClaudeStreamTranslator
                 }
 
                 break;
+            case "compact_boundary":
+                output.Add(ClaudeTranscriptReader.CreateCompactionNoticeEvent());
+                break;
         }
     }
 

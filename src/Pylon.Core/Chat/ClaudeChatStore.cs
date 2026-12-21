@@ -75,7 +75,7 @@ public sealed class ClaudeChatStore
                     {
                         if (item is JsonObject obj)
                         {
-                            events.Add((JsonObject)obj.DeepClone());
+                            events.Add(ClaudeTranscriptReader.NormalizeRestoredEvent((JsonObject)obj.DeepClone()));
                         }
                     }
                 }

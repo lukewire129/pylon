@@ -423,6 +423,17 @@ public sealed class AgentSessionAndActivityTests
             Assert.Equal(0, confirmCount);
             Assert.Equal(0, notifyCount);
 
+            // Also verify closing the last terminal of a regular project workspace never prompts or removes it.
+            var projDir = Directory.CreateDirectory(Path.Combine(root, "plain-proj")).FullName;
+            var plainProject = await state.RegisterLocalProjectAsync(projDir, activeWorkId: null);
+            var projTab = shell.Workspace.OpenOrFocusPowerShell(plainProject.RootPath, plainProject.Name, projectId: plainProject.Id);
+            shell.Workspace.CloseTabByUser(projTab);
+            await Task.Delay(150);
+
+            Assert.NotNull(state.GetProject(plainProject.Id));
+            Assert.Equal(0, confirmCount);
+            Assert.Equal(0, notifyCount);
+
             shell.Shutdown();
         }
         finally
