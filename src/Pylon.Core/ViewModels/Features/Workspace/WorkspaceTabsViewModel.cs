@@ -537,6 +537,47 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         }
     }
 
+    public void SyncProjectName(ProjectModel updatedProject)
+    {
+        if (updatedProject is null)
+        {
+            return;
+        }
+
+        foreach (var tab in Tabs.ToList())
+        {
+            if (!string.Equals(tab.ProjectId, updatedProject.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (tab is TerminalTabViewModel term &&
+                string.IsNullOrWhiteSpace(term.WorktreeId) &&
+                WorkspacePath.IsSame(term.InitialWorkingDirectory, updatedProject.RootPath))
+            {
+                term.UpdateLabel(updatedProject.Name);
+            }
+            else if (tab is DocumentWorkspaceTabViewModel docContainer)
+            {
+                docContainer.UpdateProjectName(updatedProject.Name);
+                foreach (var pane in docContainer.EnumeratePanes())
+                {
+                    if (pane.Document is AutomationHistoryTabViewModel history &&
+                        string.Equals(history.Bot.Id, updatedProject.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        history.UpdateBot(updatedProject);
+                        pane.Subtitle = history.Subtitle;
+                    }
+                    else if (pane.Document is AgentChatTabViewModel chat &&
+                             WorkspacePath.IsSame(chat.WorkingDirectory, updatedProject.RootPath))
+                    {
+                        chat.Title = updatedProject.Name;
+                    }
+                }
+            }
+        }
+    }
+
     public WorkGraphTabViewModel OpenOrFocusWorkGraph(
         WorkGraphSnapshot snapshot,
         Action<string> onApproveWork,

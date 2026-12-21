@@ -136,7 +136,7 @@
                                     <Button Command="{Binding DataContext.SelectProjectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding Project}"
                                             ContextMenuOpening="OnScratchPadContextMenuOpening"
-                                            ToolTip="클릭: 열기 · 우클릭: 고정/자동화/백업"
+                                            ToolTip="클릭: 열기 · 우클릭: 고정/이름 변경/자동화/백업"
                                             AutomationProperties.Name="{Binding Project.Name}">
                                         <Button.Style>
                                             <Style TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">

@@ -46,7 +46,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public string? AgentBadge => _bot?.AgentBadge ?? _agentBadgeOverride;
     public string? WorktreeId { get; }
     public string? AgentLaunchCommand { get; }
-    public string Label { get; }
+    public string Label { get; private set; }
 
     /// <summary>The folder the session was opened in (WorkingDirectory follows later `cd`s).</summary>
     public string InitialWorkingDirectory { get; }
@@ -94,6 +94,19 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         Core.Domain.AgentType.Agy => "Antigravity",
         _ => string.IsNullOrWhiteSpace(ShellName) ? "PowerShell" : ShellName
     };
+
+    public void UpdateLabel(string label)
+    {
+        var trimmed = label?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return;
+        }
+
+        Label = trimmed;
+        OnPropertyChanged(nameof(Label));
+        RootTab.SyncRootTabHeader();
+    }
 
     /// <summary>A plain click on the terminal at a live-screen cell (0-based).</summary>
     public void HandleScreenClick(int row, int col)
