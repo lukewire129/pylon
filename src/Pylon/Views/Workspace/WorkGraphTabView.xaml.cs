@@ -15,6 +15,8 @@ public partial class WorkGraphTabView : UserControl
     private bool _isInitialized;
     private bool _isNavigationCompleted;
     private bool _isDisposed;
+    private bool _hasPendingGraphUpdate;
+    private bool _hasPendingThemeUpdate;
 
     public WorkGraphTabView()
     {
@@ -22,6 +24,7 @@ public partial class WorkGraphTabView : UserControl
         GraphWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         DataContextChanged += OnDataContextChanged;
     }
 
@@ -39,14 +42,64 @@ public partial class WorkGraphTabView : UserControl
             App.ThemeService.ThemeChanged += OnThemeChanged;
         }
 
+        if (!IsVisible)
+        {
+            return;
+        }
+
         if (_isInitialized)
         {
+            WebView2EnvironmentProvider.ResumeIfSuspended(GraphWebView);
+            _hasPendingThemeUpdate = false;
+            _hasPendingGraphUpdate = false;
             await PushThemeAsync();
             await PushGraphPayloadAsync();
             return;
         }
 
-        if (_isInitializing)
+        await EnsureInitializedAsync();
+    }
+
+    private async void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (IsVisible)
+        {
+            if (!_isInitialized)
+            {
+                await EnsureInitializedAsync();
+                return;
+            }
+
+            WebView2EnvironmentProvider.ResumeIfSuspended(GraphWebView);
+            if (_hasPendingThemeUpdate)
+            {
+                _hasPendingThemeUpdate = false;
+                await PushThemeAsync();
+            }
+
+            if (_hasPendingGraphUpdate)
+            {
+                _hasPendingGraphUpdate = false;
+                await PushGraphPayloadAsync();
+            }
+
+            return;
+        }
+
+        if (_isInitialized)
+        {
+            ScheduleSuspendIfHidden();
+        }
+    }
+
+    private async Task EnsureInitializedAsync()
+    {
+        if (_isInitialized || _isInitializing || _isDisposed)
         {
             return;
         }
@@ -81,6 +134,10 @@ public partial class WorkGraphTabView : UserControl
             }
 
             _isInitialized = true;
+            if (!IsVisible)
+            {
+                ScheduleSuspendIfHidden();
+            }
         }
         catch (Exception ex)
         {
@@ -94,6 +151,17 @@ public partial class WorkGraphTabView : UserControl
         {
             _isInitializing = false;
         }
+    }
+
+    private void ScheduleSuspendIfHidden()
+    {
+        _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, async () =>
+        {
+            if (!_isDisposed && !IsVisible && _isInitialized)
+            {
+                await WebView2EnvironmentProvider.TrySuspendWhenHiddenAsync(GraphWebView);
+            }
+        });
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -132,8 +200,16 @@ public partial class WorkGraphTabView : UserControl
         AttachViewModel(e.NewValue as WorkGraphTabViewModel);
         if (_isNavigationCompleted)
         {
-            await PushThemeAsync();
-            await PushGraphPayloadAsync();
+            if (IsVisible)
+            {
+                await PushThemeAsync();
+                await PushGraphPayloadAsync();
+            }
+            else
+            {
+                _hasPendingThemeUpdate = true;
+                _hasPendingGraphUpdate = true;
+            }
         }
     }
 
@@ -152,7 +228,14 @@ public partial class WorkGraphTabView : UserControl
             }
 
             GraphWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
-            await PushThemeAsync();
+            if (IsVisible)
+            {
+                await PushThemeAsync();
+            }
+            else
+            {
+                _hasPendingThemeUpdate = true;
+            }
         });
     }
 
@@ -182,6 +265,12 @@ public partial class WorkGraphTabView : UserControl
 
     private async void OnGraphDataUpdated(object? sender, EventArgs e)
     {
+        if (!IsVisible)
+        {
+            _hasPendingGraphUpdate = true;
+            return;
+        }
+
         await PushGraphPayloadAsync();
     }
 

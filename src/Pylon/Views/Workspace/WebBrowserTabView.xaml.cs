@@ -28,6 +28,11 @@ public partial class WebBrowserTabView : UserControl
     private bool _isDisposed;
     private bool _isShowingStartPage;
     private string? _lastNavigatedTarget;
+    private bool _hasPendingPreviewUpdate;
+    private bool _hasPendingThemeUpdate;
+    private string? _pendingNavigateTarget;
+
+    private bool ShouldShowWebView => !_isDisposed && IsLoaded && IsVisible && (_boundVm?.ShowPreview ?? true);
 
     public WebBrowserTabView()
     {
@@ -42,6 +47,7 @@ public partial class WebBrowserTabView : UserControl
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         DataContextChanged += OnDataContextChanged;
     }
 
@@ -62,6 +68,46 @@ public partial class WebBrowserTabView : UserControl
         SyncEditorFromViewModel();
         ApplyViewModeLayout();
         ApplyEditorTheme();
+
+        if (!ShouldShowWebView)
+        {
+            return;
+        }
+
+        await EnsureWebViewReadyAndSyncAsync(initialLoad: !_isWebViewInitialized);
+    }
+
+    private async void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        await SyncWebViewLifecycleAsync();
+    }
+
+    private async Task SyncWebViewLifecycleAsync()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (ShouldShowWebView)
+        {
+            await EnsureWebViewReadyAndSyncAsync(initialLoad: false);
+            return;
+        }
+
+        _previewDebounceTimer.Stop();
+        if (_isWebViewInitialized)
+        {
+            ScheduleSuspendIfHidden();
+        }
+    }
+
+    private async Task EnsureWebViewReadyAndSyncAsync(bool initialLoad)
+    {
+        if (_isDisposed || !ShouldShowWebView)
+        {
+            return;
+        }
 
         if (!_isWebViewInitialized)
         {
@@ -101,16 +147,73 @@ public partial class WebBrowserTabView : UserControl
             {
                 _isInitializing = false;
             }
-        }
 
-        if (_isDisposed)
-        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            if (!ShouldShowWebView)
+            {
+                _hasPendingPreviewUpdate = true;
+                ScheduleSuspendIfHidden();
+                return;
+            }
+
+            _hasPendingPreviewUpdate = false;
+            _hasPendingThemeUpdate = false;
+            UpdateWebViewBackgroundColor();
+            if (_pendingNavigateTarget is { Length: > 0 } pendingNav)
+            {
+                _pendingNavigateTarget = null;
+                NavigateTarget(pendingNav);
+            }
+            else
+            {
+                LoadInitialContent();
+            }
+
+            FocusAddressBarIfEmpty();
             return;
         }
 
+        WebView2EnvironmentProvider.ResumeIfSuspended(BrowserWebView);
         UpdateWebViewBackgroundColor();
-        LoadInitialContent();
 
+        if (_pendingNavigateTarget is { Length: > 0 } target)
+        {
+            _pendingNavigateTarget = null;
+            _hasPendingPreviewUpdate = false;
+            NavigateTarget(target);
+        }
+        else if (initialLoad)
+        {
+            _hasPendingPreviewUpdate = false;
+            _hasPendingThemeUpdate = false;
+            LoadInitialContent();
+            FocusAddressBarIfEmpty();
+        }
+        else
+        {
+            if (_hasPendingPreviewUpdate)
+            {
+                _hasPendingPreviewUpdate = false;
+                if (_boundVm?.IsLocalFile == true)
+                {
+                    RefreshLocalPreview(forceReload: false);
+                }
+            }
+
+            if (_hasPendingThemeUpdate)
+            {
+                _hasPendingThemeUpdate = false;
+                ApplyWebViewThemeUpdate();
+            }
+        }
+    }
+
+    private void FocusAddressBarIfEmpty()
+    {
         if (_boundVm is { ShowAddressBar: true } vm && string.IsNullOrWhiteSpace(vm.CurrentUrl))
         {
             _ = Dispatcher.BeginInvoke(() =>
@@ -122,6 +225,17 @@ public partial class WebBrowserTabView : UserControl
                 }
             }, DispatcherPriority.Input);
         }
+    }
+
+    private void ScheduleSuspendIfHidden()
+    {
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+        {
+            if (!_isDisposed && !ShouldShowWebView && _isWebViewInitialized)
+            {
+                await WebView2EnvironmentProvider.TrySuspendWhenHiddenAsync(BrowserWebView, skipIfPlayingAudio: true);
+            }
+        });
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -185,9 +299,19 @@ public partial class WebBrowserTabView : UserControl
         ApplyViewModeLayout();
         ApplyEditorTheme();
 
+        _pendingNavigateTarget = null;
         if (_isWebViewInitialized)
         {
-            LoadInitialContent();
+            if (ShouldShowWebView)
+            {
+                WebView2EnvironmentProvider.ResumeIfSuspended(BrowserWebView);
+                _hasPendingPreviewUpdate = false;
+                LoadInitialContent();
+            }
+            else
+            {
+                _hasPendingPreviewUpdate = true;
+            }
         }
     }
 
@@ -253,8 +377,10 @@ public partial class WebBrowserTabView : UserControl
                 ApplyViewModeLayout();
                 if (_boundVm?.ShowPreview == true)
                 {
-                    RefreshLocalPreview(forceReload: false);
+                    _hasPendingPreviewUpdate = true;
                 }
+
+                _ = SyncWebViewLifecycleAsync();
 
                 if (_boundVm?.ShowEditor == true)
                 {
@@ -272,7 +398,33 @@ public partial class WebBrowserTabView : UserControl
 
     private void OnNavigateRequested(object? sender, string target)
     {
-        Dispatcher.Invoke(() => NavigateTarget(target));
+        Dispatcher.Invoke(() =>
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            if (!_isWebViewInitialized)
+            {
+                _pendingNavigateTarget = target;
+                if (ShouldShowWebView)
+                {
+                    _ = EnsureWebViewReadyAndSyncAsync(initialLoad: false);
+                }
+
+                return;
+            }
+
+            if (!ShouldShowWebView)
+            {
+                _pendingNavigateTarget = target;
+                return;
+            }
+
+            WebView2EnvironmentProvider.ResumeIfSuspended(BrowserWebView);
+            NavigateTarget(target);
+        });
     }
 
     private void OnGoBackRequested(object? sender, EventArgs e)
@@ -335,7 +487,18 @@ public partial class WebBrowserTabView : UserControl
 
     private void OnSourcePreviewUpdated(object? sender, EventArgs e)
     {
-        if (_isDisposed || _boundVm?.ShowPreview != true)
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (!ShouldShowWebView)
+        {
+            _hasPendingPreviewUpdate = true;
+            return;
+        }
+
+        if (_boundVm?.ShowPreview != true)
         {
             return;
         }
@@ -428,16 +591,33 @@ public partial class WebBrowserTabView : UserControl
             UpdateWebViewBackgroundColor();
             if (_isWebViewInitialized && _boundVm is not null)
             {
-                if (_isShowingStartPage)
+                if (ShouldShowWebView)
                 {
-                    NavigateToStartPage();
+                    ApplyWebViewThemeUpdate();
                 }
-                else if (_boundVm.ContentKind == WebBrowserContentKind.Image)
+                else
                 {
-                    RefreshLocalPreview(forceReload: false);
+                    _hasPendingThemeUpdate = true;
                 }
             }
         });
+    }
+
+    private void ApplyWebViewThemeUpdate()
+    {
+        if (_isDisposed || !_isWebViewInitialized || _boundVm is null)
+        {
+            return;
+        }
+
+        if (_isShowingStartPage)
+        {
+            NavigateToStartPage();
+        }
+        else if (_boundVm.ContentKind == WebBrowserContentKind.Image)
+        {
+            RefreshLocalPreview(forceReload: false);
+        }
     }
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
@@ -799,6 +979,7 @@ public partial class WebBrowserTabView : UserControl
             SplitterColumn.Width = new GridLength(0);
             PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
             PreviewColumn.MinWidth = 0;
+            BrowserWebView.Visibility = Visibility.Visible;
             return;
         }
 
@@ -810,6 +991,7 @@ public partial class WebBrowserTabView : UserControl
                 SplitterColumn.Width = new GridLength(0);
                 PreviewColumn.Width = new GridLength(0);
                 PreviewColumn.MinWidth = 0;
+                BrowserWebView.Visibility = Visibility.Collapsed;
                 break;
 
             case MarkdownViewMode.Split:
@@ -818,6 +1000,7 @@ public partial class WebBrowserTabView : UserControl
                 SplitterColumn.Width = new GridLength(4);
                 PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
                 PreviewColumn.MinWidth = 220;
+                BrowserWebView.Visibility = Visibility.Visible;
                 break;
 
             default:
@@ -826,6 +1009,7 @@ public partial class WebBrowserTabView : UserControl
                 SplitterColumn.Width = new GridLength(0);
                 PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
                 PreviewColumn.MinWidth = 0;
+                BrowserWebView.Visibility = Visibility.Visible;
                 break;
         }
     }

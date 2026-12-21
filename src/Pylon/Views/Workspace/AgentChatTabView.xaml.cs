@@ -20,8 +20,11 @@ public partial class AgentChatTabView : UserControl
     private const string VirtualHostName = "chat.pylon.local";
 
     private AgentChatTabViewModel? _boundVm;
+    private bool _isInitializing;
     private bool _isInitialized;
     private bool _isPageReady;
+    private bool _isDisposed;
+    private bool _isDetachedWhileHidden;
     private Action<string>? _sink;
 
     public AgentChatTabView()
@@ -30,11 +33,17 @@ public partial class AgentChatTabView : UserControl
         ChatWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         DataContextChanged += OnDataContextChanged;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         _boundVm = DataContext as AgentChatTabViewModel;
         if (App.ThemeService is not null)
         {
@@ -42,16 +51,71 @@ public partial class AgentChatTabView : UserControl
             App.ThemeService.ThemeChanged += OnThemeChanged;
         }
 
+        if (!IsVisible)
+        {
+            return;
+        }
+
         if (_isInitialized)
         {
+            WebView2EnvironmentProvider.ResumeIfSuspended(ChatWebView);
             if (_isPageReady)
             {
+                _isDetachedWhileHidden = false;
                 AttachAndReplay();
             }
 
             return;
         }
 
+        await EnsureInitializedAsync();
+    }
+
+    private async void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (IsVisible)
+        {
+            if (!_isInitialized)
+            {
+                await EnsureInitializedAsync();
+                return;
+            }
+
+            WebView2EnvironmentProvider.ResumeIfSuspended(ChatWebView);
+            if (_isPageReady && (_isDetachedWhileHidden || _sink is null))
+            {
+                _isDetachedWhileHidden = false;
+                AttachAndReplay();
+            }
+
+            return;
+        }
+
+        if (_isInitialized)
+        {
+            if (_isPageReady)
+            {
+                DetachSink();
+                _isDetachedWhileHidden = true;
+            }
+
+            ScheduleSuspendIfHidden();
+        }
+    }
+
+    private async Task EnsureInitializedAsync()
+    {
+        if (_isInitialized || _isInitializing || _isDisposed)
+        {
+            return;
+        }
+
+        _isInitializing = true;
         try
         {
             var chatDir = Path.Combine(AppContext.BaseDirectory, "Assets", "chat");
@@ -62,6 +126,11 @@ public partial class AgentChatTabView : UserControl
             }
 
             await App.WebViewEnvironment.InitializeWebViewAsync(ChatWebView, GetCurrentCanvasColor());
+            if (_isDisposed || ChatWebView.CoreWebView2 is null)
+            {
+                return;
+            }
+
             var core = ChatWebView.CoreWebView2;
             core.SetVirtualHostNameToFolderMapping(VirtualHostName, chatDir, CoreWebView2HostResourceAccessKind.Allow);
             core.WebMessageReceived += OnWebMessageReceived;
@@ -69,38 +138,103 @@ public partial class AgentChatTabView : UserControl
             var theme = CurrentThemeName();
             core.Navigate($"https://{VirtualHostName}/index.html?theme={theme}");
             _isInitialized = true;
+
+            if (!IsVisible)
+            {
+                ScheduleSuspendIfHidden();
+            }
         }
         catch (Exception ex)
         {
-            ShowFallback($"WebView2 초기화 오류: {ex.Message}");
+            if (!_isDisposed)
+            {
+                ShowFallback($"WebView2 초기화 오류: {ex.Message}");
+            }
         }
+        finally
+        {
+            _isInitializing = false;
+        }
+    }
+
+    private void ScheduleSuspendIfHidden()
+    {
+        _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, async () =>
+        {
+            if (!_isDisposed && !IsVisible && _isInitialized)
+            {
+                await WebView2EnvironmentProvider.TrySuspendWhenHiddenAsync(ChatWebView);
+            }
+        });
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _isDisposed = true;
+        _isPageReady = false;
         DetachSink();
         if (App.ThemeService is not null)
         {
             App.ThemeService.ThemeChanged -= OnThemeChanged;
         }
+
+        try
+        {
+            if (ChatWebView.CoreWebView2 is { } core)
+            {
+                core.WebMessageReceived -= OnWebMessageReceived;
+            }
+
+            ChatWebView.Dispose();
+        }
+        catch
+        {
+            // Ignore shutdown disposal races.
+        }
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         DetachSink();
         _boundVm = e.NewValue as AgentChatTabViewModel;
         if (_isPageReady)
         {
-            AttachAndReplay();
+            if (IsVisible)
+            {
+                _isDetachedWhileHidden = false;
+                AttachAndReplay();
+            }
+            else
+            {
+                _isDetachedWhileHidden = true;
+            }
         }
     }
 
     private void OnThemeChanged(object? sender, AppThemeMode mode)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         Dispatcher.InvokeAsync(() =>
         {
+            if (_isDisposed)
+            {
+                return;
+            }
+
             ChatWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
-            Post(new { type = "theme", mode = CurrentThemeName() });
+            if (IsVisible && _isPageReady)
+            {
+                Post(new { type = "theme", mode = CurrentThemeName() });
+            }
         });
     }
 
@@ -115,7 +249,17 @@ public partial class AgentChatTabView : UserControl
             {
                 case "ready":
                     _isPageReady = true;
-                    AttachAndReplay();
+                    if (IsVisible)
+                    {
+                        _isDetachedWhileHidden = false;
+                        AttachAndReplay();
+                    }
+                    else
+                    {
+                        _isDetachedWhileHidden = true;
+                        ScheduleSuspendIfHidden();
+                    }
+
                     break;
 
                 case "send":
@@ -353,12 +497,17 @@ public partial class AgentChatTabView : UserControl
 
     private void PostRaw(string json)
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         ChatWebView.CoreWebView2?.PostWebMessageAsJson(json);
     }
 
     private void Post(object payload)
     {
-        if (ChatWebView.CoreWebView2 is null)
+        if (_isDisposed || ChatWebView.CoreWebView2 is null)
         {
             return;
         }

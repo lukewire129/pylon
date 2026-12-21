@@ -161,6 +161,41 @@ public sealed class WorkspaceSwitchBackTests
     }
 
     [Fact]
+    public void AreaTileHostCache_DefaultCap_EvictsHiddenAreasBeyondLimit()
+    {
+        var cache = new AreaTileHostCache<FakeAreaView>();
+        Assert.Equal(4, cache.MaxCachedAreas);
+
+        var roots = new Dictionary<string, WorkspaceTileNode?>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < 6; i++)
+        {
+            roots[$"proj-{i}"] = WorkspaceTileNode.CreateLeaf(new FakeWorkspaceTab($"t:{i}", $"P{i}"));
+        }
+
+        List<(string AreaKey, FakeAreaView View)> Sync(string activeKey) => cache.Sync(
+            activeKey,
+            roots[activeKey],
+            key => roots.TryGetValue(key, out var found) ? found : null,
+            (key, root) => new FakeAreaView { CreatedForArea = key, Root = root },
+            (view, root) => view.Root = root,
+            (view, visible) => view.Visible = visible);
+
+        Assert.Empty(Sync("proj-0"));
+        Assert.Empty(Sync("proj-1"));
+        Assert.Empty(Sync("proj-2"));
+        Assert.Empty(Sync("proj-3"));
+        Assert.Equal(4, cache.Count);
+
+        var evicted1 = Sync("proj-4");
+        Assert.Equal("proj-0", Assert.Single(evicted1).AreaKey);
+        Assert.Equal(4, cache.Count);
+
+        var evicted2 = Sync("proj-5");
+        Assert.Equal("proj-1", Assert.Single(evicted2).AreaKey);
+        Assert.Equal(4, cache.Count);
+    }
+
+    [Fact]
     public void ReattachReplay_StripsTerminalQueries_AndPreservesAltScreen()
     {
         var sessions = new FakePowerShellSessionFactory();
