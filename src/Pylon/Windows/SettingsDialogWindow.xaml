@@ -415,14 +415,13 @@
                             </DockPanel>
                         </Border>
 
-                        <!-- Section 3: Default agent (Chat mode only) -->
+                        <!-- Section 3: Default agent -->
                         <Border Background="{DynamicResource AppCanvasBrush}"
                                 BorderBrush="{DynamicResource AppBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="6"
                                 Padding="12,10"
-                                Margin="0,0,0,12"
-                                Visibility="{Binding IsChatOpenMode, Converter={StaticResource BoolToVisibility}}">
+                                Margin="0,0,0,12">
                             <DockPanel>
                                 <ComboBox DockPanel.Dock="Right"
                                           Width="170"
@@ -474,14 +473,13 @@
                             </DockPanel>
                         </Border>
 
-                        <!-- Section 3: Scratch folder (Chat mode only) -->
+                        <!-- Section 3: Scratch folder -->
                         <Border Background="{DynamicResource AppCanvasBrush}"
                                 BorderBrush="{DynamicResource AppBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="6"
                                 Padding="12,10"
-                                Margin="0,0,0,12"
-                                Visibility="{Binding IsChatOpenMode, Converter={StaticResource BoolToVisibility}}">
+                                Margin="0,0,0,12">
                             <StackPanel>
                                 <DockPanel>
                                     <ui:Button DockPanel.Dock="Right"

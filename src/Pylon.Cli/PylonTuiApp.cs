@@ -1491,29 +1491,7 @@ internal static class PylonTuiApp
 
                 var next = new List<SidebarEntry>();
 
-                // scratch / workspaces both live in the top pane (section "ws"), so click, arrow-walk and scrolling work for both.
-                var scratchPads = projects.Where(p => ScratchFolder.IsScratch(p.RootPath)).ToList();
-                if (scratchPads.Count > 0)
-                {
-                    next.Add(new SidebarEntry("ws", "scratch", string.Empty, FgMuted, string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
-                    next.Add(Spacer("ws"));
-                    // Pinned pads first, then the throwaway ones newest first (their names are timestamps).
-                    foreach (var p in scratchPads
-                        .OrderByDescending(p => ScratchFolder.IsPinned(p.RootPath))
-                        .ThenBy(p => ScratchFolder.IsPinned(p.RootPath) ? p.Name : string.Empty, StringComparer.OrdinalIgnoreCase)
-                        .ThenByDescending(p => p.Name, StringComparer.OrdinalIgnoreCase))
-                    {
-                        var norm = NormalizePath(p.RootPath);
-                        var (key, _) = ResolveSessionForDir(norm);
-                        var boardKey = AgentActivityBoard.ProjectKey(p.Id);
-                        var (glyph, color) = WorkspaceDot(statusByKey.GetValueOrDefault(boardKey), liveAgents.ContainsKey(boardKey));
-                        next.Add(new SidebarEntry("ws", p.Name, glyph, color, key, norm, p.RunStatus, IsHeader: false,
-                            ResumeCommand: AgentResume.For(p, resumeContexts).Command, BoardKey: boardKey));
-                    }
-
-                    next.Add(Spacer("ws"));
-                }
-
+                // Scratch pads are GUI-only (Chat UI) and intentionally hidden from the TUI sidebar.
                 next.Add(new SidebarEntry("ws", "workspaces", string.Empty, FgMuted, string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
                 next.Add(Spacer("ws"));
                 foreach (var p in projects.Where(p => !ScratchFolder.IsScratch(p.RootPath)).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))

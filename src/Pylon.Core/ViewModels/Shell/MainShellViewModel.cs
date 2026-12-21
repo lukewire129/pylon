@@ -4071,10 +4071,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     }
 
     /// <summary>
-    /// After the user closes the last card of a main repository or throwaway scratch workspace: offer to drop
-    /// a main repository from the list (files untouched) or delete a throwaway scratch folder.
-    /// Non-main git worktrees are never cleaned up automatically when their terminals close; they are only
-    /// removed when the user explicitly requests worktree cleanup.
+    /// After the user closes the last card of a throwaway scratch workspace, offers to delete the scratch folder.
+    /// Regular project workspaces and git worktrees are never auto-removed or prompted when their terminals close;
+    /// users remove them explicitly from the sidebar menu.
     /// </summary>
     private async Task OfferCleanupAfterLastCardClosedAsync(WorkspaceTabViewModel closed)
     {
@@ -4085,31 +4084,10 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         try
         {
-            var term = closed as TerminalTabViewModel;
-            var worktreeId = term?.WorktreeId;
-            var worktree = string.IsNullOrWhiteSpace(worktreeId) ? null : _workspaceState.GetWorktree(worktreeId);
-            if (worktree is null && term is not null && !string.IsNullOrWhiteSpace(term.WorkingDirectory))
-            {
-                worktree = _workspaceState.GetAllWorktrees()
-                    .Where(w => !string.IsNullOrWhiteSpace(w.Path) &&
-                                WorkspacePath.IsSameOrUnder(term.WorkingDirectory, w.Path))
-                    .OrderByDescending(w => w.Path.Length)
-                    .FirstOrDefault();
-            }
-
-            var project = _workspaceState.GetProject(worktree?.ProjectId ?? closed.ProjectId ?? string.Empty);
-            if (project is null)
-            {
-                return;
-            }
-
-            if (worktree is not null && WorkspaceCleanupService.IsMainCheckout(worktree, project))
-            {
-                worktree = null; // the main checkout is handled as the project itself
-            }
-
-            // Never auto-clean or prompt for a git worktree just because all its terminals closed.
-            if (worktree is not null)
+            var project = _workspaceState.GetProject(closed.ProjectId ?? string.Empty);
+            if (project is null ||
+                project.GroupId != DefaultProjectGroupIds.Scratch ||
+                !ScratchFolder.IsScratch(project.RootPath))
             {
                 return;
             }
@@ -4122,49 +4100,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 return;
             }
 
-            if (project.GroupId == DefaultProjectGroupIds.Scratch && ScratchFolder.IsScratch(project.RootPath))
-            {
-                await OfferScratchCleanupAsync(project);
-                return;
-            }
-
-            var wtCount = _workspaceState.GetAllWorktrees().Count(w =>
-                string.Equals(w.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) &&
-                !WorkspaceCleanupService.IsMainCheckout(w, project));
-            var check = WorkspaceCleanupService.CheckProject(project, wtCount);
-
-            if (!check.CanProceed)
-            {
-                return;
-            }
-
-            if (check.AsksFirst)
-            {
-                var confirmed = false;
-                _dispatcher.Invoke(() => confirmed = ConfirmWorkspaceCleanup(check.Title, check.Message));
-                if (!confirmed)
-                {
-                    return;
-                }
-            }
-
-            var message = _workspaceState.DeleteProject(project.Id)
-                ? $"작업공간 '{project.Name}'을(를) 목록에서 제거했습니다. (파일은 그대로)"
-                : $"작업공간 '{project.Name}'을(를) 제거하지 못했습니다.";
-
-            _dispatcher.Invoke(() =>
-            {
-                if (_lastClosedAgentInfo is { } info &&
-                    string.Equals(info.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    _lastClosedAgentInfo = null;
-                    LastClosedAgentLabel = null;
-                    OnPropertyChanged(nameof(HasLastClosedAgentSession));
-                }
-
-                Sidebar.RefreshForScope(SelectedScope?.WorkId);
-                StatusMessage = message;
-            });
+            await OfferScratchCleanupAsync(project);
         }
         catch (Exception ex)
         {

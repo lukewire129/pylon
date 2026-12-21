@@ -321,12 +321,6 @@ public sealed partial class MainShellViewModel
     {
         try
         {
-            if (!IsChatOpenMode)
-            {
-                StatusMessage = "낙서장은 Chat 모드에서만 사용할 수 있습니다.";
-                return;
-            }
-
             var agent = _defaultAgent;
             if (!string.IsNullOrWhiteSpace(agent)
                 && !IsCliInstalled(agent)

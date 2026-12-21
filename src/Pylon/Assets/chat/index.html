@@ -49,6 +49,9 @@
   .row { display: flex; margin: 0 0 16px; }
   .row.user { justify-content: flex-end; }
   .row.assistant { justify-content: flex-start; }
+  .row.system { justify-content: center; align-items: center; gap: 10px; margin: 16px 0; color: var(--muted); font-size: 12px; }
+  .row.system::before, .row.system::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .row.system span { flex: none; padding: 2px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); }
   .bubble { max-width: 78%; background: var(--user-bg); border-radius: 14px 14px 4px 14px;
             padding: 9px 14px; white-space: pre-wrap; word-break: break-word; }
   /* 답변 중에 보내서 지금 턴이 끝나기를 기다리는 메시지: 아래쪽에 따로 모아 흐리게 보여준다 */
@@ -746,6 +749,15 @@
     theme: function (m) { setTheme(m.mode); },
 
     userMessage: function (m) { stickBottom(function () { if (m.queued) queuedRow(m.text); else userRow(m.text); }); },
+    systemNotice: function (m) {
+      if (!m.text) return;
+      stickBottom(function () {
+        var row = el('div', 'row system');
+        row.appendChild(el('span', '', m.text));
+        $('log').appendChild(row);
+        lastRow = null;
+      });
+    },
     session: function (m) { if (m.model) { info.model = m.model; renderInfo(); } refreshInfo(); },
     status: function (m) { if (m.state === 'requesting') setBusy(true, '응답 대기 중…'); },
 

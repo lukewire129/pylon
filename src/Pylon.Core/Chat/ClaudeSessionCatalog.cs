@@ -108,6 +108,30 @@ public static class ClaudeSessionCatalog
 /// <summary>Claude 세션 파일(jsonl)을 대화 화면 이벤트로 바꾼다. 서브에이전트(sidechain) 줄과 내부 기록은 건너뛴다.</summary>
 public static class ClaudeTranscriptReader
 {
+    public const string CompactionNoticeText = "이전 대화가 요약되어 이어집니다";
+    private const string CompactionSummaryPrefix = "This session is being continued from a previous conversation";
+
+    public static JsonObject CreateCompactionNoticeEvent() => new()
+    {
+        ["type"] = "systemNotice",
+        ["text"] = CompactionNoticeText
+    };
+
+    public static bool IsCompactionSummaryText(string? text) =>
+        !string.IsNullOrWhiteSpace(text) &&
+        text.TrimStart().StartsWith(CompactionSummaryPrefix, StringComparison.OrdinalIgnoreCase);
+
+    public static JsonObject NormalizeRestoredEvent(JsonObject evt)
+    {
+        if (string.Equals(evt["type"]?.GetValue<string>(), "userMessage", StringComparison.Ordinal) &&
+            IsCompactionSummaryText(evt["text"]?.GetValue<string>()))
+        {
+            return CreateCompactionNoticeEvent();
+        }
+
+        return evt;
+    }
+
     public static List<JsonObject> ReadEvents(string path)
     {
         var events = new List<JsonObject>();
@@ -118,7 +142,10 @@ public static class ClaudeTranscriptReader
             {
                 var isUser = line.Contains("\"type\":\"user\"", StringComparison.Ordinal);
                 var isAssistant = !isUser && line.Contains("\"type\":\"assistant\"", StringComparison.Ordinal);
-                if (!isUser && !isAssistant)
+                var isSystemCompact = !isUser && !isAssistant &&
+                    line.Contains("\"type\":\"system\"", StringComparison.Ordinal) &&
+                    line.Contains("\"compact_boundary\"", StringComparison.Ordinal);
+                if (!isUser && !isAssistant && !isSystemCompact)
                 {
                     continue;
                 }
@@ -128,9 +155,21 @@ public static class ClaudeTranscriptReader
                     continue;
                 }
 
+                if (isSystemCompact)
+                {
+                    AppendSystemNoticeIfNotDuplicate(events, CompactionNoticeText);
+                    continue;
+                }
+
                 if (isUser)
                 {
                     using var doc = JsonDocument.Parse(line);
+                    if (IsCompactionSummary(doc.RootElement))
+                    {
+                        AppendSystemNoticeIfNotDuplicate(events, CompactionNoticeText);
+                        continue;
+                    }
+
                     if (HumanText(doc.RootElement) is { } text)
                     {
                         events.Add(new JsonObject { ["type"] = "userMessage", ["text"] = text });
@@ -149,23 +188,61 @@ public static class ClaudeTranscriptReader
         return events;
     }
 
-    /// <summary>사람이 입력한 프롬프트 텍스트. 도구 결과, 메타 메시지, 슬래시 명령 흔적이면 null.</summary>
+    /// <summary>사람이 입력한 프롬프트 텍스트. 도구 결과, 메타 메시지, 자동 압축 요약, 슬래시 명령 흔적이면 null.</summary>
     public static string? HumanText(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object ||
             (root.TryGetProperty("isMeta", out var meta) && meta.ValueKind == JsonValueKind.True) ||
-            !root.TryGetProperty("message", out var message) ||
+            (root.TryGetProperty("isCompactSummary", out var compact) && compact.ValueKind == JsonValueKind.True))
+        {
+            return null;
+        }
+
+        var text = ExtractMessageText(root);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        text = text.Trim();
+        if (IsCompactionSummaryText(text))
+        {
+            return null;
+        }
+
+        // 하니스가 끼워 넣는 태그/주의문은 사람이 쓴 말이 아니다.
+        return text.StartsWith('<') || text.StartsWith("Caveat:", StringComparison.Ordinal) ? null : text;
+    }
+
+    private static bool IsCompactionSummary(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (root.TryGetProperty("isCompactSummary", out var compact) && compact.ValueKind == JsonValueKind.True)
+        {
+            return true;
+        }
+
+        return IsCompactionSummaryText(ExtractMessageText(root));
+    }
+
+    private static string? ExtractMessageText(JsonElement root)
+    {
+        if (!root.TryGetProperty("message", out var message) ||
             !message.TryGetProperty("content", out var content))
         {
             return null;
         }
 
-        string? text = null;
         if (content.ValueKind == JsonValueKind.String)
         {
-            text = content.GetString();
+            return content.GetString();
         }
-        else if (content.ValueKind == JsonValueKind.Array)
+
+        if (content.ValueKind == JsonValueKind.Array)
         {
             var parts = new List<string>();
             foreach (var block in content.EnumerateArray())
@@ -182,16 +259,21 @@ public static class ClaudeTranscriptReader
                 }
             }
 
-            text = string.Join("\n", parts);
+            return string.Join("\n", parts);
         }
 
-        if (string.IsNullOrWhiteSpace(text))
+        return null;
+    }
+
+    private static void AppendSystemNoticeIfNotDuplicate(List<JsonObject> events, string text)
+    {
+        if (events.Count > 0 &&
+            string.Equals(events[^1]["type"]?.GetValue<string>(), "systemNotice", StringComparison.Ordinal) &&
+            string.Equals(events[^1]["text"]?.GetValue<string>(), text, StringComparison.Ordinal))
         {
-            return null;
+            return;
         }
 
-        text = text.Trim();
-        // 하니스가 끼워 넣는 태그/주의문은 사람이 쓴 말이 아니다.
-        return text.StartsWith('<') || text.StartsWith("Caveat:", StringComparison.Ordinal) ? null : text;
+        events.Add(new JsonObject { ["type"] = "systemNotice", ["text"] = text });
     }
 }
