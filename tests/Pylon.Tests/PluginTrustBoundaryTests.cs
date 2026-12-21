@@ -107,7 +107,8 @@ public sealed class PluginTrustBoundaryTests : IDisposable
                         WorktreeId: worktree.Id,
                         Cwd: otherDir,
                         ProjectId: project.Id,
-                        BranchName: "feat/evil"));
+                        BranchName: "feat/evil"),
+                    connectTimeoutMs: 5000);
 
                 Assert.NotNull(resp);
                 Assert.False(resp!.Matched, $"Expected '{forbidden}' to be rejected on hook pipe.");
@@ -119,7 +120,8 @@ public sealed class PluginTrustBoundaryTests : IDisposable
             var statusResp = await AgentReviewNotifier.SendToPipeAsync(
                 pipeName,
                 pipeService.SessionToken,
-                new AgentHookEventRequest("prompt_submit", AgentType: "claude", WorktreeId: worktree.Id));
+                new AgentHookEventRequest("prompt_submit", AgentType: "claude", WorktreeId: worktree.Id),
+                connectTimeoutMs: 5000);
 
             Assert.NotNull(statusResp);
             Assert.True(statusResp!.Matched);

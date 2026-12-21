@@ -161,12 +161,13 @@ public static class AgentReviewNotifier
         string pipeName,
         string token,
         AgentHookEventRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int connectTimeoutMs = 600)
     {
         try
         {
             await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-            await pipe.ConnectAsync(600, cancellationToken).ConfigureAwait(false);
+            await pipe.ConnectAsync(connectTimeoutMs, cancellationToken).ConfigureAwait(false);
 
             var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             await using var writer = new StreamWriter(pipe, utf8, 4096, leaveOpen: true) { AutoFlush = true };

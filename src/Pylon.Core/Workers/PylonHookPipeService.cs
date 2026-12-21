@@ -315,23 +315,34 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         IsRunning = true;
-        WriteRuntimeInfoIfEnabled();
-        Ready?.Invoke(this, EventArgs.Empty);
-
-        if (_publishRuntimeFile)
-        {
-            _ = Task.Run(() => DrainBufferedHooksAsync(cancellationToken: stoppingToken), CancellationToken.None);
-        }
+        NamedPipeServerStream? pendingServer = null;
+        Task? pendingAccept = null;
 
         try
         {
+            // Arm the first listening pipe instance before announcing readiness or writing runtime.json,
+            // so an immediate ConnectAsync cannot race server creation under heavy CI load.
+            pendingServer = NamedPipeSecurity.CreateUserOnlyServer(PipeName);
+            pendingAccept = pendingServer.WaitForConnectionAsync(stoppingToken);
+
+            WriteRuntimeInfoIfEnabled();
+            Ready?.Invoke(this, EventArgs.Empty);
+
+            if (_publishRuntimeFile)
+            {
+                _ = Task.Run(() => DrainBufferedHooksAsync(cancellationToken: stoppingToken), CancellationToken.None);
+            }
+
             while (!stoppingToken.IsCancellationRequested)
             {
-                var server = NamedPipeSecurity.CreateUserOnlyServer(PipeName);
+                var server = pendingServer ?? NamedPipeSecurity.CreateUserOnlyServer(PipeName);
+                var accept = pendingAccept ?? server.WaitForConnectionAsync(stoppingToken);
+                pendingServer = null;
+                pendingAccept = null;
 
                 try
                 {
-                    await server.WaitForConnectionAsync(stoppingToken).ConfigureAwait(false);
+                    await accept.ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -345,7 +356,28 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
                     continue;
                 }
 
-                _ = HandleClientAsync(server, stoppingToken);
+                // Arm the next listening instance BEFORE responding to the connected client so a
+                // back-to-back request cannot observe zero listening instances under ThreadPool load.
+                if (!stoppingToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        pendingServer = NamedPipeSecurity.CreateUserOnlyServer(PipeName);
+                        pendingAccept = pendingServer.WaitForConnectionAsync(stoppingToken);
+                    }
+                    catch
+                    {
+                        if (pendingServer is not null)
+                        {
+                            await pendingServer.DisposeAsync().ConfigureAwait(false);
+                            pendingServer = null;
+                        }
+
+                        pendingAccept = null;
+                    }
+                }
+
+                _ = Task.Run(() => HandleClientAsync(server, stoppingToken), CancellationToken.None);
             }
         }
         catch (OperationCanceledException)
@@ -354,6 +386,16 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
         }
         finally
         {
+            if (pendingServer is not null)
+            {
+                try { await pendingServer.DisposeAsync().ConfigureAwait(false); } catch { }
+            }
+
+            if (pendingAccept is not null)
+            {
+                try { await pendingAccept.ConfigureAwait(false); } catch { }
+            }
+
             IsRunning = false;
             DeleteRuntimeInfoIfEnabled();
         }

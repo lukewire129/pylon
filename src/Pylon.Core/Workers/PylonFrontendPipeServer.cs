@@ -196,12 +196,36 @@ public sealed class PylonFrontendPipeServer : IDisposable
                 continue;
             }
 
-            _ = HandleClientAsync(server, stoppingToken);
+            if (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    pendingServer = CreateServerStream();
+                    pendingAccept = pendingServer.WaitForConnectionAsync(stoppingToken);
+                }
+                catch
+                {
+                    if (pendingServer is not null)
+                    {
+                        await pendingServer.DisposeAsync().ConfigureAwait(false);
+                        pendingServer = null;
+                    }
+
+                    pendingAccept = null;
+                }
+            }
+
+            _ = Task.Run(() => HandleClientAsync(server, stoppingToken), CancellationToken.None);
         }
 
         if (pendingServer is not null)
         {
-            await pendingServer.DisposeAsync().ConfigureAwait(false);
+            try { await pendingServer.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+
+        if (pendingAccept is not null)
+        {
+            try { await pendingAccept.ConfigureAwait(false); } catch { }
         }
     }
 
