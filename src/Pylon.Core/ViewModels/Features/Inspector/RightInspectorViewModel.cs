@@ -649,6 +649,9 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public event EventHandler<(string Path, string Label)>? PowerShellOpenRequested;
     public event EventHandler<string>? StatusNotice;
 
+    /// <summary>Yes/No confirmation (title, message) before executing an executable file such as .exe.</summary>
+    public Func<string, string, bool>? ConfirmExecutableLaunch { get; set; }
+
     public RightInspectorViewModel(
         IWorkspaceStateService workspaceState,
         IGitService gitService,
@@ -2070,9 +2073,32 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     [RelayCommand]
     public async Task OpenFileNodeAsync(FileTreeNode? node)
     {
-        if (node is null || node.IsDirectory)
+        if (node is null || node.IsDirectory || node.IsPlaceholder)
         {
             return;
+        }
+
+        if (!node.IsVirtual && !string.IsNullOrWhiteSpace(node.FullPath))
+        {
+            var action = ExternalFileOpenPolicy.Classify(node.Extension);
+            if (action == FileOpenAction.OpenWithDefaultApp)
+            {
+                LaunchWithDefaultApp(node.FullPath, node.Name, isExecutable: false);
+                return;
+            }
+
+            if (action == FileOpenAction.ConfirmExecutableLaunch)
+            {
+                if (!ConfirmLaunchExecutable(node.Name, node.FullPath, isExplicitExternalOpen: false))
+                {
+                    ErrorMessage = null;
+                    StatusNotice?.Invoke(this, $"실행 취소됨: {node.Name}");
+                    return;
+                }
+
+                LaunchWithDefaultApp(node.FullPath, node.Name, isExecutable: true);
+                return;
+            }
         }
 
         try
@@ -2084,6 +2110,116 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         {
             ErrorMessage = $"파일을 열지 못했습니다: {ex.Message}";
         }
+    }
+
+    public async Task LoadDirectoryChildrenAsync(FileTreeNode? directoryNode)
+    {
+        if (directoryNode is null ||
+            !directoryNode.IsDirectory ||
+            directoryNode.IsVirtual ||
+            !directoryNode.HasUnloadedChildren ||
+            directoryNode.IsLoadingChildren ||
+            string.IsNullOrWhiteSpace(directoryNode.FullPath))
+        {
+            return;
+        }
+
+        directoryNode.IsLoadingChildren = true;
+        try
+        {
+            var rootPath = ResolveTreeRootPath(directoryNode);
+            var children = await _fileSystem.LoadDirectoryChildrenAsync(
+                ActiveWorktreeId ?? directoryNode.WorktreeId ?? string.Empty,
+                rootPath,
+                directoryNode.FullPath);
+
+            directoryNode.Children.Clear();
+            foreach (var child in children)
+            {
+                directoryNode.Children.Add(child);
+            }
+
+            directoryNode.HasUnloadedChildren = false;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"폴더를 불러오지 못했습니다: {ex.Message}";
+        }
+        finally
+        {
+            directoryNode.IsLoadingChildren = false;
+        }
+    }
+
+    private string ResolveTreeRootPath(FileTreeNode directoryNode)
+    {
+        if (!string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            return ActiveTargetPath;
+        }
+
+        if (!string.IsNullOrWhiteSpace(directoryNode.FullPath) &&
+            !string.IsNullOrWhiteSpace(directoryNode.RelativePath))
+        {
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directoryNode.FullPath));
+            var normalizedRel = directoryNode.RelativePath
+                .Replace('/', Path.DirectorySeparatorChar)
+                .Trim(Path.DirectorySeparatorChar);
+            var suffix = Path.DirectorySeparatorChar + normalizedRel;
+            if (full.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && full.Length > suffix.Length)
+            {
+                return full[..^suffix.Length];
+            }
+        }
+
+        return directoryNode.FullPath;
+    }
+
+    public bool OpenFileTreeTargetWithDefaultApp(FileTreeNode? node)
+    {
+        if (node is null || node.IsDirectory || node.IsVirtual || node.IsPlaceholder || string.IsNullOrWhiteSpace(node.FullPath))
+        {
+            return false;
+        }
+
+        var requiresConfirm = ExternalFileOpenPolicy.RequiresConfirmationForExplicitExternalOpen(node.Extension);
+        if (requiresConfirm && !ConfirmLaunchExecutable(node.Name, node.FullPath, isExplicitExternalOpen: true))
+        {
+            ErrorMessage = null;
+            StatusNotice?.Invoke(this, $"실행 취소됨: {node.Name}");
+            return false;
+        }
+
+        return LaunchWithDefaultApp(node.FullPath, node.Name, isExecutable: requiresConfirm);
+    }
+
+    private bool ConfirmLaunchExecutable(string fileName, string fullPath, bool isExplicitExternalOpen)
+    {
+        var handler = ConfirmExecutableLaunch;
+        if (handler is null)
+        {
+            return false;
+        }
+
+        var title = isExplicitExternalOpen ? "파일 실행 확인" : "실행 파일 실행";
+        var message = $"'{fileName}' 파일을 실행하시겠습니까?\n\n경로: {fullPath}\n\n신뢰할 수 있는 파일인지 확인한 후 실행하세요.";
+        return handler(title, message);
+    }
+
+    private bool LaunchWithDefaultApp(string fullPath, string fileName, bool isExecutable)
+    {
+        var launched = _shellLauncher.OpenFileWithDefaultApp(fullPath);
+        if (launched)
+        {
+            ErrorMessage = null;
+            StatusNotice?.Invoke(this, isExecutable ? $"실행됨: {fileName}" : $"기본 앱으로 열기: {fileName}");
+            return true;
+        }
+
+        ErrorMessage = isExecutable
+            ? $"실행하지 못했습니다: {fileName}"
+            : $"기본 앱으로 열지 못했습니다: {fileName}";
+        return false;
     }
 
     public bool OpenFileTreeTargetInExplorer(FileTreeNode? node)

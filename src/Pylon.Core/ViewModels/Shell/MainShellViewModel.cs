@@ -53,6 +53,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private bool _isWatcherRefreshRunning;
     private string? _pendingWatcherRefreshPath;
     private readonly bool _autoRefreshQuotasOnInit;
+    private readonly IShellLauncherService _shellLauncher;
     private readonly Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>> _verifyCommandRunner;
     private readonly Func<string, string, CancellationToken, Task<WorktreeSetupRunResult>> _setupCommandRunner;
     private readonly object _stateChangeUiSync = new();
@@ -78,6 +79,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
     /// <summary>Yes/No question (title, message) for cleaning up a workspace whose last card was closed.</summary>
     public Func<string, string, bool>? ConfirmWorkspaceCleanup { get; set; }
+
+    /// <summary>Yes/No question (title, message) before executing an executable file such as .exe.</summary>
+    public Func<string, string, bool>? ConfirmExecutableLaunch { get; set; }
 
     /// <summary>
     /// Whether the plugin of a card is switched on. The summaries the core makes for the newer cards (waiting queue,
@@ -232,12 +236,14 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         IWorkspaceFileWatcherService? workspaceFileWatcher = null,
         IDiffService? diffService = null,
         WorkspaceLayoutStore? sharedLayouts = null,
-        BotAutomationService? automationService = null)
+        BotAutomationService? automationService = null,
+        IShellLauncherService? shellLauncher = null)
     {
         _workspaceState = workspaceState;
         _localApiInfo = localApiInfo;
         _dispatcher = dispatcher;
         _automationService = automationService;
+        _shellLauncher = shellLauncher ?? new NoopShellLauncherService();
         _themeService = themeService ?? new ThemeService();
         _botHarnessService = botHarnessService ?? new BotHarnessService();
         _fileSystem = fileSystem ?? new FileSystemService();
@@ -311,9 +317,11 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Inspector.WorktreeCleanupRequested += OnWorktreeCleanupRequested;
         Inspector.PowerShellOpenRequested += OnPowerShellOpenRequested;
         Inspector.StatusNotice += (_, msg) => StatusMessage = msg;
+        Inspector.ConfirmExecutableLaunch = AskExecutableLaunchConfirmation;
 
         Workspace.FileSaved += OnWorkspaceFileSaved;
         Workspace.TerminalFileOpenRequested += OnTerminalFileOpenRequested;
+        Workspace.ExternalFileOpenRequested += (_, fullPath) => OpenFileWithDefaultApp(fullPath);
         Workspace.TabsChanged += OnWorkspaceTabsChanged;
         Workspace.ProjectScopeChanged += OnWorkspaceProjectScopeChanged;
         Workspace.TabClosed += OnWorkspaceTabClosed;
@@ -3122,18 +3130,25 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     {
         try
         {
+            var fileName = Path.GetFileName(fullPath);
+            var extension = Path.GetExtension(fullPath);
+            if (TryHandleExternalFileOpen(fullPath, fileName, extension))
+            {
+                return;
+            }
+
             var project = FindProjectContaining(fullPath);
             var relative = project is not null && !string.IsNullOrWhiteSpace(project.RootPath)
                 ? Path.GetRelativePath(project.RootPath, fullPath)
-                : Path.GetFileName(fullPath);
+                : fileName;
             var node = new FileTreeNode
             {
-                Name = Path.GetFileName(fullPath),
+                Name = fileName,
                 FullPath = fullPath,
                 RelativePath = relative,
                 IsDirectory = false,
                 IsVirtual = false,
-                Extension = Path.GetExtension(fullPath)
+                Extension = extension
             };
 
             var readResult = await _fileSystem.ReadFileAsync(node);
@@ -3143,6 +3158,82 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         {
             _dispatcher.Invoke(() => StatusMessage = $"파일을 열지 못했습니다: {ex.Message}");
         }
+    }
+
+    public bool OpenFileWithDefaultApp(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return false;
+        }
+
+        var fileName = Path.GetFileName(fullPath);
+        var extension = Path.GetExtension(fullPath);
+        var requiresConfirm = ExternalFileOpenPolicy.RequiresConfirmationForExplicitExternalOpen(extension);
+        if (requiresConfirm)
+        {
+            var message = $"'{fileName}' 파일을 실행하시겠습니까?\n\n경로: {fullPath}\n\n신뢰할 수 있는 파일인지 확인한 후 실행하세요.";
+            if (!AskExecutableLaunchConfirmation("파일 실행 확인", message))
+            {
+                _dispatcher.Invoke(() => StatusMessage = $"실행 취소됨: {fileName}");
+                return false;
+            }
+        }
+
+        var launched = _shellLauncher.OpenFileWithDefaultApp(fullPath);
+        _dispatcher.Invoke(() => StatusMessage = launched
+            ? (requiresConfirm ? $"실행됨: {fileName}" : $"기본 앱으로 열기: {fileName}")
+            : (requiresConfirm ? $"실행하지 못했습니다: {fileName}" : $"기본 앱으로 열지 못했습니다: {fileName}"));
+        return launched;
+    }
+
+    private bool TryHandleExternalFileOpen(string fullPath, string fileName, string? extension)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return false;
+        }
+
+        var action = ExternalFileOpenPolicy.Classify(extension);
+        if (action == FileOpenAction.OpenInPylon)
+        {
+            return false;
+        }
+
+        if (action == FileOpenAction.ConfirmExecutableLaunch)
+        {
+            var message = $"'{fileName}' 파일을 실행하시겠습니까?\n\n경로: {fullPath}\n\n신뢰할 수 있는 파일인지 확인한 후 실행하세요.";
+            if (!AskExecutableLaunchConfirmation("실행 파일 실행", message))
+            {
+                _dispatcher.Invoke(() => StatusMessage = $"실행 취소됨: {fileName}");
+                return true;
+            }
+
+            var executed = _shellLauncher.OpenFileWithDefaultApp(fullPath);
+            _dispatcher.Invoke(() => StatusMessage = executed
+                ? $"실행됨: {fileName}"
+                : $"실행하지 못했습니다: {fileName}");
+            return true;
+        }
+
+        var launched = _shellLauncher.OpenFileWithDefaultApp(fullPath);
+        _dispatcher.Invoke(() => StatusMessage = launched
+            ? $"기본 앱으로 열기: {fileName}"
+            : $"기본 앱으로 열지 못했습니다: {fileName}");
+        return true;
+    }
+
+    private bool AskExecutableLaunchConfirmation(string title, string message)
+    {
+        var handler = ConfirmExecutableLaunch;
+        if (handler is null)
+        {
+            return false;
+        }
+
+        var confirmed = false;
+        _dispatcher.Invoke(() => confirmed = handler(title, message));
+        return confirmed;
     }
 
     private void OnDocumentFileDropRequested(
@@ -3163,6 +3254,11 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         TileDropZone dropZone)
     {
         if (fileNode.IsDirectory)
+        {
+            return;
+        }
+
+        if (!fileNode.IsVirtual && TryHandleExternalFileOpen(fileNode.FullPath, fileNode.Name, fileNode.Extension))
         {
             return;
         }
@@ -3206,6 +3302,11 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             return;
         }
 
+        if (!fileNode.IsVirtual && TryHandleExternalFileOpen(fileNode.FullPath, fileNode.Name, fileNode.Extension))
+        {
+            return;
+        }
+
         try
         {
             var readResult = await _fileSystem.ReadFileAsync(fileNode);
@@ -3242,6 +3343,11 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         WorkspaceSplitOrientation orientation)
     {
         if (fileNode.IsDirectory)
+        {
+            return;
+        }
+
+        if (!fileNode.IsVirtual && TryHandleExternalFileOpen(fileNode.FullPath, fileNode.Name, fileNode.Extension))
         {
             return;
         }

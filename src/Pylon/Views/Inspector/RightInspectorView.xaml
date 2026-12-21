@@ -748,6 +748,9 @@
                                           Background="Transparent"
                                           BorderThickness="0"
                                           Padding="2"
+                                          VirtualizingPanel.IsVirtualizing="True"
+                                          VirtualizingPanel.ScrollUnit="Pixel"
+                                          ScrollViewer.CanContentScroll="True"
                                           ScrollViewer.VerticalScrollBarVisibility="Auto"
                                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                           SelectedItemChanged="OnHarnessTreeSelectedItemChanged"
@@ -817,7 +820,7 @@
                                         </HierarchicalDataTemplate>
                                     </TreeView.Resources>
                                     <TreeView.ItemContainerStyle>
-                                        <Style TargetType="TreeViewItem">
+                                        <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
                                             <Setter Property="AutomationProperties.Name" Value="{Binding RelativePath}" />
                                             <Setter Property="IsExpanded" Value="True" />
                                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
@@ -1796,11 +1799,17 @@
                               Background="Transparent"
                               BorderThickness="0"
                               Padding="8,8,8,12"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling"
+                              VirtualizingPanel.ScrollUnit="Pixel"
+                              ScrollViewer.CanContentScroll="True"
                               SelectedItemChanged="OnFileTreeSelectedItemChanged"
+                              PreviewKeyDown="OnFileTreePreviewKeyDown"
                               PreviewMouseLeftButtonDown="OnFileTreePreviewMouseLeftButtonDown"
                               PreviewMouseLeftButtonUp="OnFileTreePreviewMouseLeftButtonUp"
                               PreviewMouseMove="OnFileTreePreviewMouseMove"
-                              PreviewMouseRightButtonDown="OnFileTreePreviewMouseRightButtonDown">
+                              PreviewMouseRightButtonDown="OnFileTreePreviewMouseRightButtonDown"
+                              ContextMenuOpening="OnFileTreeContextMenuOpening">
                         <TreeView.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="새 파일" Click="OnFileTreeNewFileClick">
@@ -1825,6 +1834,13 @@
                                     </MenuItem.Icon>
                                 </MenuItem>
                                 <Separator />
+                                <MenuItem x:Name="FileTreeOpenExternalMenuItem"
+                                          Header="기본 앱으로 열기"
+                                          Click="OnFileTreeOpenExternalClick">
+                                    <MenuItem.Icon>
+                                        <ui:SymbolIcon Symbol="Open20" FontSize="15" />
+                                    </MenuItem.Icon>
+                                </MenuItem>
                                 <MenuItem Header="탐색기로 열기" Click="OnFileTreeRevealInExplorerClick">
                                     <MenuItem.Icon>
                                         <ui:SymbolIcon Symbol="FolderOpen20" FontSize="15" />
@@ -1839,7 +1855,8 @@
                                 <StackPanel Orientation="Horizontal" Margin="0,2">
                                     <ui:SymbolIcon FontSize="15"
                                                    Margin="0,0,8,0"
-                                                   VerticalAlignment="Center">
+                                                   VerticalAlignment="Center"
+                                                   Visibility="{Binding IsPlaceholder, Converter={StaticResource InverseBoolToVisibility}}">
                                         <ui:SymbolIcon.Style>
                                             <Style TargetType="ui:SymbolIcon">
                                                 <Setter Property="Symbol" Value="Document20" />
@@ -1855,16 +1872,28 @@
                                     </ui:SymbolIcon>
                                     <TextBlock Text="{Binding Name}"
                                                FontSize="{StaticResource FontSizeSmall}"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPlaceholder}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                        <Setter Property="FontStyle" Value="Italic" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </StackPanel>
                             </HierarchicalDataTemplate>
                         </TreeView.Resources>
                         <TreeView.ItemContainerStyle>
-                            <Style TargetType="TreeViewItem">
+                            <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
                                 <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
-                                <Setter Property="IsExpanded" Value="False" />
+                                <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                <EventSetter Event="Expanded" Handler="OnFileTreeItemExpanded" />
                             </Style>
                         </TreeView.ItemContainerStyle>
                     </TreeView>

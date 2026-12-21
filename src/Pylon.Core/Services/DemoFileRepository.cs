@@ -54,7 +54,7 @@ public static class DemoFileRepository
     }
 
     private static void InsertPath(
-        List<FileTreeNode> siblings,
+        IList<FileTreeNode> siblings,
         string[] segments,
         int index,
         VirtualFileEntry entry,
@@ -101,20 +101,17 @@ public static class DemoFileRepository
         InsertPath(existingDir.Children, segments, index + 1, entry, worktreeId, rootDisplayPath);
     }
 
-    private static void SortTree(List<FileTreeNode> nodes)
+    private static void SortTree(IList<FileTreeNode> nodes)
     {
-        nodes.Sort((a, b) =>
-        {
-            if (a.IsDirectory != b.IsDirectory)
-            {
-                return a.IsDirectory ? -1 : 1;
-            }
+        var sorted = nodes
+            .OrderByDescending(n => n.IsDirectory)
+            .ThenBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
-            return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
-        });
-
-        foreach (var node in nodes)
+        nodes.Clear();
+        foreach (var node in sorted)
         {
+            nodes.Add(node);
             if (node.Children.Count > 0)
             {
                 SortTree(node.Children);

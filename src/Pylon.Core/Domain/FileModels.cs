@@ -1,15 +1,35 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+
 namespace Pylon.Core.Domain;
 
-public sealed class FileTreeNode
+public sealed partial class FileTreeNode : ObservableObject
 {
     public required string Name { get; init; }
     public required string FullPath { get; init; }
     public required string RelativePath { get; init; }
     public required bool IsDirectory { get; init; }
     public required bool IsVirtual { get; init; }
+    public bool IsPlaceholder { get; init; }
     public string Extension { get; init; } = string.Empty;
     public string? WorktreeId { get; init; }
-    public List<FileTreeNode> Children { get; init; } = [];
+    public ObservableCollection<FileTreeNode> Children { get; init; } = [];
+
+    [ObservableProperty]
+    private bool _isExpanded;
+
+    public bool HasUnloadedChildren { get; set; }
+    public bool IsLoadingChildren { get; set; }
+
+    public static FileTreeNode CreatePlaceholder() => new()
+    {
+        Name = "불러오는 중...",
+        FullPath = string.Empty,
+        RelativePath = string.Empty,
+        IsDirectory = false,
+        IsVirtual = true,
+        IsPlaceholder = true
+    };
 
     public override string ToString() => Name;
 }
