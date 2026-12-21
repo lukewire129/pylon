@@ -571,7 +571,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                     else if (pane.Document is AgentChatTabViewModel chat &&
                              WorkspacePath.IsSame(chat.WorkingDirectory, updatedProject.RootPath))
                     {
-                        chat.Title = updatedProject.Name;
+                        chat.Title = $"{updatedProject.Name} · {chat.AgentLabel}";
                     }
                 }
             }
@@ -757,6 +757,65 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         }
 
         return chats;
+    }
+
+    /// <summary>
+    /// Returns the most recently active open Chat pane for the exact normalized folder (project root or worktree).
+    /// Prefers the card's currently focused Chat pane when multiple panes exist in the same folder.
+    /// </summary>
+    public AgentChatTabViewModel? FindLastActiveAgentChatForDirectory(string? directory, AgentChatTabViewModel? exclude = null)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return null;
+        }
+
+        var normalized = WorkspacePath.Normalize(directory);
+        var candidates = new List<(AgentChatTabViewModel Chat, bool IsCardFocused)>();
+        foreach (var tab in Tabs)
+        {
+            if (tab is not DocumentWorkspaceTabViewModel card)
+            {
+                continue;
+            }
+
+            foreach (var pane in card.EnumeratePanes())
+            {
+                if (pane.Document is AgentChatTabViewModel chat &&
+                    !ReferenceEquals(chat, exclude) &&
+                    WorkspacePath.IsSame(chat.WorkingDirectory, normalized))
+                {
+                    candidates.Add((chat, ReferenceEquals(card.RootTab.FocusedPane, pane)));
+                }
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        return candidates
+            .OrderByDescending(c => c.Chat.LastActiveOrder)
+            .ThenByDescending(c => c.IsCardFocused)
+            .First()
+            .Chat;
+    }
+
+    public AgentChatTabViewModel? FindAgentChatByKey(string? tabKey)
+    {
+        if (string.IsNullOrWhiteSpace(tabKey))
+        {
+            return null;
+        }
+
+        var key = tabKey.Trim();
+        return ListOpenAgentChats().FirstOrDefault(chat => string.Equals(chat.TabKey, key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public bool FocusAgentChatByKey(string? tabKey)
+    {
+        return FindAgentChatByKey(tabKey) is { } chat && FocusAgentChat(chat);
     }
 
     public bool FocusAgentChat(AgentChatTabViewModel chat)

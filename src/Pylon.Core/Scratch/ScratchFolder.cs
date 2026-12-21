@@ -125,6 +125,29 @@ public static class ScratchFolder
         }
     }
 
+    /// <summary>Updates the preferred agent key recorded in .memory/bot.json.</summary>
+    public static bool SetAgent(string folder, string agent)
+    {
+        var trimmed = agent?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return false;
+        }
+
+        if (ReadInfo(folder) is not { } info)
+        {
+            return false;
+        }
+
+        if (string.Equals(info.Agent, trimmed, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        WriteInfo(folder, info with { Agent = trimmed });
+        return true;
+    }
+
     public static bool IsPinned(string folder) => ReadInfo(folder)?.Pinned == true;
 
     public static string DisplayName(string folder)

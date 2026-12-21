@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Pylon;
 using Pylon.Adapters;
+using Pylon.Core.Chat;
 using Pylon.Core.Domain;
 using Pylon.Core.ViewModels.Features.Workspace;
 using Pylon.Core.ViewModels.Shell;
@@ -120,11 +121,60 @@ public partial class AgentChatTabView : UserControl
 
                 case "send":
                     var text = root.TryGetProperty("text", out var tx) ? tx.GetString() : null;
-                    if (!string.IsNullOrWhiteSpace(text))
+                    if (!string.IsNullOrWhiteSpace(text) && _boundVm is not null)
                     {
-                        _boundVm?.SendUserMessage(text);
+                        var mentions = ParseMentionSelections(root);
+                        if (mentions.Count > 0 && Shell() is { } mentionShell)
+                        {
+                            var dispatch = mentionShell.SendChatMessageWithMentions(_boundVm, text, mentions);
+                            if (!dispatch.Ok && !string.IsNullOrWhiteSpace(dispatch.Message))
+                            {
+                                Post(new { type = "notice", message = dispatch.Message });
+                            }
+                        }
+                        else
+                        {
+                            _boundVm.SendUserMessage(text);
+                        }
                     }
 
+                    break;
+
+                case "switchAgent":
+                    var targetAgent = root.TryGetProperty("agent", out var ag) ? ag.GetString() : null;
+                    if (_boundVm is not null && Shell() is { } switchShell)
+                    {
+                        var switchRes = switchShell.SwitchChatAgent(_boundVm, targetAgent);
+                        if (!switchRes.Ok && !string.IsNullOrWhiteSpace(switchRes.Message))
+                        {
+                            Post(new { type = "notice", message = switchRes.Message });
+                        }
+                    }
+
+                    break;
+
+                case "listMentions":
+                    PostChatMentions();
+                    break;
+
+                case "continueGuest":
+                    if (_boundVm is not null && Shell() is { } guestShell)
+                    {
+                        var gKind = root.TryGetProperty("kind", out var gk) ? gk.GetString() : null;
+                        var gPath = root.TryGetProperty("targetPath", out var gp) && gp.ValueKind == JsonValueKind.String ? gp.GetString() : null;
+                        var gAgent = root.TryGetProperty("agent", out var ga) ? ga.GetString() : null;
+                        var contRes = guestShell.ContinueGuestConversation(_boundVm, gKind, gPath, gAgent);
+                        if (!contRes.Ok && !string.IsNullOrWhiteSpace(contRes.Message))
+                        {
+                            Post(new { type = "notice", message = contRes.Message });
+                        }
+                    }
+
+                    break;
+
+                case "focusChat":
+                    var focusKey = root.TryGetProperty("tabKey", out var fk) ? fk.GetString() : null;
+                    Shell()?.FocusChatByTabKey(focusKey);
                     break;
 
                 case "permission":
@@ -275,7 +325,8 @@ public partial class AgentChatTabView : UserControl
             // 화면 문구(종료 안내, 권한 모드 설명 등)와 claude 전용 기능(이전 대화, MCP, effort)을 에이전트에 맞춘다.
             agent = _boundVm?.AgentKey ?? "claude",
             agentLabel = _boundVm?.AgentLabel ?? "Claude",
-            supportsHistory = _boundVm?.SupportsSessionHistory ?? true
+            supportsHistory = _boundVm?.SupportsSessionHistory ?? true,
+            installedAgents = BuildInstalledAgentsPayload()
         });
 
         if (_boundVm is null)
@@ -310,6 +361,85 @@ public partial class AgentChatTabView : UserControl
     private MainShellViewModel? Shell() =>
         (Window.GetWindow(this) as Pylon.Windows.MainWindow)?.ViewModel
         ?? (Application.Current?.MainWindow as Pylon.Windows.MainWindow)?.ViewModel;
+
+    private void PostChatMentions()
+    {
+        if (_boundVm is null || Shell() is not { } shell)
+        {
+            Post(new { type = "mentionCatalog", items = Array.Empty<object>() });
+            return;
+        }
+
+        var items = shell.ListChatMentions(_boundVm)
+            .Select(m => new
+            {
+                kind = m.Kind,
+                id = m.Id,
+                label = m.Label,
+                detail = m.Detail,
+                path = m.Path,
+                agentKey = m.AgentKey,
+                agentLabel = m.AgentLabel,
+                openChatTabKey = m.OpenChatTabKey,
+                isWorktree = m.IsWorktree,
+                branchName = m.BranchName
+            })
+            .ToList();
+        Post(new { type = "mentionCatalog", items });
+    }
+
+    private IReadOnlyList<object> BuildInstalledAgentsPayload()
+    {
+        var list = new List<(string Key, string Label)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Shell() is { } shell)
+        {
+            foreach (var opt in shell.ListInstalledChatAgents())
+            {
+                if (seen.Add(opt.Key))
+                {
+                    var agentType = AgentChatAgents.Parse(opt.Key);
+                    list.Add((AgentChatAgents.Key(agentType), AgentChatAgents.Label(agentType)));
+                }
+            }
+        }
+
+        if (_boundVm is not null && seen.Add(_boundVm.AgentKey))
+        {
+            list.Insert(0, (_boundVm.AgentKey, _boundVm.AgentLabel));
+        }
+
+        return list.Select(x => (object)new { key = x.Key, label = x.Label }).ToList();
+    }
+
+    private static List<ChatMentionSelection> ParseMentionSelections(JsonElement root)
+    {
+        var result = new List<ChatMentionSelection>();
+        if (!root.TryGetProperty("mentions", out var arr) || arr.ValueKind != JsonValueKind.Array)
+        {
+            return result;
+        }
+
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var kind = el.TryGetProperty("kind", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null;
+            var id = el.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.String ? i.GetString() : null;
+            var label = el.TryGetProperty("label", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() : null;
+            var path = el.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+            var mode = el.TryGetProperty("mode", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(kind) && !string.IsNullOrWhiteSpace(id))
+            {
+                result.Add(new ChatMentionSelection(kind, id, label ?? id, path, mode));
+            }
+        }
+
+        return result;
+    }
 
     private void PostChatPeers()
     {
