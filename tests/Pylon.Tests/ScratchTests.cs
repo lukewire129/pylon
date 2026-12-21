@@ -232,6 +232,32 @@ public sealed class ScratchTests : IDisposable
     }
 
     [Fact]
+    public void WriteHarness_IncludesOtherPinnedScratchPadsAndHandoffGuidance()
+    {
+        var folder = ScratchFolder.Create(ScratchRoot);
+        var otherPads = new List<ScratchWorkspaceEntry>
+        {
+            new("기획봇", @"C:\Users\me\.pylon\scratch\20261221100000111"),
+            new("개발봇", @"C:\Users\me\.pylon\scratch\20261221100000222")
+        };
+
+        ScratchFolder.WriteHarness(folder, workspaces: null, otherScratchPads: otherPads);
+
+        var claude = File.ReadAllText(Path.Combine(folder, "CLAUDE.md"));
+        var agents = File.ReadAllText(Path.Combine(folder, "AGENTS.md"));
+        var gemini = File.ReadAllText(Path.Combine(folder, "GEMINI.md"));
+
+        Assert.Equal(claude, agents);
+        Assert.Equal(claude, gemini);
+        Assert.Contains("pylon agent list", claude);
+        Assert.Contains("pylon agent prompt", claude);
+        Assert.Contains("다른 낙서장", claude);
+        Assert.Contains("기획봇", claude);
+        Assert.Contains(@"C:\Users\me\.pylon\scratch\20261221100000111", claude);
+        Assert.Contains("개발봇", claude);
+    }
+
+    [Fact]
     public void SessionStartContext_ForPinnedScratch_IncludesAutomationsSummary()
     {
         var folder = ScratchFolder.Create(ScratchRoot);
@@ -729,6 +755,40 @@ public sealed class ScratchTests : IDisposable
         Assert.Equal("변경된봇", shell.Inspector.ActiveTargetName);
         Assert.Equal("변경된봇", scratchTab.Label);
         Assert.Equal("낙서 이름 변경: 변경된봇", shell.StatusMessage);
+
+        shell.Shutdown();
+    }
+
+    [Fact]
+    public async Task PinRenameAndUnpin_RefreshOtherScratchHarnessesWithAssignedNames()
+    {
+        var (shell, state, _) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        var padADir = ScratchFolder.Create(ScratchRoot, new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+        var padBDir = ScratchFolder.Create(ScratchRoot, new DateTimeOffset(2026, 12, 21, 9, 1, 0, TimeSpan.Zero));
+        var padA = await ScratchWorkspace.RegisterAsync(state, padADir);
+        var padB = await ScratchWorkspace.RegisterAsync(state, padBDir);
+        shell.Sidebar.RefreshForScope(null);
+
+        // Pin pad B -> pad A's CLAUDE.md immediately lists pad B by its assigned name (and never lists itself).
+        shell.Sidebar.RequestScratchPinChange(padB, "개발봇");
+        var claudeA = File.ReadAllText(Path.Combine(padADir, "CLAUDE.md"));
+        var claudeB = File.ReadAllText(Path.Combine(padBDir, "CLAUDE.md"));
+        Assert.Contains("- 개발봇:", claudeA);
+        Assert.Contains(padBDir, claudeA);
+        Assert.DoesNotContain("- 개발봇:", claudeB);
+
+        // Rename pad B -> pad A's CLAUDE.md updates to the new name.
+        shell.Sidebar.RequestScratchRename(state.GetProject(padB.Id)!, "리뷰봇");
+        claudeA = File.ReadAllText(Path.Combine(padADir, "CLAUDE.md"));
+        Assert.DoesNotContain("- 개발봇:", claudeA);
+        Assert.Contains("- 리뷰봇:", claudeA);
+
+        // Unpin pad B -> pad A's CLAUDE.md removes pad B from the pinned list.
+        shell.Sidebar.RequestScratchPinChange(state.GetProject(padB.Id)!, null);
+        claudeA = File.ReadAllText(Path.Combine(padADir, "CLAUDE.md"));
+        Assert.DoesNotContain("- 리뷰봇:", claudeA);
 
         shell.Shutdown();
     }

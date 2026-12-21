@@ -2,9 +2,10 @@ namespace Pylon.Core.Services;
 
 /// <summary>
 /// Turns what a person (or an agent) typed into one daemon terminal session. Tried in order, the first stage
-/// that matches anything decides: exact key, exact working directory, unique key prefix, folder name,
-/// then a substring of key / directory / agent name. More than one match at that stage is reported as ambiguous
-/// instead of guessing, because the result decides whose terminal receives typed input.
+/// that matches anything decides: exact key, exact working directory, unique key prefix, exact display name
+/// or folder name, then a substring of key / display name / directory / agent name. More than one match at
+/// that stage is reported as ambiguous instead of guessing, because the result decides whose terminal receives
+/// typed input.
 /// </summary>
 public static class DaemonSessionResolver
 {
@@ -28,8 +29,10 @@ public static class DaemonSessionResolver
             s => Eq(s.SessionKey, q),
             s => Eq(NormalizeDir(s.WorkingDirectory), qDir),
             s => s.SessionKey.StartsWith(q, StringComparison.OrdinalIgnoreCase),
-            s => Eq(LastSegment(s.WorkingDirectory), q),
+            s => (!string.IsNullOrWhiteSpace(s.DisplayName) && Eq(s.DisplayName.Trim(), q))
+                 || Eq(LastSegment(s.WorkingDirectory), q),
             s => s.SessionKey.Contains(q, StringComparison.OrdinalIgnoreCase)
+                 || (!string.IsNullOrWhiteSpace(s.DisplayName) && s.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase))
                  || s.WorkingDirectory.Contains(q, StringComparison.OrdinalIgnoreCase)
                  || (s.ActiveAgent?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false),
         };

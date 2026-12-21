@@ -16,8 +16,17 @@ internal static class ScratchTemplates
         - 시작하면 `.memory/SOUL.md`와 `.memory/MEMORY.md`를 먼저 읽는다.
         - 오래 남길 사실은 에이전트 자체 메모리가 아니라 `.memory/MEMORY.md`에 한 줄에 하나, 날짜를 붙여 적는다. 자세한 내용은 `.memory/<주제>.md`에 쓰고 MEMORY.md에서 가리킨다.
         - 비밀 정보(비밀번호, 토큰, 키)는 적지 않는다.
-        - 이 폴더 밖은 읽거나 쓰지 않는다. 사용자가 경로를 직접 주면 예외다.
+        - 이 폴더 밖은 읽거나 쓰지 않는다. 사용자가 경로 또는 다른 낙서장·작업공간 이름을 직접 지정하면 예외다.
         - `.memory/bot.json`은 Pylon가 쓰는 파일이니 고치지 않는다.
+
+        ## 다른 낙서장·터미널로 작업 이어주기
+
+        사용자가 다른 낙서장이나 작업공간으로 작업을 이어서 요청해 달라고 하면 지정된 이름(고정한 낙서장 이름·작업공간 이름)이나 폴더 경로, 세션 키 모두로 대상을 지정할 수 있다.
+
+        - 실행 중인 터미널 목록 확인: `pylon agent list` (각 항목의 `name=<지정된 이름>`과 폴더 경로를 함께 보여 준다)
+        - 작업 요청 보내기: `pylon agent prompt "<지정된 이름 또는 경로 또는 키>" "<이어서 할 작업 내용>"` (응답까지 기다리려면 `--wait` 추가)
+        - 상대 터미널 출력 읽기: `pylon agent read "<지정된 이름 또는 경로 또는 키>"`
+        - 대상 낙서장의 터미널이 아직 열려 있지 않으면 `pylon agent list`에 나오지 않는다. 이때는 아래 '다른 낙서장' 목록에서 이름에 맞는 폴더를 확인해 사용자에게 해당 낙서장을 먼저 열어 달라고 알리거나, 사용자가 요청한 범위에서 해당 경로를 참조한다.
 
         ## 자동화
 
@@ -49,16 +58,60 @@ internal static class ScratchTemplates
         - **조회 / 결과 확인**: 목록은 `automations/*.md`에서 읽고, 실행 이력과 로그는 `.memory/automations/<이름>/history.jsonl` 및 `.memory/automations/<이름>/*.md`에서 읽는다.
         """;
 
-    public static string BuildAgentInstructions(IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null)
+    public static string BuildAgentInstructions(
+        IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null,
+        IReadOnlyList<ScratchWorkspaceEntry>? otherScratchPads = null)
     {
-        if (workspaces is null || workspaces.Count == 0)
+        var normalizedWorkspaces = NormalizeEntries(workspaces);
+        var normalizedScratchPads = NormalizeEntries(otherScratchPads);
+        if (normalizedWorkspaces.Count == 0 && normalizedScratchPads.Count == 0)
         {
             return AgentInstructions;
         }
 
+        var sb = new StringBuilder(AgentInstructions);
+
+        if (normalizedWorkspaces.Count > 0)
+        {
+            sb.AppendLine()
+                .AppendLine()
+                .AppendLine("### 등록된 작업공간 (workspace 항목에 사용)")
+                .AppendLine()
+                .AppendLine("사용자가 아래 이름 중 하나를 언급하면 `workspace:`에 해당 전체 경로를 적는다.")
+                .AppendLine();
+            foreach (var entry in normalizedWorkspaces)
+            {
+                sb.Append("- ").Append(entry.Name).Append(": `").Append(entry.RootPath).AppendLine("`");
+            }
+        }
+
+        if (normalizedScratchPads.Count > 0)
+        {
+            sb.AppendLine()
+                .AppendLine()
+                .AppendLine("### 다른 낙서장 (이름으로 작업 이어주기·참조에 사용)")
+                .AppendLine()
+                .AppendLine("사용자가 아래 낙서장 이름으로 작업을 이어서 요청하면 이름 그대로 `pylon agent prompt \"<낙서장 이름>\" \"<요청>\"`을 쓰거나, 필요하면 해당 폴더 경로를 사용한다.")
+                .AppendLine();
+            foreach (var entry in normalizedScratchPads)
+            {
+                sb.Append("- ").Append(entry.Name).Append(": `").Append(entry.RootPath).AppendLine("`");
+            }
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    private static List<ScratchWorkspaceEntry> NormalizeEntries(IReadOnlyList<ScratchWorkspaceEntry>? entries)
+    {
         var normalized = new List<ScratchWorkspaceEntry>();
+        if (entries is null || entries.Count == 0)
+        {
+            return normalized;
+        }
+
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in workspaces
+        foreach (var entry in entries
                      .Where(w => !string.IsNullOrWhiteSpace(w.Name) && !string.IsNullOrWhiteSpace(w.RootPath))
                      .OrderBy(w => w.Name, StringComparer.CurrentCultureIgnoreCase))
         {
@@ -69,24 +122,7 @@ internal static class ScratchTemplates
             }
         }
 
-        if (normalized.Count == 0)
-        {
-            return AgentInstructions;
-        }
-
-        var sb = new StringBuilder(AgentInstructions)
-            .AppendLine()
-            .AppendLine()
-            .AppendLine("### 등록된 작업공간 (workspace 항목에 사용)")
-            .AppendLine()
-            .AppendLine("사용자가 아래 이름 중 하나를 언급하면 `workspace:`에 해당 전체 경로를 적는다.")
-            .AppendLine();
-        foreach (var entry in normalized)
-        {
-            sb.Append("- ").Append(entry.Name).Append(": `").Append(entry.RootPath).AppendLine("`");
-        }
-
-        return sb.ToString().TrimEnd();
+        return normalized;
     }
 
     public const string DefaultSoul = """

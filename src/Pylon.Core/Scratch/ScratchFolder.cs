@@ -51,10 +51,13 @@ public static class ScratchFolder
     }
 
     /// <summary>Rewrites CLAUDE.md/AGENTS.md/GEMINI.md (Pylon-owned) and creates SOUL.md/MEMORY.md only when missing (user/agent-owned).</summary>
-    public static void WriteHarness(string folder, IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null)
+    public static void WriteHarness(
+        string folder,
+        IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null,
+        IReadOnlyList<ScratchWorkspaceEntry>? otherScratchPads = null)
     {
         Directory.CreateDirectory(Path.Combine(folder, MemoryDirectoryName));
-        var instructions = ScratchTemplates.BuildAgentInstructions(workspaces);
+        var instructions = ScratchTemplates.BuildAgentInstructions(workspaces, otherScratchPads);
         var utf8 = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         File.WriteAllText(Path.Combine(folder, ClaudeInstructionsFileName), instructions, utf8);
         File.WriteAllText(Path.Combine(folder, AgentsInstructionsFileName), instructions, utf8);

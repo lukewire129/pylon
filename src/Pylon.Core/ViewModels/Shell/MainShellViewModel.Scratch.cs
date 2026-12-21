@@ -117,9 +117,49 @@ public sealed partial class MainShellViewModel
             .Select(p => new ScratchWorkspaceEntry(p.Name, p.RootPath))
             .ToList();
 
+    private IReadOnlyList<ScratchWorkspaceEntry> GetRegisteredOtherScratchPads(string currentFolder) =>
+        _workspaceState.GetAllProjects()
+            .Where(p => p.IsRealPath
+                        && string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase)
+                        && !WorkspacePath.IsSame(p.RootPath, currentFolder)
+                        && ScratchFolder.IsPinned(p.RootPath))
+            .Select(p => new ScratchWorkspaceEntry(ScratchFolder.DisplayName(p.RootPath), p.RootPath))
+            .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
     private void RefreshScratchHarness(string folder)
     {
-        ScratchFolder.WriteHarness(folder, GetRegisteredScratchWorkspaces());
+        ScratchFolder.WriteHarness(folder, GetRegisteredScratchWorkspaces(), GetRegisteredOtherScratchPads(folder));
+    }
+
+    private void RefreshAllScratchHarnesses()
+    {
+        var workspaces = GetRegisteredScratchWorkspaces();
+        var pads = _workspaceState.GetAllProjects()
+            .Where(p => p.IsRealPath
+                        && string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase)
+                        && Directory.Exists(p.RootPath))
+            .ToList();
+        var pinnedEntries = pads
+            .Where(p => ScratchFolder.IsPinned(p.RootPath))
+            .Select(p => new ScratchWorkspaceEntry(ScratchFolder.DisplayName(p.RootPath), p.RootPath))
+            .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+        foreach (var pad in pads)
+        {
+            try
+            {
+                var others = pinnedEntries
+                    .Where(e => !WorkspacePath.IsSame(e.RootPath, pad.RootPath))
+                    .ToList();
+                ScratchFolder.WriteHarness(pad.RootPath, workspaces, others);
+            }
+            catch
+            {
+                // Best-effort refresh across scratch pads.
+            }
+        }
     }
 
     private async Task SyncScratchAsync()
@@ -127,21 +167,7 @@ public sealed partial class MainShellViewModel
         try
         {
             await ScratchWorkspace.SyncAsync(_workspaceState, ScratchRootDisplay);
-            var workspaces = GetRegisteredScratchWorkspaces();
-            foreach (var pad in _workspaceState.GetAllProjects()
-                         .Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase)
-                                     && Directory.Exists(p.RootPath)
-                                     && ScratchFolder.IsPinned(p.RootPath)))
-            {
-                try
-                {
-                    ScratchFolder.WriteHarness(pad.RootPath, workspaces);
-                }
-                catch
-                {
-                    // Best-effort refresh on startup sync.
-                }
-            }
+            RefreshAllScratchHarnesses();
         }
         catch (Exception ex)
         {
@@ -162,6 +188,7 @@ public sealed partial class MainShellViewModel
         try
         {
             await ScratchWorkspace.SyncAsync(_workspaceState, ScratchRootDisplay);
+            RefreshAllScratchHarnesses();
             PersistAppState(force: true);
             var count = _workspaceState.GetAllProjects()
                 .Count(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase));
@@ -198,6 +225,7 @@ public sealed partial class MainShellViewModel
             }
 
             await ScratchWorkspace.SyncAsync(_workspaceState, ScratchRootDisplay);
+            RefreshAllScratchHarnesses();
             _dispatcher.Invoke(() => Sidebar.IsScratchExpanded = true);
             PersistAppState(force: true);
 
@@ -359,7 +387,6 @@ public sealed partial class MainShellViewModel
             else
             {
                 ScratchFolder.Pin(project.RootPath, name);
-                RefreshScratchHarness(project.RootPath);
             }
 
             var updated = _workspaceState.RenameProject(project.Id, ScratchFolder.DisplayName(project.RootPath));
@@ -368,6 +395,7 @@ public sealed partial class MainShellViewModel
                 Workspace.SyncProjectName(updated);
             }
 
+            RefreshAllScratchHarnesses();
             Sidebar.RefreshScratchAutomations();
             StatusMessage = string.IsNullOrWhiteSpace(name) ? $"낙서 고정 해제: {project.Name}" : $"낙서 고정: {name.Trim()}";
         }
@@ -413,6 +441,7 @@ public sealed partial class MainShellViewModel
                 Workspace.SyncProjectName(updated);
             }
 
+            RefreshAllScratchHarnesses();
             Sidebar.RefreshScratchAutomations();
             StatusMessage = $"낙서 이름 변경: {trimmed}";
             return true;
@@ -508,6 +537,7 @@ public sealed partial class MainShellViewModel
         }
 
         _workspaceState.DeleteProject(project.Id);
+        RefreshAllScratchHarnesses();
         _dispatcher.Invoke(() =>
         {
             Sidebar.RefreshScratchAutomations();
@@ -557,6 +587,7 @@ public sealed partial class MainShellViewModel
         }
 
         _workspaceState.DeleteProject(project.Id);
+        RefreshAllScratchHarnesses();
         _dispatcher.Invoke(() => StatusMessage = $"낙서를 지웠습니다: {project.Name}");
     }
 }

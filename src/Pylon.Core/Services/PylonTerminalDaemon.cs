@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Scratch;
 using Pylon.Core.Terminal;
 
 namespace Pylon.Core.Services;
@@ -51,7 +52,9 @@ public sealed record DaemonSessionInfo(
     // Lets every client (WPF, TUI) list the same live agents regardless of who opened the terminal.
     string? ActiveAgent = null,
     // Lifecycle status for the running agent ("idle"/"working"/"blocked"/"done"/"unknown"), when known.
-    string? AgentStatus = null);
+    string? AgentStatus = null,
+    // Human-friendly workspace name (pinned scratch pad name, worktree name, or project name), when known.
+    string? DisplayName = null);
 
 public sealed record DaemonPingResult(
     int Pid,
@@ -298,7 +301,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     ResetIdleShutdownTimerIfEmpty();
                     var listState = LoadStateSafe();
                     var list = _sessions.Values
-                        .Select(s => s.ToInfo(ResolveAgentStatus(s, listState)))
+                        .Select(s => s.ToInfo(ResolveAgentStatus(s, listState), ResolveDisplayName(s, listState)))
                         .OrderBy(s => s.CreatedAt)
                         .ToList();
                     await WriteMessageAsync(
@@ -843,6 +846,40 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         return AgentPromptRules.Unknown;
     }
 
+    private static string? ResolveDisplayName(ManagedDaemonSession session, AppPersistedState? state)
+    {
+        if (string.IsNullOrWhiteSpace(session.WorkingDirectory))
+        {
+            return null;
+        }
+
+        // For scratch folders, .memory/bot.json on disk is the source of truth so renames/pins take effect immediately.
+        if (ScratchFolder.IsScratch(session.WorkingDirectory))
+        {
+            var info = ScratchFolder.ReadInfo(session.WorkingDirectory);
+            return info is { Pinned: true, Name: { Length: > 0 } pinnedName }
+                ? pinnedName.Trim()
+                : null;
+        }
+
+        if (state is not null)
+        {
+            var (worktree, project) = AgentRunRules.ResolveTarget(
+                null, null, session.WorkingDirectory, state.Worktrees, state.Projects);
+            if (!string.IsNullOrWhiteSpace(worktree?.Name))
+            {
+                return worktree.Name.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(project?.Name))
+            {
+                return project.Name.Trim();
+            }
+        }
+
+        return null;
+    }
+
     private void TrackBufferedHookState(string rawHookJson)
     {
         try
@@ -1356,7 +1393,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _session.Restart();
         }
 
-        public DaemonSessionInfo ToInfo(string? agentStatus = null) => new(
+        public DaemonSessionInfo ToInfo(string? agentStatus = null, string? displayName = null) => new(
             SessionKey,
             WorkingDirectory,
             IsRunning,
@@ -1364,7 +1401,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _subscribers.Count,
             CreatedAt,
             _agentPresence.ActiveAgent?.ToString(),
-            agentStatus);
+            agentStatus,
+            displayName);
 
         private readonly AgentPresenceTracker _agentPresence = new(AgentPresenceTracker.DefaultPromptResetGracePeriod);
         private readonly Action<string, AgentType>? _onAgentEnded;

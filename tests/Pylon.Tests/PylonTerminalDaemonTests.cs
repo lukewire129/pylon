@@ -4,6 +4,7 @@ using System.Text.Json;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.AttentionQueue;
 using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Scratch;
 using Pylon.Core.Services;
 using Pylon.Core.Workers;
 using Pylon.Core.ViewModels.Features.Workspace;
@@ -1319,6 +1320,79 @@ public sealed class PylonTerminalDaemonTests
         client.Dispose();
         Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
         await serverTask;
+    }
+
+    [Fact]
+    public async Task DaemonServer_ListSessions_PopulatesDisplayNameForPinnedScratchAndProjects()
+    {
+        var tempRoot = Directory.CreateTempSubdirectory("pylon-daemon-name-").FullName;
+        try
+        {
+            var scratchRoot = Path.Combine(tempRoot, "scratch");
+            var pinnedDir = ScratchFolder.Create(scratchRoot, new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero));
+            ScratchFolder.Pin(pinnedDir, "기획봇");
+            var unpinnedDir = ScratchFolder.Create(scratchRoot, new DateTimeOffset(2026, 12, 21, 9, 1, 0, TimeSpan.Zero));
+            var projectDir = Directory.CreateDirectory(Path.Combine(tempRoot, "actual-folder")).FullName;
+
+            var statePath = Path.Combine(tempRoot, "state.json");
+            var stateStore = new JsonAppStateStore(statePath);
+            stateStore.Save(new AppPersistedState(
+                SchemaVersion: AppPersistedState.CurrentSchemaVersion,
+                SavedAt: DateTimeOffset.UtcNow,
+                Bots: [],
+                ProjectGroups: [],
+                Projects: [new ProjectModel("p1", "커스텀프로젝트", projectDir, "main", string.Empty, IsRealPath: true)],
+                Worktrees: [],
+                Subtasks: [],
+                Works: [],
+                Ui: new AppUiState(AppThemeMode.Dark, null, true, [], null)));
+
+            var pipeName = UniquePipe("display-name");
+            var factory = new FakeDaemonInnerSessionFactory();
+            using var server = new PylonTerminalDaemonServer(
+                factory,
+                pipeName,
+                idleShutdownDelay: Timeout.InfiniteTimeSpan,
+                stateFilePath: statePath);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var serverTask = server.RunAsync(cts.Token);
+            await WaitForDaemonReadyAsync(pipeName);
+
+            var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, () => false, fallbackFactory: null);
+            var sPinned = (DaemonPowerShellSession)daemonFactory.Create(
+                new PowerShellSessionOptions(pinnedDir, new Dictionary<string, string>(), SessionKey: "term:pinned"));
+            var sUnpinned = (DaemonPowerShellSession)daemonFactory.Create(
+                new PowerShellSessionOptions(unpinnedDir, new Dictionary<string, string>(), SessionKey: "term:unpinned"));
+            var sProject = (DaemonPowerShellSession)daemonFactory.Create(
+                new PowerShellSessionOptions(projectDir, new Dictionary<string, string>(), SessionKey: "term:project"));
+            sPinned.Start();
+            sUnpinned.Start();
+            sProject.Start();
+
+            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            Assert.Equal("기획봇", sessions.Single(s => s.SessionKey == "term:pinned").DisplayName);
+            Assert.Null(sessions.Single(s => s.SessionKey == "term:unpinned").DisplayName);
+            Assert.Equal("커스텀프로젝트", sessions.Single(s => s.SessionKey == "term:project").DisplayName);
+
+            Assert.Equal("term:pinned", DaemonSessionResolver.Resolve(sessions, "기획봇").Session?.SessionKey);
+            Assert.Equal("term:project", DaemonSessionResolver.Resolve(sessions, "커스텀프로젝트").Session?.SessionKey);
+
+            // Renaming the pinned scratch pad on disk is picked up immediately by the daemon.
+            Assert.True(ScratchFolder.Rename(pinnedDir, "리뷰봇"));
+            var renamedSessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            Assert.Equal("리뷰봇", renamedSessions.Single(s => s.SessionKey == "term:pinned").DisplayName);
+            Assert.Equal("term:pinned", DaemonSessionResolver.Resolve(renamedSessions, "리뷰봇").Session?.SessionKey);
+
+            sPinned.Dispose();
+            sUnpinned.Dispose();
+            sProject.Dispose();
+            Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+            await serverTask;
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
     }
 
     [Fact]

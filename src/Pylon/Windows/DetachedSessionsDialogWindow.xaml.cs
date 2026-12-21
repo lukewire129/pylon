@@ -25,7 +25,9 @@ public partial class DetachedSessionsDialogWindow : FluentWindow
         {
             Session = session;
             var folder = Path.GetFileName(session.WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            DisplayTitle = string.IsNullOrWhiteSpace(folder) ? session.SessionKey : folder;
+            DisplayTitle = !string.IsNullOrWhiteSpace(session.DisplayName)
+                ? session.DisplayName
+                : string.IsNullOrWhiteSpace(folder) ? session.SessionKey : folder;
             AgentBadge = string.IsNullOrWhiteSpace(session.ActiveAgent)
                 ? string.Empty
                 : string.IsNullOrWhiteSpace(session.AgentStatus) || string.Equals(session.AgentStatus, "unknown", StringComparison.OrdinalIgnoreCase)

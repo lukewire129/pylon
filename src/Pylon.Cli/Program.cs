@@ -198,7 +198,7 @@ static async Task<int> HandleDaemonCommandAsync(string[] subArgs)
             for (var i = 0; i < sessions.Count; i++)
             {
                 var s = sessions[i];
-                Console.WriteLine($"[{i + 1}] {s.SessionKey}\tclients={s.ClientCount}\trunning={s.IsRunning}\t{s.WorkingDirectory}");
+                Console.WriteLine($"[{i + 1}] {s.SessionKey}\tname={s.DisplayName ?? "-"}\tclients={s.ClientCount}\trunning={s.IsRunning}\t{s.WorkingDirectory}");
             }
 
             return 0;
@@ -247,32 +247,24 @@ static async Task<int> HandleDaemonCommandAsync(string[] subArgs)
                 }
                 else
                 {
-                    var exact = sessions.FirstOrDefault(s => string.Equals(s.SessionKey, query, StringComparison.OrdinalIgnoreCase));
-                    if (exact is not null)
+                    var resolved = DaemonSessionResolver.Resolve(sessions, query);
+                    if (resolved.Session is not null)
                     {
-                        targetSession = exact;
+                        targetSession = resolved.Session;
                     }
-                    else
+                    else if (resolved.IsAmbiguous)
                     {
-                        var matches = sessions
-                            .Where(s => s.SessionKey.Contains(query, StringComparison.OrdinalIgnoreCase)
-                                     || s.WorkingDirectory.Contains(query, StringComparison.OrdinalIgnoreCase))
-                            .ToList();
-
-                        if (matches.Count == 0)
-                        {
-                            Console.Error.WriteLine($"Session not found: '{query}'");
-                            PrintIndexedSessions(sessions);
-                            return 1;
-                        }
-
-                        targetSession = matches.Count == 1
-                            ? matches[0]
-                            : PromptSelectSession(matches, $"Multiple sessions match '{query}':");
+                        targetSession = PromptSelectSession(resolved.Candidates, $"Multiple sessions match '{query}':");
                         if (targetSession is null)
                         {
                             return 0;
                         }
+                    }
+                    else
+                    {
+                        Console.Error.WriteLine($"Session not found: '{query}'");
+                        PrintIndexedSessions(sessions);
+                        return 1;
                     }
                 }
             }
@@ -819,6 +811,8 @@ static void PrintAgentUsage()
     Console.WriteLine("                                                                         Submit a prompt to another agent terminal");
     Console.WriteLine("  run <target> <command...>                                              Run a command in a plain shell terminal");
     Console.WriteLine("  wait <target> [--quiet SEC | --match TEXT] [--timeout SEC]             Wait until quiet or TEXT appears");
+    Console.WriteLine();
+    Console.WriteLine("Target can be a session key, display name (pinned scratch pad / workspace / worktree), or folder path.");
 }
 
 static void PrintAgentPromptUsage()
@@ -891,7 +885,7 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
         foreach (var s in sessions)
         {
             var me = string.Equals(s.SessionKey, selfKey, StringComparison.OrdinalIgnoreCase) ? "*" : " ";
-            Console.WriteLine($"{me} {s.SessionKey}\tagent={s.ActiveAgent ?? "-"}\tstatus={s.AgentStatus ?? "-"}\trunning={s.IsRunning}\t{s.WorkingDirectory}");
+            Console.WriteLine($"{me} {s.SessionKey}\tname={s.DisplayName ?? "-"}\tagent={s.ActiveAgent ?? "-"}\tstatus={s.AgentStatus ?? "-"}\trunning={s.IsRunning}\t{s.WorkingDirectory}");
         }
 
         return 0;
@@ -928,7 +922,7 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
             Console.Error.WriteLine($"'{rest[0]}' matches {resolution.Candidates.Count} terminals; use a full session key:");
             foreach (var c in resolution.Candidates)
             {
-                Console.Error.WriteLine($"  {c.SessionKey}\tagent={c.ActiveAgent ?? "-"}\tstatus={c.AgentStatus ?? "-"}\t{c.WorkingDirectory}");
+                Console.Error.WriteLine($"  {c.SessionKey}\tname={c.DisplayName ?? "-"}\tagent={c.ActiveAgent ?? "-"}\tstatus={c.AgentStatus ?? "-"}\t{c.WorkingDirectory}");
             }
 
             return 2;
@@ -1243,7 +1237,8 @@ static void PrintIndexedSessions(IReadOnlyList<DaemonSessionInfo> sessions)
     for (var i = 0; i < sessions.Count; i++)
     {
         var s = sessions[i];
-        Console.WriteLine($"  [{i + 1}] {s.SessionKey}  (clients={s.ClientCount})  {s.WorkingDirectory}");
+        var label = string.IsNullOrWhiteSpace(s.DisplayName) ? string.Empty : $"  [{s.DisplayName}]";
+        Console.WriteLine($"  [{i + 1}] {s.SessionKey}{label}  (clients={s.ClientCount})  {s.WorkingDirectory}");
     }
 }
 
