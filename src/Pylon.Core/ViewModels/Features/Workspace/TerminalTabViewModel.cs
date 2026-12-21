@@ -130,6 +130,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public bool CanCloseSelf => true;
 
     public event EventHandler<string>? OutputChunkReceived;
+    public event EventHandler<(string Snapshot, int Cols, int Rows, bool HasActiveAgent)>? ReattachSnapshotReceived;
     public event EventHandler<string>? WorkingDirectoryChanged;
     public event EventHandler<string>? SessionTitleChanged;
     public event EventHandler? SplitPaneChanged;
@@ -245,10 +246,23 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         StartSession();
     }
 
+    public bool WasReattachedToDaemon => _session.WasReattached;
+    public int DaemonSnapshotCols => _session is DaemonPowerShellSession ds ? ds.SnapshotCols : 0;
+    public int DaemonSnapshotRows => _session is DaemonPowerShellSession ds ? ds.SnapshotRows : 0;
+    public bool HasActiveOrDaemonAgent =>
+        ActiveAgentType.HasValue ||
+        (_session is DaemonPowerShellSession { InitialActiveAgent: { Length: > 0 } });
+
     public string AttachRendererAndTakeInitialOutput() =>
         AttachRendererAndTakeInitialOutputWithState().Output;
 
     public (string Output, bool IsReattach) AttachRendererAndTakeInitialOutputWithState()
+    {
+        var (output, isReattach, _, _) = AttachRendererAndTakeSnapshot();
+        return (output, isReattach);
+    }
+
+    public (string Output, bool IsReattach, int SnapshotCols, int SnapshotRows) AttachRendererAndTakeSnapshot()
     {
         lock (_streamSync)
         {
@@ -256,17 +270,21 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             if (_rendererAttachedBefore)
             {
                 _pendingBeforeAttach.Clear();
-                // Strip terminal query sequences on reattach so historical DSR/DA/OSC queries do not
-                // cause xterm.js to send synthetic escape replies into the live PTY input.
-                // The view resets xterm.js first, and the capped replay may have lost the start where ConPTY
-                // turned on win32-input-mode (or a TUI its mouse / paste modes): put those modes back.
-                string modes;
+                // Serialize the live VT screen model instead of replaying raw historical chunks:
+                // the raw log mixes past terminal widths and loses earlier mode toggles when capped,
+                // whereas _screen.Serialize() reproduces the exact grid, colors, alt-screen, and modes
+                // without terminal query sequences.
+                string snapshot;
+                int snapCols;
+                int snapRows;
                 lock (_screenSync)
                 {
-                    modes = _screen.InputModes();
+                    snapshot = _screen.Serialize();
+                    snapCols = _screen.Cols;
+                    snapRows = _screen.Rows;
                 }
 
-                return (TerminalTranscriptBuffer.StripTerminalQueries(_replay.ToString()) + modes, IsReattach: true);
+                return (snapshot, IsReattach: true, snapCols, snapRows);
             }
 
             _rendererAttachedBefore = true;
@@ -279,7 +297,8 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
                 _restoredTranscript = null;
             }
 
-            if (_pendingBeforeAttach.Length > 0)
+            var hasPending = _pendingBeforeAttach.Length > 0;
+            if (hasPending)
             {
                 sb.Append(_pendingBeforeAttach);
                 _pendingBeforeAttach.Clear();
@@ -288,7 +307,10 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             // The replay already holds the pending chunks; put the restored part in front of them.
             var initial = sb.ToString();
             _replay.Clear().Append(initial);
-            return (initial, IsReattach: false);
+            var isDaemonReattach = _session.WasReattached;
+            var snapshotCols = hasPending ? DaemonSnapshotCols : 0;
+            var snapshotRows = hasPending ? DaemonSnapshotRows : 0;
+            return (initial, IsReattach: isDaemonReattach, snapshotCols, snapshotRows);
         }
     }
 
@@ -686,6 +708,78 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     }
 
     /// <summary>
+    /// A-plan shutdown: keep panes with a live agent detached in the daemon so background work survives
+    /// UI restarts, while synchronously killing plain shell panes that have no active agent (unless
+    /// another client such as the TUI is also attached to the same session).
+    /// </summary>
+    public void CloseForShutdown(bool preserveActiveAgentsOnly)
+    {
+        if (!preserveActiveAgentsOnly)
+        {
+            DetachForShutdown();
+            return;
+        }
+
+        if (_closed)
+        {
+            return;
+        }
+
+        _closed = true;
+
+        if (!IsSplitChild)
+        {
+            foreach (var pane in OtherPanes())
+            {
+                pane.CloseForShutdown(preserveActiveAgentsOnly: true);
+            }
+        }
+
+        PersistBotSession(force: true);
+
+        _session.OutputReceived -= OnSessionOutput;
+        _session.Exited -= OnSessionExited;
+
+        if (HasActiveOrDaemonAgent)
+        {
+            _session.Detach();
+            return;
+        }
+
+        EndPlainSessionOnShutdownSync();
+    }
+
+    private void EndPlainSessionOnShutdownSync()
+    {
+        if (_session is not DaemonPowerShellSession daemonSession)
+        {
+            _session.Dispose();
+            return;
+        }
+
+        try
+        {
+            var sessions = PylonTerminalDaemonClient.ListSessionsAsync(daemonSession.PipeName, timeoutMs: 400)
+                .GetAwaiter()
+                .GetResult();
+            var info = sessions.FirstOrDefault(s =>
+                string.Equals(s.SessionKey, daemonSession.SessionKey, StringComparison.OrdinalIgnoreCase));
+            // Keep alive if another window mirrors it or the daemon itself detected an active agent.
+            if (info is { ClientCount: > 1 } || !string.IsNullOrWhiteSpace(info?.ActiveAgent))
+            {
+                daemonSession.Detach();
+                return;
+            }
+        }
+        catch
+        {
+            // Fall through to kill on transient query failure.
+        }
+
+        daemonSession.Dispose();
+    }
+
+    /// <summary>
     /// The user closed this terminal: end its session, unless another window (the TUI, another tab)
     /// still shows the same daemon session. Then only this view lets go and the other keeps working.
     /// When <paramref name="forceKill"/> is true (a split pane removed from the shared layout), the
@@ -792,7 +886,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             return;
         }
 
-        DropRestoredTranscriptIfReattached();
+        var isInitialDaemonReattach = DropRestoredTranscriptIfReattached();
         var detectedCwd = _transcript.Append(chunk);
         string? promptCwd;
         bool enhancedKeyboard;
@@ -855,7 +949,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
 
         PersistBotSession(force: false);
-        EmitOutput(chunk);
+        EmitOutput(chunk, isInitialDaemonReattach);
     }
 
     /// <summary>
@@ -863,30 +957,37 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     /// on the last shutdown is that same output, so showing both prints the history twice, and the raw replay
     /// (cursor moves, alt-screen) then lands on top of the saved text. Keep only the replay.
     /// </summary>
-    private void DropRestoredTranscriptIfReattached()
+    private bool DropRestoredTranscriptIfReattached()
     {
         if (_reattachChecked)
         {
-            return;
+            return false;
         }
 
         _reattachChecked = true;
         if (!_session.WasReattached)
         {
-            return;
+            return false;
+        }
+
+        if (_session is DaemonPowerShellSession { SnapshotCols: > 0, SnapshotRows: > 0 } ds)
+        {
+            lock (_screenSync)
+            {
+                _screen.Resize(ds.SnapshotCols, ds.SnapshotRows);
+            }
         }
 
         lock (_streamSync)
         {
-            if (_restoredTranscript is null)
+            if (_restoredTranscript is not null)
             {
-                return; // already shown: the view attached before the session finished connecting
+                _restoredTranscript = null;
             }
-
-            _restoredTranscript = null;
         }
 
         _transcript.Clear();
+        return true;
     }
 
     private void OnSessionExited(object? sender, int exitCode)
@@ -900,7 +1001,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         EmitOutput($"\r\n\x1B[90m[프로세스 종료: 코드 {exitCode}]\x1B[0m\r\n");
     }
 
-    private void EmitOutput(string chunk)
+    private void EmitOutput(string chunk, bool isInitialDaemonReattach = false)
     {
         bool shouldEmitLive;
         lock (_streamSync)
@@ -924,7 +1025,14 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         if (shouldEmitLive)
         {
-            OutputChunkReceived?.Invoke(this, chunk);
+            if (isInitialDaemonReattach && ReattachSnapshotReceived is { } snapshotHandler)
+            {
+                snapshotHandler.Invoke(this, (chunk, DaemonSnapshotCols, DaemonSnapshotRows, HasActiveOrDaemonAgent));
+            }
+            else
+            {
+                OutputChunkReceived?.Invoke(this, chunk);
+            }
         }
     }
 

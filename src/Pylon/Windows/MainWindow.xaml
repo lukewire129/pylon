@@ -906,12 +906,23 @@
                                     Width="340">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,6">
-                                        <ui:Button DockPanel.Dock="Right"
-                                                   Content="새로고침"
-                                                   Appearance="Transparent"
-                                                   Padding="6,2"
-                                                   FontSize="12"
-                                                   Command="{Binding RefreshDaemonStatusCommand}" />
+                                        <StackPanel DockPanel.Dock="Right"
+                                                    Orientation="Horizontal"
+                                                    VerticalAlignment="Center">
+                                            <ui:Button Content="새로고침"
+                                                       Appearance="Transparent"
+                                                       Padding="6,2"
+                                                       FontSize="12"
+                                                       Command="{Binding RefreshDaemonStatusCommand}" />
+                                            <ui:Button Content="데몬 종료"
+                                                       Appearance="Secondary"
+                                                       Padding="6,2"
+                                                       Margin="4,0,0,0"
+                                                       FontSize="11.5"
+                                                       Visibility="{Binding IsDaemonConnected, Converter={StaticResource BoolToVisibility}}"
+                                                       Command="{Binding StopDaemonCommand}"
+                                                       ToolTip="터미널 데몬과 백그라운드 세션을 모두 종료합니다" />
+                                        </StackPanel>
                                         <TextBlock Text="터미널 데몬 (pylon-pty-daemon)"
                                                    FontSize="13"
                                                    FontWeight="SemiBold"
@@ -952,6 +963,14 @@
                                                                        Tag="{Binding SessionKey}"
                                                                        Click="OnCopyDaemonSessionKeyClick"
                                                                        ToolTip="세션 키 복사" />
+                                                            <ui:Button Content="종료"
+                                                                       Appearance="Transparent"
+                                                                       Padding="5,1"
+                                                                       Margin="2,0,0,0"
+                                                                       FontSize="11"
+                                                                       Tag="{Binding SessionKey}"
+                                                                       Click="OnKillDaemonSessionClick"
+                                                                       ToolTip="이 데몬 세션 종료" />
                                                         </StackPanel>
                                                         <StackPanel>
                                                             <TextBlock Text="{Binding SessionKey}"

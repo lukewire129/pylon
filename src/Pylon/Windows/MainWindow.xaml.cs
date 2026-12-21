@@ -269,7 +269,6 @@ public partial class MainWindow : FluentWindow
         _viewModel.StartDaemonAgentPolling();
         _ = _viewModel.RefreshDaemonStatusAsync();
         _ = WatchForAppUpdatesAsync();
-        _ = PromptDetachedDaemonSessionsAsync();
     }
 
     private bool CanCheckForAppUpdates() =>
@@ -313,41 +312,6 @@ public partial class MainWindow : FluentWindow
     private async void OnAppUpdateCheckTimerTick(object? sender, EventArgs e)
     {
         await CheckForAppUpdatesInBackgroundAsync();
-    }
-
-    private async Task PromptDetachedDaemonSessionsAsync()
-    {
-        try
-        {
-            var detached = await _viewModel.GetDetachedDaemonSessionsAsync();
-            if (detached.Count == 0 || !IsLoaded)
-            {
-                return;
-            }
-
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (!IsLoaded || _isModalDialogActive)
-                {
-                    return;
-                }
-
-                _isModalDialogActive = true;
-                try
-                {
-                    var dialog = new DetachedSessionsDialogWindow(this, _viewModel, detached);
-                    dialog.ShowDialog();
-                }
-                finally
-                {
-                    _isModalDialogActive = false;
-                }
-            });
-        }
-        catch
-        {
-            // Never block startup if daemon query fails.
-        }
     }
 
     private async Task CheckForAppUpdatesInBackgroundAsync()
@@ -912,6 +876,14 @@ public partial class MainWindow : FluentWindow
             {
                 // Ignore transient clipboard lock.
             }
+        }
+    }
+
+    private async void OnKillDaemonSessionClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string sessionKey } && !string.IsNullOrWhiteSpace(sessionKey))
+        {
+            await _viewModel.KillDaemonSessionAsync(sessionKey);
         }
     }
 

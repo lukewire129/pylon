@@ -1238,11 +1238,17 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         {
             lock (_bufferSync)
             {
+                // Capture the snapshot at the PTY's current size BEFORE applying the new subscriber's size:
+                // resizing _screen first would truncate/pad existing cells before ConPTY emits its redraw.
+                var replay = _screen.Serialize();
+                var snapCols = _screen.Cols;
+                var snapRows = _screen.Rows;
+
                 if (cols > 0) subscriber.Cols = cols;
                 if (rows > 0) subscriber.Rows = rows;
                 _subscribers[subscriber.Id] = subscriber;
                 ApplyEffectiveSizeLocked();
-                return (_screen.Serialize(), _screen.Cols, _screen.Rows, _session.IsRunning, _session.ShellDisplayName);
+                return (replay, snapCols, snapRows, _session.IsRunning, _session.ShellDisplayName);
             }
         }
 

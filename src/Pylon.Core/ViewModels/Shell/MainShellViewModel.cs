@@ -375,9 +375,10 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     [RelayCommand]
     public async Task RefreshDaemonStatusAsync()
     {
-        var ping = await PylonTerminalDaemonClient.PingAsync(timeoutMs: 300).ConfigureAwait(false);
+        var pipeName = Workspace.TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+        var ping = await PylonTerminalDaemonClient.PingAsync(pipeName: pipeName, timeoutMs: 300).ConfigureAwait(false);
         var sessions = ping is not null
-            ? await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600).ConfigureAwait(false)
+            ? await PylonTerminalDaemonClient.ListSessionsAsync(pipeName: pipeName, timeoutMs: 600).ConfigureAwait(false)
             : Array.Empty<DaemonSessionInfo>();
 
         _dispatcher.Invoke(() =>
@@ -1755,10 +1756,37 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Inspector.PropertyChanged -= OnInspectorPropertyChanged;
         Workspace.PersistAllBotSessions();
         PersistAppState(force: true);
-        // Never kill the daemon immediately on UI shutdown: detach cleanly so the daemon
-        // only auto-exits after 3 minutes of zero clients + all agents idle/completed.
-        Workspace.CloseAll(detachOnly: true);
+        // A-plan shutdown: kill plain shells without an active agent, keep active agent sessions
+        // detached in the daemon, and stop the daemon right away when no sessions remain.
+        Workspace.CloseAll(detachOnly: true, preserveActiveAgentsOnly: true);
+        StopDaemonIfEmptyOnShutdown();
         Inspector.CancelPendingOperations(InspectorShutdownWaitTimeoutMs);
+    }
+
+    private void StopDaemonIfEmptyOnShutdown()
+    {
+        if (!Workspace.UsesTerminalDaemon)
+        {
+            return;
+        }
+
+        try
+        {
+            var pipeName = Workspace.TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+            var remaining = PylonTerminalDaemonClient.ListSessionsAsync(pipeName: pipeName, timeoutMs: 400)
+                .GetAwaiter()
+                .GetResult();
+            if (remaining.Count == 0)
+            {
+                PylonTerminalDaemonClient.StopDaemonAsync(pipeName: pipeName, timeoutMs: 600)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup on shutdown; never block app exit.
+        }
     }
 
     public void PersistAppState(bool force = false)
@@ -3713,28 +3741,75 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         (SidebarAgentActivityItem Item, string? DetachedSessionKey) args)
     {
         var (item, detachedSessionKey) = args;
-        var matchingTabs = Workspace.Tabs
-            .OfType<TerminalTabViewModel>()
-            .Where(t => (!string.IsNullOrWhiteSpace(item.WorktreeId) && string.Equals(t.WorktreeId, item.WorktreeId, StringComparison.OrdinalIgnoreCase))
-                     || (string.IsNullOrWhiteSpace(item.WorktreeId) && string.Equals(t.ProjectId, item.ProjectId, StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(t.WorktreeId)))
-            .ToList();
-
-        foreach (var tab in matchingTabs)
-        {
-            Workspace.CloseTab(tab);
-        }
-
+        var projects = _workspaceState.GetAllProjects();
+        var worktrees = _workspaceState.GetAllWorktrees();
         var targetPath = !string.IsNullOrWhiteSpace(item.WorktreeId)
             ? _workspaceState.GetWorktree(item.WorktreeId)?.Path
             : _workspaceState.GetProject(item.ProjectId)?.RootPath;
+
+        bool MatchesItem(TerminalTabViewModel pane)
+        {
+            if (!string.IsNullOrWhiteSpace(item.WorktreeId))
+            {
+                if (string.Equals(pane.WorktreeId, item.WorktreeId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(pane.WorktreeId) &&
+                     string.Equals(pane.ProjectId, item.ProjectId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(pane.WorkingDirectory))
+            {
+                var paneBoardKey = AgentActivityBoard.ResolveBoardKeyForDirectory(pane.WorkingDirectory, projects, worktrees);
+                if (string.Equals(paneBoardKey, item.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        var sessionKeysToKill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(detachedSessionKey))
+        {
+            sessionKeysToKill.Add(detachedSessionKey);
+        }
+
+        foreach (var tab in Workspace.Tabs.OfType<TerminalTabViewModel>().ToList())
+        {
+            var panes = tab.AllPanes.ToList();
+            var matchingPanes = panes.Where(MatchesItem).ToList();
+            if (matchingPanes.Count == 0)
+            {
+                continue;
+            }
+
+            foreach (var pane in matchingPanes)
+            {
+                sessionKeysToKill.Add(pane.TabKey);
+            }
+
+            if (matchingPanes.Count == panes.Count)
+            {
+                Workspace.CloseTab(tab);
+            }
+            else
+            {
+                foreach (var pane in matchingPanes)
+                {
+                    pane.CloseCurrentPane();
+                }
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(targetPath) && Workspace.FindAgentChatForDirectory(targetPath) is { } matchingChatCard)
         {
             Workspace.CloseTab(matchingChatCard);
-        }
-
-        if (!string.IsNullOrWhiteSpace(detachedSessionKey))
-        {
-            _ = PylonTerminalDaemonClient.KillSessionAsync(detachedSessionKey);
         }
 
         if (!string.IsNullOrWhiteSpace(item.WorktreeId))
@@ -3748,6 +3823,49 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         Sidebar.RefreshAgentActivities();
         StatusMessage = $"에이전트 세션 종료: {item.DisplayText}";
+
+        if (Workspace.UsesTerminalDaemon)
+        {
+            _ = KillMatchingDaemonAgentSessionsAsync(item.Key, sessionKeysToKill, projects, worktrees);
+        }
+    }
+
+    private async Task KillMatchingDaemonAgentSessionsAsync(
+        string boardKey,
+        HashSet<string> sessionKeysToKill,
+        IReadOnlyList<ProjectModel> projects,
+        IReadOnlyList<WorktreeModel> worktrees)
+    {
+        try
+        {
+            var pipeName = Workspace.TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName: pipeName, timeoutMs: 600).ConfigureAwait(false);
+            foreach (var session in sessions)
+            {
+                if (!session.IsRunning || sessionKeysToKill.Contains(session.SessionKey))
+                {
+                    continue;
+                }
+
+                var key = AgentActivityBoard.ResolveBoardKeyForDirectory(session.WorkingDirectory, projects, worktrees);
+                if (string.Equals(key, boardKey, StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(session.ActiveAgent))
+                {
+                    sessionKeysToKill.Add(session.SessionKey);
+                }
+            }
+
+            foreach (var sessionKey in sessionKeysToKill)
+            {
+                await PylonTerminalDaemonClient.KillSessionAsync(sessionKey, pipeName: pipeName, timeoutMs: 1000).ConfigureAwait(false);
+            }
+
+            await RefreshDaemonStatusAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort daemon cleanup.
+        }
     }
 
     /// <summary>

@@ -200,6 +200,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private readonly Dictionary<string, AgentType> _liveTerminalAgents = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AgentType> _daemonAgents = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (AgentType AgentType, string SessionKey)> _detachedDaemonAgents = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _recentlyKilledAgentTicks = new(StringComparer.OrdinalIgnoreCase);
+    private const long KilledAgentSuppressionMs = 4000;
 
     [ObservableProperty]
     private BotModel? _chiefBot;
@@ -701,6 +703,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             }
 
             _liveTerminalAgents.Remove(item.Key);
+            _daemonAgents.Remove(item.Key);
+            _recentlyKilledAgentTicks[item.Key] = Environment.TickCount64;
             var (wtId, projId) = AgentActivityBoard.ParseKey(item.Key);
             _workspaceState.MarkAgentRunReviewed(wtId, projId);
             RefreshAgentActivitiesCore();
@@ -714,14 +718,40 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     {
         lock (_refreshSync)
         {
-            if (_daemonAgents.Count == daemonAgents.Count &&
-                daemonAgents.All(kv => _daemonAgents.TryGetValue(kv.Key, out var a) && a == kv.Value))
+            var now = Environment.TickCount64;
+            Dictionary<string, AgentType> filtered = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, agent) in daemonAgents)
+            {
+                if (_recentlyKilledAgentTicks.TryGetValue(key, out var killedAt))
+                {
+                    if (now - killedAt < KilledAgentSuppressionMs)
+                    {
+                        continue;
+                    }
+
+                    _recentlyKilledAgentTicks.Remove(key);
+                }
+
+                filtered[key] = agent;
+            }
+
+            // Once the daemon reports the killed session gone, drop its suppression immediately.
+            foreach (var killedKey in _recentlyKilledAgentTicks.Keys.ToList())
+            {
+                if (!daemonAgents.ContainsKey(killedKey) || now - _recentlyKilledAgentTicks[killedKey] >= KilledAgentSuppressionMs)
+                {
+                    _recentlyKilledAgentTicks.Remove(killedKey);
+                }
+            }
+
+            if (_daemonAgents.Count == filtered.Count &&
+                filtered.All(kv => _daemonAgents.TryGetValue(kv.Key, out var a) && a == kv.Value))
             {
                 return;
             }
 
             _daemonAgents.Clear();
-            foreach (var (key, agent) in daemonAgents)
+            foreach (var (key, agent) in filtered)
             {
                 _daemonAgents[key] = agent;
             }

@@ -269,6 +269,8 @@ public sealed class DaemonPowerShellSessionFactory : IPowerShellSessionFactory
     private readonly int _connectTimeoutMs;
     private long _lastLaunchFailedTick;
 
+    public string PipeName => _pipeName;
+
     public DaemonPowerShellSessionFactory(
         string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,
         Func<bool>? launchDaemon = null,
