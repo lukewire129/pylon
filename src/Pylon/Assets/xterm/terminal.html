@@ -212,6 +212,9 @@
       let lastCols = 0;
       let lastRows = 0;
       let resizeTimer = null;
+      let settledFitTimer = null;
+      let layoutRetryFrame = 0;
+      let applyingSnapshot = false;
       let tuiOwnsScroll = false;
       let noScrollback = false;
 
@@ -302,30 +305,96 @@
         return true;
       }
 
-      function fitAndNotify(force) {
-        if (!root || root.clientWidth < 16 || root.clientHeight < 16) {
-          return;
+      function cancelPendingFits() {
+        if (resizeTimer) {
+          clearTimeout(resizeTimer);
+          resizeTimer = null;
+        }
+        if (settledFitTimer) {
+          clearTimeout(settledFitTimer);
+          settledFitTimer = null;
+        }
+        if (layoutRetryFrame) {
+          cancelAnimationFrame(layoutRetryFrame);
+          layoutRetryFrame = 0;
+        }
+      }
+
+      function scheduleSettledFollowUp() {
+        if (settledFitTimer) {
+          clearTimeout(settledFitTimer);
+        }
+        settledFitTimer = setTimeout(function () {
+          settledFitTimer = null;
+          if (!applyingSnapshot) {
+            fitAndNotify(false);
+          }
+        }, 160);
+      }
+
+      function fitAndNotify(force, fromSnapshot) {
+        if (applyingSnapshot || !root || root.clientWidth < 16 || root.clientHeight < 16) {
+          return false;
         }
 
         const prevCols = lastCols;
         const prevRows = lastRows;
         if (!fitSilent()) {
-          return;
+          return false;
         }
 
-        if (force || lastCols !== prevCols || lastRows !== prevRows) {
-          postToHost({ type: 'resize', cols: lastCols, rows: lastRows });
+        if (force || fromSnapshot || lastCols !== prevCols || lastRows !== prevRows) {
+          const payload = { type: 'resize', cols: lastCols, rows: lastRows };
+          if (fromSnapshot) {
+            payload.fromSnapshot = true;
+          }
+          postToHost(payload);
         }
+        return true;
+      }
+
+      // Wait until the WebView2 container actually has visible dimensions (e.g. right after
+      // Visibility.Collapsed -> Visible or window maximize) before measuring and notifying host.
+      function fitWhenLayoutReady(force, attemptsLeft, fromSnapshot) {
+        const remaining = typeof attemptsLeft === 'number' ? attemptsLeft : 20;
+        if (layoutRetryFrame) {
+          cancelAnimationFrame(layoutRetryFrame);
+          layoutRetryFrame = 0;
+        }
+        if (applyingSnapshot) {
+          return;
+        }
+        layoutRetryFrame = requestAnimationFrame(function () {
+          layoutRetryFrame = 0;
+          if (applyingSnapshot) {
+            return;
+          }
+          if (!root || root.clientWidth < 16 || root.clientHeight < 16) {
+            if (remaining > 0) {
+              fitWhenLayoutReady(force, remaining - 1, fromSnapshot);
+            }
+            return;
+          }
+          fitAndNotify(force, fromSnapshot);
+          scheduleSettledFollowUp();
+        });
       }
 
       function scheduleFit() {
+        if (applyingSnapshot) {
+          return;
+        }
         if (resizeTimer) {
           clearTimeout(resizeTimer);
         }
         resizeTimer = setTimeout(function () {
           resizeTimer = null;
+          if (applyingSnapshot) {
+            return;
+          }
           fitAndNotify(false);
-        }, 40);
+          scheduleSettledFollowUp();
+        }, 50);
       }
 
       let prefixActive = false;
@@ -924,6 +993,8 @@
           }
 
           if (msg.type === 'snapshot' && typeof msg.data === 'string') {
+            cancelPendingFits();
+            applyingSnapshot = true;
             if (msg.reset) {
               term.reset();
             }
@@ -932,10 +1003,16 @@
             if (snapCols >= 20 && snapRows >= 5 && (snapCols !== term.cols || snapRows !== term.rows)) {
               term.resize(snapCols, snapRows);
             }
-            term.write(msg.data, function () {
+            const finishSnapshot = function () {
+              applyingSnapshot = false;
               syncScrollbarState();
-              fitAndNotify(true);
-            });
+              fitWhenLayoutReady(true, 20, true);
+            };
+            if (msg.data.length > 0) {
+              term.write(msg.data, finishSnapshot);
+            } else {
+              finishSnapshot();
+            }
             return;
           }
 
@@ -950,7 +1027,11 @@
           }
 
           if (msg.type === 'fit') {
-            fitAndNotify(Boolean(msg.force));
+            if (msg.debounced) {
+              scheduleFit();
+            } else {
+              fitWhenLayoutReady(Boolean(msg.force));
+            }
             return;
           }
 

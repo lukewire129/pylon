@@ -27,6 +27,9 @@ public partial class TerminalTabView : UserControl
     private bool _isWebViewReady;
     private bool _isTerminalReady;
     private bool _isDisposed;
+    private bool _needsReloadOnVisible;
+    private bool _pendingSnapshotNudge;
+    private int _redrawNudgeGeneration;
     private int _lastFitCols;
     private int _lastFitRows;
     private Point _headerDragStartPoint;
@@ -62,7 +65,7 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        PostFitMessage(force: false);
+        PostFitMessage(force: false, debounced: true);
     }
 
     private void OnPaneHeaderMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -138,29 +141,52 @@ public partial class TerminalTabView : UserControl
             return;
         }
 
-        if (IsVisible)
+        if (!IsVisible)
         {
-            if (!_isWebViewReady)
+            _redrawNudgeGeneration++;
+            _pendingSnapshotNudge = false;
+            if (_isTerminalReady && _boundVm is not null)
             {
-                await EnsureInitializedAsync();
-                return;
+                _needsReloadOnVisible = true;
+                ClearOutputBatchBuffer();
+                _boundVm.DetachRenderer();
             }
 
-            if (_isTerminalReady)
+            return;
+        }
+
+        if (!_isWebViewReady)
+        {
+            await EnsureInitializedAsync();
+            return;
+        }
+
+        if (_isTerminalReady)
+        {
+            var generation = ++_redrawNudgeGeneration;
+            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
             {
-                _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+                if (_isDisposed || !IsVisible || !_isTerminalReady || generation != _redrawNudgeGeneration)
                 {
-                    if (!_isDisposed && IsVisible && _isTerminalReady)
-                    {
-                        PostFitMessage(force: true);
-                        if (!HoldAutoFocus)
-                        {
-                            PostControlMessage("focus");
-                            TerminalWebView.Focus();
-                        }
-                    }
-                });
-            }
+                    return;
+                }
+
+                if (_needsReloadOnVisible && _boundVm is { } vm)
+                {
+                    _needsReloadOnVisible = false;
+                    ReloadVisibleTerminal(vm);
+                }
+                else
+                {
+                    PostFitMessage(force: true);
+                }
+
+                if (!HoldAutoFocus)
+                {
+                    PostControlMessage("focus");
+                    TerminalWebView.Focus();
+                }
+            });
         }
     }
 
@@ -293,6 +319,9 @@ public partial class TerminalTabView : UserControl
 
         var hadPreviousVm = _boundVm is not null;
         DetachViewModel();
+        _needsReloadOnVisible = false;
+        _pendingSnapshotNudge = false;
+        _redrawNudgeGeneration++;
         _boundVm = vm;
         if (_boundVm is not null)
         {
@@ -303,13 +332,20 @@ public partial class TerminalTabView : UserControl
             UpdateInTabSplitLayout();
             if (_isTerminalReady)
             {
-                if (hadPreviousVm)
-                {
-                    PostControlMessage("reset");
-                }
-
                 PushPaneState();
-                FlushInitialOutput();
+                if (IsVisible)
+                {
+                    if (hadPreviousVm)
+                    {
+                        PostControlMessage("reset");
+                    }
+
+                    FlushInitialOutput();
+                }
+                else
+                {
+                    _needsReloadOnVisible = true;
+                }
             }
 
             if (_boundVm.ConsumePendingFocusRequest())
@@ -565,11 +601,24 @@ public partial class TerminalTabView : UserControl
 
             if (string.Equals(type, "resize", StringComparison.Ordinal))
             {
+                if (!IsVisible)
+                {
+                    return;
+                }
+
                 var cols = root.TryGetProperty("cols", out var colsProp) ? colsProp.GetInt32() : 120;
                 var rows = root.TryGetProperty("rows", out var rowsProp) ? rowsProp.GetInt32() : 30;
+                var fromSnapshot = root.TryGetProperty("fromSnapshot", out var fromSnapshotProp) && fromSnapshotProp.ValueKind == JsonValueKind.True;
                 _lastFitCols = cols;
                 _lastFitRows = rows;
                 _boundVm?.ResizeTerminal(cols, rows);
+
+                if (fromSnapshot && _pendingSnapshotNudge && _boundVm is { } vm)
+                {
+                    _pendingSnapshotNudge = false;
+                    _ = NudgeRedrawAsync(vm, _redrawNudgeGeneration, initialDelayMs: 60);
+                }
+
                 return;
             }
 
@@ -577,15 +626,24 @@ public partial class TerminalTabView : UserControl
             {
                 var cols = root.TryGetProperty("cols", out var colsProp) ? colsProp.GetInt32() : 120;
                 var rows = root.TryGetProperty("rows", out var rowsProp) ? rowsProp.GetInt32() : 30;
-                _lastFitCols = cols;
-                _lastFitRows = rows;
                 _isTerminalReady = true;
 
                 PushCurrentTheme();
                 PushPaneState();
+
+                if (!IsVisible)
+                {
+                    // Do not push fallback 120x30 dimensions into the PTY while hidden;
+                    // OnIsVisibleChanged will reload and fit once the pane has real visible bounds.
+                    _needsReloadOnVisible = true;
+                    return;
+                }
+
+                _lastFitCols = cols;
+                _lastFitRows = rows;
                 FlushInitialOutput();
 
-                if (IsVisible && !HoldAutoFocus)
+                if (!HoldAutoFocus)
                 {
                     PostControlMessage("focus");
                     TerminalWebView.Focus();
@@ -610,12 +668,14 @@ public partial class TerminalTabView : UserControl
         var viewportCols = _lastFitCols > 0 ? _lastFitCols : 120;
         var viewportRows = _lastFitRows > 0 ? _lastFitRows : 30;
 
+        var sentSnapshot = false;
         if (!string.IsNullOrEmpty(initial) &&
             snapCols > 0 && snapRows > 0 &&
             (snapCols != viewportCols || snapRows != viewportRows))
         {
             // Write the snapshot at the exact PTY dimensions it was laid out for; terminal.html will
             // fit back to the real viewport and send the settled resize right after the write finishes.
+            sentSnapshot = true;
             PostSnapshotToTerminal(initial, snapCols, snapRows, reset: false);
         }
         else
@@ -627,11 +687,43 @@ public partial class TerminalTabView : UserControl
             }
         }
 
-        // On any reattach (in-process view rebuild OR daemon reattach after app restart) with a live agent,
-        // nudge ConPTY by 1 column and back so fullscreen/inline agent TUIs repaint cleanly at exact dims.
-        if (isReattach && vm.HasActiveOrDaemonAgent)
+        // On any reattach (in-process view rebuild OR daemon reattach after app restart),
+        // nudge ConPTY by 1 column and back so TUIs/shells repaint cleanly at exact visible dims.
+        if (isReattach && (vm.IsSessionRunning || vm.HasActiveOrDaemonAgent))
         {
-            _ = NudgeAgentRedrawOnReattachAsync(vm);
+            var gen = ++_redrawNudgeGeneration;
+            if (sentSnapshot)
+            {
+                _pendingSnapshotNudge = true;
+            }
+            else
+            {
+                _ = NudgeRedrawAsync(vm, gen);
+            }
+        }
+    }
+
+    private void ReloadVisibleTerminal(TerminalTabViewModel vm)
+    {
+        if (_isDisposed || !_isTerminalReady || !IsVisible || !ReferenceEquals(_boundVm, vm))
+        {
+            return;
+        }
+
+        ClearOutputBatchBuffer();
+        var (snapshot, isReattach, snapCols, snapRows) = vm.AttachRendererAndTakeSnapshot();
+        _pendingSnapshotNudge = isReattach && (vm.IsSessionRunning || vm.HasActiveOrDaemonAgent);
+        // Reset xterm, render the live VT snapshot at its own cols/rows, then wait for real visible
+        // layout bounds, fit to the currently visible viewport, and push settled dimensions to ConPTY.
+        PostSnapshotToTerminal(snapshot ?? string.Empty, snapCols, snapRows, reset: true);
+    }
+
+    private void ClearOutputBatchBuffer()
+    {
+        lock (_outputBatchSync)
+        {
+            _outputBatchBuffer.Clear();
+            _outputFlushScheduled = false;
         }
     }
 
@@ -645,15 +737,17 @@ public partial class TerminalTabView : UserControl
         var vm = _boundVm;
         _ = Dispatcher.InvokeAsync(() =>
         {
-            if (_isDisposed || !_isTerminalReady || !ReferenceEquals(_boundVm, vm))
+            if (_isDisposed || !_isTerminalReady || !IsVisible || !ReferenceEquals(_boundVm, vm))
             {
                 return;
             }
 
+            var sentSnapshot = false;
             if (!string.IsNullOrEmpty(args.Snapshot))
             {
                 if (args.Cols > 0 && args.Rows > 0 && (args.Cols != _lastFitCols || args.Rows != _lastFitRows))
                 {
+                    sentSnapshot = true;
                     PostSnapshotToTerminal(args.Snapshot, args.Cols, args.Rows, reset: true);
                 }
                 else
@@ -662,9 +756,17 @@ public partial class TerminalTabView : UserControl
                 }
             }
 
-            if (args.HasActiveAgent || vm.HasActiveOrDaemonAgent)
+            if (args.HasActiveAgent || vm.HasActiveOrDaemonAgent || vm.IsSessionRunning)
             {
-                _ = NudgeAgentRedrawOnReattachAsync(vm);
+                var gen = ++_redrawNudgeGeneration;
+                if (sentSnapshot)
+                {
+                    _pendingSnapshotNudge = true;
+                }
+                else
+                {
+                    _ = NudgeRedrawAsync(vm, gen);
+                }
             }
         });
     }
@@ -687,32 +789,33 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private async Task NudgeAgentRedrawOnReattachAsync(TerminalTabViewModel targetVm)
+    private async Task NudgeRedrawAsync(TerminalTabViewModel targetVm, int generation, int initialDelayMs = 180)
     {
         try
         {
-            await Task.Delay(180);
-            if (_isDisposed || !_isTerminalReady || !ReferenceEquals(_boundVm, targetVm))
+            await Task.Delay(initialDelayMs);
+            if (_isDisposed || !IsVisible || !_isTerminalReady || !ReferenceEquals(_boundVm, targetVm) || generation != _redrawNudgeGeneration)
             {
                 return;
             }
 
             var cols = _lastFitCols;
             var rows = _lastFitRows;
-            if (cols <= 21 || rows < 5)
+            if (cols < 20 || rows < 5)
             {
                 return;
             }
 
-            targetVm.ResizeTerminal(cols - 1, rows);
+            var nudgeCols = cols > 21 ? cols - 1 : cols + 1;
+            targetVm.ResizeTerminal(nudgeCols, rows);
             await Task.Delay(40);
-            if (_isDisposed || !_isTerminalReady || !ReferenceEquals(_boundVm, targetVm))
+            if (_isDisposed || !ReferenceEquals(_boundVm, targetVm))
             {
                 return;
             }
 
-            var settledCols = _lastFitCols > 0 ? _lastFitCols : cols;
-            var settledRows = _lastFitRows > 0 ? _lastFitRows : rows;
+            var settledCols = _lastFitCols >= 20 ? _lastFitCols : cols;
+            var settledRows = _lastFitRows >= 5 ? _lastFitRows : rows;
             targetVm.ResizeTerminal(settledCols, settledRows);
         }
         catch
@@ -836,7 +939,7 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private void PostFitMessage(bool force)
+    private void PostFitMessage(bool force, bool debounced = false)
     {
         if (_isDisposed || !_isTerminalReady || TerminalWebView.CoreWebView2 is null)
         {
@@ -845,7 +948,7 @@ public partial class TerminalTabView : UserControl
 
         try
         {
-            var payload = JsonSerializer.Serialize(new { type = "fit", force });
+            var payload = JsonSerializer.Serialize(new { type = "fit", force, debounced });
             TerminalWebView.CoreWebView2.PostWebMessageAsJson(payload);
         }
         catch

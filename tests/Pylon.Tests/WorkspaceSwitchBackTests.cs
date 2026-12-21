@@ -386,4 +386,56 @@ public sealed class WorkspaceSwitchBackTests
             @"C:\Users\dm\my folder",
             TerminalTranscriptBuffer.TryExtractOscWorkingDirectory("\x1b]9;9;C:\\old\x07\x1b]7;file://PC/C:/Users/dm/my%20folder\x07"));
     }
+
+    [Fact]
+    public void CachedSwitchBack_ReloadsLiveSnapshotAtPreviousSize_ThenTracksNewVisibleSize()
+    {
+        var sessions = new FakePowerShellSessionFactory();
+        var dispatcher = new ImmediateUiDispatcher();
+        var tab = new TerminalTabViewModel(
+            "pwsh:switch-reload",
+            "Test",
+            Environment.CurrentDirectory,
+            sessions,
+            dispatcher,
+            new Dictionary<string, string>());
+
+        SpinWait.SpinUntil(() => sessions.CreatedSessions.Count > 0 && sessions.CreatedSessions[0].IsRunning, TimeSpan.FromSeconds(5));
+        var session = sessions.CreatedSessions[0];
+
+        // Start on a narrow viewport (80x24) and render initial output.
+        tab.AttachRendererAndTakeSnapshot();
+        tab.ResizeTerminal(80, 24);
+        session.EmitOutput("narrow-line\r\n");
+
+        var liveChunksWhileHidden = new List<string>();
+        tab.OutputChunkReceived += (_, chunk) => liveChunksWhileHidden.Add(chunk);
+
+        // Switching to another space detaches the hidden renderer while VtScreenBuffer keeps tracking output.
+        tab.DetachRenderer();
+        session.EmitOutput("background-update\r\n");
+        Assert.Empty(liveChunksWhileHidden);
+
+        // Returning to the space reloads the live VT snapshot (still laid out at 80x24), then fits to enlarged 150x42.
+        var (snapshot, isReattach, snapCols, snapRows) = tab.AttachRendererAndTakeSnapshot();
+        Assert.True(isReattach);
+        Assert.Equal(80, snapCols);
+        Assert.Equal(24, snapRows);
+        Assert.Contains("narrow-line", snapshot);
+        Assert.Contains("background-update", snapshot);
+
+        tab.ResizeTerminal(150, 42);
+        session.EmitOutput("wide-line\r\n");
+        Assert.Contains("wide-line\r\n", liveChunksWhileHidden);
+
+        // Next switch-back reports the updated 150x42 dimensions in the snapshot.
+        tab.DetachRenderer();
+        var (secondSnapshot, secondReattach, secondCols, secondRows) = tab.AttachRendererAndTakeSnapshot();
+        Assert.True(secondReattach);
+        Assert.Equal(150, secondCols);
+        Assert.Equal(42, secondRows);
+        Assert.Contains("wide-line", secondSnapshot);
+
+        tab.OnClosed();
+    }
 }
