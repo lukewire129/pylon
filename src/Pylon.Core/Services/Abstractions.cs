@@ -8,11 +8,17 @@ public interface IFolderPickerService
 public interface IShellLauncherService
 {
     bool OpenFolder(string path);
+    bool RevealInExplorer(string path);
 }
 
 public sealed class NoopShellLauncherService : IShellLauncherService
 {
     public bool OpenFolder(string path)
+    {
+        return false;
+    }
+
+    public bool RevealInExplorer(string path)
     {
         return false;
     }

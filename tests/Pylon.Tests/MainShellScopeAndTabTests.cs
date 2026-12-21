@@ -883,6 +883,74 @@ public sealed class MainShellScopeAndTabTests
         Assert.False(shell.Inspector.IsLoading);
     }
 
+    [Fact]
+    public void FileTreeExplorerLaunch_OpensCurrentDirectoryWhenUnselected_AndRevealsSelectedNode()
+    {
+        var gitService = new FakeGitService();
+        var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create("C:\\nonexistent-demo-path"));
+        var shellLauncher = new FakeShellLauncherService();
+        var inspector = new RightInspectorViewModel(
+            state,
+            gitService,
+            new ControllableAsyncFileSystemService(),
+            new DiffService(),
+            shellLauncher: shellLauncher);
+
+        inspector.ActiveTargetPath = @"C:\workspace\pylon";
+
+        // Empty-space / no-selection opens the current folder directly (not its parent via /select)
+        Assert.True(inspector.OpenFileTreeTargetInExplorer(null));
+        Assert.Single(shellLauncher.OpenedPaths);
+        Assert.Equal(@"C:\workspace\pylon", shellLauncher.OpenedPaths[0]);
+        Assert.Empty(shellLauncher.RevealedPaths);
+
+        // Virtual node falls back to opening the current folder directly
+        var virtualNode = new FileTreeNode
+        {
+            Name = "demo.md",
+            FullPath = @"C:\workspace\pylon\demo.md",
+            RelativePath = "demo.md",
+            IsDirectory = false,
+            IsVirtual = true
+        };
+        Assert.True(inspector.OpenFileTreeTargetInExplorer(virtualNode));
+        Assert.Equal(2, shellLauncher.OpenedPaths.Count);
+        Assert.Empty(shellLauncher.RevealedPaths);
+
+        // Selected real file reveals that file in Explorer
+        var fileNode = new FileTreeNode
+        {
+            Name = "README.md",
+            FullPath = @"C:\workspace\pylon\README.md",
+            RelativePath = "README.md",
+            IsDirectory = false,
+            IsVirtual = false
+        };
+        Assert.True(inspector.OpenFileTreeTargetInExplorer(fileNode));
+        Assert.Single(shellLauncher.RevealedPaths);
+        Assert.Equal(@"C:\workspace\pylon\README.md", shellLauncher.RevealedPaths[0]);
+        Assert.Equal(2, shellLauncher.OpenedPaths.Count);
+
+        // Selected real subfolder reveals that subfolder in Explorer
+        var folderNode = new FileTreeNode
+        {
+            Name = "src",
+            FullPath = @"C:\workspace\pylon\src",
+            RelativePath = "src",
+            IsDirectory = true,
+            IsVirtual = false
+        };
+        Assert.True(inspector.OpenFileTreeTargetInExplorer(folderNode));
+        Assert.Equal(2, shellLauncher.RevealedPaths.Count);
+        Assert.Equal(@"C:\workspace\pylon\src", shellLauncher.RevealedPaths[1]);
+
+        // Empty ActiveTargetPath with no node returns false without launching Explorer
+        inspector.ActiveTargetPath = string.Empty;
+        Assert.False(inspector.OpenFileTreeTargetInExplorer(null));
+        Assert.Equal(2, shellLauncher.OpenedPaths.Count);
+        Assert.Equal(2, shellLauncher.RevealedPaths.Count);
+    }
+
     private sealed class ControllableAsyncGitService : IGitService
     {
         public Func<string, string, bool, CancellationToken, Task<IReadOnlyList<GitFileChange>>>? GetChangedFilesHandler { get; set; }

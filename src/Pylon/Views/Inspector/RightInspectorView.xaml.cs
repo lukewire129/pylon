@@ -1,10 +1,11 @@
 using System.Collections.Specialized;
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using Pylon.Core.Domain;
 using Pylon.Core.ViewModels.Features.Inspector;
 using Wpf.Ui.Controls;
@@ -13,7 +14,6 @@ namespace Pylon.Views.Inspector;
 
 public partial class RightInspectorView : UserControl
 {
-    private FileTreeNode? _contextMenuTargetNode;
     private Point _fileDragStartPoint;
     private FileTreeNode? _pendingDragFileNode;
     private bool _didDragFile;
@@ -29,10 +29,20 @@ public partial class RightInspectorView : UserControl
         _pendingDragFileNode = null;
         _didDragFile = false;
 
-        var item = FindVisualParent<System.Windows.Controls.TreeViewItem>(e.OriginalSource as DependencyObject);
-        if (item?.DataContext is FileTreeNode node && !node.IsDirectory)
+        var originalSource = e.OriginalSource as DependencyObject;
+        var item = FindVisualParent<System.Windows.Controls.TreeViewItem>(originalSource);
+        if (item is not null)
         {
-            _pendingDragFileNode = node;
+            if (item.DataContext is FileTreeNode node && !node.IsDirectory)
+            {
+                _pendingDragFileNode = node;
+            }
+            return;
+        }
+
+        if (FindVisualParent<ScrollBar>(originalSource) is null)
+        {
+            ClearFileTreeSelection();
         }
     }
 
@@ -88,16 +98,18 @@ public partial class RightInspectorView : UserControl
 
     private void OnFileTreePreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
-        var item = FindVisualParent<System.Windows.Controls.TreeViewItem>(e.OriginalSource as DependencyObject);
+        var originalSource = e.OriginalSource as DependencyObject;
+        var item = FindVisualParent<System.Windows.Controls.TreeViewItem>(originalSource);
         if (item is not null)
         {
-            _contextMenuTargetNode = item.DataContext as FileTreeNode;
             item.IsSelected = true;
             item.Focus();
+            return;
         }
-        else
+
+        if (FindVisualParent<ScrollBar>(originalSource) is null)
         {
-            _contextMenuTargetNode = null;
+            ClearFileTreeSelection();
         }
     }
 
@@ -186,33 +198,26 @@ public partial class RightInspectorView : UserControl
 
     private void OnFileTreeRevealInExplorerClick(object sender, RoutedEventArgs e)
     {
-        var fullPath = ResolveTargetFullPath();
-        if (string.IsNullOrWhiteSpace(fullPath))
+        if (DataContext is not RightInspectorViewModel vm)
         {
             return;
         }
 
-        try
-        {
-            if (File.Exists(fullPath) || Directory.Exists(fullPath))
-            {
-                // Open parent folder in Explorer and select the target file or folder without entering it.
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"")
-                {
-                    UseShellExecute = true
-                });
-            }
-        }
-        catch
-        {
-            // Best-effort Explorer launch.
-        }
+        vm.OpenFileTreeTargetInExplorer(ResolveTargetNode());
+    }
+
+    private FileTreeNode? ResolveTargetNode()
+    {
+        var node = WorkspaceFileTree.SelectedItem as FileTreeNode;
+        return node is not null && !node.IsVirtual && !string.IsNullOrWhiteSpace(node.FullPath)
+            ? node
+            : null;
     }
 
     private string? ResolveTargetFullPath()
     {
-        var node = _contextMenuTargetNode ?? WorkspaceFileTree.SelectedItem as FileTreeNode;
-        if (node is not null && !node.IsVirtual && !string.IsNullOrWhiteSpace(node.FullPath))
+        var node = ResolveTargetNode();
+        if (node is not null)
         {
             return node.FullPath;
         }
@@ -227,13 +232,61 @@ public partial class RightInspectorView : UserControl
 
     private string? ResolveTargetParentDirectory(RightInspectorViewModel vm)
     {
-        var node = _contextMenuTargetNode ?? WorkspaceFileTree.SelectedItem as FileTreeNode;
-        if (node is not null && !node.IsVirtual && !string.IsNullOrWhiteSpace(node.FullPath))
+        var node = ResolveTargetNode();
+        if (node is not null)
         {
             return node.IsDirectory ? node.FullPath : Path.GetDirectoryName(node.FullPath);
         }
 
         return string.IsNullOrWhiteSpace(vm.ActiveTargetPath) ? null : vm.ActiveTargetPath;
+    }
+
+    private void ClearFileTreeSelection()
+    {
+        if (WorkspaceFileTree.SelectedItem is null)
+        {
+            return;
+        }
+
+        var selectedItem = FindSelectedTreeViewItem(WorkspaceFileTree);
+        if (selectedItem is null)
+        {
+            return;
+        }
+
+        var hadFocus = selectedItem.IsKeyboardFocusWithin;
+        selectedItem.IsSelected = false;
+        if (hadFocus)
+        {
+            WorkspaceFileTree.Focus();
+        }
+    }
+
+    private static System.Windows.Controls.TreeViewItem? FindSelectedTreeViewItem(ItemsControl parent)
+    {
+        for (var i = 0; i < parent.Items.Count; i++)
+        {
+            if (parent.ItemContainerGenerator.ContainerFromIndex(i) is not System.Windows.Controls.TreeViewItem item)
+            {
+                continue;
+            }
+
+            if (item.IsSelected)
+            {
+                return item;
+            }
+
+            if (item.HasItems)
+            {
+                var nested = FindSelectedTreeViewItem(item);
+                if (nested is not null)
+                {
+                    return nested;
+                }
+            }
+        }
+
+        return null;
     }
 
     private string? PromptForName(string title, string placeholder, string parentDir)
@@ -356,7 +409,9 @@ public partial class RightInspectorView : UserControl
                 return match;
             }
 
-            current = VisualTreeHelper.GetParent(current);
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
         }
 
         return null;

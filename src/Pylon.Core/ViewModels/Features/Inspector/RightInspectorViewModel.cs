@@ -2085,6 +2085,21 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
     }
 
+    public bool OpenFileTreeTargetInExplorer(FileTreeNode? node)
+    {
+        if (node is not null && !node.IsVirtual && !string.IsNullOrWhiteSpace(node.FullPath))
+        {
+            return _shellLauncher.RevealInExplorer(node.FullPath);
+        }
+
+        if (!string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            return _shellLauncher.OpenFolder(ActiveTargetPath);
+        }
+
+        return false;
+    }
+
     public async Task<bool> CreateFileInDirectoryAsync(string parentDirectory, string fileName)
     {
         if (string.IsNullOrWhiteSpace(parentDirectory) || string.IsNullOrWhiteSpace(fileName))

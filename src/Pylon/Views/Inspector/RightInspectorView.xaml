@@ -1873,6 +1873,7 @@
                                Text="표시할 파일이 없습니다."
                                FontSize="{StaticResource FontSizeSmall}"
                                Foreground="{DynamicResource TextMutedBrush}"
+                               IsHitTestVisible="False"
                                Margin="12,10" />
                 </Grid>
             </Grid>

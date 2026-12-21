@@ -21,11 +21,12 @@ public sealed class ShellLauncherAdapter : IShellLauncherService
 
         try
         {
+            var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
             var startInfo = new ProcessStartInfo("explorer.exe")
             {
                 UseShellExecute = false
             };
-            startInfo.ArgumentList.Add(trimmed);
+            startInfo.ArgumentList.Add(fullPath);
 
             using var process = Process.Start(startInfo);
             return process is not null;
@@ -33,6 +34,37 @@ public sealed class ShellLauncherAdapter : IShellLauncherService
         catch (Exception ex)
         {
             Console.Error.WriteLine($"[ShellLauncherAdapter] Failed to open folder '{trimmed}': {ex.Message}");
+            return false;
+        }
+    }
+
+    public bool RevealInExplorer(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var trimmed = path.Trim();
+        if (!File.Exists(trimmed) && !Directory.Exists(trimmed))
+        {
+            return false;
+        }
+
+        try
+        {
+            var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
+            var startInfo = new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"")
+            {
+                UseShellExecute = true
+            };
+
+            using var _ = Process.Start(startInfo);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[ShellLauncherAdapter] Failed to reveal '{trimmed}': {ex.Message}");
             return false;
         }
     }

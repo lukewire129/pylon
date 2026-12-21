@@ -107,10 +107,17 @@ internal sealed class FakeShellLauncherService : IShellLauncherService
 {
     public bool NextResult { get; set; } = true;
     public List<string> OpenedPaths { get; } = [];
+    public List<string> RevealedPaths { get; } = [];
 
     public bool OpenFolder(string path)
     {
         OpenedPaths.Add(path);
+        return NextResult;
+    }
+
+    public bool RevealInExplorer(string path)
+    {
+        RevealedPaths.Add(path);
         return NextResult;
     }
 }
