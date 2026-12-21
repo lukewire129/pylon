@@ -20,6 +20,10 @@ public partial class MarkdownViewerTabView : UserControl
     private bool _isDocumentLoaded;
     private bool _isSyncingEditorText;
     private bool _isDisposed;
+    private bool _hasPendingPreviewUpdate;
+    private bool _hasPendingThemeUpdate;
+
+    private bool ShouldShowWebView => !_isDisposed && IsLoaded && IsVisible && (_boundVm?.ShowPreview ?? true);
 
     public MarkdownViewerTabView()
     {
@@ -34,6 +38,7 @@ public partial class MarkdownViewerTabView : UserControl
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         DataContextChanged += OnDataContextChanged;
     }
 
@@ -54,6 +59,46 @@ public partial class MarkdownViewerTabView : UserControl
         SyncEditorFromViewModel();
         ApplyViewModeLayout();
         ApplyEditorTheme();
+
+        if (!ShouldShowWebView)
+        {
+            return;
+        }
+
+        await EnsureWebViewReadyAndSyncAsync(forceNavigate: !_isWebViewInitialized || !_isDocumentLoaded);
+    }
+
+    private async void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        await SyncWebViewLifecycleAsync();
+    }
+
+    private async Task SyncWebViewLifecycleAsync()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (ShouldShowWebView)
+        {
+            await EnsureWebViewReadyAndSyncAsync(forceNavigate: false);
+            return;
+        }
+
+        _previewDebounceTimer.Stop();
+        if (_isWebViewInitialized)
+        {
+            ScheduleSuspendIfHidden();
+        }
+    }
+
+    private async Task EnsureWebViewReadyAndSyncAsync(bool forceNavigate)
+    {
+        if (_isDisposed || !ShouldShowWebView)
+        {
+            return;
+        }
 
         if (!_isWebViewInitialized)
         {
@@ -82,14 +127,57 @@ public partial class MarkdownViewerTabView : UserControl
             {
                 _isInitializing = false;
             }
-        }
 
-        if (_isDisposed)
-        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            if (!ShouldShowWebView)
+            {
+                _hasPendingPreviewUpdate = true;
+                ScheduleSuspendIfHidden();
+                return;
+            }
+
+            _hasPendingPreviewUpdate = false;
+            _hasPendingThemeUpdate = false;
+            NavigateFullMarkdown();
             return;
         }
 
-        NavigateFullMarkdown();
+        WebView2EnvironmentProvider.ResumeIfSuspended(MarkdownWebView);
+
+        if (forceNavigate || !_isDocumentLoaded)
+        {
+            _hasPendingPreviewUpdate = false;
+            _hasPendingThemeUpdate = false;
+            NavigateFullMarkdown();
+            return;
+        }
+
+        if (_hasPendingPreviewUpdate)
+        {
+            _hasPendingPreviewUpdate = false;
+            await PushBodyHtmlOrNavigateAsync();
+        }
+
+        if (_hasPendingThemeUpdate)
+        {
+            _hasPendingThemeUpdate = false;
+            await PushWebViewThemeAsync(App.ThemeService?.CurrentTheme ?? AppThemeMode.Dark);
+        }
+    }
+
+    private void ScheduleSuspendIfHidden()
+    {
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+        {
+            if (!_isDisposed && !ShouldShowWebView && _isWebViewInitialized)
+            {
+                await WebView2EnvironmentProvider.TrySuspendWhenHiddenAsync(MarkdownWebView);
+            }
+        });
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -129,7 +217,16 @@ public partial class MarkdownViewerTabView : UserControl
 
         if (_isWebViewInitialized)
         {
-            NavigateFullMarkdown();
+            if (ShouldShowWebView)
+            {
+                WebView2EnvironmentProvider.ResumeIfSuspended(MarkdownWebView);
+                _hasPendingPreviewUpdate = false;
+                NavigateFullMarkdown();
+            }
+            else
+            {
+                _hasPendingPreviewUpdate = true;
+            }
         }
     }
 
@@ -168,8 +265,10 @@ public partial class MarkdownViewerTabView : UserControl
                 ApplyViewModeLayout();
                 if (_boundVm?.ShowPreview == true)
                 {
-                    _ = PushBodyHtmlOrNavigateAsync();
+                    _hasPendingPreviewUpdate = true;
                 }
+
+                _ = SyncWebViewLifecycleAsync();
 
                 if (_boundVm?.ShowEditor == true)
                 {
@@ -189,6 +288,12 @@ public partial class MarkdownViewerTabView : UserControl
     {
         if (_isDisposed)
         {
+            return;
+        }
+
+        if (!ShouldShowWebView)
+        {
+            _hasPendingPreviewUpdate = true;
             return;
         }
 
@@ -251,7 +356,14 @@ public partial class MarkdownViewerTabView : UserControl
 
             ApplyEditorTheme();
             MarkdownWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
-            await PushWebViewThemeAsync(mode);
+            if (ShouldShowWebView)
+            {
+                await PushWebViewThemeAsync(mode);
+            }
+            else
+            {
+                _hasPendingThemeUpdate = true;
+            }
         });
     }
 
@@ -297,6 +409,7 @@ public partial class MarkdownViewerTabView : UserControl
                 SplitterColumn.Width = new GridLength(0);
                 PreviewColumn.Width = new GridLength(0);
                 PreviewColumn.MinWidth = 0;
+                MarkdownWebView.Visibility = Visibility.Collapsed;
                 break;
 
             case MarkdownViewMode.Split:
@@ -305,6 +418,7 @@ public partial class MarkdownViewerTabView : UserControl
                 SplitterColumn.Width = new GridLength(4);
                 PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
                 PreviewColumn.MinWidth = 220;
+                MarkdownWebView.Visibility = Visibility.Visible;
                 break;
 
             default:
@@ -313,6 +427,7 @@ public partial class MarkdownViewerTabView : UserControl
                 SplitterColumn.Width = new GridLength(0);
                 PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
                 PreviewColumn.MinWidth = 0;
+                MarkdownWebView.Visibility = Visibility.Visible;
                 break;
         }
     }

@@ -63,6 +63,8 @@ public partial class PluginCardView : UserControl
     private bool _hasPostedData;
     private bool _closed;
     private bool _initializeStarted;
+    private bool _isInitialized;
+    private bool _pendingThemeReload;
     private string? _pendingFocusItemId;
 
     // PR traffic card only. The write time of the last items.json posted to the page, and of the last one
@@ -84,8 +86,7 @@ public partial class PluginCardView : UserControl
 
         // WebView2 needs a shown host to start, and the fixed panel can hold cards nobody has looked at yet.
         Loaded += (_, _) => InitializeWhenShown();
-        IsVisibleChanged += (_, _) => InitializeWhenShown();
-        IsVisibleChanged += (_, _) => OnPrTrafficVisibilityChanged();
+        IsVisibleChanged += (_, _) => OnVisibilityChanged();
         if (App.ThemeService is { } theme)
         {
             theme.ThemeChanged += OnThemeChanged;
@@ -166,6 +167,50 @@ public partial class PluginCardView : UserControl
         _ = InitializeAsync();
     }
 
+    private void OnVisibilityChanged()
+    {
+        InitializeWhenShown();
+        OnPrTrafficVisibilityChanged();
+
+        if (_closed || !_isInitialized || CardWebView.CoreWebView2 is not { } core)
+        {
+            return;
+        }
+
+        if (IsVisible)
+        {
+            WebView2EnvironmentProvider.ResumeIfSuspended(CardWebView);
+            _watchTimer.Start();
+            if (_pendingThemeReload)
+            {
+                _pendingThemeReload = false;
+                _hasPostedData = false;
+                _lastLength = -1;
+                core.Navigate(CardAddress());
+            }
+            else
+            {
+                PushDataIfChanged();
+            }
+        }
+        else
+        {
+            _watchTimer.Stop();
+            ScheduleSuspendIfHidden();
+        }
+    }
+
+    private void ScheduleSuspendIfHidden()
+    {
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+        {
+            if (!_closed && !IsVisible && _isInitialized)
+            {
+                await WebView2EnvironmentProvider.TrySuspendWhenHiddenAsync(CardWebView);
+            }
+        });
+    }
+
     /// <summary>
     /// A card in the fixed panel is put away without being closed: another card is picked, the right column
     /// goes back to the inspector, or the column is hidden. That is this card's "the window was closed".
@@ -218,8 +263,14 @@ public partial class PluginCardView : UserControl
     // The page reads the theme from its address, so a card that stays open in the panel is opened again.
     private void OnThemeChanged(object? sender, AppThemeMode mode)
     {
-        if (_closed || !_watchTimer.IsEnabled || CardWebView.CoreWebView2 is not { } core)
+        if (_closed || !_isInitialized || CardWebView.CoreWebView2 is not { } core)
         {
+            return;
+        }
+
+        if (!IsVisible)
+        {
+            _pendingThemeReload = true;
             return;
         }
 
@@ -309,7 +360,15 @@ public partial class PluginCardView : UserControl
             }
 
             core.Navigate(CardAddress());
-            _watchTimer.Start();
+            _isInitialized = true;
+            if (IsVisible)
+            {
+                _watchTimer.Start();
+            }
+            else
+            {
+                ScheduleSuspendIfHidden();
+            }
         }
         catch (Exception ex)
         {

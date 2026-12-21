@@ -423,7 +423,9 @@ public sealed class WorkspaceTileTreeManager
 /// </summary>
 public sealed class AreaTileHostCache<TView> where TView : class
 {
-    public const int DefaultMaxCachedAreas = 12;
+    // Keep only the active area plus a small set of recently visited background areas alive
+    // so switching between projects stays instant without accumulating dozens of hidden WebView2 hosts.
+    public const int DefaultMaxCachedAreas = 4;
 
     private readonly Dictionary<string, TView> _views = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<string> _lru = new();

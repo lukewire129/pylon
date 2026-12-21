@@ -115,4 +115,46 @@ public sealed class WebView2EnvironmentProvider
         settings.AreDevToolsEnabled = true;
         settings.IsWebMessageEnabled = false;
     }
+
+    /// <summary>
+    /// Suspends a hidden WebView2 instance so its renderer releases memory and stops burning CPU
+    /// while collapsed in a background workspace or panel.
+    /// </summary>
+    public static async Task TrySuspendWhenHiddenAsync(WebView2 webView, bool skipIfPlayingAudio = false)
+    {
+        try
+        {
+            if (webView.CoreWebView2 is not { } core || core.IsSuspended)
+            {
+                return;
+            }
+
+            if (skipIfPlayingAudio && core.IsDocumentPlayingAudio)
+            {
+                return;
+            }
+
+            await core.TrySuspendAsync();
+        }
+        catch
+        {
+            // Ignore disposal races or cases where the control became visible again before suspend completed.
+        }
+    }
+
+    /// <summary>Resumes a suspended WebView2 instance when its host view becomes visible again.</summary>
+    public static void ResumeIfSuspended(WebView2 webView)
+    {
+        try
+        {
+            if (webView.CoreWebView2 is { IsSuspended: true } core)
+            {
+                core.Resume();
+            }
+        }
+        catch
+        {
+            // Ignore shutdown/disposal races.
+        }
+    }
 }
