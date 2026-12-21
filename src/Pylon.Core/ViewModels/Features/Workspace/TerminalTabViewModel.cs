@@ -36,6 +36,8 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     private string? _restoredTranscript;
     private DateTimeOffset? _restoredActiveAt;
     private bool _isRendererAttached;
+    private long _screenSeq;
+    private long _snapshotAttachedSeq;
     private DateTimeOffset _lastSavedAt = DateTimeOffset.MinValue;
     private bool _hasUnsavedTranscript;
     private bool _closed;
@@ -295,6 +297,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
                     snapshot = _screen.Serialize();
                     snapCols = _screen.Cols;
                     snapRows = _screen.Rows;
+                    _snapshotAttachedSeq = _screenSeq;
                 }
 
                 return (snapshot, IsReattach: true, snapCols, snapRows);
@@ -903,9 +906,11 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         var detectedCwd = _transcript.Append(chunk);
         string? promptCwd;
         bool enhancedKeyboard;
+        long chunkSeq;
         lock (_screenSync)
         {
             _screen.Feed(chunk);
+            chunkSeq = ++_screenSeq;
             promptCwd = detectedCwd is null ? _screen.ShellPromptFolder() : null;
             enhancedKeyboard = _screen.UsesEnhancedKeyboard;
         }
@@ -962,7 +967,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
 
         PersistBotSession(force: false);
-        EmitOutput(chunk, isInitialDaemonReattach);
+        EmitOutput(chunk, chunkSeq, isInitialDaemonReattach);
     }
 
     /// <summary>
@@ -1014,7 +1019,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         EmitOutput($"\r\n\x1B[90m[프로세스 종료: 코드 {exitCode}]\x1B[0m\r\n");
     }
 
-    private void EmitOutput(string chunk, bool isInitialDaemonReattach = false)
+    private void EmitOutput(string chunk, long chunkSeq = 0, bool isInitialDaemonReattach = false)
     {
         bool shouldEmitLive;
         lock (_streamSync)
@@ -1025,8 +1030,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
                 TrimReplayLocked(_replay, ReplayMaxChars * 3 / 4);
             }
 
-            shouldEmitLive = _isRendererAttached;
-            if (!shouldEmitLive)
+            // Skip chunks already included in the live VT snapshot returned by AttachRendererAndTakeSnapshot.
+            shouldEmitLive = _isRendererAttached && (chunkSeq == 0 || chunkSeq > _snapshotAttachedSeq);
+            if (!_isRendererAttached)
             {
                 _pendingBeforeAttach.Append(chunk);
                 if (_pendingBeforeAttach.Length > TerminalTranscriptBuffer.DefaultMaxChars)
