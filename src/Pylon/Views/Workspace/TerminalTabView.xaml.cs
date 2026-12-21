@@ -48,7 +48,6 @@ public partial class TerminalTabView : UserControl
     {
         AttachViewModel(DataContext as TerminalTabViewModel);
         SubscribeTheme();
-        ApplyEstimatedSizeBeforeReady();
 
         if (IsVisible)
         {
@@ -58,43 +57,12 @@ public partial class TerminalTabView : UserControl
 
     private void OnPrimaryHostSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_isDisposed || !IsVisible)
+        if (_isDisposed || !IsVisible || !_isTerminalReady)
         {
-            return;
-        }
-
-        if (!_isTerminalReady)
-        {
-            ApplyEstimatedSizeBeforeReady();
             return;
         }
 
         PostFitMessage(force: false);
-    }
-
-    private void ApplyEstimatedSizeBeforeReady()
-    {
-        if (_boundVm is null || _isTerminalReady || _isDisposed)
-        {
-            return;
-        }
-
-        var width = PrimaryTerminalHost.ActualWidth;
-        var height = PrimaryTerminalHost.ActualHeight;
-        if (width < 80 || height < 40)
-        {
-            return;
-        }
-
-        // Approximate xterm cell size for 13px monospace (lineHeight 1.2) minus pane header (26px) and padding/scrollbar.
-        const double approxCharWidth = 7.85;
-        const double approxLineHeight = 16.0;
-        var usableWidth = Math.Max(0, width - 30);
-        var usableHeight = Math.Max(0, height - 44);
-        var estimatedCols = Math.Clamp((int)Math.Floor(usableWidth / approxCharWidth), 20, 500);
-        var estimatedRows = Math.Clamp((int)Math.Floor(usableHeight / approxLineHeight), 5, 200);
-
-        _boundVm.ResizeTerminal(estimatedCols, estimatedRows);
     }
 
     private void OnPaneHeaderMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -329,6 +297,7 @@ public partial class TerminalTabView : UserControl
         if (_boundVm is not null)
         {
             _boundVm.OutputChunkReceived += OnOutputChunkReceived;
+            _boundVm.ReattachSnapshotReceived += OnReattachSnapshotReceived;
             _boundVm.PropertyChanged += OnBoundVmPropertyChanged;
             _boundVm.FocusTerminalRequested += OnFocusTerminalRequested;
             UpdateInTabSplitLayout();
@@ -337,10 +306,6 @@ public partial class TerminalTabView : UserControl
                 if (hadPreviousVm)
                 {
                     PostControlMessage("reset");
-                    if (_lastFitCols > 0 && _lastFitRows > 0)
-                    {
-                        _boundVm.ResizeTerminal(_lastFitCols, _lastFitRows);
-                    }
                 }
 
                 PushPaneState();
@@ -365,6 +330,7 @@ public partial class TerminalTabView : UserControl
         if (_boundVm is not null)
         {
             _boundVm.OutputChunkReceived -= OnOutputChunkReceived;
+            _boundVm.ReattachSnapshotReceived -= OnReattachSnapshotReceived;
             _boundVm.PropertyChanged -= OnBoundVmPropertyChanged;
             _boundVm.FocusTerminalRequested -= OnFocusTerminalRequested;
             _boundVm.DetachRenderer();
@@ -431,10 +397,6 @@ public partial class TerminalTabView : UserControl
             if (_isTerminalReady)
             {
                 PostFitMessage(force: true);
-            }
-            else
-            {
-                ApplyEstimatedSizeBeforeReady();
             }
         });
     }
@@ -619,11 +581,9 @@ public partial class TerminalTabView : UserControl
                 _lastFitRows = rows;
                 _isTerminalReady = true;
 
-                _boundVm?.ResizeTerminal(cols, rows);
                 PushCurrentTheme();
                 PushPaneState();
                 FlushInitialOutput();
-                _ = NudgeInitialAgentResizeAsync();
 
                 if (IsVisible && !HoldAutoFocus)
                 {
@@ -638,35 +598,6 @@ public partial class TerminalTabView : UserControl
         }
     }
 
-    private async Task NudgeInitialAgentResizeAsync()
-    {
-        try
-        {
-            await Task.Delay(220);
-            if (_isDisposed || !_isTerminalReady || _boundVm is null)
-            {
-                return;
-            }
-
-            // Use the latest settled viewport dimensions (not stale early ready dims) without
-            // shrinking ConPTY independently of xterm.js, which desyncs their column counts.
-            var cols = _lastFitCols > 0 ? _lastFitCols : 120;
-            var rows = _lastFitRows > 0 ? _lastFitRows : 30;
-            _boundVm.ResizeTerminal(cols, rows);
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (!_isDisposed && _isTerminalReady)
-                {
-                    PostFitMessage(force: true);
-                }
-            });
-        }
-        catch
-        {
-            // Ignore if view disposed during startup nudge.
-        }
-    }
-
     private void FlushInitialOutput()
     {
         if (_boundVm is null || !_isTerminalReady || _isDisposed)
@@ -675,17 +606,84 @@ public partial class TerminalTabView : UserControl
         }
 
         var vm = _boundVm;
-        var (initial, isReattach) = vm.AttachRendererAndTakeInitialOutputWithState();
-        if (!string.IsNullOrEmpty(initial))
+        var (initial, isReattach, snapCols, snapRows) = vm.AttachRendererAndTakeSnapshot();
+        var viewportCols = _lastFitCols > 0 ? _lastFitCols : 120;
+        var viewportRows = _lastFitRows > 0 ? _lastFitRows : 30;
+
+        if (!string.IsNullOrEmpty(initial) &&
+            snapCols > 0 && snapRows > 0 &&
+            (snapCols != viewportCols || snapRows != viewportRows))
         {
-            PostOutputToTerminal(initial);
+            // Write the snapshot at the exact PTY dimensions it was laid out for; terminal.html will
+            // fit back to the real viewport and send the settled resize right after the write finishes.
+            PostSnapshotToTerminal(initial, snapCols, snapRows, reset: false);
+        }
+        else
+        {
+            vm.ResizeTerminal(viewportCols, viewportRows);
+            if (!string.IsNullOrEmpty(initial))
+            {
+                PostOutputToTerminal(initial);
+            }
         }
 
-        // On genuine reattach (e.g. popout/dock, split layout rebuild, or LRU eviction) with a live agent TUI,
-        // nudge ConPTY by 1 column and back so fullscreen TUIs perform a clean repaint at exact viewport dims.
-        if (isReattach && vm.ActiveAgentType.HasValue)
+        // On any reattach (in-process view rebuild OR daemon reattach after app restart) with a live agent,
+        // nudge ConPTY by 1 column and back so fullscreen/inline agent TUIs repaint cleanly at exact dims.
+        if (isReattach && vm.HasActiveOrDaemonAgent)
         {
             _ = NudgeAgentRedrawOnReattachAsync(vm);
+        }
+    }
+
+    private void OnReattachSnapshotReceived(object? sender, (string Snapshot, int Cols, int Rows, bool HasActiveAgent) args)
+    {
+        if (_isDisposed || !_isTerminalReady || _boundVm is null)
+        {
+            return;
+        }
+
+        var vm = _boundVm;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposed || !_isTerminalReady || !ReferenceEquals(_boundVm, vm))
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(args.Snapshot))
+            {
+                if (args.Cols > 0 && args.Rows > 0 && (args.Cols != _lastFitCols || args.Rows != _lastFitRows))
+                {
+                    PostSnapshotToTerminal(args.Snapshot, args.Cols, args.Rows, reset: true);
+                }
+                else
+                {
+                    PostOutputToTerminal(args.Snapshot);
+                }
+            }
+
+            if (args.HasActiveAgent || vm.HasActiveOrDaemonAgent)
+            {
+                _ = NudgeAgentRedrawOnReattachAsync(vm);
+            }
+        });
+    }
+
+    private void PostSnapshotToTerminal(string data, int cols, int rows, bool reset)
+    {
+        if (_isDisposed || TerminalWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { type = "snapshot", data, cols, rows, reset });
+            TerminalWebView.CoreWebView2.PostWebMessageAsJson(payload);
+        }
+        catch
+        {
+            // Ignore transient shutdown races.
         }
     }
 
@@ -693,7 +691,7 @@ public partial class TerminalTabView : UserControl
     {
         try
         {
-            await Task.Delay(120);
+            await Task.Delay(180);
             if (_isDisposed || !_isTerminalReady || !ReferenceEquals(_boundVm, targetVm))
             {
                 return;

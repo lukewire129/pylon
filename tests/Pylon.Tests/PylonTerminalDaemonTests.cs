@@ -1479,6 +1479,214 @@ public sealed class PylonTerminalDaemonTests
         await serverTask;
     }
 
+    [Fact]
+    public async Task DaemonReattach_CapturesSnapshotAtCurrentPtySize_BeforeResizingForNewSubscriber()
+    {
+        var pipeName = UniquePipe("snap-before-resize");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        var key = "ps:snap-size";
+        var first = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory,
+            new Dictionary<string, string>(),
+            InitialCols: 100,
+            InitialRows: 30,
+            SessionKey: key));
+        first.Start();
+
+        var inner = Assert.Single(factory.CreatedSessions);
+        var wideLine = new string('A', 95) + "TAIL";
+        inner.EmitOutput("\r\n" + wideLine);
+        first.Detach();
+
+        // New subscriber attaches with a narrower width (60): the snapshot must still be serialized at
+        // the PTY's 100x30 size (not truncated to 60 before ConPTY has redrawn).
+        var reattached = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory,
+            new Dictionary<string, string>(),
+            InitialCols: 60,
+            InitialRows: 24,
+            SessionKey: key));
+        var replay = new StringBuilder();
+        reattached.OutputReceived += (_, chunk) =>
+        {
+            lock (replay)
+            {
+                replay.Append(chunk);
+            }
+        };
+
+        reattached.Start();
+        Assert.True(reattached.WasReattached);
+        Assert.Equal(100, reattached.SnapshotCols);
+        Assert.Equal(30, reattached.SnapshotRows);
+        Assert.Contains("TAIL", replay.ToString(), StringComparison.Ordinal);
+
+        reattached.Dispose();
+        Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
+    [Fact]
+    public async Task MainShellShutdown_KillsPlainShellAndStopsEmptyDaemon_WhilePreservingActiveAgentSession()
+    {
+        var root = Directory.CreateTempSubdirectory("pylon-shutdown-aplan-");
+        var plainDir = Directory.CreateDirectory(Path.Combine(root.FullName, "PlainRepo")).FullName;
+        var agentDir = Directory.CreateDirectory(Path.Combine(root.FullName, "AgentRepo")).FullName;
+        var statePath = Path.Combine(root.FullName, "state.json");
+        try
+        {
+            // Part 1: Only a plain shell open -> Shutdown kills it and stops the empty daemon immediately.
+            {
+                var pipe1 = UniquePipe("shutdown-plain");
+                var innerFactory1 = new FakeDaemonInnerSessionFactory();
+                using var server1 = new PylonTerminalDaemonServer(innerFactory1, pipe1, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+                using var cts1 = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var serverTask1 = server1.RunAsync(cts1.Token);
+                await WaitForDaemonReadyAsync(pipe1);
+
+                var daemonFactory1 = new DaemonPowerShellSessionFactory(pipe1, launchDaemon: () => false, fallbackFactory: null);
+                var git = new FakeGitService();
+                var dispatcher = new ImmediateDispatcher();
+                var api = new DummyLocalApiInfo();
+                var state = new WorkspaceStateService(git, seedData: null, appStateStore: new JsonAppStateStore(statePath));
+                var plainProj = await state.RegisterLocalProjectAsync(plainDir, activeWorkId: null);
+                var shell = new Pylon.Core.ViewModels.Shell.MainShellViewModel(
+                    state, api, dispatcher,
+                    new Pylon.Core.ViewModels.Features.Sidebar.LeftSidebarViewModel(state, new DummyFolderPicker()),
+                    new WorkspaceTabsViewModel(daemonFactory1, dispatcher, new MarkdownRenderService(), api),
+                    new Pylon.Core.ViewModels.Features.Inspector.RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()),
+                    gitService: git);
+
+                shell.Workspace.OpenOrFocusPowerShell(plainDir, "Plain", projectId: plainProj.Id);
+                await WaitUntilAsync(async () => (await PylonTerminalDaemonClient.ListSessionsAsync(pipe1)).Count == 1);
+
+                shell.Shutdown();
+
+                // Daemon must exit promptly even though idleShutdownDelay is Infinite!
+                Assert.True(await serverTask1.WaitAsync(TimeSpan.FromSeconds(3)));
+            }
+
+            // Part 2: Plain shell + active agent -> Shutdown kills plain shell, detaches agent, keeps daemon alive.
+            {
+                var pipe2 = UniquePipe("shutdown-mixed");
+                var innerFactory2 = new FakeDaemonInnerSessionFactory();
+                using var server2 = new PylonTerminalDaemonServer(innerFactory2, pipe2, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+                using var cts2 = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var serverTask2 = server2.RunAsync(cts2.Token);
+                await WaitForDaemonReadyAsync(pipe2);
+
+                var daemonFactory2 = new DaemonPowerShellSessionFactory(pipe2, launchDaemon: () => false, fallbackFactory: null);
+                var git = new FakeGitService();
+                var dispatcher = new ImmediateDispatcher();
+                var api = new DummyLocalApiInfo();
+                var state = new WorkspaceStateService(git, seedData: null, appStateStore: new JsonAppStateStore(statePath));
+                var plainProj = await state.RegisterLocalProjectAsync(plainDir, activeWorkId: null);
+                var agentProj = await state.RegisterLocalProjectAsync(agentDir, activeWorkId: null);
+                var shell = new Pylon.Core.ViewModels.Shell.MainShellViewModel(
+                    state, api, dispatcher,
+                    new Pylon.Core.ViewModels.Features.Sidebar.LeftSidebarViewModel(state, new DummyFolderPicker()),
+                    new WorkspaceTabsViewModel(daemonFactory2, dispatcher, new MarkdownRenderService(), api),
+                    new Pylon.Core.ViewModels.Features.Inspector.RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()),
+                    gitService: git);
+
+                var plainTab = shell.Workspace.OpenOrFocusPowerShell(plainDir, "Plain", projectId: plainProj.Id);
+                var agentTab = shell.Workspace.OpenOrFocusPowerShell(agentDir, "Agent", startupCommand: "claude", projectId: agentProj.Id);
+                await WaitUntilAsync(async () => (await PylonTerminalDaemonClient.ListSessionsAsync(pipe2)).Count == 2);
+
+                shell.Shutdown();
+
+                var remaining = await PylonTerminalDaemonClient.ListSessionsAsync(pipe2);
+                var kept = Assert.Single(remaining);
+                Assert.Equal(agentTab.TabKey, kept.SessionKey);
+                Assert.Equal(0, kept.ClientCount);
+                Assert.DoesNotContain(remaining, s => s.SessionKey == plainTab.TabKey);
+                Assert.False(serverTask2.IsCompleted);
+
+                Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipe2));
+                await serverTask2;
+            }
+        }
+        finally
+        {
+            try { root.Delete(recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task SidebarKillAgentActivity_KillsDetachedDaemonAgentSessionAndClearsSidebar()
+    {
+        var root = Directory.CreateTempSubdirectory("pylon-sidebar-kill-");
+        var repoDir = Directory.CreateDirectory(Path.Combine(root.FullName, "AgentRepo")).FullName;
+        var statePath = Path.Combine(root.FullName, "state.json");
+        var pipeName = UniquePipe("sidebar-kill");
+        var innerFactory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(innerFactory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        try
+        {
+            var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+            // Simulate a detached background agent session already running in the daemon (no open GUI tab).
+            var bgSession = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+                repoDir,
+                new Dictionary<string, string>(),
+                StartupCommand: "claude",
+                SessionKey: "pwsh:bg-agent"));
+            bgSession.Start();
+            bgSession.Detach();
+
+            var git = new FakeGitService();
+            var dispatcher = new ImmediateDispatcher();
+            var api = new DummyLocalApiInfo();
+            var state = new WorkspaceStateService(git, seedData: null, appStateStore: new JsonAppStateStore(statePath));
+            var proj = await state.RegisterLocalProjectAsync(repoDir, activeWorkId: null);
+            var sidebar = new Pylon.Core.ViewModels.Features.Sidebar.LeftSidebarViewModel(state, new DummyFolderPicker());
+            var shell = new Pylon.Core.ViewModels.Shell.MainShellViewModel(
+                state, api, dispatcher,
+                sidebar,
+                new WorkspaceTabsViewModel(daemonFactory, dispatcher, new MarkdownRenderService(), api),
+                new Pylon.Core.ViewModels.Features.Inspector.RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()),
+                gitService: git);
+
+            // Poll populates _daemonAgents in sidebar, showing the background agent under "대기 / 완료".
+            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            var map = Pylon.Core.ViewModels.Features.Sidebar.AgentActivityBoard.MapDaemonAgents(
+                sessions, state.GetAllProjects(), state.GetAllWorktrees());
+            sidebar.SyncDaemonAgents(map);
+
+            var item = Assert.Single(sidebar.AgentActivityGroups.SelectMany(g => g.Items));
+            Assert.Equal(proj.Id, item.ProjectId);
+
+            // Clicking the sidebar X button must remove it immediately AND kill the daemon session.
+            sidebar.KillAgentActivity(item);
+            Assert.Empty(sidebar.AgentActivityGroups);
+
+            // Even if an in-flight poll reports the stale map right away, suppression keeps it removed.
+            sidebar.SyncDaemonAgents(map);
+            Assert.Empty(sidebar.AgentActivityGroups);
+
+            await WaitUntilAsync(async () => (await PylonTerminalDaemonClient.ListSessionsAsync(pipeName)).Count == 0);
+
+            shell.Shutdown();
+        }
+        finally
+        {
+            await PylonTerminalDaemonClient.StopDaemonAsync(pipeName);
+            await serverTask;
+            try { root.Delete(recursive: true); } catch { }
+        }
+    }
+
     private static async Task WaitUntilAsync(Func<Task<bool>> condition, int timeoutMs = 4000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;

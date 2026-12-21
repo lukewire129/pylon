@@ -271,9 +271,9 @@
         term.options.theme = normalized === 'light' ? LIGHT_THEME : DARK_THEME;
       }
 
-      function fitAndNotify(force) {
+      function fitSilent() {
         if (!root || root.clientWidth < 16 || root.clientHeight < 16) {
-          return;
+          return false;
         }
 
         const activeBuf = term.buffer && term.buffer.active;
@@ -291,16 +291,30 @@
             }, 60);
           }
         } catch (_) {
-          return;
+          return false;
         }
 
         const cols = Math.max(20, term.cols || 80);
         const rows = Math.max(5, term.rows || 24);
-        if (force || cols !== lastCols || rows !== lastRows) {
-          lastCols = cols;
-          lastRows = rows;
-          term.refresh(0, Math.max(0, rows - 1));
-          postToHost({ type: 'resize', cols, rows });
+        lastCols = cols;
+        lastRows = rows;
+        term.refresh(0, Math.max(0, rows - 1));
+        return true;
+      }
+
+      function fitAndNotify(force) {
+        if (!root || root.clientWidth < 16 || root.clientHeight < 16) {
+          return;
+        }
+
+        const prevCols = lastCols;
+        const prevRows = lastRows;
+        if (!fitSilent()) {
+          return;
+        }
+
+        if (force || lastCols !== prevCols || lastRows !== prevRows) {
+          postToHost({ type: 'resize', cols: lastCols, rows: lastRows });
         }
       }
 
@@ -909,6 +923,22 @@
             return;
           }
 
+          if (msg.type === 'snapshot' && typeof msg.data === 'string') {
+            if (msg.reset) {
+              term.reset();
+            }
+            const snapCols = Number(msg.cols) || 0;
+            const snapRows = Number(msg.rows) || 0;
+            if (snapCols >= 20 && snapRows >= 5 && (snapCols !== term.cols || snapRows !== term.rows)) {
+              term.resize(snapCols, snapRows);
+            }
+            term.write(msg.data, function () {
+              syncScrollbarState();
+              fitAndNotify(true);
+            });
+            return;
+          }
+
           if (msg.type === 'paneState') {
             agentActive = Boolean(msg.agentActive);
             return;
@@ -969,24 +999,38 @@
         }
       };
 
-      if (document.fonts && document.fonts.ready) {
-        document.fonts.ready.then(function () {
-          fitAndNotify(false);
-        }).catch(function () { });
-      }
-
-      requestAnimationFrame(function () {
-        fitAndNotify(true);
+      let readySent = false;
+      function sendInitialReady() {
+        if (readySent) {
+          return;
+        }
+        readySent = true;
+        fitSilent();
         term.focus();
         postToHost({
           type: 'ready',
           cols: lastCols || term.cols || 120,
           rows: lastRows || term.rows || 30
         });
-        // Re-fit after WPF/WebView2 initial layout & fonts settle so ConPTY gets exact dimensions.
-        setTimeout(function () { fitAndNotify(true); }, 120);
-        setTimeout(function () { fitAndNotify(true); }, 350);
-      });
+        // Re-fit after WPF/WebView2 layout settles in case container bounds adjust after ready.
+        setTimeout(function () { fitAndNotify(false); }, 150);
+        setTimeout(function () { fitAndNotify(false); }, 400);
+      }
+
+      if (document.fonts && document.fonts.ready) {
+        const fontFallbackTimer = setTimeout(function () {
+          requestAnimationFrame(sendInitialReady);
+        }, 150);
+        document.fonts.ready.then(function () {
+          clearTimeout(fontFallbackTimer);
+          requestAnimationFrame(sendInitialReady);
+        }).catch(function () {
+          clearTimeout(fontFallbackTimer);
+          requestAnimationFrame(sendInitialReady);
+        });
+      } else {
+        requestAnimationFrame(sendInitialReady);
+      }
     })();
   </script>
 </body>

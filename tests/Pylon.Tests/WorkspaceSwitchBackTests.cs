@@ -60,8 +60,12 @@ public sealed class WorkspaceSwitchBackTests
             Assert.Equal(3, sessions.CreatedSessions.Count);
 
             Click(w); Assert.Same(wTab, Shown());
-            // The view made again for it repaints the whole screen, not just output since it went away.
-            Assert.Equal(firstScreen + "\x1b[?1049h╭ Claude Code ╮\r\n> ", wTab.AttachRendererAndTakeInitialOutput());
+            // The view made again for it repaints the whole screen from the live VT snapshot, not just output since it went away.
+            var repainted = wTab.AttachRendererAndTakeInitialOutput();
+            Assert.Contains("\x1b[?1049h", repainted);
+            Assert.Contains("╭ Claude Code ╮", repainted);
+            Assert.Contains("> ", repainted);
+            Assert.Contains(firstScreen.Trim(), repainted);
             Click(b); Assert.Same(bTab, Shown());
             Click(a); Assert.Same(aTab, Shown());
             Click(w); Assert.Same(wTab, Shown());
@@ -181,7 +185,8 @@ public sealed class WorkspaceSwitchBackTests
         var reattached = tab.AttachRendererAndTakeInitialOutputWithState();
         Assert.True(reattached.IsReattach);
         Assert.Contains("\x1b[?1049h", reattached.Output);
-        Assert.Contains("\x1b[32mHello TUI\x1b[0m", reattached.Output);
+        Assert.Contains("Hello TUI", reattached.Output);
+        Assert.Contains("32m", reattached.Output);
         Assert.DoesNotContain("\x1b[6n", reattached.Output);
         Assert.DoesNotContain("\x1b[c", reattached.Output);
         Assert.DoesNotContain("\x1b[>0c", reattached.Output);
@@ -219,11 +224,12 @@ public sealed class WorkspaceSwitchBackTests
         }
 
         tab.DetachRenderer();
-        var reattached = tab.AttachRendererAndTakeInitialOutputWithState();
+        var (output, isReattach, snapCols, snapRows) = tab.AttachRendererAndTakeSnapshot();
 
-        Assert.True(reattached.IsReattach);
-        Assert.DoesNotContain("PS> ", reattached.Output);
-        Assert.EndsWith("\x1b[?1004h\x1b[?9001h", reattached.Output);
+        Assert.True(isReattach);
+        Assert.True(snapCols > 0 && snapRows > 0);
+        Assert.Contains("\x1b[?1004h", output);
+        Assert.Contains("\x1b[?9001h", output);
 
         tab.OnClosed();
     }

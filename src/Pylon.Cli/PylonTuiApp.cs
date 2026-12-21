@@ -1728,37 +1728,6 @@ internal static class PylonTuiApp
             RecordLastView(boardKey);
         }
 
-        async Task LoadStartupDetachedOverlayAsync()
-        {
-            try
-            {
-                var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 400);
-                if (sessions.Count == 0) return;
-
-                HashSet<string> openKeys;
-                lock (renderLock)
-                {
-                    openKeys = EnumeratePanes(rootTile)
-                        .Select(p => p.SessionKey)
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                }
-
-                var detached = sessions
-                    .Where(s => s.IsRunning && s.ClientCount == 0 && !openKeys.Contains(s.SessionKey))
-                    .OrderBy(s => s.CreatedAt)
-                    .ToList();
-                if (detached.Count > 0)
-                {
-                    detachedOverlay = (detached, 0);
-                    dirty = true;
-                }
-            }
-            catch
-            {
-                // Ignore if daemon is not running yet.
-            }
-        }
-
         string ActiveWorkspaceBreadcrumb()
         {
             var boardKey = focusedPane?.BoardKey;
@@ -2271,7 +2240,6 @@ internal static class PylonTuiApp
             Console.Write("\x1b[?1049h\x1b[2J\x1b[H");
             await ReloadEntriesAsync();
             await RestoreLastViewAsync();
-            await LoadStartupDetachedOverlayAsync();
 
             var running = true;
             var lastRefreshTick = Environment.TickCount64;

@@ -21,6 +21,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
     /// <summary>Terminals live in the shared pylon-pty-daemon (also used by the `pylon` TUI).</summary>
     public bool UsesTerminalDaemon => _sessionFactory is DaemonPowerShellSessionFactory;
+    public string? TerminalDaemonPipeName => (_sessionFactory as DaemonPowerShellSessionFactory)?.PipeName;
     private readonly IUiDispatcher _dispatcher;
     private readonly IMarkdownRenderService _markdownRenderer;
     private readonly ILocalApiInfo _localApiInfo;
@@ -2266,7 +2267,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         }
     }
 
-    public void CloseAll(bool detachOnly = false)
+    public void CloseAll(bool detachOnly = false, bool preserveActiveAgentsOnly = false)
     {
         foreach (var tab in Tabs.ToList())
         {
@@ -2275,7 +2276,14 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                 UnwireTerminalNavigation(termTab);
                 if (detachOnly)
                 {
-                    termTab.DetachForShutdown();
+                    if (preserveActiveAgentsOnly)
+                    {
+                        termTab.CloseForShutdown(preserveActiveAgentsOnly: true);
+                    }
+                    else
+                    {
+                        termTab.DetachForShutdown();
+                    }
                 }
                 else
                 {

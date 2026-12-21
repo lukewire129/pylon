@@ -1,3 +1,4 @@
+using CommunityToolkit.Mvvm.Input;
 using Pylon.Core.Domain;
 using Pylon.Core.Services;
 using Pylon.Core.ViewModels.Features.Workspace;
@@ -154,8 +155,33 @@ public sealed partial class MainShellViewModel
             return false;
         }
 
-        var killed = await PylonTerminalDaemonClient.KillSessionAsync(sessionKey, timeoutMs: 1000).ConfigureAwait(false);
+        var pipeName = Workspace.TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+        var killed = await PylonTerminalDaemonClient.KillSessionAsync(sessionKey, pipeName: pipeName, timeoutMs: 1000).ConfigureAwait(false);
         await RefreshDaemonStatusAsync().ConfigureAwait(false);
         return killed;
+    }
+
+    public async Task<bool> KillDaemonSessionAsync(string sessionKey)
+    {
+        var killed = await KillDetachedDaemonSessionAsync(sessionKey).ConfigureAwait(false);
+        if (killed)
+        {
+            _dispatcher.Invoke(() => StatusMessage = $"데몬 세션을 종료했습니다: {sessionKey}");
+        }
+
+        return killed;
+    }
+
+    [RelayCommand]
+    public async Task StopDaemonAsync()
+    {
+        var pipeName = Workspace.TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+        var stopped = await PylonTerminalDaemonClient.StopDaemonAsync(pipeName: pipeName, timeoutMs: 1000).ConfigureAwait(false);
+        await RefreshDaemonStatusAsync().ConfigureAwait(false);
+        _dispatcher.Invoke(() =>
+        {
+            Sidebar.SyncDaemonAgents(new Dictionary<string, AgentType>());
+            StatusMessage = stopped ? "터미널 데몬을 종료했습니다." : "실행 중인 터미널 데몬이 없습니다.";
+        });
     }
 }
