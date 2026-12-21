@@ -21,7 +21,8 @@
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center">
             <StackPanel>
-                <TextBlock Text="낙서 고정하고 이름 붙이기"
+                <TextBlock x:Name="HeadingTextBlock"
+                           Text="낙서 고정하고 이름 붙이기"
                            FontSize="{StaticResource FontSizeTitle}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimaryBrush}"
@@ -29,6 +30,7 @@
                 <TextBlock Text="이름" Style="{StaticResource FormLabelTextStyle}" />
                 <TextBox x:Name="NameTextBox"
                          Margin="0,0,0,8"
+                         TextChanged="OnNameTextChanged"
                          AutomationProperties.Name="낙서 이름" />
                 <StackPanel Orientation="Horizontal"
                             HorizontalAlignment="Right"
@@ -37,7 +39,8 @@
                                Appearance="Secondary"
                                Click="OnCancelClick"
                                Margin="0,0,8,0" />
-                    <ui:Button Content="고정"
+                    <ui:Button x:Name="ConfirmButton"
+                               Content="고정"
                                Appearance="Primary"
                                Click="OnConfirmClick" />
                 </StackPanel>

@@ -66,6 +66,7 @@ public sealed partial class MainShellViewModel
         _defaultAgent = NormalizeDefaultAgent(_workspaceState.InitialUiState?.DefaultAgent);
         Sidebar.ScratchCreateRequested += (_, _) => _ = StartNewScratchAsync();
         Sidebar.ScratchPinChangeRequested += (_, args) => ChangeScratchPin(args.Project, args.Name);
+        Sidebar.ScratchRenameRequested += (_, args) => RenameScratchPad(args.Project, args.Name);
         Sidebar.ScratchDeleteRequested += (_, project) => _ = DeleteScratchPadAsync(project);
         Sidebar.ScratchImportZipRequested += (_, zipPath) => _ = ImportScratchFromZipAsync(zipPath);
         Sidebar.ScratchImportFolderRequested += (_, folderPath) => _ = ImportScratchFromDirectoryAsync(folderPath);
@@ -361,13 +362,65 @@ public sealed partial class MainShellViewModel
                 RefreshScratchHarness(project.RootPath);
             }
 
-            _workspaceState.RenameProject(project.Id, ScratchFolder.DisplayName(project.RootPath));
+            var updated = _workspaceState.RenameProject(project.Id, ScratchFolder.DisplayName(project.RootPath));
+            if (updated is not null)
+            {
+                Workspace.SyncProjectName(updated);
+            }
+
             Sidebar.RefreshScratchAutomations();
-            StatusMessage = string.IsNullOrWhiteSpace(name) ? $"낙서 고정 해제: {project.Name}" : $"낙서 고정: {name}";
+            StatusMessage = string.IsNullOrWhiteSpace(name) ? $"낙서 고정 해제: {project.Name}" : $"낙서 고정: {name.Trim()}";
         }
         catch (Exception ex)
         {
             StatusMessage = $"낙서 고정을 바꾸지 못했습니다: {ex.Message}";
+        }
+    }
+
+    /// <summary>Renames an already-pinned scratch pad, preserving its pinned state and automations.</summary>
+    public bool RenameScratchPad(ProjectModel project, string name)
+    {
+        if (project is null ||
+            !string.Equals(project.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var trimmed = name?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return false;
+        }
+
+        if (!ScratchFolder.IsPinned(project.RootPath))
+        {
+            StatusMessage = $"고정된 낙서만 이름을 변경할 수 있습니다: {project.Name}";
+            return false;
+        }
+
+        try
+        {
+            var currentDiskName = ScratchFolder.DisplayName(project.RootPath);
+            if (!ScratchFolder.Rename(project.RootPath, trimmed)
+                && string.Equals(project.Name, currentDiskName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var updated = _workspaceState.RenameProject(project.Id, ScratchFolder.DisplayName(project.RootPath));
+            if (updated is not null)
+            {
+                Workspace.SyncProjectName(updated);
+            }
+
+            Sidebar.RefreshScratchAutomations();
+            StatusMessage = $"낙서 이름 변경: {trimmed}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"낙서 이름을 바꾸지 못했습니다: {ex.Message}";
+            return false;
         }
     }
 

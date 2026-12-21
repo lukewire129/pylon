@@ -304,6 +304,17 @@ public partial class LeftSidebarView : UserControl
         menu.Items.Clear();
         if (pad.IsPinned)
         {
+            var renameItem = new MenuItem { Header = "이름 변경…" };
+            renameItem.Click += (_, _) =>
+            {
+                var name = ScratchNameDialogWindow.AskRename(Window.GetWindow(this), project.Name);
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    sidebar.RequestScratchRename(project, name);
+                }
+            };
+            menu.Items.Add(renameItem);
+
             var unpinItem = new MenuItem { Header = "고정 해제" };
             unpinItem.Click += (_, _) => sidebar.RequestScratchPinChange(project, null);
             menu.Items.Add(unpinItem);

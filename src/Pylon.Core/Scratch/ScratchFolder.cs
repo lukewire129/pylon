@@ -94,6 +94,29 @@ public static class ScratchFolder
         WriteInfo(folder, info with { Name = name.Trim(), Pinned = true });
     }
 
+    /// <summary>Updates the display name of an already-pinned scratch pad in .memory/bot.json.</summary>
+    public static bool Rename(string folder, string name)
+    {
+        var trimmed = name?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return false;
+        }
+
+        if (ReadInfo(folder) is not { Pinned: true } info)
+        {
+            return false;
+        }
+
+        if (string.Equals(info.Name, trimmed, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        WriteInfo(folder, info with { Name = trimmed });
+        return true;
+    }
+
     public static void Unpin(string folder)
     {
         if (ReadInfo(folder) is { } info)

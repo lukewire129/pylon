@@ -22,7 +22,7 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
     private readonly Action<ProjectModel, string>? _onMigrated;
     private bool _disposed;
 
-    public ProjectModel Bot { get; }
+    public ProjectModel Bot { get; private set; }
     public string AutomationName { get; }
 
     public ObservableCollection<AutomationHistoryDayCell> Days { get; } = [];
@@ -141,6 +141,18 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
                 Refresh();
             }
         });
+    }
+
+    public void UpdateBot(ProjectModel updatedBot)
+    {
+        if (updatedBot is null)
+        {
+            return;
+        }
+
+        Bot = updatedBot;
+        Subtitle = $"{updatedBot.Name} · 4주 실행 이력";
+        OnPropertyChanged(nameof(Bot));
     }
 
     public override void OnClosed()

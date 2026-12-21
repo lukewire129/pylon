@@ -105,6 +105,33 @@ public sealed class ScratchTests : IDisposable
     }
 
     [Fact]
+    public void Rename_PinnedPad_UpdatesDisplayNameAndPreservesMetadata()
+    {
+        var createdAt = new DateTimeOffset(2026, 12, 15, 10, 0, 0, TimeSpan.Zero);
+        var folder = ScratchFolder.Create(ScratchRoot, createdAt, agent: "codex");
+
+        // Unpinned pad cannot be renamed.
+        Assert.False(ScratchFolder.Rename(folder, "무시됨"));
+        Assert.False(ScratchFolder.IsPinned(folder));
+
+        ScratchFolder.Pin(folder, "원래봇");
+
+        // Blank or unchanged name is a no-op.
+        Assert.False(ScratchFolder.Rename(folder, "   "));
+        Assert.False(ScratchFolder.Rename(folder, "원래봇"));
+        Assert.Equal("원래봇", ScratchFolder.DisplayName(folder));
+
+        // Renaming updates Name and preserves Pinned/Agent/CreatedAt.
+        Assert.True(ScratchFolder.Rename(folder, "  새봇이름  "));
+        var info = ScratchFolder.ReadInfo(folder)!;
+        Assert.True(info.Pinned);
+        Assert.Equal("새봇이름", info.Name);
+        Assert.Equal("codex", info.Agent);
+        Assert.Equal(createdAt, info.CreatedAt);
+        Assert.Equal("새봇이름", ScratchFolder.DisplayName(folder));
+    }
+
+    [Fact]
     public void Scan_OnlyFoldersWithBotJson()
     {
         var scratch = ScratchFolder.Create(ScratchRoot);
@@ -664,6 +691,44 @@ public sealed class ScratchTests : IDisposable
 
         Assert.False(Directory.Exists(scratchProject.RootPath));
         Assert.Empty(shell.Sidebar.ScratchPads);
+
+        shell.Shutdown();
+    }
+
+    [Fact]
+    public async Task RenamePinnedScratch_UpdatesSidebarInspectorAndOpenTabs()
+    {
+        var (shell, state, _) = CreateShell();
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        shell.Sidebar.NewScratchCommand.Execute(null);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is TerminalTabViewModel);
+
+        var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
+        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+
+        // Unpinned scratch pad cannot be renamed.
+        Assert.False(shell.RenameScratchPad(scratchProject, "미고정이름"));
+        Assert.False(ScratchFolder.IsPinned(scratchProject.RootPath));
+
+        // Pin first, then rename via sidebar event.
+        shell.Sidebar.RequestScratchPinChange(scratchProject, "기존봇");
+        var pinnedProject = state.GetProject(scratchProject.Id)!;
+        Assert.Equal("기존봇", pinnedProject.Name);
+        Assert.Equal("기존봇", shell.Inspector.ActiveTargetName);
+        Assert.Equal("기존봇", scratchTab.Label);
+
+        shell.Sidebar.RequestScratchRename(pinnedProject, "  변경된봇  ");
+
+        Assert.True(ScratchFolder.IsPinned(pinnedProject.RootPath));
+        Assert.Equal("변경된봇", ScratchFolder.DisplayName(pinnedProject.RootPath));
+        Assert.Equal("변경된봇", state.GetProject(pinnedProject.Id)?.Name);
+        var pad = Assert.Single(shell.Sidebar.ScratchPads);
+        Assert.True(pad.IsPinned);
+        Assert.Equal("변경된봇", pad.Project.Name);
+        Assert.Equal("변경된봇", shell.Inspector.ActiveTargetName);
+        Assert.Equal("변경된봇", scratchTab.Label);
+        Assert.Equal("낙서 이름 변경: 변경된봇", shell.StatusMessage);
 
         shell.Shutdown();
     }

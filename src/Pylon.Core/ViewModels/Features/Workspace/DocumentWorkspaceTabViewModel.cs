@@ -12,7 +12,7 @@ namespace Pylon.Core.ViewModels.Features.Workspace;
 /// </summary>
 public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewModel
 {
-    public string ProjectName { get; }
+    public string ProjectName { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DocumentTitle))]
@@ -86,6 +86,16 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
         }
 
         WireDocumentEvents(initialDocument);
+    }
+
+    public void UpdateProjectName(string projectName)
+    {
+        var normalized = string.IsNullOrWhiteSpace(projectName) ? "Workspace" : projectName.Trim();
+        foreach (var pane in RootTab.EnumeratePanes())
+        {
+            pane.ProjectName = normalized;
+            pane.OnPropertyChanged(nameof(ProjectName));
+        }
     }
 
     public void NotifyPaneFocused()

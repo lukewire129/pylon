@@ -406,6 +406,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
     public event EventHandler? ScratchCreateRequested;
     public event EventHandler<(ProjectModel Project, string? Name)>? ScratchPinChangeRequested;
+    public event EventHandler<(ProjectModel Project, string Name)>? ScratchRenameRequested;
     public event EventHandler<ProjectModel>? ScratchDeleteRequested;
     public event EventHandler<string>? ScratchImportZipRequested;
     public event EventHandler<string>? ScratchImportFolderRequested;
@@ -429,6 +430,10 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     /// <summary>"고정하고 이름 붙이기" (name given) or "고정 해제" (name null) from a scratch item's context menu.</summary>
     public void RequestScratchPinChange(ProjectModel project, string? name)
         => ScratchPinChangeRequested?.Invoke(this, (project, name));
+
+    /// <summary>"이름 변경…" from a pinned scratch item's context menu.</summary>
+    public void RequestScratchRename(ProjectModel project, string name)
+        => ScratchRenameRequested?.Invoke(this, (project, name));
 
     /// <summary>"낙서 삭제..." from an unpinned scratch item's context menu.</summary>
     public void RequestScratchDelete(ProjectModel project)

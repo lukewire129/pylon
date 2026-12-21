@@ -1491,6 +1491,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                 .FirstOrDefault(w =>
                     string.Equals(w.ProjectId, project.Id, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(w.Path.TrimEnd('\\', '/'), project.RootPath.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+            ActiveTargetName = project.Name;
             ActiveTargetBranch = rootWorktree?.BranchName ?? project.DefaultBranch;
         }
     }
