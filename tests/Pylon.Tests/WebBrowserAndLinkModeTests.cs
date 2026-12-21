@@ -312,6 +312,108 @@ public sealed class WebBrowserAndLinkModeTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData("index.html", "text/html; charset=utf-8")]
+    [InlineData("page.HTM", "text/html; charset=utf-8")]
+    [InlineData("app.js", "text/javascript; charset=utf-8")]
+    [InlineData("mod.mjs", "text/javascript; charset=utf-8")]
+    [InlineData("style.css", "text/css; charset=utf-8")]
+    [InlineData("logo.svg", "image/svg+xml; charset=utf-8")]
+    [InlineData("data.json", "application/json; charset=utf-8")]
+    [InlineData("doc.pdf", "application/pdf")]
+    [InlineData("shot.png", "image/png")]
+    public void Mime_types_include_explicit_utf8_charset_for_text_web_assets(string file, string expected)
+    {
+        Assert.Equal(expected, WebBrowserTabViewModel.GetMimeType(file));
+    }
+
+    [Fact]
+    public void Virtual_host_resolver_supports_subfolder_root_relative_fallback_unicode_and_blocks_traversal()
+    {
+        var projectDir = Directory.CreateDirectory(Path.Combine(_root, "web-proj")).FullName;
+        var distDir = Directory.CreateDirectory(Path.Combine(projectDir, "dist")).FullName;
+        var assetsDir = Directory.CreateDirectory(Path.Combine(distDir, "assets")).FullName;
+        var koreanDir = Directory.CreateDirectory(Path.Combine(projectDir, "리포트")).FullName;
+
+        var indexPath = Path.Combine(distDir, "index.html");
+        var assetPath = Path.Combine(assetsDir, "app.js");
+        var koreanHtml = Path.Combine(koreanDir, "결과 #1.html");
+        File.WriteAllText(indexPath, "<h1>dist</h1>");
+        File.WriteAllText(assetPath, "console.log('ok');");
+        File.WriteAllText(koreanHtml, "<h1>한글</h1>");
+
+        // Primary mappedRoot lookup with percent-encoded Korean + '#'
+        var resolvedKorean = WebBrowserTabViewModel.ResolveVirtualHostFilePath(
+            projectDir,
+            koreanDir,
+            "/" + Uri.EscapeDataString("리포트") + "/" + Uri.EscapeDataString("결과 #1.html"));
+        Assert.Equal(Path.GetFullPath(koreanHtml), resolvedKorean);
+
+        // Root-relative '/assets/app.js' referenced from dist/index.html falls back to dist/assets/app.js
+        var resolvedFallback = WebBrowserTabViewModel.ResolveVirtualHostFilePath(
+            projectDir,
+            distDir,
+            "/assets/app.js");
+        Assert.Equal(Path.GetFullPath(assetPath), resolvedFallback);
+
+        // Directory request resolves index.html
+        var resolvedDir = WebBrowserTabViewModel.ResolveVirtualHostFilePath(projectDir, distDir, "/dist/");
+        Assert.Equal(Path.GetFullPath(indexPath), resolvedDir);
+
+        // Path traversal is blocked
+        Assert.Null(WebBrowserTabViewModel.ResolveVirtualHostFilePath(projectDir, distDir, "/../secret.txt"));
+        Assert.Null(WebBrowserTabViewModel.ResolveVirtualHostFilePath(projectDir, distDir, "/%2e%2e/secret.txt"));
+    }
+
+    [Fact]
+    public async Task Text_decoder_handles_utf8_utf16_and_cp949_korean_html_without_mojibake()
+    {
+        const string sampleHtml = "<!DOCTYPE html><html><head><meta charset=\"euc-kr\"></head><body>안녕하세요 테스트</body></html>";
+
+        // UTF-8 without BOM
+        var utf8NoBom = new System.Text.UTF8Encoding(false).GetBytes(sampleHtml);
+        Assert.Equal(sampleHtml, WebBrowserTabViewModel.DecodeTextBytesToString(utf8NoBom, isHtmlHint: true));
+        Assert.Equal(sampleHtml, System.Text.Encoding.UTF8.GetString(WebBrowserTabViewModel.NormalizeTextBytesToUtf8(utf8NoBom, isHtmlHint: true)));
+
+        // UTF-8 with BOM -> BOM stripped cleanly
+        var utf8WithBom = new System.Text.UTF8Encoding(true).GetPreamble().Concat(utf8NoBom).ToArray();
+        Assert.Equal(sampleHtml, WebBrowserTabViewModel.DecodeTextBytesToString(utf8WithBom, isHtmlHint: true));
+
+        // UTF-16 LE with BOM -> decoded cleanly and FileSystemService does not treat it as binary
+        var utf16Le = new System.Text.UnicodeEncoding(bigEndian: false, byteOrderMark: true);
+        var utf16Bytes = utf16Le.GetPreamble().Concat(utf16Le.GetBytes(sampleHtml)).ToArray();
+        Assert.True(WebBrowserTabViewModel.HasUtf16OrUtf32Bom(utf16Bytes));
+        Assert.Equal(sampleHtml, WebBrowserTabViewModel.DecodeTextBytesToString(utf16Bytes, isHtmlHint: true));
+
+        var utf16Path = Path.Combine(_root, "utf16.html");
+        await File.WriteAllBytesAsync(utf16Path, utf16Bytes);
+        var fs = new FileSystemService();
+        var utf16Read = await fs.ReadFileAsync(new FileTreeNode
+        {
+            Name = "utf16.html",
+            FullPath = utf16Path,
+            RelativePath = "utf16.html",
+            Extension = ".html",
+            IsDirectory = false,
+            IsVirtual = false
+        });
+        Assert.False(utf16Read.IsReadOnly);
+        Assert.Equal(sampleHtml, utf16Read.Content);
+
+        // EUC-KR / CP949 bytes for "한글" (0xC7 0xD1 0xB1 0xDB) wrapped in HTML on Windows
+        if (OperatingSystem.IsWindows())
+        {
+            var head = System.Text.Encoding.ASCII.GetBytes("<html><head><meta charset=\"euc-kr\"></head><body>");
+            byte[] eucKrKorean = [0xC7, 0xD1, 0xB1, 0xDB]; // "한글" in CP949/EUC-KR
+            var tail = System.Text.Encoding.ASCII.GetBytes("</body></html>");
+            var eucKrBytes = head.Concat(eucKrKorean).Concat(tail).ToArray();
+
+            var normalizedUtf8 = WebBrowserTabViewModel.NormalizeTextBytesToUtf8(eucKrBytes, isHtmlHint: true);
+            Assert.Equal("<html><head><meta charset=\"euc-kr\"></head><body>한글</body></html>",
+                System.Text.Encoding.UTF8.GetString(normalizedUtf8));
+        }
+    }
+
     private (MainShellViewModel Shell, WorkspaceStateService State, FakePowerShellSessionFactory Sessions) CreateShell(string? storePath = null)
     {
         var git = new FakeGitService();

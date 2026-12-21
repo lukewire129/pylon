@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Net;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,14 +15,19 @@ namespace Pylon.Views.Workspace;
 
 public partial class WebBrowserTabView : UserControl
 {
+    private const long MaxInMemoryAssetBytes = 20L * 1024 * 1024;
+    private sealed record VirtualHostMapping(string MappedRoot, string? PrimaryFileDir);
+
     private readonly DispatcherTimer _previewDebounceTimer;
-    private readonly Dictionary<string, string> _mappedHosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, VirtualHostMapping> _mappedHosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _registeredFilterHosts = new(StringComparer.OrdinalIgnoreCase);
     private WebBrowserTabViewModel? _boundVm;
     private bool _isInitializing;
     private bool _isWebViewInitialized;
     private bool _isSyncingEditorText;
     private bool _isDisposed;
     private bool _isShowingStartPage;
+    private string? _lastNavigatedTarget;
 
     public WebBrowserTabView()
     {
@@ -80,10 +86,15 @@ public partial class WebBrowserTabView : UserControl
                 core.HistoryChanged += OnHistoryChanged;
                 core.DocumentTitleChanged += OnDocumentTitleChanged;
                 core.NewWindowRequested += OnNewWindowRequested;
+                core.WebResourceRequested += OnWebResourceRequested;
                 _isWebViewInitialized = true;
             }
-            catch
+            catch (Exception ex)
             {
+                if (_boundVm is not null)
+                {
+                    _boundVm.SaveStatusMessage = $"웹 뷰어 초기화 오류: {ex.Message}";
+                }
                 return;
             }
             finally
@@ -97,6 +108,7 @@ public partial class WebBrowserTabView : UserControl
             return;
         }
 
+        UpdateWebViewBackgroundColor();
         LoadInitialContent();
 
         if (_boundVm is { ShowAddressBar: true } vm && string.IsNullOrWhiteSpace(vm.CurrentUrl))
@@ -114,6 +126,22 @@ public partial class WebBrowserTabView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        // WPF fires Unloaded during temporary visual-tree detachments (splitting, moving, or switching tiles).
+        // Pause timers and detach theme listeners, but only dispose WebView2 when the tab itself is closed.
+        _previewDebounceTimer.Stop();
+        if (App.ThemeService is not null)
+        {
+            App.ThemeService.ThemeChanged -= OnThemeChanged;
+        }
+    }
+
+    private void DisposeWebView()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         _isDisposed = true;
         _previewDebounceTimer.Stop();
         _previewDebounceTimer.Tick -= OnPreviewDebounceTick;
@@ -134,6 +162,7 @@ public partial class WebBrowserTabView : UserControl
                 core.HistoryChanged -= OnHistoryChanged;
                 core.DocumentTitleChanged -= OnDocumentTitleChanged;
                 core.NewWindowRequested -= OnNewWindowRequested;
+                core.WebResourceRequested -= OnWebResourceRequested;
             }
 
             BrowserWebView.Dispose();
@@ -181,6 +210,7 @@ public partial class WebBrowserTabView : UserControl
             _boundVm.OpenDevToolsRequested += OnOpenDevToolsRequested;
             _boundVm.OpenExternalRequested += OnOpenExternalRequested;
             _boundVm.SourcePreviewUpdated += OnSourcePreviewUpdated;
+            _boundVm.Closed += OnViewModelClosed;
         }
     }
 
@@ -196,8 +226,22 @@ public partial class WebBrowserTabView : UserControl
             _boundVm.OpenDevToolsRequested -= OnOpenDevToolsRequested;
             _boundVm.OpenExternalRequested -= OnOpenExternalRequested;
             _boundVm.SourcePreviewUpdated -= OnSourcePreviewUpdated;
+            _boundVm.Closed -= OnViewModelClosed;
             _boundVm = null;
         }
+    }
+
+    private void OnViewModelClosed(object? sender, EventArgs e)
+    {
+        // Defer disposal so WPF DataTemplate reuse (switching from one HTML/web file to another
+        // in the same DocumentWorkspaceTabView pane) updates DataContext/_boundVm first.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (!_isDisposed && !IsLoaded && ReferenceEquals(_boundVm, sender))
+            {
+                DisposeWebView();
+            }
+        });
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -308,7 +352,7 @@ public partial class WebBrowserTabView : UserControl
             return;
         }
 
-        RefreshLocalPreview(forceReload: false);
+        RefreshLocalPreview(forceReload: true);
     }
 
     private void OnSourceEditorTextChanged(object? sender, EventArgs e)
@@ -381,7 +425,7 @@ public partial class WebBrowserTabView : UserControl
             }
 
             ApplyEditorTheme();
-            BrowserWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
+            UpdateWebViewBackgroundColor();
             if (_isWebViewInitialized && _boundVm is not null)
             {
                 if (_isShowingStartPage)
@@ -419,6 +463,16 @@ public partial class WebBrowserTabView : UserControl
         }
 
         PushNavigationState(isNavigating: false);
+
+        if (!e.IsSuccess &&
+            e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled &&
+            BrowserWebView.CoreWebView2 is not null)
+        {
+            var detail = string.IsNullOrWhiteSpace(_lastNavigatedTarget)
+                ? $"오류 코드: {e.WebErrorStatus}"
+                : $"{_lastNavigatedTarget} ({e.WebErrorStatus})";
+            BrowserWebView.NavigateToString(BuildErrorHtml("페이지를 불러오지 못했습니다.", detail, CurrentTheme()));
+        }
     }
 
     private void OnSourceChanged(object? sender, CoreWebView2SourceChangedEventArgs e)
@@ -512,12 +566,17 @@ public partial class WebBrowserTabView : UserControl
             var ext = Path.GetExtension(target);
             var virtualUrl = EnsureVirtualHostUrl(target, Path.GetDirectoryName(target));
             _isShowingStartPage = false;
+            _lastNavigatedTarget = target;
             if (WebBrowserTabViewModel.ClassifyExtension(ext) == WebBrowserContentKind.Image)
             {
+                BrowserWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
                 BrowserWebView.NavigateToString(BuildImageViewerHtml(virtualUrl, Path.GetFileName(target), CurrentTheme()));
             }
             else
             {
+                BrowserWebView.DefaultBackgroundColor = WebBrowserTabViewModel.ClassifyExtension(ext) == WebBrowserContentKind.Html
+                    ? System.Drawing.Color.White
+                    : GetCurrentCanvasColor();
                 BrowserWebView.CoreWebView2.Navigate(virtualUrl);
             }
             return;
@@ -527,6 +586,8 @@ public partial class WebBrowserTabView : UserControl
             (uri.Scheme is "http" or "https" or "about"))
         {
             _isShowingStartPage = false;
+            _lastNavigatedTarget = uri.AbsoluteUri;
+            BrowserWebView.DefaultBackgroundColor = System.Drawing.Color.White;
             BrowserWebView.CoreWebView2.Navigate(uri.AbsoluteUri);
         }
     }
@@ -548,21 +609,17 @@ public partial class WebBrowserTabView : UserControl
 
         var virtualUrl = EnsureVirtualHostUrl(filePath, _boundVm.MappingRootPath);
         _isShowingStartPage = false;
+        _lastNavigatedTarget = filePath;
+        UpdateWebViewBackgroundColor();
 
         switch (_boundVm.ContentKind)
         {
             case WebBrowserContentKind.Html:
-                if (_boundVm.IsDirty)
-                {
-                    var baseHref = GetBaseDirectoryHref(virtualUrl);
-                    var htmlWithBase = WebBrowserTabViewModel.InjectBaseHref(_boundVm.SourceContent, baseHref);
-                    BrowserWebView.NavigateToString(htmlWithBase);
-                }
-                else
-                {
-                    var targetUrl = forceReload ? AppendCacheBuster(virtualUrl) : virtualUrl;
-                    BrowserWebView.CoreWebView2.Navigate(targetUrl);
-                }
+                // Always navigate on the virtual host origin (both clean and dirty):
+                // OnWebResourceRequested serves the in-memory SourceContent when dirty and
+                // normalizes encoding + explicit UTF-8 Content-Type headers when clean.
+                var targetUrl = (forceReload || _boundVm.IsDirty) ? AppendCacheBuster(virtualUrl) : virtualUrl;
+                BrowserWebView.CoreWebView2.Navigate(targetUrl);
                 break;
 
             case WebBrowserContentKind.Svg:
@@ -590,20 +647,118 @@ public partial class WebBrowserTabView : UserControl
     private string EnsureVirtualHostUrl(string filePath, string? preferredRootFolder)
     {
         var url = WebBrowserTabViewModel.BuildVirtualHostUrl(filePath, preferredRootFolder, out var hostName, out var mappedFolder);
-        if (BrowserWebView.CoreWebView2 is { } core)
+        var primaryFileDir = Path.GetDirectoryName(Path.GetFullPath(filePath));
+        _mappedHosts[hostName] = new VirtualHostMapping(mappedFolder, primaryFileDir);
+
+        if (BrowserWebView.CoreWebView2 is { } core && _registeredFilterHosts.Add(hostName))
         {
-            if (!_mappedHosts.TryGetValue(hostName, out var existingFolder) ||
-                !string.Equals(existingFolder, mappedFolder, StringComparison.OrdinalIgnoreCase))
-            {
-                core.SetVirtualHostNameToFolderMapping(
-                    hostName,
-                    mappedFolder,
-                    CoreWebView2HostResourceAccessKind.Allow);
-                _mappedHosts[hostName] = mappedFolder;
-            }
+            core.AddWebResourceRequestedFilter($"https://{hostName}/*", CoreWebView2WebResourceContext.All);
         }
 
         return url;
+    }
+
+    private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        if (_isDisposed || BrowserWebView.CoreWebView2 is not { } core)
+        {
+            return;
+        }
+
+        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) ||
+            !_mappedHosts.TryGetValue(uri.Host, out var mapping))
+        {
+            return;
+        }
+
+        var resolvedPath = WebBrowserTabViewModel.ResolveVirtualHostFilePath(
+            mapping.MappedRoot,
+            mapping.PrimaryFileDir,
+            uri.AbsolutePath);
+
+        if (resolvedPath is null)
+        {
+            var notFoundBytes = Encoding.UTF8.GetBytes("404 Not Found");
+            e.Response = core.Environment.CreateWebResourceResponse(
+                new MemoryStream(notFoundBytes),
+                404,
+                "Not Found",
+                "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store");
+            return;
+        }
+
+        var contentType = WebBrowserTabViewModel.GetMimeType(resolvedPath);
+
+        // Serve live unsaved edits for the currently active HTML/SVG document directly on its virtual-host origin.
+        if (_boundVm is { IsLocalFile: true, IsDirty: true, FilePath: not null } dirtyVm &&
+            WorkspacePath.IsSame(dirtyVm.FilePath, resolvedPath))
+        {
+            var dirtyBytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(dirtyVm.SourceContent ?? string.Empty);
+            e.Response = core.Environment.CreateWebResourceResponse(
+                new MemoryStream(dirtyBytes),
+                200,
+                "OK",
+                $"Content-Type: {contentType}\r\nContent-Length: {dirtyBytes.Length}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *");
+            return;
+        }
+
+        try
+        {
+            if (WebBrowserTabViewModel.IsTextMimeType(contentType))
+            {
+                var rawBytes = ReadFileBytesShared(resolvedPath);
+                var isHtml = contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase);
+                var utf8Bytes = WebBrowserTabViewModel.NormalizeTextBytesToUtf8(rawBytes, isHtmlHint: isHtml);
+                e.Response = core.Environment.CreateWebResourceResponse(
+                    new MemoryStream(utf8Bytes),
+                    200,
+                    "OK",
+                    $"Content-Type: {contentType}\r\nContent-Length: {utf8Bytes.Length}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *");
+                return;
+            }
+
+            var fileInfo = new FileInfo(resolvedPath);
+            Stream bodyStream = fileInfo.Length <= MaxInMemoryAssetBytes
+                ? new MemoryStream(ReadFileBytesShared(resolvedPath))
+                : new FileStream(resolvedPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+            e.Response = core.Environment.CreateWebResourceResponse(
+                bodyStream,
+                200,
+                "OK",
+                $"Content-Type: {contentType}\r\nContent-Length: {fileInfo.Length}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            var errBytes = Encoding.UTF8.GetBytes($"파일을 읽을 수 없습니다: {ex.Message}");
+            e.Response = core.Environment.CreateWebResourceResponse(
+                new MemoryStream(errBytes),
+                500,
+                "Internal Server Error",
+                "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store");
+        }
+    }
+
+    private static byte[] ReadFileBytesShared(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var ms = new MemoryStream(stream.CanSeek ? (int)Math.Min(stream.Length, int.MaxValue) : 0);
+        stream.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    private void UpdateWebViewBackgroundColor()
+    {
+        if (_boundVm is null || _isShowingStartPage)
+        {
+            BrowserWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
+            return;
+        }
+
+        // Standard HTML/web documents expect a white canvas when they do not declare an explicit background color.
+        BrowserWebView.DefaultBackgroundColor = _boundVm.ContentKind is WebBrowserContentKind.Html or WebBrowserContentKind.Web
+            ? System.Drawing.Color.White
+            : GetCurrentCanvasColor();
     }
 
     private void NavigateToStartPage()
@@ -614,6 +769,7 @@ public partial class WebBrowserTabView : UserControl
         }
 
         _isShowingStartPage = true;
+        UpdateWebViewBackgroundColor();
         BrowserWebView.NavigateToString(BuildStartPageHtml(CurrentTheme()));
     }
 

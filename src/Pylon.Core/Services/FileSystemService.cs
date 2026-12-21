@@ -116,7 +116,10 @@ public sealed class FileSystemService : IFileSystemService
                 ReadOnlyReason: "바이너리 파일은 원본 보호를 위해 읽기 전용으로 열립니다.");
         }
 
-        var text = await File.ReadAllTextAsync(node.FullPath, cancellationToken);
+        var bytes = await File.ReadAllBytesAsync(node.FullPath, cancellationToken);
+        var isHtml = string.Equals(node.Extension, ".html", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(node.Extension, ".htm", StringComparison.OrdinalIgnoreCase);
+        var text = Pylon.Core.ViewModels.Features.Workspace.WebBrowserTabViewModel.DecodeTextBytesToString(bytes, isHtmlHint: isHtml);
         return new FileReadResult(text, IsReadOnly: false, ReadOnlyReason: null);
     }
 
@@ -131,6 +134,11 @@ public sealed class FileSystemService : IFileSystemService
             bufferSize: BinaryProbeByteCount,
             useAsync: true);
         var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken);
+        if (Pylon.Core.ViewModels.Features.Workspace.WebBrowserTabViewModel.HasUtf16OrUtf32Bom(buffer.AsSpan(0, bytesRead)))
+        {
+            return false;
+        }
+
         for (var i = 0; i < bytesRead; i++)
         {
             if (buffer[i] == 0)

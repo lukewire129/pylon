@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -21,6 +22,9 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
 {
     private static readonly Regex HeadTagRegex = new(@"<head\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex BaseTagRegex = new(@"<base\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex HtmlCharsetRegex = new(@"charset\s*=\s*[""']?\s*([a-zA-Z0-9_\-]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly IFileSystemService? _fileSystem;
     private readonly string _baseTitle;
@@ -95,6 +99,13 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
     public event EventHandler<string>? OpenExternalRequested;
     public event EventHandler? SourcePreviewUpdated;
     public event EventHandler<string>? FileSaved;
+    public event EventHandler? Closed;
+
+    public override void OnClosed()
+    {
+        Closed?.Invoke(this, EventArgs.Empty);
+        base.OnClosed();
+    }
 
     /// <summary>Creates a standalone built-in browser tab for web URLs (or start page when initialUrl is empty).</summary>
     public WebBrowserTabViewModel(
@@ -315,6 +326,320 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
 
         return baseTag + html;
     }
+
+    public static string GetMimeType(string filePathOrExtension)
+    {
+        var ext = filePathOrExtension.StartsWith('.')
+            ? filePathOrExtension.Trim().ToLowerInvariant()
+            : Path.GetExtension(filePathOrExtension).ToLowerInvariant();
+
+        return ext switch
+        {
+            ".html" or ".htm" => "text/html; charset=utf-8",
+            ".css" => "text/css; charset=utf-8",
+            ".js" or ".mjs" or ".cjs" => "text/javascript; charset=utf-8",
+            ".svg" => "image/svg+xml; charset=utf-8",
+            ".json" or ".map" => "application/json; charset=utf-8",
+            ".xml" => "application/xml; charset=utf-8",
+            ".txt" or ".md" or ".csv" or ".log" => "text/plain; charset=utf-8",
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            ".bmp" => "image/bmp",
+            ".ico" => "image/x-icon",
+            ".avif" => "image/avif",
+            ".pdf" => "application/pdf",
+            ".woff2" => "font/woff2",
+            ".woff" => "font/woff",
+            ".ttf" => "font/ttf",
+            ".otf" => "font/otf",
+            ".wasm" => "application/wasm",
+            ".mp4" => "video/mp4",
+            ".webm" => "video/webm",
+            ".mp3" => "audio/mpeg",
+            ".wav" => "audio/wav",
+            ".ogg" => "audio/ogg",
+            _ => "application/octet-stream"
+        };
+    }
+
+    public static bool IsTextMimeType(string contentType) =>
+        contentType.Contains("charset=utf-8", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Resolves a virtual-host request path against <paramref name="mappedRoot"/> first, then falls back to
+    /// <paramref name="primaryFileDir"/> so root-relative assets (e.g. <c>/assets/app.js</c>) inside subfolders
+    /// like <c>dist/index.html</c> or <c>docs/report.html</c> still load cleanly.
+    /// </summary>
+    public static string? ResolveVirtualHostFilePath(string mappedRoot, string? primaryFileDir, string urlPath)
+    {
+        if (string.IsNullOrWhiteSpace(mappedRoot))
+        {
+            return null;
+        }
+
+        var rawSegments = (urlPath ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var decodedSegments = new List<string>(rawSegments.Length);
+        foreach (var raw in rawSegments)
+        {
+            string segment;
+            try
+            {
+                segment = Uri.UnescapeDataString(raw);
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (segment.Length == 0 || segment == "." || segment == ".." ||
+                segment.Contains('\\', StringComparison.Ordinal) ||
+                segment.Contains('/', StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            decodedSegments.Add(segment);
+        }
+
+        if (TryResolveUnderRoot(mappedRoot, decodedSegments) is { } primaryMatch)
+        {
+            return primaryMatch;
+        }
+
+        if (!string.IsNullOrWhiteSpace(primaryFileDir) &&
+            !WorkspacePath.IsSame(mappedRoot, primaryFileDir) &&
+            TryResolveUnderRoot(primaryFileDir, decodedSegments) is { } fallbackMatch)
+        {
+            return fallbackMatch;
+        }
+
+        return null;
+    }
+
+    private static string? TryResolveUnderRoot(string rootFolder, IReadOnlyList<string> segments)
+    {
+        try
+        {
+            var normalizedRoot = Path.GetFullPath(rootFolder)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var combined = segments.Count == 0
+                ? normalizedRoot
+                : Path.GetFullPath(Path.Combine([normalizedRoot, .. segments]));
+
+            if (!string.Equals(combined, normalizedRoot, StringComparison.OrdinalIgnoreCase) &&
+                !combined.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            if (File.Exists(combined))
+            {
+                return combined;
+            }
+
+            if (Directory.Exists(combined))
+            {
+                var indexHtml = Path.Combine(combined, "index.html");
+                if (File.Exists(indexHtml))
+                {
+                    return indexHtml;
+                }
+
+                var indexHtm = Path.Combine(combined, "index.htm");
+                if (File.Exists(indexHtm))
+                {
+                    return indexHtm;
+                }
+            }
+        }
+        catch
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    public static bool HasUtf16OrUtf32Bom(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length >= 4)
+        {
+            // UTF-32 LE (FF FE 00 00) or UTF-32 BE (00 00 FE FF)
+            if ((bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0x00 && bytes[3] == 0x00) ||
+                (bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0xFE && bytes[3] == 0xFF))
+            {
+                return true;
+            }
+        }
+
+        if (bytes.Length >= 2)
+        {
+            // UTF-16 LE (FF FE) or UTF-16 BE (FE FF)
+            if ((bytes[0] == 0xFF && bytes[1] == 0xFE) ||
+                (bytes[0] == 0xFE && bytes[1] == 0xFF))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Decodes raw text file bytes (UTF-8, UTF-8 BOM, UTF-16/UTF-32 BOM, or legacy ANSI/CP949/EUC-KR)
+    /// into a .NET string without mojibake.
+    /// </summary>
+    public static string DecodeTextBytesToString(byte[] bytes, bool isHtmlHint = false)
+    {
+        if (bytes.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            return Utf8NoBom.GetString(bytes, 3, bytes.Length - 3);
+        }
+
+        if (bytes.Length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0x00 && bytes[3] == 0x00)
+        {
+            return Encoding.UTF32.GetString(bytes, 4, bytes.Length - 4);
+        }
+
+        if (bytes.Length >= 4 && bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0xFE && bytes[3] == 0xFF)
+        {
+            return new UTF32Encoding(bigEndian: true, byteOrderMark: false).GetString(bytes, 4, bytes.Length - 4);
+        }
+
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+        {
+            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+        }
+
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+        {
+            return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+        }
+
+        try
+        {
+            return StrictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            // Non-UTF-8 file (e.g., CP949/EUC-KR on Korean Windows).
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            var codePage = isHtmlHint ? DetectHtmlCodePage(bytes) : 0u;
+            if (TryDecodeWindowsCodePage(bytes, codePage, out var decoded))
+            {
+                return decoded;
+            }
+
+            if (codePage != 0 && TryDecodeWindowsCodePage(bytes, 0u, out var acpDecoded))
+            {
+                return acpDecoded;
+            }
+        }
+
+        return Encoding.Latin1.GetString(bytes);
+    }
+
+    /// <summary>
+    /// Converts a local text web asset (.html/.css/.js/.svg) to UTF-8 bytes so WebView2 always renders it
+    /// cleanly with <c>charset=utf-8</c>, even when the file lacks a meta charset tag or uses CP949/UTF-16.
+    /// </summary>
+    public static byte[] NormalizeTextBytesToUtf8(byte[] bytes, bool isHtmlHint = false)
+    {
+        if (bytes.Length == 0)
+        {
+            return bytes;
+        }
+
+        // Fast path: already valid UTF-8 without BOM.
+        if (!(bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) &&
+            !HasUtf16OrUtf32Bom(bytes))
+        {
+            try
+            {
+                _ = StrictUtf8.GetCharCount(bytes);
+                return bytes;
+            }
+            catch (DecoderFallbackException)
+            {
+                // Fall through to decode and re-encode as UTF-8.
+            }
+        }
+
+        var text = DecodeTextBytesToString(bytes, isHtmlHint);
+        return Utf8NoBom.GetBytes(text);
+    }
+
+    private static uint DetectHtmlCodePage(byte[] bytes)
+    {
+        var headLen = Math.Min(bytes.Length, 4096);
+        var asciiHead = Encoding.Latin1.GetString(bytes, 0, headLen);
+        var match = HtmlCharsetRegex.Match(asciiHead);
+        if (!match.Success)
+        {
+            return 0u;
+        }
+
+        return match.Groups[1].Value.Trim().ToLowerInvariant() switch
+        {
+            "euc-kr" or "ks_c_5601-1987" or "ks_c_5601" or "cp949" or "ms949" or "x-windows-949" or "korean" => 949u,
+            "shift_jis" or "shift-jis" or "sjis" or "cp932" or "windows-31j" => 932u,
+            "gbk" or "gb2312" or "gb18030" or "cp936" => 936u,
+            "big5" or "cp950" => 950u,
+            "windows-1252" or "iso-8859-1" or "latin1" => 1252u,
+            _ => 0u
+        };
+    }
+
+    private static bool TryDecodeWindowsCodePage(byte[] bytes, uint codePage, out string text)
+    {
+        text = string.Empty;
+        if (bytes.Length == 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            var charCount = MultiByteToWideChar(codePage, 0, bytes, bytes.Length, null, 0);
+            if (charCount <= 0)
+            {
+                return false;
+            }
+
+            var chars = new char[charCount];
+            var written = MultiByteToWideChar(codePage, 0, bytes, bytes.Length, chars, chars.Length);
+            if (written <= 0)
+            {
+                return false;
+            }
+
+            text = new string(chars, 0, written);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int MultiByteToWideChar(
+        uint codePage,
+        uint dwFlags,
+        byte[] lpMultiByteStr,
+        int cbMultiByte,
+        [Out] char[]? lpWideCharStr,
+        int cchWideChar);
 
     private static string BuildTitleForUrl(string? url)
     {
