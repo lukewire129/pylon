@@ -639,15 +639,17 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Shows the 4-week execution history of one bot automation as a card (one per bot+automation,
-    /// with tiling and split support), refreshing its data.
+    /// Shows the 4-week execution history of one bot automation inside its own dedicated area
+    /// (switching the workspace view like a worktree rather than adding a tile to the bot's terminal area),
+    /// refreshing its data.
     /// </summary>
     public DocumentWorkspaceTabViewModel OpenOrFocusAutomationHistory(
         string botFolder,
         string automationName,
         string? projectId,
         string projectName,
-        Func<AutomationHistoryTabViewModel> create)
+        Func<AutomationHistoryTabViewModel> create,
+        string? areaScope = null)
     {
         var cardKey = $"automation-history-card:{AutomationHistoryTabViewModel.KeyFor(botFolder, automationName)}";
         if (FindTab<DocumentWorkspaceTabViewModel>(cardKey) is { } existing)
@@ -664,8 +666,13 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
 
         var history = create();
         var effectiveProjectId = string.IsNullOrWhiteSpace(projectId) ? ActiveProjectId : projectId.Trim();
+        var effectiveArea = string.IsNullOrWhiteSpace(areaScope)
+            ? AutomationHistoryTabViewModel.AreaScopeFor(automationName)
+            : areaScope.Trim();
         history.ProjectId = effectiveProjectId;
+        history.AssignArea(effectiveArea);
         var container = new DocumentWorkspaceTabViewModel(cardKey, projectName, effectiveProjectId, history);
+        container.AssignArea(effectiveArea);
         WireDocumentWorkspace(container);
         Tabs.Add(container);
         ActiveTab = container;

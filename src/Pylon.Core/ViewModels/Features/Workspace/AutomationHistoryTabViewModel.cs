@@ -94,8 +94,17 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
 
     public bool HasSelectedDay => SelectedDay is not null;
 
+    public const string AreaScopePrefix = "automation:";
+
     public static string KeyFor(string botFolder, string automationName) =>
         $"automation-history:{WorkspacePath.Normalize(botFolder).ToLowerInvariant()}|{automationName.ToLowerInvariant()}";
+
+    public static string AreaScopeFor(string automationName) =>
+        $"{AreaScopePrefix}{automationName.Trim().ToLowerInvariant()}";
+
+    public static bool IsAutomationAreaScope(string? areaScope) =>
+        !string.IsNullOrWhiteSpace(areaScope) &&
+        areaScope.StartsWith(AreaScopePrefix, StringComparison.OrdinalIgnoreCase);
 
     public AutomationHistoryTabViewModel(
         ProjectModel bot,

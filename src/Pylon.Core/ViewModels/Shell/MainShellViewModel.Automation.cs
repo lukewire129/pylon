@@ -15,6 +15,7 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
     private void InitAutomations()
     {
         Sidebar.AutomationClicked += OnAutomationClicked;
+        Workspace.TabClosed += OnAutomationAreaTabClosed;
         if (_automationService is not null)
         {
             _automationService.Changed += OnAutomationsChanged;
@@ -24,9 +25,28 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
     private void DisposeAutomations()
     {
         Sidebar.AutomationClicked -= OnAutomationClicked;
+        Workspace.TabClosed -= OnAutomationAreaTabClosed;
         if (_automationService is not null)
         {
             _automationService.Changed -= OnAutomationsChanged;
+        }
+    }
+
+    private void OnAutomationAreaTabClosed(object? sender, WorkspaceTabViewModel tab)
+    {
+        if (!AutomationHistoryTabViewModel.IsAutomationAreaScope(tab.AreaWorktreeId) ||
+            string.IsNullOrWhiteSpace(tab.ProjectId))
+        {
+            return;
+        }
+
+        if (string.Equals(Workspace.ActiveProjectId, tab.ProjectId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Workspace.ActiveWorktreeId, tab.AreaWorktreeId, StringComparison.OrdinalIgnoreCase) &&
+            Workspace.PrimaryTabs.Count == 0 &&
+            Workspace.SplitTabs.Count == 0)
+        {
+            Sidebar.SelectedAutomationKey = null;
+            Workspace.SwitchProjectScope(tab.ProjectId);
         }
     }
 
@@ -53,12 +73,14 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
             return;
         }
 
+        var automationArea = AutomationHistoryTabViewModel.AreaScopeFor(item.Name);
+
         ++_workspaceSelectRequest;
         Sidebar.SelectedBotId = null;
         Sidebar.SelectedProjectId = item.Bot.Id;
         Sidebar.SelectedWorktreeId = null;
         Sidebar.SelectedAutomationKey = item.Key;
-        Workspace.SwitchProjectScope(item.Bot.Id);
+        Workspace.SwitchProjectScope(item.Bot.Id, automationArea);
         LastViewStore.Write(item.Bot.Id, null, "app");
         _ = Inspector.LoadProjectAsync(item.Bot);
 
@@ -76,16 +98,23 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
                 openEditor: (bot, info) => OpenAutomationEditor?.Invoke(bot, info),
                 openLogFile: path => _ = OpenAutomationRunLogAsync(item.Bot, path),
                 openFolder: OpenAutomationRunsFolder,
-                onMigrated: (targetBot, movedName) => OnAutomationMigrated(oldCardKey, targetBot, movedName)));
+                onMigrated: (targetBot, movedName) => OnAutomationMigrated(oldCardKey, item.Bot.Id, automationArea, targetBot, movedName)),
+            areaScope: automationArea);
 
         StatusMessage = $"자동화 실행 이력: {item.Bot.Name} · {item.Name}";
     }
 
-    private void OnAutomationMigrated(string oldCardKey, ProjectModel targetBot, string automationName)
+    private void OnAutomationMigrated(string oldCardKey, string oldBotId, string oldAreaScope, ProjectModel targetBot, string automationName)
     {
         _dispatcher.Invoke(() =>
         {
-            if (Workspace.Tabs.FirstOrDefault(t => string.Equals(t.TabKey, oldCardKey, StringComparison.OrdinalIgnoreCase)) is { } oldTab)
+            var oldAreaTabs = Workspace.Tabs
+                .Where(t =>
+                    string.Equals(t.TabKey, oldCardKey, StringComparison.OrdinalIgnoreCase) ||
+                    (string.Equals(t.ProjectId, oldBotId, StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(t.AreaWorktreeId, oldAreaScope, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            foreach (var oldTab in oldAreaTabs)
             {
                 Workspace.CloseTab(oldTab);
             }

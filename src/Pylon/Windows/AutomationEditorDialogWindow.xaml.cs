@@ -92,7 +92,10 @@ public partial class AutomationEditorDialogWindow : Window
             }
 
             var currentName = _selectedInfo?.Definition.Name;
-            RefreshList(selectName: currentName, preserveCreateMode: currentName is null);
+            RefreshList(
+                selectName: currentName,
+                preserveCreateMode: currentName is null,
+                reloadEditorForm: !HasUnsavedFormEdits());
             if (currentName is not null && _selectedInfo is not null)
             {
                 UpdateExistingActions(_selectedInfo);
@@ -100,7 +103,7 @@ public partial class AutomationEditorDialogWindow : Window
         });
     }
 
-    private void RefreshList(string? selectName, bool preserveCreateMode)
+    private void RefreshList(string? selectName, bool preserveCreateMode, bool reloadEditorForm = true)
     {
         IReadOnlyList<AutomationInfo> items;
         try
@@ -126,7 +129,15 @@ public partial class AutomationEditorDialogWindow : Window
                 AutomationListBox.SelectedItem = match;
                 if (match is not null)
                 {
-                    LoadIntoEditor(match.Info);
+                    if (reloadEditorForm)
+                    {
+                        LoadIntoEditor(match.Info);
+                    }
+                    else
+                    {
+                        _selectedInfo = match.Info;
+                        UpdateExistingActions(match.Info);
+                    }
                 }
                 else
                 {
@@ -142,6 +153,80 @@ public partial class AutomationEditorDialogWindow : Window
         {
             _suppressSelectionChange = false;
         }
+    }
+
+    private bool HasUnsavedFormEdits()
+    {
+        if (_selectedInfo is not { Definition.IsValid: true } info)
+        {
+            return !string.IsNullOrWhiteSpace(NameTextBox.Text) || !string.IsNullOrWhiteSpace(PromptTextBox.Text);
+        }
+
+        var draft = AutomationDraft.From(info.Definition);
+        if (!string.Equals(NameTextBox.Text.Trim(), draft.Name, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var currentPrompt = PromptTextBox.Text.Replace("\r\n", "\n").Trim();
+        var savedPrompt = draft.Prompt.Replace("\r\n", "\n").Trim();
+        if (!string.Equals(currentPrompt, savedPrompt, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var selectedPermission = PermissionCombo.SelectedIndex switch
+        {
+            0 => AutomationPermission.Read,
+            2 => AutomationPermission.Full,
+            _ => AutomationPermission.Edit
+        };
+        if (selectedPermission != draft.Permission)
+        {
+            return true;
+        }
+
+        var selectedWorkspace = (WorkspaceCombo.SelectedItem as WorkspaceChoice)?.Path;
+        var sameWorkspace = (selectedWorkspace is null && draft.Workspace is null) ||
+                            (selectedWorkspace is not null && draft.Workspace is not null &&
+                             WorkspacePath.IsSame(selectedWorkspace, draft.Workspace));
+        if (!sameWorkspace)
+        {
+            return true;
+        }
+
+        if (selectedWorkspace is null)
+        {
+            var savedTimeoutText = ((int)draft.Timeout.TotalMinutes).ToString(CultureInfo.InvariantCulture);
+            if (!string.Equals(TimeoutTextBox.Text.Trim(), savedTimeoutText, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        if ((SwitchOnCheck.IsChecked == true) != info.IsApproved)
+        {
+            return true;
+        }
+
+        var currentScheduleText = BuildCurrentScheduleText();
+        return !string.Equals(currentScheduleText, draft.Schedule.ToText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string? BuildCurrentScheduleText()
+    {
+        var time = TimeTextBox.Text.Trim();
+        return ScheduleKindCombo.SelectedIndex switch
+        {
+            1 when int.TryParse(IntervalTextBox.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var amount) && amount > 0
+                => $"every {amount}{(IntervalUnitCombo.SelectedIndex == 1 ? "h" : "m")}",
+            1 => null,
+            2 => $"daily {time}",
+            3 => $"weekdays {time}",
+            4 => $"weekends {time}",
+            5 => $"{string.Join(",", DayOrder.Where((_, i) => _dayChecks[i].IsChecked == true).Select(d => d.ToString()[..3].ToLowerInvariant()))} {time}",
+            _ => "manual"
+        };
     }
 
     private void PopulateWorkspaces(string? selectedWorkspacePath)
@@ -372,19 +457,45 @@ public partial class AutomationEditorDialogWindow : Window
                 var item = new MenuItem { Header = $"'{dest.Name}'(으)로 이관…" };
                 item.Click += (_, _) =>
                 {
-                    if (System.Windows.MessageBox.Show(
+                    var definitionToMove = info.Definition;
+                    if (HasUnsavedFormEdits())
+                    {
+                        var saveChoice = System.Windows.MessageBox.Show(
                             this,
-                            $"자동화 '{info.Definition.Name}'과(와) 실행 이력을 '{dest.Name}' 낙서장으로 이관할까요?",
+                            $"저장하지 않은 변경 사항이 있습니다.\n\n변경 사항을 먼저 저장한 뒤 '{dest.Name}' 낙서장으로 이관할까요?\n('아니오'를 누르면 저장된 기존 설정 그대로 이관합니다.)",
                             "자동화 이관",
-                            MessageBoxButton.YesNo,
+                            MessageBoxButton.YesNoCancel,
                             MessageBoxImage.Question,
-                            MessageBoxResult.No) != MessageBoxResult.Yes)
+                            MessageBoxResult.Yes);
+                        if (saveChoice == MessageBoxResult.Cancel)
+                        {
+                            return;
+                        }
+
+                        if (saveChoice == MessageBoxResult.Yes)
+                        {
+                            var savedBeforeMove = TrySaveCurrentForm(showSuccessFeedback: false);
+                            if (savedBeforeMove is null)
+                            {
+                                return;
+                            }
+
+                            definitionToMove = savedBeforeMove;
+                        }
+                    }
+                    else if (System.Windows.MessageBox.Show(
+                                 this,
+                                 $"자동화 '{definitionToMove.Name}'과(와) 실행 이력을 '{dest.Name}' 낙서장으로 이관할까요?",
+                                 "자동화 이관",
+                                 MessageBoxButton.YesNo,
+                                 MessageBoxImage.Question,
+                                 MessageBoxResult.No) != MessageBoxResult.Yes)
                     {
                         return;
                     }
 
                     ClearMessages();
-                    var (_, error) = _automations.Move(_bot, info.Definition, dest);
+                    var (_, error) = _automations.Move(_bot, definitionToMove, dest);
                     if (error is not null)
                     {
                         ShowError(error);
@@ -392,9 +503,18 @@ public partial class AutomationEditorDialogWindow : Window
                     }
 
                     _anyChange = true;
-                    RefreshList(selectName: null, preserveCreateMode: true);
-                    EnterCreateMode(focusName: false);
-                    ShowFeedback($"'{info.Definition.Name}' 자동화를 '{dest.Name}' 낙서장으로 이관했습니다.");
+                    var remaining = _automations.List(_bot.RootPath);
+                    if (remaining.Count > 0)
+                    {
+                        RefreshList(selectName: remaining[0].Definition.Name, preserveCreateMode: false);
+                    }
+                    else
+                    {
+                        RefreshList(selectName: null, preserveCreateMode: true);
+                        EnterCreateMode(focusName: false);
+                    }
+
+                    ShowFeedback($"'{definitionToMove.Name}' 자동화를 '{dest.Name}' 낙서장으로 이관했습니다. (설정·승인·실행 이력 유지)");
                 };
                 menu.Items.Add(item);
             }
@@ -600,10 +720,15 @@ public partial class AutomationEditorDialogWindow : Window
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
+        TrySaveCurrentForm(showSuccessFeedback: true);
+    }
+
+    private AutomationDefinition? TrySaveCurrentForm(bool showSuccessFeedback)
+    {
         ClearMessages();
         if (ReadSchedule() is not { } schedule)
         {
-            return;
+            return null;
         }
 
         var workspace = (WorkspaceCombo.SelectedItem as WorkspaceChoice)?.Path;
@@ -613,7 +738,7 @@ public partial class AutomationEditorDialogWindow : Window
             if (!int.TryParse(TimeoutTextBox.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes))
             {
                 ShowError("제한 시간은 분 단위 숫자로 적어 주세요.");
-                return;
+                return null;
             }
 
             timeout = TimeSpan.FromMinutes(minutes);
@@ -630,7 +755,7 @@ public partial class AutomationEditorDialogWindow : Window
                 "전체 허용은 확인 없이 모든 작업(명령 실행, 폴더 밖 파일 수정 포함)을 하게 둡니다. 이대로 저장할까요?",
                 "전체 허용", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
         {
-            return;
+            return null;
         }
 
         var draft = new AutomationDraft(NameTextBox.Text.Trim(), schedule, permission, timeout, workspace, PromptTextBox.Text);
@@ -638,12 +763,17 @@ public partial class AutomationEditorDialogWindow : Window
         if (error is not null || saved is null)
         {
             ShowError(error ?? "자동화를 저장하지 못했습니다.");
-            return;
+            return null;
         }
 
         _anyChange = true;
         RefreshList(selectName: saved.Name, preserveCreateMode: false);
-        ShowFeedback($"'{saved.Name}' 자동화를 저장했습니다.");
+        if (showSuccessFeedback)
+        {
+            ShowFeedback($"'{saved.Name}' 자동화를 저장했습니다.");
+        }
+
+        return saved;
     }
 
     private void ClearMessages()

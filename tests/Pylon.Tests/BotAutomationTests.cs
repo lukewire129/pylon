@@ -813,4 +813,94 @@ public sealed class BotAutomationTests : IDisposable
         var skippedTo = f.Service.SkipNext(initial.Definition);
         Assert.Equal(Local(2026, 12, 23, 9, 0), skippedTo);
     }
+
+    [Fact]
+    public async Task Move_PreservesApprovalAndDeferral_AndTickDoesNotReaskOrReset()
+    {
+        var f = await CreateAsync();
+        f.Now = Local(2026, 12, 21, 8, 0);
+        Assert.True(AutomationSchedule.TryParse("daily 09:00", out var daily, out _));
+
+        var targetDir = ScratchFolder.Create(Path.Combine(_root, "scratch"), f.Now.AddMinutes(1));
+        ScratchFolder.Pin(targetDir, "대상봇");
+        var targetBot = await ScratchWorkspace.RegisterAsync(f.State, targetDir);
+
+        f.Service.Save(f.Bot, new AutomationDraft("morning-brief", daily, AutomationPermission.Full, TimeSpan.FromMinutes(25), null, "아침 요약"), null, switchOn: true);
+        var original = Assert.Single(f.Service.List(f.Bot.RootPath));
+        f.Service.DeferToday(original.Definition);
+        var deferredOriginal = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.True(deferredOriginal.IsDeferred);
+        Assert.Equal(Local(2026, 12, 22, 9, 0), deferredOriginal.NextRunAt);
+
+        var (moved, err) = f.Service.Move(f.Bot, deferredOriginal.Definition, targetBot);
+        Assert.Null(err);
+        Assert.NotNull(moved);
+
+        var migrated = Assert.Single(f.Service.List(targetBot.RootPath));
+        Assert.True(migrated.IsApproved);
+        Assert.True(migrated.IsDeferred);
+        Assert.Equal(Local(2026, 12, 22, 9, 0), migrated.NextRunAt);
+        Assert.Equal(AutomationPermission.Full, migrated.Definition.Permission);
+        Assert.Equal(TimeSpan.FromMinutes(25), migrated.Definition.Timeout);
+        Assert.Equal("daily 09:00", migrated.Definition.Schedule.ToText());
+
+        // Subsequent TickAsync at 09:30 today neither re-asks approval nor runs (deferral preserved).
+        f.Now = Local(2026, 12, 21, 9, 30);
+        await f.Service.TickAsync();
+        Assert.Empty(f.Asked);
+        Assert.Empty(f.Runner.Runs);
+    }
+
+    [Fact]
+    public async Task SidebarAutomationClick_SwitchesToDedicatedArea_AndClosingReturnsToParentBot()
+    {
+        var f = await CreateAsync();
+        f.Now = Local(2026, 12, 20, 9, 0);
+        f.Service.Save(f.Bot, Draft("alpha"), previousName: null, switchOn: true);
+        f.Service.Save(f.Bot, Draft("beta"), previousName: null, switchOn: true);
+
+        var git = new FakeGitService();
+        var dispatcher = new ImmediateUiDispatcher();
+        var api = new FakeLocalApiInfo();
+        var sidebar = new LeftSidebarViewModel(f.State, new FakeFolderPickerService(), new BotHarnessService(Path.Combine(_root, "bots")), git, f.Service);
+        var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), api, new FileSystemService());
+        var inspector = new RightInspectorViewModel(f.State, git, new FileSystemService(), new DiffService());
+        var shell = new MainShellViewModel(
+            f.State, api, dispatcher, sidebar, workspace, inspector,
+            gitService: git, automationService: f.Service);
+
+        sidebar.RefreshForScope(null);
+        var pad = Assert.Single(sidebar.ScratchPads);
+        Assert.Equal(2, pad.AutomationItems.Count);
+        var alpha = pad.AutomationItems.Single(a => a.Name == "alpha");
+        var beta = pad.AutomationItems.Single(a => a.Name == "beta");
+
+        // Open a terminal in the parent bot's main area (worktreeId = null).
+        workspace.SwitchProjectScope(f.Bot.Id);
+        workspace.OpenOrFocusPowerShell(f.Bot.RootPath, f.Bot.Name, projectId: f.Bot.Id);
+        Assert.Single(workspace.PrimaryTabs);
+
+        // Clicking 'alpha' switches to its dedicated area (1 tab visible, not added beside the bot's terminal).
+        sidebar.SelectAutomationCommand.Execute(alpha);
+        Assert.Equal(f.Bot.Id, workspace.ActiveProjectId);
+        Assert.Equal(AutomationHistoryTabViewModel.AreaScopeFor("alpha"), workspace.ActiveWorktreeId);
+        var alphaCard = Assert.IsType<DocumentWorkspaceTabViewModel>(Assert.Single(workspace.PrimaryTabs));
+        Assert.Equal("alpha", Assert.IsType<AutomationHistoryTabViewModel>(alphaCard.Document).AutomationName);
+
+        // Clicking 'beta' switches directly to 'beta's own area (still 1 tab visible).
+        sidebar.SelectAutomationCommand.Execute(beta);
+        Assert.Equal(AutomationHistoryTabViewModel.AreaScopeFor("beta"), workspace.ActiveWorktreeId);
+        var betaCard = Assert.IsType<DocumentWorkspaceTabViewModel>(Assert.Single(workspace.PrimaryTabs));
+        Assert.Equal("beta", Assert.IsType<AutomationHistoryTabViewModel>(betaCard.Document).AutomationName);
+
+        // Closing the active automation history card returns cleanly to the parent bot's main area.
+        workspace.CloseTab(betaCard);
+        Assert.Equal(f.Bot.Id, workspace.ActiveProjectId);
+        Assert.Null(workspace.ActiveWorktreeId);
+        Assert.Null(sidebar.SelectedAutomationKey);
+        Assert.Single(workspace.PrimaryTabs);
+        Assert.IsType<TerminalTabViewModel>(workspace.PrimaryTabs[0]);
+
+        shell.Shutdown();
+    }
 }

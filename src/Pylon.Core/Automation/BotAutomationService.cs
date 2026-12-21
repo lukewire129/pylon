@@ -114,6 +114,7 @@ public sealed class BotAutomationService
     private readonly Func<DateTimeOffset> _now;
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
     private readonly HashSet<string> _running = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _moving = new(StringComparer.Ordinal);
     private int _ticking;
 
     public BotAutomationService(
@@ -219,52 +220,85 @@ public sealed class BotAutomationService
             return (null, $"'{targetBot.Name}'은(는) 고정된 낙서장이 아닙니다. 먼저 고정한 뒤 이관해 주세요.");
         }
 
-        lock (_running)
-        {
-            if (_running.Contains(definition.Key))
-            {
-                return (null, "실행 중인 자동화는 이관할 수 없습니다. 실행이 끝난 뒤 다시 시도해 주세요.");
-            }
-        }
-
-        if (!File.Exists(definition.FilePath))
-        {
-            return (null, $"자동화 파일을 찾을 수 없습니다: {definition.Name}");
-        }
-
         var targetFolder = AutomationFiles.FolderOf(targetBot.RootPath);
         var targetFile = Path.Combine(targetFolder, definition.Name + ".md");
-        if (File.Exists(targetFile))
+        var targetKey = $"{WorkspacePath.Normalize(targetBot.RootPath).ToLowerInvariant()}|{definition.Name.ToLowerInvariant()}";
+
+        lock (_running)
         {
-            return (null, $"'{targetBot.Name}' 낙서장에 '{definition.Name}' 자동화가 이미 있습니다.");
+            if (_running.Contains(definition.Key) || _moving.Contains(definition.Key) || _moving.Contains(targetKey))
+            {
+                return (null, "실행 중이거나 이관 중인 자동화는 이관할 수 없습니다. 끝난 뒤 다시 시도해 주세요.");
+            }
+
+            _moving.Add(definition.Key);
+            _moving.Add(targetKey);
         }
 
         try
         {
-            Directory.CreateDirectory(targetFolder);
-            File.Move(definition.FilePath, targetFile);
+            if (!File.Exists(definition.FilePath))
+            {
+                return (null, $"자동화 파일을 찾을 수 없습니다: {definition.Name}");
+            }
+
+            if (File.Exists(targetFile))
+            {
+                return (null, $"'{targetBot.Name}' 낙서장에 '{definition.Name}' 자동화가 이미 있습니다.");
+            }
+
+            string sourceText;
+            try
+            {
+                sourceText = File.ReadAllText(definition.FilePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return (null, $"자동화 파일을 읽지 못했습니다: {ex.Message}");
+            }
+
+            var moved = AutomationFiles.Parse(targetBot.RootPath, targetFile, sourceText);
+            var oldRecord = _store.Get(definition.Key);
+
+            // Persist the migrated approval/schedule/deferral state under the destination key BEFORE
+            // moving the file on disk, so a concurrent TickAsync pass can never see the moved file as
+            // unapproved and prompt/reset its approval or deferral state.
+            _store.Update(moved.Key, _ => oldRecord);
+
+            try
+            {
+                Directory.CreateDirectory(targetFolder);
+                File.Move(definition.FilePath, targetFile);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _store.Update(moved.Key, _ => new AutomationRecord());
+                return (null, $"자동화 파일을 옮기지 못했습니다: {ex.Message}");
+            }
+
+            AutomationHistoryStore.MoveHistory(sourceBot.RootPath, targetBot.RootPath, definition.Name);
+
+            var movedLastRunFile = oldRecord.LastRunFile is { Length: > 0 } oldFile
+                ? Path.Combine(AutomationHistoryStore.RunsFolder(targetBot.RootPath, definition.Name), Path.GetFileName(oldFile))
+                : null;
+            if (movedLastRunFile is not null && !File.Exists(movedLastRunFile))
+            {
+                movedLastRunFile = null;
+            }
+
+            _store.Update(moved.Key, r => r with { LastRunFile = movedLastRunFile });
+            _store.Update(definition.Key, _ => new AutomationRecord());
+            Changed?.Invoke();
+            return (moved, null);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        finally
         {
-            return (null, $"자동화 파일을 옮기지 못했습니다: {ex.Message}");
+            lock (_running)
+            {
+                _moving.Remove(definition.Key);
+                _moving.Remove(targetKey);
+            }
         }
-
-        AutomationHistoryStore.MoveHistory(sourceBot.RootPath, targetBot.RootPath, definition.Name);
-
-        var moved = AutomationFiles.Parse(targetBot.RootPath, targetFile, File.ReadAllText(targetFile));
-        var oldRecord = _store.Get(definition.Key);
-        var movedLastRunFile = oldRecord.LastRunFile is { Length: > 0 } oldFile
-            ? Path.Combine(AutomationHistoryStore.RunsFolder(targetBot.RootPath, definition.Name), Path.GetFileName(oldFile))
-            : null;
-        if (movedLastRunFile is not null && !File.Exists(movedLastRunFile))
-        {
-            movedLastRunFile = null;
-        }
-
-        _store.Update(moved.Key, _ => oldRecord with { LastRunFile = movedLastRunFile });
-        _store.Update(definition.Key, _ => new AutomationRecord());
-        Changed?.Invoke();
-        return (moved, null);
     }
 
     /// <summary>Skips remaining scheduled runs for today so the next run happens starting tomorrow (or the next matching day).</summary>
@@ -411,6 +445,14 @@ public sealed class BotAutomationService
         return scheduled;
     }
 
+    private bool IsMoving(string key)
+    {
+        lock (_running)
+        {
+            return _moving.Contains(key);
+        }
+    }
+
     /// <summary>Switches the automation on as it is written now. A later edit of the file needs a new approval.</summary>
     public void Approve(AutomationDefinition definition)
     {
@@ -456,6 +498,11 @@ public sealed class BotAutomationService
                 foreach (var definition in AutomationFiles.Scan(bot.RootPath).Where(d => d.IsValid))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (IsMoving(definition.Key))
+                    {
+                        continue;
+                    }
+
                     var record = _store.Get(definition.Key);
                     if (record.ApprovedHash != definition.Hash)
                     {
@@ -464,7 +511,22 @@ public sealed class BotAutomationService
                             continue;
                         }
 
-                        if (confirm("자동화 켜기", ApprovalMessage(bot, definition, changed: record.ApprovedHash is not null)))
+                        var accepted = confirm("자동화 켜기", ApprovalMessage(bot, definition, changed: record.ApprovedHash is not null));
+
+                        // Re-verify the file and store after the modal prompt: it may have been moved,
+                        // edited, or already approved while waiting for the user's answer.
+                        if (IsMoving(definition.Key) || !File.Exists(definition.FilePath))
+                        {
+                            continue;
+                        }
+
+                        var latestRecord = _store.Get(definition.Key);
+                        if (latestRecord.ApprovedHash == definition.Hash)
+                        {
+                            continue;
+                        }
+
+                        if (accepted)
                         {
                             Approve(definition);
                         }
