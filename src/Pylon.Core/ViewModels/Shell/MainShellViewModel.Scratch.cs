@@ -25,12 +25,10 @@ public sealed partial class MainShellViewModel
 
     public static IReadOnlyList<DefaultAgentOption> DefaultAgentOptions { get; } =
     [
-        new(string.Empty, "매번 선택", "낙서장을 열 때마다 사용할 에이전트를 고릅니다."),
-        new("claude", "Claude Code", "claude CLI로 시작합니다."),
-        new("codex", "Codex", "codex CLI로 시작합니다."),
-        new("agy", "Antigravity", "agy CLI로 시작합니다."),
-        new("grok", "Grok", "grok CLI로 시작합니다."),
-        new("shell", "일반 터미널", "에이전트 없이 빈 PowerShell로 시작합니다.")
+        new(string.Empty, "매번 선택", "낙서장을 열 때마다 사용할 Chat 에이전트를 고릅니다."),
+        new("claude", "Claude Code", "claude CLI Chat으로 시작합니다."),
+        new("agy", "Antigravity", "agy CLI Chat으로 시작합니다."),
+        new("grok", "Grok", "grok CLI Chat으로 시작합니다.")
     ];
 
     public string? DefaultAgent => _defaultAgent;
@@ -92,7 +90,6 @@ public sealed partial class MainShellViewModel
 
     private bool IsVisibleScratchAgentOption(DefaultAgentOption option) =>
         string.IsNullOrEmpty(option.Key)
-        || string.Equals(option.Key, "shell", StringComparison.OrdinalIgnoreCase)
         || IsCliInstalled(option.Key);
 
     private static string? NormalizeDefaultAgent(string? raw)
@@ -105,7 +102,7 @@ public sealed partial class MainShellViewModel
         var trimmed = raw.Trim().ToLowerInvariant();
         return trimmed switch
         {
-            "claude" or "codex" or "agy" or "grok" or "shell" => trimmed,
+            "claude" or "agy" or "grok" => trimmed,
             _ => null
         };
     }
@@ -324,9 +321,14 @@ public sealed partial class MainShellViewModel
     {
         try
         {
+            if (!IsChatOpenMode)
+            {
+                StatusMessage = "낙서장은 Chat 모드에서만 사용할 수 있습니다.";
+                return;
+            }
+
             var agent = _defaultAgent;
             if (!string.IsNullOrWhiteSpace(agent)
-                && !string.Equals(agent, "shell", StringComparison.OrdinalIgnoreCase)
                 && !IsCliInstalled(agent)
                 && PickAgentForScratch is not null)
             {
@@ -335,7 +337,12 @@ public sealed partial class MainShellViewModel
 
             if (string.IsNullOrWhiteSpace(agent))
             {
-                if (PickAgentForScratch is not null)
+                var choices = ListScratchAgentChoices();
+                if (choices.Count == 1)
+                {
+                    agent = choices[0].Key;
+                }
+                else if (PickAgentForScratch is not null && choices.Count > 1)
                 {
                     (string Agent, bool RememberAsDefault)? picked = null;
                     _dispatcher.Invoke(() => picked = PickAgentForScratch());
@@ -345,8 +352,8 @@ public sealed partial class MainShellViewModel
                     }
 
                     agent = NormalizeDefaultAgent(picked.Value.Agent)
-                        ?? ListScratchAgentChoices().FirstOrDefault()?.Key
-                        ?? "shell";
+                        ?? choices.FirstOrDefault()?.Key
+                        ?? "claude";
                     if (picked.Value.RememberAsDefault)
                     {
                         SetDefaultAgent(agent);
@@ -354,7 +361,7 @@ public sealed partial class MainShellViewModel
                 }
                 else
                 {
-                    agent = ListScratchAgentChoices().FirstOrDefault(o => IsCliInstalled(o.Key))?.Key ?? "shell";
+                    agent = choices.FirstOrDefault(o => IsCliInstalled(o.Key))?.Key ?? "claude";
                 }
             }
 

@@ -69,8 +69,9 @@
         <!-- Plugins (self-contained section; collapsed by default) -->
         <plugins:PluginSidebarSection Grid.Row="0" />
 
-        <!-- 낙서장: clean-context chats; pinned pads stay as bots, the rest are throwaway -->
-        <StackPanel Grid.Row="1">
+        <!-- 낙서장: clean-context chats (Chat mode only); pinned pads stay as bots, the rest are throwaway -->
+        <StackPanel Grid.Row="1"
+                    Visibility="{Binding IsScratchVisible, Converter={StaticResource BoolToVisibility}}">
             <Border Padding="8,6,8,2">
                 <DockPanel>
                     <Button DockPanel.Dock="Right"

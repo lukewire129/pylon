@@ -176,12 +176,12 @@ public sealed class Issue23UsageAndInstalledAgentTests : IDisposable
         Assert.DoesNotContain(shell.PluginStatuses, s => s.Target is "codex" or "agy");
 
         var scratchChoices = shell.ListScratchAgentChoices().Select(o => o.Key).ToArray();
-        Assert.Contains("claude", scratchChoices);
-        Assert.Contains("shell", scratchChoices);
+        Assert.Equal(["claude"], scratchChoices);
+        Assert.DoesNotContain("shell", scratchChoices);
         Assert.DoesNotContain("codex", scratchChoices);
         Assert.DoesNotContain("agy", scratchChoices);
         Assert.DoesNotContain("grok", scratchChoices);
-        Assert.DoesNotContain(shell.VisibleDefaultAgentOptions, o => o.Key is "codex" or "agy" or "grok");
+        Assert.DoesNotContain(shell.VisibleDefaultAgentOptions, o => o.Key is "codex" or "agy" or "grok" or "shell");
     }
 
     [Fact]
@@ -201,7 +201,7 @@ public sealed class Issue23UsageAndInstalledAgentTests : IDisposable
         Assert.Empty(shell.GlobalMcpServers);
         Assert.Empty(shell.PluginStatuses);
         Assert.False(shell.HasPluginStatuses);
-        Assert.Equal(["shell"], shell.ListScratchAgentChoices().Select(o => o.Key).ToArray());
+        Assert.Empty(shell.ListScratchAgentChoices());
         Assert.Contains("설치된 에이전트 CLI가 없어", shell.GlobalSkillsEmptyText);
     }
 

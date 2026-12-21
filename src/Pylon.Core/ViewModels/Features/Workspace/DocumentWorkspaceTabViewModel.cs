@@ -112,6 +112,11 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
         }
 
         FocusedPane = target;
+        if (target.Document is AgentChatTabViewModel focusedChat)
+        {
+            focusedChat.MarkActive();
+        }
+
         foreach (var pane in EnumeratePanes())
         {
             pane.IsPaneFocused = ReferenceEquals(pane, target);

@@ -675,9 +675,9 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         if (mode == KeyboardNavMode.Workspaces)
         {
-            // A collapsed section is skipped, like a collapsed group: its rows are not on screen to be marked.
+            // A collapsed or hidden section is skipped, like a collapsed group: its rows are not on screen to be marked.
             _workspaceNavOrder = KeyboardNavOrder.Workspaces(
-                Sidebar.IsScratchExpanded ? Sidebar.ScratchPads : [], Sidebar.GroupedProjects);
+                Sidebar.IsScratchVisible && Sidebar.IsScratchExpanded ? Sidebar.ScratchPads : [], Sidebar.GroupedProjects);
             _navIndex = _workspaceNavOrder.ToList().FindIndex(w => IsSelected(w.Project.Id, w.Worktree?.Id));
         }
         else if (mode == KeyboardNavMode.Agents)

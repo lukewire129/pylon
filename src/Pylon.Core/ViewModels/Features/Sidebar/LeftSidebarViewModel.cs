@@ -240,6 +240,9 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private bool _hasNoProjectGroups;
 
     [ObservableProperty]
+    private bool _isScratchVisible = true;
+
+    [ObservableProperty]
     private bool _isScratchExpanded = true;
 
     [ObservableProperty]

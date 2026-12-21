@@ -506,6 +506,8 @@ public sealed class ScratchTests : IDisposable
             new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()),
             gitService: git);
         shell.SetScratchRoot(ScratchRoot);
+        shell.SetAgentOpenMode(MainShellViewModel.AgentOpenModeChat);
+        shell.IsCliInstalled = _ => true;
         shell.SetDefaultAgent("claude");
         return (shell, state, sessions);
     }
@@ -529,15 +531,16 @@ public sealed class ScratchTests : IDisposable
         var projectA = await state.RegisterLocalProjectAsync(projectDir, activeWorkId: null);
 
         shell.Sidebar.SelectProjectCommand.Execute(projectA);
-        var projectATab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var projectATab = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
 
-        // Start a throwaway scratch pad and confirm deletion when its terminal closes.
+        // Start a throwaway scratch pad and confirm deletion when its chat card closes.
         shell.ConfirmWorkspaceCleanup = (_, _) => true;
         shell.Sidebar.NewScratchCommand.Execute(null);
-        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is TerminalTabViewModel t && t != projectATab);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is DocumentWorkspaceTabViewModel t && t != projectATab);
 
         var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
-        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var scratchTab = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+        Assert.IsType<AgentChatTabViewModel>(scratchTab.Document);
         Assert.Equal(scratchProject.Id, shell.Workspace.ActiveProjectId);
 
         shell.Workspace.CloseTabByUser(scratchTab);
@@ -576,7 +579,8 @@ public sealed class ScratchTests : IDisposable
         // Open temp directly (no prior viewed workspace): sidebar order is [고정봇, temp, proj-below].
         shell.ConfirmWorkspaceCleanup = (_, _) => true;
         shell.Sidebar.SelectProjectCommand.Execute(temp);
-        var tempTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var tempTab = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+        Assert.IsType<AgentChatTabViewModel>(tempTab.Document);
         var sessionCountBeforeClose = sessions.CreatedSessions.Count;
 
         shell.Workspace.CloseTabByUser(tempTab);
@@ -608,7 +612,8 @@ public sealed class ScratchTests : IDisposable
         // Sidebar order is [temp (index 0), proj-first (index 1)].
         shell.ConfirmWorkspaceCleanup = (_, _) => true;
         shell.Sidebar.SelectProjectCommand.Execute(temp);
-        var tempTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var tempTab = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+        Assert.IsType<AgentChatTabViewModel>(tempTab.Document);
         var sessionCountBeforeClose = sessions.CreatedSessions.Count;
 
         shell.Workspace.CloseTabByUser(tempTab);
@@ -632,10 +637,10 @@ public sealed class ScratchTests : IDisposable
 
         shell.ConfirmWorkspaceCleanup = (_, _) => true;
         shell.Sidebar.NewScratchCommand.Execute(null);
-        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is TerminalTabViewModel);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is DocumentWorkspaceTabViewModel);
 
         var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
-        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var scratchTab = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
 
         shell.Workspace.CloseTabByUser(scratchTab);
         await WaitUntilAsync(() => state.GetProject(scratchProject.Id) is null);
@@ -670,7 +675,7 @@ public sealed class ScratchTests : IDisposable
         await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveProjectId != projectA.Id);
 
         var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
-        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var scratchTab = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
 
         shell.Workspace.CloseTabByUser(scratchTab);
         await Task.Delay(100);
@@ -691,10 +696,10 @@ public sealed class ScratchTests : IDisposable
 
         shell.ConfirmWorkspaceCleanup = (_, _) => true;
         shell.Sidebar.NewScratchCommand.Execute(null);
-        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is TerminalTabViewModel);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is DocumentWorkspaceTabViewModel);
 
         var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
-        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var scratchTab = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
 
         // Pin the scratch pad, then close its terminal (pinned pads stay alive when closed).
         shell.Sidebar.RequestScratchPinChange(scratchProject, "임시봇");
@@ -728,10 +733,11 @@ public sealed class ScratchTests : IDisposable
         await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
 
         shell.Sidebar.NewScratchCommand.Execute(null);
-        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is TerminalTabViewModel);
+        await WaitUntilAsync(() => shell.Sidebar.ScratchPads.Count == 1 && shell.Workspace.ActiveTab is DocumentWorkspaceTabViewModel);
 
         var scratchProject = Assert.Single(shell.Sidebar.ScratchPads).Project;
-        var scratchTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+        var scratchTab = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+        var scratchChat = Assert.IsType<AgentChatTabViewModel>(scratchTab.Document);
 
         // Unpinned scratch pad cannot be renamed.
         Assert.False(shell.RenameScratchPad(scratchProject, "미고정이름"));
@@ -742,7 +748,8 @@ public sealed class ScratchTests : IDisposable
         var pinnedProject = state.GetProject(scratchProject.Id)!;
         Assert.Equal("기존봇", pinnedProject.Name);
         Assert.Equal("기존봇", shell.Inspector.ActiveTargetName);
-        Assert.Equal("기존봇", scratchTab.Label);
+        Assert.Equal("기존봇", scratchTab.ProjectName);
+        Assert.Equal("기존봇 · Claude", scratchChat.Title);
 
         shell.Sidebar.RequestScratchRename(pinnedProject, "  변경된봇  ");
 
@@ -753,7 +760,8 @@ public sealed class ScratchTests : IDisposable
         Assert.True(pad.IsPinned);
         Assert.Equal("변경된봇", pad.Project.Name);
         Assert.Equal("변경된봇", shell.Inspector.ActiveTargetName);
-        Assert.Equal("변경된봇", scratchTab.Label);
+        Assert.Equal("변경된봇", scratchTab.ProjectName);
+        Assert.Equal("변경된봇 · Claude", scratchChat.Title);
         Assert.Equal("낙서 이름 변경: 변경된봇", shell.StatusMessage);
 
         shell.Shutdown();

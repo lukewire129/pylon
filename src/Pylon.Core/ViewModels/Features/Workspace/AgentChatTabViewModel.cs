@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using Pylon.Core.Chat;
 using Pylon.Core.Domain;
@@ -16,18 +17,27 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     private const int TrimToLogEvents = 3000;
     private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(500);
 
+    private static long s_activityCounter;
+
     private readonly object _gate = new();
     private readonly ClaudeChatStore _store;
     private readonly List<Action<string>> _sinks = new();
     private List<JsonObject> _log;
     private readonly ClaudeUsageTracker _usage = new();
-    private readonly ChatRunStateTranslator _runTranslator;
+    private ChatRunStateTranslator _runTranslator;
     private IAgentChatSession? _session;
+    private IAgentChatSession? _activeGuestSession;
+    private string? _activeGuestId;
+    private Action? _cancelActiveGuest;
+    private readonly List<ChatGuestExchange> _pendingGuestExchanges = new();
     private string? _sessionId;
     private string? _permissionMode;
     private string? _model;
     private bool _turnRunning;
+    private bool _guestRunning;
     private int _saveScheduled;
+    private long _lastActiveOrder;
+    private DateTimeOffset _lastActiveUtc;
 
     /// <summary>
     /// Tests set this so a send is recorded in the log without starting the Claude process.
@@ -43,7 +53,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     public string? ConversationId { get; }
 
     /// <summary>이 대화를 하는 에이전트 (claude / agy / grok).</summary>
-    public AgentType Agent { get; }
+    public AgentType Agent { get; private set; }
 
     public string AgentKey => AgentChatAgents.Key(Agent);
 
@@ -53,6 +63,34 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     public bool SupportsSessionHistory => Agent == AgentType.Claude;
 
     public override AgentType? TabAgentType => Agent;
+
+    public long LastActiveOrder => Volatile.Read(ref _lastActiveOrder);
+
+    public DateTimeOffset LastActiveUtc
+    {
+        get { lock (_gate) { return _lastActiveUtc; } }
+    }
+
+    public void MarkActive()
+    {
+        var order = Interlocked.Increment(ref s_activityCounter);
+        Volatile.Write(ref _lastActiveOrder, order);
+        lock (_gate)
+        {
+            _lastActiveUtc = DateTimeOffset.UtcNow;
+        }
+    }
+
+    public bool HasConversationEvents
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _log.Any(e => e["type"]?.GetValue<string>() is "userMessage" or "textDelta" or "assistantText" or "guestDelta");
+            }
+        }
+    }
 
     public AgentChatTabViewModel(
         string tabKey,
@@ -74,7 +112,9 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         _permissionMode = ClaudeChatSession.IsValidPermissionMode(saved.PermissionMode) ? saved.PermissionMode : null;
         _model = string.IsNullOrWhiteSpace(saved.Model) ? null : saved.Model;
         _runTranslator = new ChatRunStateTranslator(Agent, tabKey, _sessionId);
+        MarkActive();
         RebuildUsage();
+        RebuildPendingGuestExchanges();
     }
 
     /// <summary>이 대화에서 쓴 비용 집계가 바뀌었다. 백그라운드 스레드에서 올 수 있다.</summary>
@@ -110,10 +150,17 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     /// <summary>응답을 기다리는 중인지. 웹뷰가 다시 붙을 때 진행 표시를 맞추는 데 쓴다.</summary>
     public bool IsTurnRunning
     {
-        get { lock (_gate) { return _turnRunning; } }
+        get { lock (_gate) { return _turnRunning || _guestRunning; } }
     }
 
-    public void SendUserMessage(string text)
+    public bool IsGuestRunning
+    {
+        get { lock (_gate) { return _guestRunning; } }
+    }
+
+    public void SendUserMessage(string text) => SendUserMessage(text, displayText: null);
+
+    public void SendUserMessage(string text, string? displayText)
     {
         var trimmed = text?.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -121,14 +168,26 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             return;
         }
 
+        MarkActive();
+        var shown = string.IsNullOrWhiteSpace(displayText) ? trimmed : displayText.Trim();
+        string outgoing;
         bool queued;
         lock (_gate)
         {
             queued = _turnRunning;   // 답변 중에 보낸 메시지는 지금 턴이 끝난 뒤에 처리된다
             _turnRunning = true;
+            if (_pendingGuestExchanges.Count > 0)
+            {
+                outgoing = ChatMentionPromptBuilder.PrependGuestBridge(trimmed, _pendingGuestExchanges);
+                _pendingGuestExchanges.Clear();
+            }
+            else
+            {
+                outgoing = trimmed;
+            }
         }
 
-        var userMessage = new JsonObject { ["type"] = "userMessage", ["text"] = trimmed };
+        var userMessage = new JsonObject { ["type"] = "userMessage", ["text"] = shown };
         if (queued)
         {
             userMessage["queued"] = true;
@@ -138,7 +197,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         Publish(new JsonObject { ["type"] = "busy", ["value"] = true, ["label"] = "응답 대기 중…" });
         if (OutgoingMessageHook is { } hook)
         {
-            hook(trimmed);
+            hook(outgoing);
             lock (_gate)
             {
                 _turnRunning = false;
@@ -149,7 +208,402 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             return;
         }
 
-        GetOrCreateSession().SendUserMessage(trimmed);
+        GetOrCreateSession().SendUserMessage(outgoing);
+    }
+
+    /// <summary>
+    /// 이 Chat의 에이전트를 바꾼다. 기존 대화가 있으면 핸드오프 파일을 쓰고 화면을 비운 뒤 새 에이전트로 자동 전달한다.
+    /// </summary>
+    public (bool Ok, string Message, string? HandoffPath) SwitchAgent(AgentType targetAgent, string? handoffsDirectory = null)
+    {
+        var normalized = AgentChatAgents.Normalize(targetAgent);
+        if (normalized == Agent)
+        {
+            return (false, "이미 같은 에이전트입니다.", null);
+        }
+
+        lock (_gate)
+        {
+            if (_turnRunning || _guestRunning)
+            {
+                return (false, "응답이 끝난 뒤에 에이전트를 전환하세요.", null);
+            }
+        }
+
+        var previousAgentKey = AgentKey;
+        var previousLabel = AgentLabel;
+        var previousTitle = Title;
+        var hasConversation = HasConversationEvents;
+        string? handoffPath = null;
+
+        if (hasConversation)
+        {
+            try
+            {
+                handoffPath = ClaudeChatHandoff.Write(
+                    string.IsNullOrWhiteSpace(handoffsDirectory) ? _store.HandoffsDirectory : handoffsDirectory,
+                    ExportTranscript(),
+                    previousTitle,
+                    WorkingDirectory,
+                    ConversationId);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return (false, $"핸드오프 파일을 쓰지 못했습니다: {ex.Message}", null);
+            }
+        }
+
+        _session?.Dispose();
+        _session = null;
+
+        AgentHookFacts? endedFacts;
+        var newEvents = new List<JsonObject>();
+        Action<string>[] sinks;
+        lock (_gate)
+        {
+            endedFacts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
+            Agent = normalized;
+            _sessionId = null;
+            _model = null;
+            if (Agent != AgentType.Claude && string.Equals(_permissionMode, "default", StringComparison.OrdinalIgnoreCase))
+            {
+                _permissionMode = null;
+            }
+
+            _turnRunning = false;
+            _guestRunning = false;
+            _pendingGuestExchanges.Clear();
+            _runTranslator = new ChatRunStateTranslator(Agent, TabKey, null);
+
+            if (!string.IsNullOrWhiteSpace(handoffPath))
+            {
+                newEvents.Add(new JsonObject
+                {
+                    ["type"] = "handoffBanner",
+                    ["fromAgent"] = previousAgentKey,
+                    ["fromLabel"] = previousLabel,
+                    ["toAgent"] = AgentKey,
+                    ["toLabel"] = AgentLabel,
+                    ["path"] = handoffPath
+                });
+            }
+
+            _log = newEvents;
+            RebuildUsage();
+            sinks = _sinks.ToArray();
+        }
+
+        MarkActive();
+        Title = ReplaceAgentInTitle(previousTitle, previousLabel, AgentLabel);
+        OnPropertyChanged(nameof(Agent));
+        OnPropertyChanged(nameof(AgentKey));
+        OnPropertyChanged(nameof(AgentLabel));
+        OnPropertyChanged(nameof(SupportsSessionHistory));
+        OnPropertyChanged(nameof(TabAgentType));
+
+        if (endedFacts is not null)
+        {
+            RunEvent?.Invoke(this, endedFacts);
+        }
+
+        UsageChanged?.Invoke(this, EventArgs.Empty);
+
+        var switchedPayload = new JsonObject
+        {
+            ["type"] = "agentSwitched",
+            ["agent"] = AgentKey,
+            ["agentLabel"] = AgentLabel,
+            ["supportsHistory"] = SupportsSessionHistory,
+            ["mode"] = _permissionMode,
+            ["model"] = _model ?? "default",
+            ["title"] = Title
+        }.ToJsonString();
+
+        var replayJsons = newEvents.Select(e => e.ToJsonString()).ToList();
+        foreach (var sink in sinks)
+        {
+            sink("""{"type":"reset"}""");
+            sink(switchedPayload);
+            foreach (var json in replayJsons)
+            {
+                sink(json);
+            }
+
+            sink("""{"type":"busy","value":false}""");
+        }
+
+        SaveNow();
+
+        if (!string.IsNullOrWhiteSpace(handoffPath))
+        {
+            StartHandoffPromptTurn(ClaudeChatHandoff.PointerPrompt(handoffPath));
+            return (true, $"{previousLabel} → {AgentLabel} 핸드오프 전환", handoffPath);
+        }
+
+        return (true, $"{AgentLabel} 에이전트로 전환했습니다.", null);
+    }
+
+    private void StartHandoffPromptTurn(string pointerPrompt)
+    {
+        lock (_gate)
+        {
+            _turnRunning = true;
+        }
+
+        Publish(new JsonObject { ["type"] = "busy", ["value"] = true, ["label"] = $"{AgentLabel} 핸드오프 이어받는 중…" });
+        if (OutgoingMessageHook is { } hook)
+        {
+            hook(pointerPrompt);
+            lock (_gate)
+            {
+                _turnRunning = false;
+                _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
+            }
+
+            Publish(new JsonObject { ["type"] = "busy", ["value"] = false });
+            return;
+        }
+
+        GetOrCreateSession().SendUserMessage(pointerPrompt);
+    }
+
+    /// <summary>
+    /// 현재 대화창 안에 읽기 전용 1턴 게스트 호출을 실행하고 결과를 로그에 영속화한다.
+    /// </summary>
+    public ChatMentionDispatchResult RunInlineGuestCall(ChatGuestRequest request)
+    {
+        lock (_gate)
+        {
+            if (_turnRunning || _guestRunning)
+            {
+                return new ChatMentionDispatchResult(false, "현재 응답이 끝난 뒤에 @게스트를 호출해 주세요.");
+            }
+
+            _guestRunning = true;
+        }
+
+        MarkActive();
+        var guestId = "guest-" + Guid.NewGuid().ToString("N")[..8];
+        var guestAgentKey = AgentChatAgents.Key(request.Agent);
+        var guestAgentLabel = AgentChatAgents.Label(request.Agent);
+
+        Publish(new JsonObject { ["type"] = "userMessage", ["text"] = request.DisplayText });
+        Publish(new JsonObject
+        {
+            ["type"] = "guestStart",
+            ["id"] = guestId,
+            ["kind"] = request.Kind,
+            ["label"] = request.Label,
+            ["agent"] = guestAgentKey,
+            ["agentLabel"] = guestAgentLabel,
+            ["targetPath"] = request.ScratchFolderPath
+        });
+        Publish(new JsonObject { ["type"] = "busy", ["value"] = true, ["label"] = $"@{request.Label} 응답 중…" });
+
+        var guestSession = (SessionFactory ?? AgentChatAgents.Create)(request.Agent, request.WorkingDirectory);
+        guestSession.Restore(sessionId: null, permissionMode: "plan", model: null);
+
+        var answer = new StringBuilder();
+        var streamedAnyDelta = false;
+        var startedAt = DateTimeOffset.UtcNow;
+        var finished = 0;
+
+        void FinishGuest(bool isError, string? errorText)
+        {
+            if (Interlocked.Exchange(ref finished, 1) != 0)
+            {
+                return;
+            }
+
+            var durationMs = (long)(DateTimeOffset.UtcNow - startedAt).TotalMilliseconds;
+            var answerText = answer.ToString().Trim();
+
+            lock (_gate)
+            {
+                _guestRunning = false;
+                if (ReferenceEquals(_activeGuestSession, guestSession))
+                {
+                    _activeGuestSession = null;
+                    _activeGuestId = null;
+                    _cancelActiveGuest = null;
+                }
+
+                if (!string.IsNullOrWhiteSpace(answerText))
+                {
+                    _pendingGuestExchanges.Add(new ChatGuestExchange(guestId, request.Label, request.DisplayText, answerText));
+                }
+            }
+
+            var endEvt = new JsonObject
+            {
+                ["type"] = "guestEnd",
+                ["id"] = guestId,
+                ["isError"] = isError,
+                ["durationMs"] = durationMs
+            };
+            if (!string.IsNullOrWhiteSpace(errorText))
+            {
+                endEvt["errorText"] = errorText;
+            }
+
+            Publish(endEvt);
+            Publish(new JsonObject { ["type"] = "busy", ["value"] = false });
+            SaveSoon();
+
+            _ = Task.Run(() =>
+            {
+                try { guestSession.Dispose(); } catch { /* best-effort cleanup */ }
+            });
+        }
+
+        lock (_gate)
+        {
+            _activeGuestSession = guestSession;
+            _activeGuestId = guestId;
+            _cancelActiveGuest = () =>
+            {
+                try { guestSession.Interrupt(); } catch { /* ignore */ }
+                FinishGuest(isError: false, errorText: "게스트 호출을 중지했습니다.");
+            };
+        }
+
+        guestSession.UiEvent += evt =>
+        {
+            if (Volatile.Read(ref finished) != 0)
+            {
+                return;
+            }
+
+            var type = evt["type"]?.GetValue<string>();
+            switch (type)
+            {
+                case "textDelta":
+                    var delta = evt["text"]?.GetValue<string>() ?? string.Empty;
+                    if (delta.Length > 0)
+                    {
+                        streamedAnyDelta = true;
+                        answer.Append(delta);
+                        Publish(new JsonObject { ["type"] = "guestDelta", ["id"] = guestId, ["text"] = delta });
+                    }
+
+                    break;
+
+                case "assistantText":
+                    var fullText = evt["text"]?.GetValue<string>() ?? string.Empty;
+                    if (!streamedAnyDelta && fullText.Length > 0)
+                    {
+                        answer.Append(fullText);
+                        Publish(new JsonObject { ["type"] = "guestDelta", ["id"] = guestId, ["text"] = fullText });
+                    }
+
+                    break;
+
+                case "permission":
+                    var reqId = evt["requestId"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(reqId))
+                    {
+                        guestSession.RespondPermission(
+                            reqId,
+                            allow: false,
+                            remember: false,
+                            denyMessage: "읽기 전용 게스트 호출입니다. 파일 수정이나 명령 실행 없이 텍스트로 분석과 조언만 답하세요.");
+                    }
+
+                    break;
+
+                case "toolInput":
+                    Publish(new JsonObject
+                    {
+                        ["type"] = "guestTool",
+                        ["id"] = guestId,
+                        ["toolId"] = evt["toolId"]?.GetValue<string>() ?? string.Empty,
+                        ["name"] = evt["name"]?.GetValue<string>() ?? "도구",
+                        ["done"] = false
+                    });
+                    break;
+
+                case "toolResult":
+                    Publish(new JsonObject
+                    {
+                        ["type"] = "guestTool",
+                        ["id"] = guestId,
+                        ["toolId"] = evt["toolId"]?.GetValue<string>() ?? string.Empty,
+                        ["done"] = true,
+                        ["isError"] = evt["isError"]?.GetValue<bool>() == true
+                    });
+                    break;
+
+                case "turnEnd":
+                    var turnError = evt["isError"]?.GetValue<bool>() == true;
+                    var turnText = evt["text"]?.GetValue<string>();
+                    if (!turnError && answer.Length == 0 && !string.IsNullOrWhiteSpace(turnText))
+                    {
+                        answer.Append(turnText);
+                        Publish(new JsonObject { ["type"] = "guestDelta", ["id"] = guestId, ["text"] = turnText });
+                    }
+
+                    FinishGuest(turnError, turnError ? turnText : null);
+                    break;
+
+                case "error":
+                    FinishGuest(true, evt["message"]?.GetValue<string>() ?? "게스트 호출에 실패했습니다.");
+                    break;
+
+                case "exited":
+                    var code = evt["code"]?.GetValue<int>() ?? 0;
+                    var stderr = evt["stderr"]?.GetValue<string>();
+                    FinishGuest(code != 0 && answer.Length == 0, code != 0 && answer.Length == 0 ? (stderr ?? $"프로세스 종료 (코드 {code})") : null);
+                    break;
+            }
+        };
+
+        try
+        {
+            guestSession.SendUserMessage(request.PromptText);
+        }
+        catch (Exception ex)
+        {
+            FinishGuest(true, ex.Message);
+        }
+
+        return new ChatMentionDispatchResult(true, $"@{request.Label} 호출", request.Kind);
+    }
+
+    /// <summary>다른 작업공간 Chat으로 전달한 기록을 현재 대화 로그에 남긴다.</summary>
+    public void RecordWorkspaceForward(string displayText, IReadOnlyList<ChatForwardedTarget> targets)
+    {
+        MarkActive();
+        Publish(new JsonObject { ["type"] = "userMessage", ["text"] = displayText.Trim() });
+        var targetArray = new JsonArray();
+        foreach (var t in targets)
+        {
+            targetArray.Add(new JsonObject
+            {
+                ["tabKey"] = t.TabKey,
+                ["title"] = t.Title,
+                ["label"] = t.Label,
+                ["agentLabel"] = t.AgentLabel,
+                ["path"] = t.Path
+            });
+        }
+
+        Publish(new JsonObject
+        {
+            ["type"] = "chatForwarded",
+            ["targets"] = targetArray
+        });
+        SaveSoon();
+    }
+
+    private static string ReplaceAgentInTitle(string title, string oldAgentLabel, string newAgentLabel)
+    {
+        var suffix = $" · {oldAgentLabel}";
+        if (title.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return title[..^suffix.Length] + $" · {newAgentLabel}";
+        }
+
+        return $"{title} · {newAgentLabel}";
     }
 
     public IReadOnlyList<JsonObject> SnapshotLog()
@@ -182,7 +636,22 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         }
     }
 
-    public void Interrupt() => _session?.Interrupt();
+    public void Interrupt()
+    {
+        Action? cancelGuest;
+        lock (_gate)
+        {
+            cancelGuest = _guestRunning ? _cancelActiveGuest : null;
+        }
+
+        if (cancelGuest is not null)
+        {
+            cancelGuest();
+            return;
+        }
+
+        _session?.Interrupt();
+    }
 
     public void SetPermissionMode(string? mode)
     {
@@ -284,12 +753,21 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     /// <summary>지금 대화를 비우고 새로 시작한다.</summary>
     public void NewConversation()
     {
+        Action? cancelGuest;
+        lock (_gate)
+        {
+            cancelGuest = _guestRunning ? _cancelActiveGuest : null;
+            _pendingGuestExchanges.Clear();
+        }
+
+        cancelGuest?.Invoke();
         _session?.StartNewConversation();
         AgentHookFacts? facts;
         lock (_gate)
         {
             _sessionId = null;
             _turnRunning = false;
+            _guestRunning = false;
             _runTranslator.SetSessionId(null);
             facts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
         }
@@ -389,6 +867,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     /// <summary>화면을 붙인다. 지금까지의 로그(JSON 문자열)를 돌려주고, 이후 이벤트는 <paramref name="sink"/>로 보낸다.</summary>
     public IReadOnlyList<string> AttachView(Action<string> sink)
     {
+        MarkActive();
         lock (_gate)
         {
             _sinks.Add(sink);
@@ -406,12 +885,15 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
 
     public override void OnClosed()
     {
+        _activeGuestSession?.Dispose();
+        _activeGuestSession = null;
         _session?.Dispose();
         _session = null;
         AgentHookFacts? facts;
         lock (_gate)
         {
             _turnRunning = false;
+            _guestRunning = false;
             facts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
         }
 
@@ -497,7 +979,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             UsageChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        if (type is "userMessage" or "turnEnd" or "exited" or "error" or "session")
+        if (type is "userMessage" or "turnEnd" or "exited" or "error" or "session" or "guestEnd" or "chatForwarded" or "handoffBanner")
         {
             SaveSoon();
         }
@@ -512,6 +994,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         {
             _log = events;
             RebuildUsage();
+            RebuildPendingGuestExchanges();
             sinks = _sinks.ToArray();
             jsons = _log.Select(e => e.ToJsonString()).ToList();
         }
@@ -536,8 +1019,8 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     private void AppendToLog(JsonObject evt)
     {
         var type = evt["type"]?.GetValue<string>();
-        if (type == "textDelta" && _log.Count > 0 &&
-            _log[^1]["type"]?.GetValue<string>() == "textDelta" &&
+        if (type is "textDelta" or "guestDelta" && _log.Count > 0 &&
+            _log[^1]["type"]?.GetValue<string>() == type &&
             _log[^1]["id"]?.GetValue<string>() == evt["id"]?.GetValue<string>())
         {
             var merged = (_log[^1]["text"]?.GetValue<string>() ?? string.Empty) + (evt["text"]?.GetValue<string>() ?? string.Empty);
@@ -549,6 +1032,60 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         if (_log.Count > MaxLogEvents)
         {
             _log.RemoveRange(0, _log.Count - TrimToLogEvents);
+        }
+    }
+
+    /// <summary>마지막 메인 에이전트 턴 이후에 완료된 게스트 Q&amp;A를 복원해 다음 메인 턴에 맥락을 이어준다.</summary>
+    private void RebuildPendingGuestExchanges()
+    {
+        _pendingGuestExchanges.Clear();
+        var startIdx = 0;
+        for (var i = _log.Count - 1; i >= 0; i--)
+        {
+            if (_log[i]["type"]?.GetValue<string>() == "turnEnd")
+            {
+                startIdx = i + 1;
+                break;
+            }
+        }
+
+        string lastUser = string.Empty;
+        var activeLabels = new Dictionary<string, (string Label, string Question, StringBuilder Answer)>(StringComparer.Ordinal);
+        for (var i = startIdx; i < _log.Count; i++)
+        {
+            var evt = _log[i];
+            var type = evt["type"]?.GetValue<string>();
+            switch (type)
+            {
+                case "userMessage":
+                    lastUser = evt["text"]?.GetValue<string>() ?? string.Empty;
+                    break;
+                case "guestStart":
+                    var id = evt["id"]?.GetValue<string>() ?? string.Empty;
+                    var label = evt["label"]?.GetValue<string>() ?? "Guest";
+                    activeLabels[id] = (label, lastUser, new StringBuilder());
+                    break;
+                case "guestDelta":
+                    var dId = evt["id"]?.GetValue<string>() ?? string.Empty;
+                    if (activeLabels.TryGetValue(dId, out var entry))
+                    {
+                        entry.Answer.Append(evt["text"]?.GetValue<string>() ?? string.Empty);
+                    }
+
+                    break;
+                case "guestEnd":
+                    var eId = evt["id"]?.GetValue<string>() ?? string.Empty;
+                    if (activeLabels.Remove(eId, out var done))
+                    {
+                        var text = done.Answer.ToString().Trim();
+                        if (!string.IsNullOrWhiteSpace(text))
+                        {
+                            _pendingGuestExchanges.Add(new ChatGuestExchange(eId, done.Label, done.Question, text));
+                        }
+                    }
+
+                    break;
+            }
         }
     }
 

@@ -70,6 +70,7 @@ public static class ClaudeChatTranscript
             body.Append(text.Trim());
         }
 
+        var guestLabels = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var evt in events)
         {
             var type = TypeOf(evt);
@@ -83,6 +84,20 @@ public static class ClaudeChatTranscript
                 case "textDelta":
                 case "assistantText":
                     Append("Assistant", TextOf(evt));
+                    break;
+                case "guestStart":
+                    Flush();
+                    var gId = evt["id"]?.GetValue<string>() ?? string.Empty;
+                    var gLabel = evt["label"]?.GetValue<string>() ?? "Guest";
+                    guestLabels[gId] = gLabel;
+                    break;
+                case "guestDelta":
+                    var dId = evt["id"]?.GetValue<string>() ?? string.Empty;
+                    var roleLabel = guestLabels.TryGetValue(dId, out var gl) ? $"Guest (@{gl})" : "Guest";
+                    Append(roleLabel, TextOf(evt));
+                    break;
+                case "guestEnd":
+                    Flush();
                     break;
                 case "toolInput":
                     Flush();
@@ -121,6 +136,18 @@ public static class ClaudeChatTranscript
 
     public static string ComposeSendText(string body) =>
         SendPrefix + Environment.NewLine + body.Trim();
+
+    /// <summary>Extracts the tail of the conversation within <paramref name="maxChars"/> for guest context.</summary>
+    public static string RecentSummary(IEnumerable<JsonObject> events, int maxChars = 2400)
+    {
+        var markdown = ExportMarkdown(events).Trim();
+        if (markdown.Length <= maxChars)
+        {
+            return markdown;
+        }
+
+        return "…\n" + markdown[^maxChars..].TrimStart();
+    }
 
     private static string? LastText(IEnumerable<JsonObject> events, string type)
     {
