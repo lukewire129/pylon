@@ -9,6 +9,7 @@ public interface IShellLauncherService
 {
     bool OpenFolder(string path);
     bool RevealInExplorer(string path);
+    bool OpenFileWithDefaultApp(string path);
 }
 
 public sealed class NoopShellLauncherService : IShellLauncherService
@@ -19,6 +20,11 @@ public sealed class NoopShellLauncherService : IShellLauncherService
     }
 
     public bool RevealInExplorer(string path)
+    {
+        return false;
+    }
+
+    public bool OpenFileWithDefaultApp(string path)
     {
         return false;
     }

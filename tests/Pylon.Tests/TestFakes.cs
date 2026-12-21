@@ -108,6 +108,7 @@ internal sealed class FakeShellLauncherService : IShellLauncherService
     public bool NextResult { get; set; } = true;
     public List<string> OpenedPaths { get; } = [];
     public List<string> RevealedPaths { get; } = [];
+    public List<string> OpenedFilesWithDefaultApp { get; } = [];
 
     public bool OpenFolder(string path)
     {
@@ -118,6 +119,12 @@ internal sealed class FakeShellLauncherService : IShellLauncherService
     public bool RevealInExplorer(string path)
     {
         RevealedPaths.Add(path);
+        return NextResult;
+    }
+
+    public bool OpenFileWithDefaultApp(string path)
+    {
+        OpenedFilesWithDefaultApp.Add(path);
         return NextResult;
     }
 }

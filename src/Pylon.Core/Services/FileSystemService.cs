@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Pylon.Core.Domain;
 
 namespace Pylon.Core.Services;
@@ -9,6 +10,13 @@ public interface IFileSystemService
         string rootPath,
         bool isRealPath,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<FileTreeNode>> LoadDirectoryChildrenAsync(
+        string worktreeId,
+        string rootPath,
+        string directoryPath,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<FileTreeNode>>([]);
 
     Task<string> ReadFileContentAsync(
         FileTreeNode node,
@@ -31,12 +39,18 @@ public interface IFileSystemService
 public sealed class FileSystemService : IFileSystemService
 {
     private const int MaxDepth = 16;
-    private const int MaxEntriesPerDirectory = 300;
+    private const int MaxEntriesPerDirectory = 1000;
+    private const int MaxEntriesPerLazyDirectory = 5000;
     private const int MaxTotalNodes = 10_000;
     private const long MaxReadableFileBytes = 512 * 1024;
     private const int BinaryProbeByteCount = 8192;
 
-    private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>
+    /// Directories that are typically very large (build outputs, dependencies, VCS metadata).
+    /// Shown in the tree so users can inspect them, but their contents are loaded lazily on expand
+    /// instead of eagerly during the initial recursive scan.
+    /// </summary>
+    private static readonly HashSet<string> LazyDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git",
         ".vs",
@@ -70,6 +84,23 @@ public sealed class FileSystemService : IFileSystemService
             var nodes = ScanDirectory(rootPath, rootPath, worktreeId, 0, ref totalCount, cancellationToken);
             return nodes;
         }, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<FileTreeNode>> LoadDirectoryChildrenAsync(
+        string worktreeId,
+        string rootPath,
+        string directoryPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath))
+        {
+            return Task.FromResult<IReadOnlyList<FileTreeNode>>([]);
+        }
+
+        var effectiveRoot = string.IsNullOrWhiteSpace(rootPath) ? directoryPath : rootPath;
+        return Task.Run<IReadOnlyList<FileTreeNode>>(
+            () => ScanSingleDirectoryLazy(effectiveRoot, directoryPath, worktreeId, cancellationToken),
+            cancellationToken);
     }
 
     public async Task<string> ReadFileContentAsync(
@@ -196,20 +227,42 @@ public sealed class FileSystemService : IFileSystemService
                     break;
                 }
 
-                var name = Path.GetFileName(dir);
-                if (IgnoredDirectories.Contains(name))
-                {
-                    continue;
-                }
-
                 // Skip symlinks / junctions to prevent infinite directory cycles.
                 if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
                 {
                     continue;
                 }
 
+                var name = Path.GetFileName(dir);
                 totalCount++;
                 var relative = Path.GetRelativePath(rootPath, dir).Replace('\\', '/');
+
+                var shouldDeferChildren = LazyDirectoryNames.Contains(name) ||
+                                          depth >= MaxDepth ||
+                                          totalCount >= MaxTotalNodes;
+                if (shouldDeferChildren)
+                {
+                    var hasEntries = HasAnyVisibleChildEntry(dir);
+                    var lazyChildren = new ObservableCollection<FileTreeNode>();
+                    if (hasEntries)
+                    {
+                        lazyChildren.Add(FileTreeNode.CreatePlaceholder());
+                    }
+
+                    result.Add(new FileTreeNode
+                    {
+                        Name = name,
+                        FullPath = dir,
+                        RelativePath = relative,
+                        IsDirectory = true,
+                        IsVirtual = false,
+                        WorktreeId = worktreeId,
+                        HasUnloadedChildren = hasEntries,
+                        Children = lazyChildren
+                    });
+                    continue;
+                }
+
                 var children = ScanDirectory(rootPath, dir, worktreeId, depth + 1, ref totalCount, cancellationToken);
                 result.Add(new FileTreeNode
                 {
@@ -219,7 +272,7 @@ public sealed class FileSystemService : IFileSystemService
                     IsDirectory = true,
                     IsVirtual = false,
                     WorktreeId = worktreeId,
-                    Children = children
+                    Children = new ObservableCollection<FileTreeNode>(children)
                 });
             }
 
@@ -255,5 +308,115 @@ public sealed class FileSystemService : IFileSystemService
         }
 
         return result;
+    }
+
+    private static List<FileTreeNode> ScanSingleDirectoryLazy(
+        string rootPath,
+        string directoryPath,
+        string worktreeId,
+        CancellationToken cancellationToken)
+    {
+        var result = new List<FileTreeNode>();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return result;
+        }
+
+        try
+        {
+            var directories = Directory.GetDirectories(directoryPath)
+                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .Take(MaxEntriesPerLazyDirectory);
+
+            foreach (var dir in directories)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                var name = Path.GetFileName(dir);
+                var relative = Path.GetRelativePath(rootPath, dir).Replace('\\', '/');
+                var hasEntries = HasAnyVisibleChildEntry(dir);
+                var lazyChildren = new ObservableCollection<FileTreeNode>();
+                if (hasEntries)
+                {
+                    lazyChildren.Add(FileTreeNode.CreatePlaceholder());
+                }
+
+                result.Add(new FileTreeNode
+                {
+                    Name = name,
+                    FullPath = dir,
+                    RelativePath = relative,
+                    IsDirectory = true,
+                    IsVirtual = false,
+                    WorktreeId = worktreeId,
+                    HasUnloadedChildren = hasEntries,
+                    Children = lazyChildren
+                });
+            }
+
+            var files = Directory.GetFiles(directoryPath)
+                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .Take(MaxEntriesPerLazyDirectory);
+
+            foreach (var file in files)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                var name = Path.GetFileName(file);
+                var relative = Path.GetRelativePath(rootPath, file).Replace('\\', '/');
+                result.Add(new FileTreeNode
+                {
+                    Name = name,
+                    FullPath = file,
+                    RelativePath = relative,
+                    IsDirectory = false,
+                    IsVirtual = false,
+                    Extension = Path.GetExtension(file),
+                    WorktreeId = worktreeId
+                });
+            }
+        }
+        catch
+        {
+            // Skip unreadable system directories gracefully.
+        }
+
+        return result;
+    }
+
+    private static bool HasAnyVisibleChildEntry(string directoryPath)
+    {
+        try
+        {
+            foreach (var _ in Directory.EnumerateFiles(directoryPath))
+            {
+                return true;
+            }
+
+            foreach (var subDir in Directory.EnumerateDirectories(directoryPath))
+            {
+                if ((File.GetAttributes(subDir) & FileAttributes.ReparsePoint) == 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

@@ -13,6 +13,7 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
     public string FilePath { get; }
     public string Extension { get; }
     public bool IsVirtual { get; }
+    public bool CanOpenExternally => !IsVirtual && !string.IsNullOrWhiteSpace(FilePath);
     public bool IsReadOnly => IsVirtual || _isForcedReadOnly || _fileSystem is null;
 
     [ObservableProperty]
@@ -43,6 +44,7 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
     public bool CanSave => !IsReadOnly && IsDirty;
 
     public event EventHandler<string>? FileSaved;
+    public event EventHandler<string>? OpenExternalRequested;
 
     public CodeViewerTabViewModel(
         string tabKey,
@@ -93,6 +95,17 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
 
         SavedContent = content ?? string.Empty;
         Content = SavedContent;
+    }
+
+    [RelayCommand]
+    public void OpenExternal()
+    {
+        if (!CanOpenExternally)
+        {
+            return;
+        }
+
+        OpenExternalRequested?.Invoke(this, FilePath);
     }
 
     [RelayCommand]

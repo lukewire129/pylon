@@ -134,6 +134,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     public event EventHandler? TerminalAgentsChanged;
     public event EventHandler<(AgentChatTabViewModel Chat, AgentHookFacts Facts)>? ChatRunEvent;
     public event EventHandler<string>? TerminalFileOpenRequested;
+    public event EventHandler<string>? ExternalFileOpenRequested;
     public event EventHandler<(DocumentWorkspaceTabViewModel TargetPane, FileTreeNode FileNode, WorkspaceSplitOrientation Orientation)>? DocumentFileDropRequested;
     public event EventHandler<(string BotId, string WorkingDirectory)>? BotWorkingDirectoryChanged;
     public event EventHandler<(string WorktreeId, string SessionTitle)>? WorktreeSessionTitleChanged;
@@ -1527,6 +1528,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             isForcedReadOnly,
             readOnlyReason);
         codeTab.FileSaved += (_, savedPath) => FileSaved?.Invoke(this, savedPath);
+        codeTab.OpenExternalRequested += (_, path) => ExternalFileOpenRequested?.Invoke(this, path);
         return codeTab;
     }
 
@@ -1727,6 +1729,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             isForcedReadOnly,
             readOnlyReason);
         codeTab.FileSaved += (_, savedPath) => FileSaved?.Invoke(this, savedPath);
+        codeTab.OpenExternalRequested += (_, path) => ExternalFileOpenRequested?.Invoke(this, path);
         codeTab.IsPreview = true;
         InsertOrReplacePreviewDocumentTab(codeTab);
         return codeTab;

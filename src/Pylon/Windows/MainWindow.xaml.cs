@@ -115,6 +115,18 @@ public partial class MainWindow : FluentWindow
                 System.Windows.MessageBoxButton.YesNo,
                 System.Windows.MessageBoxImage.Question,
                 System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
+        _viewModel.ConfirmExecutableLaunch = (title, message) =>
+        {
+            var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive && window.IsVisible)
+                ?? this;
+            return System.Windows.MessageBox.Show(
+                owner,
+                message,
+                title,
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Warning,
+                System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
+        };
         _viewModel.PickAgentForScratch = () =>
         {
             var dialog = new AgentPickerDialogWindow(

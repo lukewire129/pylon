@@ -16,7 +16,6 @@ public partial class RightInspectorView : UserControl
 {
     private Point _fileDragStartPoint;
     private FileTreeNode? _pendingDragFileNode;
-    private bool _didDragFile;
 
     public RightInspectorView()
     {
@@ -27,14 +26,24 @@ public partial class RightInspectorView : UserControl
     {
         _fileDragStartPoint = e.GetPosition(WorkspaceFileTree);
         _pendingDragFileNode = null;
-        _didDragFile = false;
 
         var originalSource = e.OriginalSource as DependencyObject;
         var item = FindVisualParent<System.Windows.Controls.TreeViewItem>(originalSource);
         if (item is not null)
         {
-            if (item.DataContext is FileTreeNode node && !node.IsDirectory)
+            if (item.DataContext is FileTreeNode node && !node.IsDirectory && !node.IsPlaceholder)
             {
+                if (e.ClickCount == 2)
+                {
+                    item.IsSelected = true;
+                    if (DataContext is RightInspectorViewModel vm)
+                    {
+                        vm.OpenFileNodeCommand.Execute(node);
+                    }
+                    e.Handled = true;
+                    return;
+                }
+
                 _pendingDragFileNode = node;
             }
             return;
@@ -62,7 +71,6 @@ public partial class RightInspectorView : UserControl
 
         var draggedNode = _pendingDragFileNode;
         _pendingDragFileNode = null;
-        _didDragFile = true;
 
         if (Window.GetWindow(this) is Pylon.Windows.MainWindow mainWindow)
         {
@@ -77,22 +85,39 @@ public partial class RightInspectorView : UserControl
 
     private void OnFileTreePreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        var clickedNode = _pendingDragFileNode;
-        var wasDragged = _didDragFile;
         _pendingDragFileNode = null;
-        _didDragFile = false;
+    }
 
-        if (wasDragged || clickedNode is null || clickedNode.IsDirectory)
+    private void OnFileTreePreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
         {
             return;
         }
 
-        var upItem = FindVisualParent<System.Windows.Controls.TreeViewItem>(e.OriginalSource as DependencyObject);
-        if (upItem?.DataContext is FileTreeNode upNode &&
-            ReferenceEquals(upNode, clickedNode) &&
+        if (WorkspaceFileTree.SelectedItem is FileTreeNode node &&
+            !node.IsDirectory &&
+            !node.IsPlaceholder &&
             DataContext is RightInspectorViewModel vm)
         {
-            vm.OpenFileNodeCommand.Execute(clickedNode);
+            vm.OpenFileNodeCommand.Execute(node);
+            e.Handled = true;
+        }
+    }
+
+    private async void OnFileTreeItemExpanded(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(sender, e.OriginalSource))
+        {
+            return;
+        }
+
+        if (sender is System.Windows.Controls.TreeViewItem { DataContext: FileTreeNode node } &&
+            node.IsDirectory &&
+            node.HasUnloadedChildren &&
+            DataContext is RightInspectorViewModel vm)
+        {
+            await vm.LoadDirectoryChildrenAsync(node);
         }
     }
 
@@ -115,8 +140,26 @@ public partial class RightInspectorView : UserControl
 
     private void OnFileTreeSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        // File opening is triggered on MouseLeftButtonUp (in-place click without drag)
-        // so users can drag files from the tree directly into the Document pane body to split.
+        // Single-click selects the item (and allows dragging files into workspace tiles);
+        // double-click or Enter opens the file.
+    }
+
+    private void OnFileTreeContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        var target = ResolveTargetNode();
+        FileTreeOpenExternalMenuItem.Visibility = target is not null && !target.IsDirectory
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void OnFileTreeOpenExternalClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not RightInspectorViewModel vm)
+        {
+            return;
+        }
+
+        vm.OpenFileTreeTargetWithDefaultApp(ResolveTargetNode());
     }
 
     private async void OnFileTreeNewFileClick(object sender, RoutedEventArgs e)
@@ -209,7 +252,7 @@ public partial class RightInspectorView : UserControl
     private FileTreeNode? ResolveTargetNode()
     {
         var node = WorkspaceFileTree.SelectedItem as FileTreeNode;
-        return node is not null && !node.IsVirtual && !string.IsNullOrWhiteSpace(node.FullPath)
+        return node is not null && !node.IsVirtual && !node.IsPlaceholder && !string.IsNullOrWhiteSpace(node.FullPath)
             ? node
             : null;
     }
