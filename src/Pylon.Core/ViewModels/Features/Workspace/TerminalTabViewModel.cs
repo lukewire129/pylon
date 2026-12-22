@@ -74,7 +74,22 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     [NotifyPropertyChangedFor(nameof(HasAgentLogo))]
     [NotifyPropertyChangedFor(nameof(PaneDisplayName))]
     [NotifyPropertyChangedFor(nameof(UsesEscEnterForShiftEnter))]
+    [NotifyPropertyChangedFor(nameof(HasAgentStatusBar))]
     private AgentType? _activeAgentType;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAgentStatusBar))]
+    [NotifyPropertyChangedFor(nameof(HasSessionMode))]
+    [NotifyPropertyChangedFor(nameof(SessionModeLabel))]
+    [NotifyPropertyChangedFor(nameof(SessionModeColorKey))]
+    [NotifyPropertyChangedFor(nameof(HasSessionModel))]
+    [NotifyPropertyChangedFor(nameof(SessionModelText))]
+    [NotifyPropertyChangedFor(nameof(HasSessionEffort))]
+    [NotifyPropertyChangedFor(nameof(SessionEffortLabel))]
+    [NotifyPropertyChangedFor(nameof(SessionEffortColorKey))]
+    [NotifyPropertyChangedFor(nameof(HasModelAndEffort))]
+    [NotifyPropertyChangedFor(nameof(HasModeAndDetails))]
+    private AgentSessionStatus _sessionStatus = AgentSessionStatus.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(UsesEscEnterForShiftEnter))]
@@ -85,6 +100,19 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     private readonly VtScreenBuffer _screen = new(120, 30);
     private readonly object _screenSync = new();
     private readonly AgentPresenceTracker _presence = new(AgentPresenceTracker.DefaultPromptResetGracePeriod);
+    private readonly AgentSessionStatusTracker _statusTracker = new();
+
+    public bool HasAgentStatusBar => ActiveAgentType.HasValue && SessionStatus.HasAny;
+    public bool HasSessionMode => SessionStatus.HasMode;
+    public string SessionModeLabel => SessionStatus.ModeLabel ?? string.Empty;
+    public string SessionModeColorKey => SessionStatus.ModeColorKey;
+    public bool HasSessionModel => !string.IsNullOrWhiteSpace(SessionStatus.DisplayModel);
+    public string SessionModelText => SessionStatus.DisplayModel ?? string.Empty;
+    public bool HasSessionEffort => !string.IsNullOrWhiteSpace(SessionStatus.EffortLabel);
+    public string SessionEffortLabel => SessionStatus.EffortLabel ?? string.Empty;
+    public string SessionEffortColorKey => SessionStatus.EffortColorKey;
+    public bool HasModelAndEffort => HasSessionModel && HasSessionEffort;
+    public bool HasModeAndDetails => HasSessionMode && (HasSessionModel || HasSessionEffort);
 
     public AgentType? AgentType => ActiveAgentType;
     public bool UsesEscEnterForShiftEnter =>
@@ -245,6 +273,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         if (_activeAgentType.HasValue)
         {
             _presence.OnHookAgent(_activeAgentType.Value);
+            _statusTracker.OnLaunchCommand(AgentLaunchCommand);
+            _statusTracker.SetActiveAgent(_activeAgentType.Value, workingDirectory);
+            _sessionStatus = _statusTracker.Current;
         }
 
         if (!isSplitChild)
@@ -404,7 +435,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
 
         _presence.OnInput(data);
+        _statusTracker.OnInput(data);
         SyncActiveAgentFromPresence();
+        SyncSessionStatusFromTracker();
         return _session.SendInputAsync(data);
     }
 
@@ -416,7 +449,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         }
 
         _presence.OnLaunchCommand(command);
+        _statusTracker.OnLaunchCommand(command);
         SyncActiveAgentFromPresence();
+        SyncSessionStatusFromTracker();
         return _session.SendCommandAsync(command);
     }
 
@@ -434,19 +469,59 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         SyncActiveAgentFromPresence();
     }
 
+    public void ApplyHookSessionTelemetry(string? permissionMode, string? model, string? effort)
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        if (_statusTracker.OnHookTelemetry(permissionMode, model, effort))
+        {
+            SyncSessionStatusFromTracker();
+        }
+    }
+
     private void SyncActiveAgentFromPresence()
     {
         var tracked = _presence.ActiveAgent;
-        if (ActiveAgentType == tracked)
+        var statusChanged = _statusTracker.SetActiveAgent(tracked, WorkingDirectory);
+        if (ActiveAgentType == tracked && !statusChanged)
+        {
+            return;
+        }
+
+        var nextStatus = _statusTracker.Current;
+        _dispatcher.Invoke(() =>
+        {
+            if (!_closed)
+            {
+                if (ActiveAgentType != tracked)
+                {
+                    ActiveAgentType = tracked;
+                }
+
+                if (!Equals(SessionStatus, nextStatus))
+                {
+                    SessionStatus = nextStatus;
+                }
+            }
+        });
+    }
+
+    private void SyncSessionStatusFromTracker()
+    {
+        var nextStatus = _statusTracker.Current;
+        if (Equals(SessionStatus, nextStatus))
         {
             return;
         }
 
         _dispatcher.Invoke(() =>
         {
-            if (!_closed)
+            if (!_closed && !Equals(SessionStatus, nextStatus))
             {
-                ActiveAgentType = tracked;
+                SessionStatus = nextStatus;
             }
         });
     }
@@ -918,7 +993,9 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
                         if (daemonActiveAgent.HasValue && !_presence.ActiveAgent.HasValue)
                         {
                             _presence.OnHookAgent(daemonActiveAgent.Value);
+                            _statusTracker.SetActiveAgent(daemonActiveAgent.Value, WorkingDirectory);
                             ActiveAgentType = daemonActiveAgent.Value;
+                            SessionStatus = _statusTracker.Current;
                         }
                     }
                 });
@@ -974,6 +1051,13 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         _presence.OnOutput(chunk);
         var trackedAgent = _presence.ActiveAgent;
+        bool statusChanged;
+        lock (_screenSync)
+        {
+            statusChanged = _statusTracker.UpdateFromScreen(_screen, trackedAgent, WorkingDirectory);
+        }
+
+        var nextStatus = _statusTracker.Current;
         var titleChanged = !string.IsNullOrWhiteSpace(detectedTitle) &&
             !string.Equals(detectedTitle, _lastDetectedSessionTitle, StringComparison.Ordinal);
         if (titleChanged)
@@ -981,7 +1065,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             _lastDetectedSessionTitle = detectedTitle;
         }
 
-        if (titleChanged || ActiveAgentType != trackedAgent || UsesEnhancedKeyboard != enhancedKeyboard)
+        if (titleChanged || ActiveAgentType != trackedAgent || UsesEnhancedKeyboard != enhancedKeyboard || statusChanged)
         {
             _dispatcher.Invoke(() =>
             {
@@ -990,6 +1074,11 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
                     if (ActiveAgentType != trackedAgent)
                     {
                         ActiveAgentType = trackedAgent;
+                    }
+
+                    if (!Equals(SessionStatus, nextStatus))
+                    {
+                        SessionStatus = nextStatus;
                     }
 
                     if (UsesEnhancedKeyboard != enhancedKeyboard)

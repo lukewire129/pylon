@@ -34,6 +34,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="26" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <!-- Per-Pane Compact Header: [Logo] Agent Name  WorkingDirectory ... [Split H][Split V][Close] -->
@@ -131,7 +132,7 @@
                     </Border>
 
                     <!-- Terminal Surface (inset 4px on bottom/sides so WebView2 HwndHost never clips rounded card corners) -->
-                    <Grid Grid.Row="1" Margin="4,0,4,4" Background="{DynamicResource AppCanvasBrush}">
+                    <Grid x:Name="TerminalSurfaceHost" Grid.Row="1" Margin="4,0,4,4" Background="{DynamicResource AppCanvasBrush}">
                         <wv2:WebView2 x:Name="TerminalWebView"
                                       HorizontalAlignment="Stretch"
                                       VerticalAlignment="Stretch" />
@@ -153,9 +154,179 @@
                         </Border>
                     </Grid>
 
+                    <!-- Per-Pane Bottom Status Bar: Right-aligned [Mode] · Model · Effort -->
+                    <Border x:Name="PaneStatusFooter"
+                            Grid.Row="2"
+                            Height="23"
+                            Margin="1,0,1,1"
+                            Visibility="{Binding HasAgentStatusBar, Converter={StaticResource BoolToVisibility}}"
+                            Background="{DynamicResource AppSurfaceBrush}"
+                            BorderBrush="{DynamicResource AppBorderBrush}"
+                            BorderThickness="0,1,0,0"
+                            CornerRadius="0,0,7,7"
+                            Padding="8,0,8,0">
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center">
+                            <!-- Mode Badge -->
+                            <Border Visibility="{Binding HasSessionMode, Converter={StaticResource BoolToVisibility}}"
+                                    CornerRadius="4"
+                                    Padding="6,1"
+                                    VerticalAlignment="Center"
+                                    ToolTip="현재 실행 모드 (auto / plan / accept edits / default)">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource ModeDefaultSubtleBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SessionModeColorKey}" Value="auto">
+                                                <Setter Property="Background" Value="{DynamicResource ModeAutoSubtleBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SessionModeColorKey}" Value="plan">
+                                                <Setter Property="Background" Value="{DynamicResource ModePlanSubtleBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SessionModeColorKey}" Value="acceptEdits">
+                                                <Setter Property="Background" Value="{DynamicResource ModeAcceptEditsSubtleBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SessionModeColorKey}" Value="bypass">
+                                                <Setter Property="Background" Value="{DynamicResource ModeBypassSubtleBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SessionModeColorKey}" Value="dontAsk">
+                                                <Setter Property="Background" Value="{DynamicResource ModeDontAskSubtleBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SessionModeColorKey}" Value="readOnly">
+                                                <Setter Property="Background" Value="{DynamicResource ModeReadOnlySubtleBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="5"
+                                             Height="5"
+                                             Margin="0,0,5,0"
+                                             VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{DynamicResource ModeDefaultBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="auto">
+                                                        <Setter Property="Fill" Value="{DynamicResource ModeAutoBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="plan">
+                                                        <Setter Property="Fill" Value="{DynamicResource ModePlanBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="acceptEdits">
+                                                        <Setter Property="Fill" Value="{DynamicResource ModeAcceptEditsBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="bypass">
+                                                        <Setter Property="Fill" Value="{DynamicResource ModeBypassBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="dontAsk">
+                                                        <Setter Property="Fill" Value="{DynamicResource ModeDontAskBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="readOnly">
+                                                        <Setter Property="Fill" Value="{DynamicResource ModeReadOnlyBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding SessionModeLabel}"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource ModeDefaultBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="auto">
+                                                        <Setter Property="Foreground" Value="{DynamicResource ModeAutoBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="plan">
+                                                        <Setter Property="Foreground" Value="{DynamicResource ModePlanBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="acceptEdits">
+                                                        <Setter Property="Foreground" Value="{DynamicResource ModeAcceptEditsBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="bypass">
+                                                        <Setter Property="Foreground" Value="{DynamicResource ModeBypassBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="dontAsk">
+                                                        <Setter Property="Foreground" Value="{DynamicResource ModeDontAskBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SessionModeColorKey}" Value="readOnly">
+                                                        <Setter Property="Foreground" Value="{DynamicResource ModeReadOnlyBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Separator between Mode and Model/Effort -->
+                            <TextBlock Text="·"
+                                       Visibility="{Binding HasModeAndDetails, Converter={StaticResource BoolToVisibility}}"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       Margin="6,0"
+                                       VerticalAlignment="Center" />
+
+                            <!-- Model Name -->
+                            <TextBlock Text="{Binding SessionModelText}"
+                                       Visibility="{Binding HasSessionModel, Converter={StaticResource BoolToVisibility}}"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                       FontSize="11"
+                                       FontWeight="Medium"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       ToolTip="현재 지정된 모델" />
+
+                            <!-- Separator between Model and Effort -->
+                            <TextBlock Text="·"
+                                       Visibility="{Binding HasModelAndEffort, Converter={StaticResource BoolToVisibility}}"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       Margin="6,0"
+                                       VerticalAlignment="Center" />
+
+                            <!-- Effort Level -->
+                            <TextBlock Text="{Binding SessionEffortLabel}"
+                                       Visibility="{Binding HasSessionEffort, Converter={StaticResource BoolToVisibility}}"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       ToolTip="현재 Effort (추론 강도)">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource EffortLowBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SessionEffortColorKey}" Value="medium">
+                                                <Setter Property="Foreground" Value="{DynamicResource EffortMediumBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SessionEffortColorKey}" Value="high">
+                                                <Setter Property="Foreground" Value="{DynamicResource EffortHighBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SessionEffortColorKey}" Value="xhigh">
+                                                <Setter Property="Foreground" Value="{DynamicResource EffortXHighBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SessionEffortColorKey}" Value="max">
+                                                <Setter Property="Foreground" Value="{DynamicResource EffortMaxBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SessionEffortColorKey}" Value="auto">
+                                                <Setter Property="Foreground" Value="{DynamicResource EffortAutoBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Top-Layer Rounded Border Overlay -->
                     <Border Grid.Row="0"
-                            Grid.RowSpan="2"
+                            Grid.RowSpan="3"
                             CornerRadius="8"
                             IsHitTestVisible="False"
                             Panel.ZIndex="20">

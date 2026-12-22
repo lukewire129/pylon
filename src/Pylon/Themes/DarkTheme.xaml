@@ -24,6 +24,29 @@
     <Color x:Key="StatusDangerColor">#EF4444</Color>
     <Color x:Key="StatusDangerSubtleColor">#1FEF4444</Color>
 
+    <!-- Agent Execution Mode & Effort Semantic Colors -->
+    <Color x:Key="ModeAutoColor">#22C55E</Color>
+    <Color x:Key="ModeAutoSubtleColor">#1F22C55E</Color>
+    <Color x:Key="ModePlanColor">#38BDF8</Color>
+    <Color x:Key="ModePlanSubtleColor">#1F38BDF8</Color>
+    <Color x:Key="ModeAcceptEditsColor">#A78BFA</Color>
+    <Color x:Key="ModeAcceptEditsSubtleColor">#1FA78BFA</Color>
+    <Color x:Key="ModeBypassColor">#F87171</Color>
+    <Color x:Key="ModeBypassSubtleColor">#1FEF4444</Color>
+    <Color x:Key="ModeDontAskColor">#F59E0B</Color>
+    <Color x:Key="ModeDontAskSubtleColor">#1FF59E0B</Color>
+    <Color x:Key="ModeReadOnlyColor">#2DD4BF</Color>
+    <Color x:Key="ModeReadOnlySubtleColor">#1F2DD4BF</Color>
+    <Color x:Key="ModeDefaultColor">#A1A1AA</Color>
+    <Color x:Key="ModeDefaultSubtleColor">#18FFFFFF</Color>
+
+    <Color x:Key="EffortLowColor">#93939E</Color>
+    <Color x:Key="EffortMediumColor">#38BDF8</Color>
+    <Color x:Key="EffortHighColor">#F59E0B</Color>
+    <Color x:Key="EffortXHighColor">#FB923C</Color>
+    <Color x:Key="EffortMaxColor">#C084FC</Color>
+    <Color x:Key="EffortAutoColor">#22C55E</Color>
+
     <!-- Diff & Editor Tints -->
     <Color x:Key="DiffInsertedBgColor">#1A22C55E</Color>
     <Color x:Key="DiffDeletedBgColor">#1AEF4444</Color>
@@ -54,6 +77,28 @@
     <SolidColorBrush x:Key="StatusSuccessBrush" Color="{StaticResource StatusSuccessColor}" />
     <SolidColorBrush x:Key="StatusDangerBrush" Color="{StaticResource StatusDangerColor}" />
     <SolidColorBrush x:Key="StatusDangerSubtleBrush" Color="{StaticResource StatusDangerSubtleColor}" />
+
+    <SolidColorBrush x:Key="ModeAutoBrush" Color="{StaticResource ModeAutoColor}" />
+    <SolidColorBrush x:Key="ModeAutoSubtleBrush" Color="{StaticResource ModeAutoSubtleColor}" />
+    <SolidColorBrush x:Key="ModePlanBrush" Color="{StaticResource ModePlanColor}" />
+    <SolidColorBrush x:Key="ModePlanSubtleBrush" Color="{StaticResource ModePlanSubtleColor}" />
+    <SolidColorBrush x:Key="ModeAcceptEditsBrush" Color="{StaticResource ModeAcceptEditsColor}" />
+    <SolidColorBrush x:Key="ModeAcceptEditsSubtleBrush" Color="{StaticResource ModeAcceptEditsSubtleColor}" />
+    <SolidColorBrush x:Key="ModeBypassBrush" Color="{StaticResource ModeBypassColor}" />
+    <SolidColorBrush x:Key="ModeBypassSubtleBrush" Color="{StaticResource ModeBypassSubtleColor}" />
+    <SolidColorBrush x:Key="ModeDontAskBrush" Color="{StaticResource ModeDontAskColor}" />
+    <SolidColorBrush x:Key="ModeDontAskSubtleBrush" Color="{StaticResource ModeDontAskSubtleColor}" />
+    <SolidColorBrush x:Key="ModeReadOnlyBrush" Color="{StaticResource ModeReadOnlyColor}" />
+    <SolidColorBrush x:Key="ModeReadOnlySubtleBrush" Color="{StaticResource ModeReadOnlySubtleColor}" />
+    <SolidColorBrush x:Key="ModeDefaultBrush" Color="{StaticResource ModeDefaultColor}" />
+    <SolidColorBrush x:Key="ModeDefaultSubtleBrush" Color="{StaticResource ModeDefaultSubtleColor}" />
+
+    <SolidColorBrush x:Key="EffortLowBrush" Color="{StaticResource EffortLowColor}" />
+    <SolidColorBrush x:Key="EffortMediumBrush" Color="{StaticResource EffortMediumColor}" />
+    <SolidColorBrush x:Key="EffortHighBrush" Color="{StaticResource EffortHighColor}" />
+    <SolidColorBrush x:Key="EffortXHighBrush" Color="{StaticResource EffortXHighColor}" />
+    <SolidColorBrush x:Key="EffortMaxBrush" Color="{StaticResource EffortMaxColor}" />
+    <SolidColorBrush x:Key="EffortAutoBrush" Color="{StaticResource EffortAutoColor}" />
 
     <SolidColorBrush x:Key="DiffInsertedBgBrush" Color="{StaticResource DiffInsertedBgColor}" />
     <SolidColorBrush x:Key="DiffDeletedBgBrush" Color="{StaticResource DiffDeletedBgColor}" />

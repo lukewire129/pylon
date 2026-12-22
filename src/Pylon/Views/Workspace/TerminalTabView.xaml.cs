@@ -45,6 +45,7 @@ public partial class TerminalTabView : UserControl
         IsVisibleChanged += OnIsVisibleChanged;
         DataContextChanged += OnDataContextChanged;
         PrimaryTerminalHost.SizeChanged += OnPrimaryHostSizeChanged;
+        TerminalSurfaceHost.SizeChanged += OnPrimaryHostSizeChanged;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
