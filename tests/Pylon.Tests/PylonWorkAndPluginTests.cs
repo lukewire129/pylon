@@ -96,7 +96,7 @@ public sealed class PylonWorkAndPluginTests
             var installer = new PylonPluginInstallerService(tempHome);
             var results = installer.Install("all");
 
-            Assert.Equal(3, results.Count);
+            Assert.Equal(4, results.Count);
             Assert.All(results, r => Assert.True(r.Succeeded));
             Assert.True(File.Exists(installer.HookScriptPath));
 
@@ -115,6 +115,19 @@ public sealed class PylonWorkAndPluginTests
             Assert.Contains("\"PreInvocation\"", agyJson);
             Assert.Contains("pylon-hook.ps1", agyJson);
 
+            var grokJson = File.ReadAllText(installer.GrokHookConfigPath, Encoding.UTF8);
+            Assert.Contains("\"SessionStart\"", grokJson);
+            Assert.Contains("\"UserPromptSubmit\"", grokJson);
+            Assert.Contains("\"Notification\"", grokJson);
+            Assert.Contains("\"PostToolUse\"", grokJson);
+            Assert.Contains("\"PostToolUseFailure\"", grokJson);
+            Assert.Contains("\"Stop\"", grokJson);
+            Assert.Contains("\"StopFailure\"", grokJson);
+            Assert.Contains("\"StopCancelled\"", grokJson);
+            Assert.Contains("\"SessionEnd\"", grokJson);
+            Assert.Contains("pylon-hook.ps1", grokJson);
+            Assert.DoesNotContain("\"async\"", grokJson);
+
             var statuses = installer.GetStatus();
             Assert.All(statuses, s => Assert.True(s.IsInstalled));
 
@@ -125,6 +138,7 @@ public sealed class PylonWorkAndPluginTests
             var agyAfterUninstall = File.ReadAllText(installer.AgyHookConfigPath, Encoding.UTF8);
             Assert.Contains("\"other-hook\"", agyAfterUninstall);
             Assert.DoesNotContain("\"pylon\"", agyAfterUninstall);
+            Assert.False(File.Exists(installer.GrokHookConfigPath));
         }
         finally
         {
@@ -1556,6 +1570,125 @@ trust_level = "trusted"
                 Assert.False(s.CanInstall);
                 Assert.Equal("설치됨", s.InstallButtonText);
             });
+        }
+        finally
+        {
+            if (Directory.Exists(tempHome))
+            {
+                Directory.Delete(tempHome, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void PluginInstaller_EnsureInstalledHooksUpToDate_UpgradesOnlyOutdatedInstalledAgents()
+    {
+        var tempHome = Path.Combine(Path.GetTempPath(), $"pylon-autoupgrade-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempHome);
+
+        try
+        {
+            var installer = new PylonPluginInstallerService(tempHome);
+
+            // Seed outdated Claude and agy hooks (missing newer events) while leaving Codex uninstalled.
+            var claudeDir = Path.Combine(tempHome, ".claude");
+            Directory.CreateDirectory(claudeDir);
+            File.WriteAllText(
+                Path.Combine(claudeDir, "settings.json"),
+                """{"theme":"dark","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"powershell.exe -File pylon-hook.ps1 -Agent claude -Event session_start"}]}],"Stop":[{"hooks":[{"type":"command","command":"powershell.exe -File pylon-hook.ps1 -Agent claude -Event stop"}]}]}}""",
+                Encoding.UTF8);
+
+            var agyDir = Path.Combine(tempHome, ".gemini", "config");
+            Directory.CreateDirectory(agyDir);
+            File.WriteAllText(
+                Path.Combine(agyDir, "hooks.json"),
+                """{"other-hook":{"Stop":[]},"pylon":{"SessionStart":[{"type":"command","command":"powershell.exe -File pylon-hook.ps1 -Agent agy -Event session_start"}],"Stop":[{"type":"command","command":"powershell.exe -File pylon-hook.ps1 -Agent agy -Event stop"}]}}""",
+                Encoding.UTF8);
+
+            var upgraded = installer.EnsureInstalledHooksUpToDate();
+            Assert.Equal(2, upgraded.Count);
+            Assert.All(upgraded, r => Assert.True(r.Succeeded, r.Message));
+            Assert.Contains(upgraded, r => r.Target == "claude");
+            Assert.Contains(upgraded, r => r.Target == "agy");
+            Assert.True(File.Exists(installer.HookScriptPath));
+
+            // Codex and Grok were never installed, so auto-upgrade must not create their config files.
+            Assert.False(File.Exists(installer.CodexConfigPath));
+            Assert.False(File.Exists(installer.GrokHookConfigPath));
+
+            var statuses = installer.GetStatus();
+            var claude = statuses.Single(s => s.Target == "claude");
+            var agy = statuses.Single(s => s.Target == "agy");
+            var codex = statuses.Single(s => s.Target == "codex");
+            var grok = statuses.Single(s => s.Target == "grok");
+            Assert.True(claude.IsInstalled);
+            Assert.False(claude.NeedsUpdate);
+            Assert.True(agy.IsInstalled);
+            Assert.False(agy.NeedsUpdate);
+            Assert.False(codex.IsInstalled);
+            Assert.False(grok.IsInstalled);
+
+            // Preserved user settings while adding missing hook events.
+            var claudeJson = File.ReadAllText(installer.ClaudeSettingsPath, Encoding.UTF8);
+            Assert.Contains("\"theme\": \"dark\"", claudeJson);
+            Assert.Contains("\"PostToolUse\"", claudeJson);
+            Assert.Contains("\"PostToolUseFailure\"", claudeJson);
+
+            var agyJson = File.ReadAllText(installer.AgyHookConfigPath, Encoding.UTF8);
+            Assert.Contains("\"other-hook\"", agyJson);
+            Assert.Contains("\"PreInvocation\"", agyJson);
+
+            // Second call is a no-op once everything is up to date.
+            Assert.Empty(installer.EnsureInstalledHooksUpToDate());
+
+            // Outdated Codex managed block (e.g., stale path) is also auto-upgraded when Codex is already installed.
+            var codexDir = Path.Combine(tempHome, ".codex");
+            Directory.CreateDirectory(codexDir);
+            File.WriteAllText(
+                installer.CodexConfigPath,
+                """
+model = "gpt-5.6-sol"
+
+# >>> pylon-managed hook >>>
+notify = ["powershell.exe", "-File", "C:\\old\\pylon-hook.ps1", "-Agent", "codex", "-Event", "turn_complete"]
+# <<< pylon-managed hook <<<
+""",
+                Encoding.UTF8);
+
+            Assert.True(installer.GetStatus().Single(s => s.Target == "codex").NeedsUpdate);
+            var codexUpgraded = installer.EnsureInstalledHooksUpToDate();
+            var codexResult = Assert.Single(codexUpgraded);
+            Assert.Equal("codex", codexResult.Target);
+            Assert.True(codexResult.Succeeded, codexResult.Message);
+            Assert.False(installer.GetStatus().Single(s => s.Target == "codex").NeedsUpdate);
+            Assert.Empty(installer.EnsureInstalledHooksUpToDate());
+
+            // Outdated Grok hook file (missing StopFailure / StopCancelled / SessionEnd) is also auto-upgraded
+            // while preserving unrelated user hook files in ~/.grok/hooks/.
+            var grokDir = Path.GetDirectoryName(installer.GrokHookConfigPath)!;
+            Directory.CreateDirectory(grokDir);
+            var userGrokHook = Path.Combine(grokDir, "my-custom.json");
+            File.WriteAllText(userGrokHook, """{"hooks":{}}""", Encoding.UTF8);
+            File.WriteAllText(
+                installer.GrokHookConfigPath,
+                """{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"powershell.exe -File pylon-hook.ps1 -Agent grok -Event session_start"}]}]}}""",
+                Encoding.UTF8);
+
+            Assert.True(installer.GetStatus().Single(s => s.Target == "grok").NeedsUpdate);
+            var grokUpgraded = installer.EnsureInstalledHooksUpToDate();
+            var grokResult = Assert.Single(grokUpgraded);
+            Assert.Equal("grok", grokResult.Target);
+            Assert.True(grokResult.Succeeded, grokResult.Message);
+            Assert.False(installer.GetStatus().Single(s => s.Target == "grok").NeedsUpdate);
+            Assert.True(File.Exists(userGrokHook));
+            Assert.Empty(installer.EnsureInstalledHooksUpToDate());
+
+            // Verify generated hook script contains Grok dedup/subagent guards and agy Stop/modelName handling.
+            var script = File.ReadAllText(installer.HookScriptPath, Encoding.UTF8);
+            Assert.Contains("GROK_HOOK_EVENT", script);
+            Assert.Contains("subagentType", script);
+            Assert.Contains("terminationReason", script);
+            Assert.Contains("modelName", script);
         }
         finally
         {

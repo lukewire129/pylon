@@ -52,6 +52,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
     public string ClaudeSettingsPath => Path.Combine(_userProfileDir, ".claude", "settings.json");
     public string CodexConfigPath => Path.Combine(_userProfileDir, ".codex", "config.toml");
     public string AgyHookConfigPath => Path.Combine(_userProfileDir, ".gemini", "config", "hooks.json");
+    public string GrokHookConfigPath => Path.Combine(_userProfileDir, ".grok", "hooks", "pylon.json");
 
     public PylonPluginInstallerService(string? userProfileOverride = null, string? hooksDirectoryOverride = null)
     {
@@ -75,7 +76,8 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             [
                 InstallClaude(),
                 InstallCodex(),
-                InstallAgy()
+                InstallAgy(),
+                InstallGrok()
             ];
         }
 
@@ -84,12 +86,13 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             "claude" => [InstallClaude()],
             "codex" => [InstallCodex()],
             "agy" => [InstallAgy()],
+            "grok" => [InstallGrok()],
             _ => [new PylonPluginInstallResult(
                 false,
                 target,
                 string.Empty,
                 HookScriptPath,
-                $"지원하지 않는 대상입니다: '{target}'. 사용 가능: claude, codex, agy, all")]
+                $"지원하지 않는 대상입니다: '{target}'. 사용 가능: claude, codex, agy, grok, all")]
         };
     }
 
@@ -102,7 +105,8 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             [
                 UninstallClaude(),
                 UninstallCodex(),
-                UninstallAgy()
+                UninstallAgy(),
+                UninstallGrok()
             ];
         }
 
@@ -111,12 +115,13 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             "claude" => [UninstallClaude()],
             "codex" => [UninstallCodex()],
             "agy" => [UninstallAgy()],
+            "grok" => [UninstallGrok()],
             _ => [new PylonPluginInstallResult(
                 false,
                 target,
                 string.Empty,
                 HookScriptPath,
-                $"지원하지 않는 대상입니다: '{target}'. 사용 가능: claude, codex, agy, all")]
+                $"지원하지 않는 대상입니다: '{target}'. 사용 가능: claude, codex, agy, grok, all")]
         };
     }
 
@@ -126,12 +131,16 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
         var claudeCli = Pylon.Core.Chat.AgentCliLocator.IsInstalled("claude");
         var codexCli = Pylon.Core.Chat.AgentCliLocator.IsInstalled("codex");
         var agyCli = Pylon.Core.Chat.AgentCliLocator.IsInstalled("agy");
+        var grokCli = Pylon.Core.Chat.AgentCliLocator.IsInstalled("grok");
 
         var claudeInstalled = hookExists && FileContainsMarker(ClaudeSettingsPath);
         var claudeNeedsUpdate = claudeInstalled && !IsClaudeHookUpToDate(ClaudeSettingsPath);
         var codexInstalled = hookExists && FileContainsMarker(CodexConfigPath);
+        var codexNeedsUpdate = codexInstalled && !IsCodexHookUpToDate(CodexConfigPath);
         var agyInstalled = hookExists && FileContainsMarker(AgyHookConfigPath);
         var agyNeedsUpdate = agyInstalled && !IsAgyHookUpToDate(AgyHookConfigPath);
+        var grokInstalled = hookExists && FileContainsMarker(GrokHookConfigPath);
+        var grokNeedsUpdate = grokInstalled && !IsGrokHookUpToDate(GrokHookConfigPath);
         var items = new List<PylonPluginTargetStatus>
         {
             new(
@@ -145,15 +154,23 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
                 "codex",
                 CodexConfigPath,
                 codexInstalled,
-                codexInstalled ? "훅 설치됨" : "훅 미설치",
-                codexCli),
+                !codexInstalled ? "훅 미설치" : (codexNeedsUpdate ? "훅 업데이트 필요 (재설치)" : "훅 설치됨"),
+                codexCli,
+                codexNeedsUpdate),
             new(
                 "agy",
                 AgyHookConfigPath,
                 agyInstalled,
                 !agyInstalled ? "훅 미설치" : (agyNeedsUpdate ? "훅 업데이트 필요 (재설치)" : "훅 설치됨"),
                 agyCli,
-                agyNeedsUpdate)
+                agyNeedsUpdate),
+            new(
+                "grok",
+                GrokHookConfigPath,
+                grokInstalled,
+                !grokInstalled ? "훅 미설치" : (grokNeedsUpdate ? "훅 업데이트 필요 (재설치)" : "훅 설치됨"),
+                grokCli,
+                grokNeedsUpdate)
         };
 
         return items
@@ -174,6 +191,39 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
     {
         Directory.CreateDirectory(_hooksDir);
         File.WriteAllText(HookScriptPath, BuildHookPowerShellScript(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    /// <summary>
+    /// Refreshes the shared hook script and automatically upgrades hook config entries
+    /// for agents that already have Pylon hooks installed but are missing newer events/format.
+    /// Agents without Pylon hooks installed are never touched.
+    /// </summary>
+    public IReadOnlyList<PylonPluginInstallResult> EnsureInstalledHooksUpToDate()
+    {
+        EnsureHookScript();
+
+        var upgraded = new List<PylonPluginInstallResult>();
+        if (FileContainsMarker(ClaudeSettingsPath) && !IsClaudeHookUpToDate(ClaudeSettingsPath))
+        {
+            upgraded.Add(InstallClaude());
+        }
+
+        if (FileContainsMarker(CodexConfigPath) && !IsCodexHookUpToDate(CodexConfigPath))
+        {
+            upgraded.Add(InstallCodex());
+        }
+
+        if (FileContainsMarker(AgyHookConfigPath) && !IsAgyHookUpToDate(AgyHookConfigPath))
+        {
+            upgraded.Add(InstallAgy());
+        }
+
+        if (FileContainsMarker(GrokHookConfigPath) && !IsGrokHookUpToDate(GrokHookConfigPath))
+        {
+            upgraded.Add(InstallGrok());
+        }
+
+        return upgraded;
     }
 
     private PylonPluginInstallResult InstallClaude()
@@ -258,11 +308,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
                     "Codex config.toml에 이미 다른 notify 설정이 있어 Pylon 훅을 자동 추가하지 않았습니다. 기존 notify 설정을 정리한 뒤 다시 시도하세요.");
             }
 
-            var escapedScript = HookScriptPath.Replace("\\", "\\\\");
-            var block = string.Join(Environment.NewLine,
-                CodexManagedBegin,
-                $"notify = [\"powershell.exe\", \"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{escapedScript}\", \"-Agent\", \"codex\", \"-Event\", \"turn_complete\"]",
-                CodexManagedEnd);
+            var block = BuildCodexManagedBlock();
 
             var next = InsertCodexManagedBlockAtRoot(cleaned, block);
 
@@ -346,6 +392,80 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
         {
             return new PylonPluginInstallResult(false, "agy", AgyHookConfigPath, HookScriptPath, $"Antigravity CLI 훅 제거 실패: {ex.Message}");
         }
+    }
+
+    private PylonPluginInstallResult InstallGrok()
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(GrokHookConfigPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            // Grok Build merges all ~/.grok/hooks/*.json files; keeping a dedicated pylon.json avoids touching
+            // other user hooks and uninstalls cleanly. Grok does not support the Claude-specific "async" field,
+            // so each handler uses a short timeout instead.
+            var hooks = new JsonObject();
+            UpsertGrokHook(hooks, "SessionStart", BuildHookCommand("grok", "session_start"));
+            UpsertGrokHook(hooks, "UserPromptSubmit", BuildHookCommand("grok", "prompt_submit"));
+            UpsertGrokHook(hooks, "Notification", BuildHookCommand("grok", "notification"));
+            UpsertGrokHook(hooks, "PostToolUse", BuildHookCommand("grok", Domain.AgentRunRules.ToolResumeEvent));
+            UpsertGrokHook(hooks, "PostToolUseFailure", BuildHookCommand("grok", Domain.AgentRunRules.ToolResumeEvent));
+            UpsertGrokHook(hooks, "Stop", BuildHookCommand("grok", "stop"));
+            UpsertGrokHook(hooks, "StopFailure", BuildHookCommand("grok", "failed"));
+            UpsertGrokHook(hooks, "StopCancelled", BuildHookCommand("grok", Domain.AgentRunRules.CancelledEvent));
+            UpsertGrokHook(hooks, "SessionEnd", BuildHookCommand("grok", Domain.AgentRunRules.SessionEndEvent));
+
+            var root = new JsonObject
+            {
+                ["hooks"] = hooks
+            };
+
+            SaveJsonObject(GrokHookConfigPath, root);
+            return new PylonPluginInstallResult(true, "grok", GrokHookConfigPath, HookScriptPath, "Grok Build CLI(grok) Pylon 훅 설치 완료");
+        }
+        catch (Exception ex)
+        {
+            return new PylonPluginInstallResult(false, "grok", GrokHookConfigPath, HookScriptPath, $"Grok Build CLI 훅 설치 실패: {ex.Message}");
+        }
+    }
+
+    private PylonPluginInstallResult UninstallGrok()
+    {
+        try
+        {
+            if (File.Exists(GrokHookConfigPath))
+            {
+                File.Delete(GrokHookConfigPath);
+            }
+
+            return new PylonPluginInstallResult(true, "grok", GrokHookConfigPath, HookScriptPath, "Grok Build CLI(grok) Pylon 훅 제거 완료");
+        }
+        catch (Exception ex)
+        {
+            return new PylonPluginInstallResult(false, "grok", GrokHookConfigPath, HookScriptPath, $"Grok Build CLI 훅 제거 실패: {ex.Message}");
+        }
+    }
+
+    private static void UpsertGrokHook(JsonObject hooksObj, string eventName, string command)
+    {
+        hooksObj[eventName] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["hooks"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["type"] = "command",
+                        ["command"] = command,
+                        ["timeout"] = 5
+                    }
+                }
+            }
+        };
     }
 
     private JsonArray BuildAgyHookArray(string eventName) =>
@@ -642,6 +762,34 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
         }
     }
 
+    private string BuildCodexManagedBlock()
+    {
+        var escapedScript = HookScriptPath.Replace("\\", "\\\\");
+        return string.Join(Environment.NewLine,
+            CodexManagedBegin,
+            $"notify = [\"powershell.exe\", \"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{escapedScript}\", \"-Agent\", \"codex\", \"-Event\", \"turn_complete\"]",
+            CodexManagedEnd);
+    }
+
+    private bool IsCodexHookUpToDate(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            var content = File.ReadAllText(path, Encoding.UTF8).Replace("\r\n", "\n");
+            var expected = BuildCodexManagedBlock().Replace("\r\n", "\n");
+            return content.Contains(expected, StringComparison.Ordinal);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static bool IsAgyHookUpToDate(string path)
     {
         try
@@ -660,6 +808,51 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             foreach (var eventName in new[] { "SessionStart", "PreInvocation", "Stop" })
             {
                 if (pylon[eventName] is not JsonArray arr ||
+                    !arr.Any(item => item?.ToJsonString().Contains(PylonMarker, StringComparison.OrdinalIgnoreCase) == true))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static readonly string[] GrokRequiredEvents =
+    [
+        "SessionStart",
+        "UserPromptSubmit",
+        "Notification",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "Stop",
+        "StopFailure",
+        "StopCancelled",
+        "SessionEnd"
+    ];
+
+    private static bool IsGrokHookUpToDate(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            var root = LoadJsonObjectOrEmpty(path);
+            if (root["hooks"] is not JsonObject hooks)
+            {
+                return false;
+            }
+
+            foreach (var eventName in GrokRequiredEvents)
+            {
+                if (hooks[eventName] is not JsonArray arr ||
                     !arr.Any(item => item?.ToJsonString().Contains(PylonMarker, StringComparison.OrdinalIgnoreCase) == true))
                 {
                     return false;
@@ -694,6 +887,7 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
             "claude" or "claude-code" => "claude",
             "codex" or "openai-codex" => "codex",
             "agy" or "antigravity" or "antigravity-cli" => "agy",
+            "grok" or "grok-build" or "grokbuild" => "grok",
             "all" or "" => "all",
             _ => t
         };
@@ -722,6 +916,13 @@ foreach ($name in @("PYLON_SESSION", "PYLON_WORKTREE_ID", "PYLON_PIPE_NAME", "PY
 }
 if (-not $launchedByPylon) {
     if ($Agent -eq "agy") { Write-Output "{}" }
+    exit 0
+}
+
+# Grok Build imports ~/.claude/settings.json hooks by default (harness compatibility) and always injects
+# GROK_HOOK_EVENT / GROK_SESSION_ID. Ignore our Claude hook entry when invoked by Grok so a Grok session
+# is never misreported as Claude or double-reported alongside ~/.grok/hooks/pylon.json.
+if ($Agent -eq "claude" -and (-not [string]::IsNullOrWhiteSpace($env:GROK_HOOK_EVENT) -or -not [string]::IsNullOrWhiteSpace($env:GROK_SESSION_ID))) {
     exit 0
 }
 
@@ -792,20 +993,46 @@ if ($Agent -eq "agy" -and $Event -eq "prompt_submit" -and $null -ne $parsed -and
     exit 0
 }
 
-# Claude Code's Notification hook says which notice fired in notification_type.
-# Only blocking waits (permission_prompt, elicitation_dialog, or older builds without the field)
+# Antigravity Stop hook carries terminationReason ("NO_TOOL_CALL", "ERROR", "USER_CANCELED", ...) and error.
+if ($Agent -eq "agy" -and $Event -eq "stop" -and $null -ne $parsed) {
+    $termReason = [string]$parsed.terminationReason
+    $termError = [string]$parsed.error
+    if ($termReason -eq "ERROR" -or -not [string]::IsNullOrWhiteSpace($termError)) {
+        $Event = "failed"
+    } elseif ($termReason -eq "USER_CANCELED") {
+        $Event = "cancelled"
+    }
+}
+
+# Grok subagent sessions carry subagentType on hook payloads; ignore child subagents so they do not
+# overwrite the parent session's live status.
+if ($Agent -eq "grok" -and $null -ne $parsed -and -not [string]::IsNullOrWhiteSpace([string]$parsed.subagentType)) {
+    exit 0
+}
+
+# Grok fires an observe-only Stop with reason "channel_closed"/"shutdown" during teardown alongside SessionEnd.
+if ($Agent -eq "grok" -and $Event -eq "stop" -and $null -ne $parsed) {
+    $stopReason = [string]$parsed.reason
+    if ($stopReason -eq "channel_closed" -or $stopReason -eq "shutdown") {
+        exit 0
+    }
+}
+
+# Claude Code and Grok Build Notification hooks say which notice fired in notification_type / notificationType.
+# Only blocking waits (permission_prompt, elicitation_dialog, or older Claude builds without the field)
 # and idle_prompt (which only clears a stuck Running) are forwarded; informational notices such as
-# auth_success are ignored so they never show up as "waiting for input".
-if ($Agent -eq "claude" -and $Event -eq "notification") {
+# auth_success or task_complete are ignored so they never show up as "waiting for input".
+if (($Agent -eq "claude" -or $Agent -eq "grok") -and $Event -eq "notification") {
     if ($null -eq $parsed) {
         # Empty or unparseable stdin: never fall through to Waiting, or a broken idle_prompt
         # would falsely trap a finished turn in "waiting for user".
         exit 0
     }
     $notice = [string]$parsed.notification_type
+    if ([string]::IsNullOrWhiteSpace($notice)) { $notice = [string]$parsed.notificationType }
     if ($notice -eq "permission_prompt") { $Event = "blocked" }
     elseif ($notice -eq "idle_prompt") { $Event = "idle_prompt" }
-    elseif ($notice -eq "elicitation_dialog" -or [string]::IsNullOrWhiteSpace($notice)) { $Event = "notification" }
+    elseif ($notice -eq "elicitation_dialog" -or ($Agent -eq "claude" -and [string]::IsNullOrWhiteSpace($notice))) { $Event = "notification" }
     else { exit 0 }
 }
 
@@ -820,6 +1047,7 @@ $effort = $null
 
 if ($null -ne $parsed) {
     if ($parsed.session_id) { $sessionId = [string]$parsed.session_id }
+    elseif ($parsed.sessionId) { $sessionId = [string]$parsed.sessionId }
     elseif ($parsed.thread_id) { $sessionId = [string]$parsed.thread_id }
     elseif ($parsed.'thread-id') { $sessionId = [string]$parsed.'thread-id' }
     elseif ($parsed.conversation_id) { $sessionId = [string]$parsed.conversation_id }
@@ -829,18 +1057,29 @@ if ($null -ne $parsed) {
     elseif ($parsed.transcriptPath) { $transcriptPath = [string]$parsed.transcriptPath }
 
     if ($parsed.cwd) { $cwd = [string]$parsed.cwd }
+    elseif ($parsed.workspaceRoot) { $cwd = [string]$parsed.workspaceRoot }
     elseif ($parsed.workspacePaths -and $parsed.workspacePaths.Count -gt 0) { $cwd = [string]$parsed.workspacePaths[0] }
 
-    if ($parsed.source -and ([string]$parsed.source -match 'resume|compact')) { $isResume = $true }
+    if ($parsed.source -and ([string]$parsed.source -match 'resume|compact|load')) { $isResume = $true }
     if ($parsed.'last-assistant-message') { $summary = [string]$parsed.'last-assistant-message' }
+    elseif ($parsed.last_assistant_message) { $summary = [string]$parsed.last_assistant_message }
+    elseif ($parsed.lastAssistantMessage) { $summary = [string]$parsed.lastAssistantMessage }
     elseif ($parsed.summary) { $summary = [string]$parsed.summary }
+    elseif ($parsed.errorDetails) { $summary = [string]$parsed.errorDetails }
+    elseif ($parsed.error_details) { $summary = [string]$parsed.error_details }
+    elseif ($parsed.error) { $summary = [string]$parsed.error }
 
     if ($parsed.permission_mode) { $permissionMode = [string]$parsed.permission_mode }
     elseif ($parsed.permissionMode) { $permissionMode = [string]$parsed.permissionMode }
 
     if ($parsed.model) { $model = [string]$parsed.model }
+    elseif ($parsed.modelName -and -not ([string]$parsed.modelName -ieq "auto")) { $model = [string]$parsed.modelName }
     if ($parsed.effort) { $effort = [string]$parsed.effort }
     elseif ($parsed.reasoning_effort) { $effort = [string]$parsed.reasoning_effort }
+}
+
+if ([string]::IsNullOrWhiteSpace($sessionId) -and -not [string]::IsNullOrWhiteSpace($env:GROK_SESSION_ID)) {
+    $sessionId = $env:GROK_SESSION_ID
 }
 
 function Build-HookPayload([string]$tok) {
@@ -936,6 +1175,8 @@ if ($hasUiPipe) {
                 } | ConvertTo-Json -Depth 5 -Compress
                 Write-Output $out
                 $wroteOutput = $true
+            } elseif ($Agent -eq "grok") {
+                # Grok SessionStart is observe-only; emit nothing so stdout stays clean.
             } else {
                 Write-Output ([string]$resp.additionalContext)
                 $wroteOutput = $true

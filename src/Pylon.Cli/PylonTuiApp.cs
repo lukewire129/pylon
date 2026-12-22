@@ -284,12 +284,12 @@ internal static class PylonTuiApp
 
         try
         {
-            // Keep ~/.pylon/hooks/pylon-hook.ps1 updated so hooks route to pylon-pty-daemon in TUI-only mode.
-            new PylonPluginInstallerService().EnsureHookScript();
+            // Keep ~/.pylon/hooks/pylon-hook.ps1 and any installed agent hook configs up to date in TUI mode.
+            new PylonPluginInstallerService().EnsureInstalledHooksUpToDate();
         }
         catch
         {
-            // Non-fatal if hook directory is read-only.
+            // Non-fatal if hook directory or agent config is read-only.
         }
 
         var stateStore = new JsonAppStateStore();

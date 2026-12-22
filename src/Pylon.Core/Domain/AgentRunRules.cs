@@ -40,17 +40,25 @@ public static class AgentRunRules
     public const string IdlePromptEvent = "idle_prompt";
 
     /// <summary>
-    /// Tool execution finished or resumed (Claude Code's async <c>PostToolUse</c> / <c>PostToolUseFailure</c>
+    /// Tool execution finished or resumed (Claude Code / Grok Build <c>PostToolUse</c> / <c>PostToolUseFailure</c>
     /// hooks). Only transitions <see cref="WorktreeRunStatus.Waiting"/> back to <see cref="WorktreeRunStatus.Running"/>
     /// so normal tool calls are no-ops and late async hooks never reopen a finished run.
     /// </summary>
     public const string ToolResumeEvent = "tool_resume";
+
+    /// <summary>
+    /// A running or waiting turn was cancelled without completing (Grok <c>StopCancelled</c> or Antigravity
+    /// <c>USER_CANCELED</c>). Clears <see cref="WorktreeRunStatus.Running"/> and <see cref="WorktreeRunStatus.Waiting"/>
+    /// back to <see cref="WorktreeRunStatus.Idle"/> without marking the run completed or needing review.
+    /// </summary>
+    public const string CancelledEvent = "cancelled";
 
     public static string NormalizeEvent(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant();
 
     public static bool IsLifecycleEvent(string evt) => evt is
         "prompt_submit" or "user_prompt_submit" or "running" or
         ToolResumeEvent or
+        CancelledEvent or
         "notification" or "waiting" or BlockedEvent or
         IdlePromptEvent or
         "stop" or "turn_complete" or "completed" or
@@ -84,6 +92,9 @@ public static class AgentRunRules
         // permission/input wait, so never move a finished or idle run to Waiting. Only clear a stuck
         // Running whose stop hook never arrived.
         IdlePromptEvent => current == WorktreeRunStatus.Running ? WorktreeRunStatus.Idle : null,
+        // Cancelled turn (Ctrl+C, declined permission prompt, max_turns): clear active Running/Waiting
+        // back to Idle without turning a completed run into Idle or marking review needed.
+        CancelledEvent => current is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting ? WorktreeRunStatus.Idle : null,
         "stop" or "turn_complete" or "completed" => WorktreeRunStatus.Completed,
         "failed" or "error" => WorktreeRunStatus.Failed,
         // A new session doesn't end a turn still marked running (resume while working).

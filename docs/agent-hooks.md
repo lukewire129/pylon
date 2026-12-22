@@ -1,6 +1,6 @@
 # 에이전트 플러그인(훅) 설치
 
-Claude Code, Codex CLI, Antigravity CLI에 Pylon 훅을 설치합니다.
+Claude Code, Codex CLI, Antigravity CLI, Grok Build CLI에 Pylon 훅을 설치합니다.
 
 ```powershell
 # 설치
@@ -8,6 +8,7 @@ dotnet run --project src/Pylon.Cli -- install all
 dotnet run --project src/Pylon.Cli -- install claude
 dotnet run --project src/Pylon.Cli -- install codex
 dotnet run --project src/Pylon.Cli -- install agy
+dotnet run --project src/Pylon.Cli -- install grok
 
 # 상태 확인 및 제거
 dotnet run --project src/Pylon.Cli -- status
@@ -30,7 +31,8 @@ Pylon 터미널 세션에서 실행된 에이전트의 `session_id`, `transcript
 | Claude Code | `PostToolUse` / `PostToolUseFailure` (`async`) | `tool_resume` | `Waiting`일 때만 `Running`으로 복귀 (그 밖에는 무시) |
 | Claude Code | `Stop` | `stop` | `Completed` |
 | Codex CLI | `notify` | `turn_complete` | `Completed` |
-| Antigravity CLI | `SessionStart` / `PreInvocation` / `Stop` | `session_start` / `prompt_submit` / `stop` | 위와 같음 |
+| Antigravity CLI | `SessionStart` / `PreInvocation` / `Stop` | `session_start` / `prompt_submit` / `stop` (`ERROR` → `failed`, `USER_CANCELED` → `cancelled`) | 작업 중 / 완료 / 실패 / 취소 시 `Idle` |
+| Grok Build CLI (`~/.grok/hooks/pylon.json`) | `SessionStart` / `UserPromptSubmit` / `Notification` / `PostToolUse`·`PostToolUseFailure` / `Stop` / `StopFailure` / `StopCancelled` / `SessionEnd` | `session_start` / `prompt_submit` / `blocked`·`idle_prompt` / `tool_resume` / `stop` / `failed` / `cancelled` / `session_end` | Claude와 동일한 상태 + 실패·취소·종료 반영 (서브에이전트 및 Claude 호환 중복 호출 자동 제외) |
 
 Claude Code는 `Notification` 훅 입력의 `notification_type`으로 어떤 알림인지 알려 줍니다. 훅 스크립트는 그 값으로 이벤트 이름을 정합니다. 알림 문구(`message`)로 짐작하지 않습니다.
 
@@ -43,7 +45,7 @@ Claude Code는 `Notification` 훅 입력의 `notification_type`으로 어떤 알
 
 - 끝난 실행은 열어 볼 때까지 아직 보지 않은 것으로 남습니다(사이드바의 검토 요청, 입력 대기 큐의 완료·미확인). `idle_prompt`는 열어 보기 전이든 후든 `Waiting`으로 바꾸지 않습니다.
 - `PostToolUse` / `PostToolUseFailure`는 `async: true`로 등록해 도구 호출을 지연시키지 않으며, `Waiting` 상태일 때만 `Running`으로 되돌려 권한 승인 직후 상태가 풀리게 합니다.
-- 훅 스크립트 파일은 데스크톱 앱을 시작할 때 새로 씁니다. 새 훅 이벤트(`PostToolUse` 등) 반영에는 `pylon install`을 한 번 실행해야 합니다.
+- 훅 스크립트 파일과 이미 Pylon 훅이 설치된 에이전트의 훅 설정은 앱 업데이트 직후 및 GUI·TUI 시작 시 자동으로 최신 상태로 갱신됩니다(미설치 에이전트는 건드리지 않습니다).
 
 ## Chat 모드 상태 반영과 지원 표
 
@@ -55,9 +57,9 @@ Claude Code는 `Notification` 훅 입력의 `notification_type`으로 어떤 알
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | 터미널 | 지원 | 지원 | 지원 | 지원 | 알 수 없음 | 지원 |
 | Claude Code | Chat | 지원 | 지원 | 알 수 없음 | 지원 | 지원 | 지원 |
-| Antigravity | 터미널 | 지원 | 알 수 없음 | 알 수 없음 | 지원 | 알 수 없음 | 지원 |
+| Antigravity | 터미널 | 지원 | 알 수 없음 | 알 수 없음 | 지원 | 지원 | 지원 |
 | Antigravity | Chat | 지원 | 알 수 없음 | 알 수 없음 | 지원 | 지원 | 지원 |
-| Grok | 터미널 | 알 수 없음 | 알 수 없음 | 알 수 없음 | 알 수 없음 | 알 수 없음 | 알 수 없음 |
+| Grok | 터미널 | 지원 | 지원 | 알 수 없음 | 지원 | 지원 | 지원 |
 | Grok | Chat | 지원 | 알 수 없음 | 알 수 없음 | 지원 | 지원 | 지원 |
 | Codex | 터미널 | 알 수 없음 | 알 수 없음 | 알 수 없음 | 지원 | 알 수 없음 | 지원 |
 | Codex | Chat | 알 수 없음 | 알 수 없음 | 알 수 없음 | 알 수 없음 | 알 수 없음 | 알 수 없음 |

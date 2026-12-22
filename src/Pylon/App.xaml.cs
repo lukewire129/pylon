@@ -39,6 +39,17 @@ public partial class App : Application
     public static void Main(string[] args)
     {
         VelopackApp.Build()
+            .OnAfterUpdateFastCallback(_ =>
+            {
+                try
+                {
+                    new PylonPluginInstallerService().EnsureInstalledHooksUpToDate();
+                }
+                catch
+                {
+                    // Best-effort hook refresh on update.
+                }
+            })
             .OnBeforeUninstallFastCallback(_ =>
             {
                 try
@@ -187,11 +198,21 @@ public partial class App : Application
 
             try
             {
-                (_host.Services.GetRequiredService<IPylonPluginInstallerService>() as PylonPluginInstallerService)?.EnsureHookScript();
+                if (_host.Services.GetRequiredService<IPylonPluginInstallerService>() is PylonPluginInstallerService pluginInstaller)
+                {
+                    if (isIsolatedInstance)
+                    {
+                        pluginInstaller.EnsureHookScript();
+                    }
+                    else
+                    {
+                        pluginInstaller.EnsureInstalledHooksUpToDate();
+                    }
+                }
             }
             catch
             {
-                // Non-fatal if hook directory is read-only.
+                // Non-fatal if hook directory or agent config is read-only.
             }
 
             var mainWindow = _host.Services.GetRequiredService<MainWindow>();

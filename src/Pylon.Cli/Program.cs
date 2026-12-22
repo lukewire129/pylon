@@ -11,7 +11,18 @@ if (OperatingSystem.IsWindows())
 {
     velopackBuilder
         .OnAfterInstallFastCallback(_ => PylonPathEnvironmentHelper.AddCurrentAppDirectoryToUserPath())
-        .OnAfterUpdateFastCallback(_ => PylonPathEnvironmentHelper.AddCurrentAppDirectoryToUserPath())
+        .OnAfterUpdateFastCallback(_ =>
+        {
+            PylonPathEnvironmentHelper.AddCurrentAppDirectoryToUserPath();
+            try
+            {
+                new PylonPluginInstallerService().EnsureInstalledHooksUpToDate();
+            }
+            catch
+            {
+                // Best-effort hook refresh on update.
+            }
+        })
         .OnBeforeUninstallFastCallback(_ =>
         {
             try
@@ -1212,8 +1223,8 @@ static void PrintUsage()
     Console.WriteLine("Usage:");
     Console.WriteLine("  pylon [--allow-nested]                     Launch terminal workspace TUI (left sidebar + live terminal)");
     Console.WriteLine("  pylon --ui | --app                         Launch Pylon desktop UI (detached, returns prompt immediately)");
-    Console.WriteLine("  pylon --install <claude|codex|agy|all>     Install Pylon lifecycle hooks");
-    Console.WriteLine("  pylon --uninstall <claude|codex|agy|all>   Remove Pylon lifecycle hooks");
+    Console.WriteLine("  pylon --install <claude|codex|agy|grok|all>    Install Pylon lifecycle hooks");
+    Console.WriteLine("  pylon --uninstall <claude|codex|agy|grok|all>  Remove Pylon lifecycle hooks");
     Console.WriteLine("  pylon --status                             Show Pylon paths, daemon and hook status");
     Console.WriteLine("  pylon update [--check] [--yes] [--prerelease]  Check and apply Pylon CLI updates");
     Console.WriteLine("  pylon --version                            Show Pylon CLI version");

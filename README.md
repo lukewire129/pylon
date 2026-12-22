@@ -73,10 +73,10 @@ Pylon은 이 모두를 **한 화면**(GUI) 또는 **터미널 하나**(TUI)에 �
 - 설치 마지막 화면의 "Pylon 데스크톱 앱 실행"을 체크하면 바로 앱이 열립니다.
 
 ### 2. 에이전트 훅 연결
-Claude Code · Codex CLI · Antigravity CLI의 실행 상태(`RUN` / `WAIT`)를 추적하려면 훅을 한 번 설치합니다.
+Claude Code · Codex CLI · Antigravity CLI · Grok Build CLI의 실행 상태(`RUN` / `WAIT`)를 추적하려면 훅을 한 번 설치합니다.
 
 ```powershell
-pylon install all     # 또는 claude / codex / agy 개별 지정
+pylon install all     # 또는 claude / codex / agy / grok 개별 지정
 pylon status          # 설치 상태 확인
 ```
 
@@ -86,7 +86,7 @@ pylon status          # 설치 상태 확인
 
 ### 4. 첫 작업 공간 만들기
 1. GUI에서 프로젝트(Git 저장소 폴더)를 추가하면 브랜치별 워크트리가 트리에 나타납니다.
-2. 워크트리에서 터미널을 열고 `claude` · `codex` · `agy` 를 실행합니다. Pylon 터미널에서 실행한 세션이 상태 보드에 표시됩니다.
+2. 워크트리에서 터미널을 열고 `claude` · `codex` · `agy` · `grok` 를 실행합니다. Pylon 터미널에서 실행한 세션이 상태 보드에 표시됩니다.
 3. GUI와 TUI는 같은 `~/.pylon/` 상태를 공유하므로 어느 쪽에서든 이어서 작업할 수 있습니다.
 
 > 훅이나 데이터 위치 등 자세한 내용은 [에이전트 훅](docs/agent-hooks.md), [데이터 폴더 구조](docs/data-layout.md)를 참고하세요.

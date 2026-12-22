@@ -357,9 +357,12 @@ public sealed class ChatRunStatusTests : IDisposable
     [InlineData(AgentType.Claude, AgentRunMode.Terminal, AgentStatusSignal.PermissionWaiting, true)]
     [InlineData(AgentType.Claude, AgentRunMode.Chat, AgentStatusSignal.PermissionWaiting, true)]
     [InlineData(AgentType.Agy, AgentRunMode.Terminal, AgentStatusSignal.PermissionWaiting, false)]
+    [InlineData(AgentType.Agy, AgentRunMode.Terminal, AgentStatusSignal.Failed, true)]
     [InlineData(AgentType.Agy, AgentRunMode.Chat, AgentStatusSignal.Running, true)]
     [InlineData(AgentType.Agy, AgentRunMode.Chat, AgentStatusSignal.PermissionWaiting, false)]
-    [InlineData(AgentType.Grok, AgentRunMode.Terminal, AgentStatusSignal.Running, false)]
+    [InlineData(AgentType.Grok, AgentRunMode.Terminal, AgentStatusSignal.Running, true)]
+    [InlineData(AgentType.Grok, AgentRunMode.Terminal, AgentStatusSignal.PermissionWaiting, true)]
+    [InlineData(AgentType.Grok, AgentRunMode.Terminal, AgentStatusSignal.Failed, true)]
     [InlineData(AgentType.Grok, AgentRunMode.Chat, AgentStatusSignal.Running, true)]
     [InlineData(AgentType.Grok, AgentRunMode.Chat, AgentStatusSignal.Completed, true)]
     [InlineData(AgentType.Codex, AgentRunMode.Terminal, AgentStatusSignal.Completed, true)]
@@ -374,5 +377,14 @@ public sealed class ChatRunStatusTests : IDisposable
         Assert.Equal(
             expected ? "지원" : AgentStatusCapabilities.UnknownLabel,
             AgentStatusCapabilities.DescribeSupport(agent, mode, signal));
+    }
+
+    [Fact]
+    public void Cancelled_event_clears_running_and_waiting_without_reopening_completed()
+    {
+        Assert.Equal(WorktreeRunStatus.Idle, AgentRunRules.NextStatus(AgentRunRules.CancelledEvent, WorktreeRunStatus.Running));
+        Assert.Equal(WorktreeRunStatus.Idle, AgentRunRules.NextStatus(AgentRunRules.CancelledEvent, WorktreeRunStatus.Waiting));
+        Assert.Null(AgentRunRules.NextStatus(AgentRunRules.CancelledEvent, WorktreeRunStatus.Completed));
+        Assert.Null(AgentRunRules.NextStatus(AgentRunRules.CancelledEvent, WorktreeRunStatus.Idle));
     }
 }

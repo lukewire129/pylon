@@ -102,7 +102,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     public ObservableCollection<QuickWorkProjectOption> QuickNewWorkProjects { get; } = [];
     public ObservableCollection<PylonPluginTargetStatus> PluginStatuses { get; } = [];
     public bool HasPluginStatuses => PluginStatuses.Count > 0;
-    public string PluginStatusesEmptyText => "이 PC에서 설치된 에이전트 CLI를 찾지 못했습니다. PATH에 claude, codex, agy 실행 파일이 있으면 여기에 표시됩니다.";
+    public string PluginStatusesEmptyText => "이 PC에서 설치된 에이전트 CLI를 찾지 못했습니다. PATH에 claude, codex, agy, grok 실행 파일이 있으면 여기에 표시됩니다.";
     public ObservableCollection<AgentUsageSummary> AgentUsageSummaries { get; } = [];
     public ObservableCollection<AgentQuotaSnapshot> InstalledAgentQuotas { get; } = [];
 

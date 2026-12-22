@@ -70,13 +70,13 @@ public static class AgentStatusCapabilities
             Failed: true,
             Ended: true),
 
-        // Antigravity(agy): 승인 대기 신호가 아직 없어 작업 중·완료·종료만 받는다.
+        // Antigravity(agy): 승인 대기 훅은 없지만 작업 중·완료·실패(Stop terminationReason=ERROR)·종료를 받는다.
         (AgentType.Agy, AgentRunMode.Terminal) => new(
             Running: true,
             PermissionWaiting: false,
             InputWaiting: false,
             Completed: true,
-            Failed: false,
+            Failed: true,
             Ended: true),
         (AgentType.Agy, AgentRunMode.Chat) => new(
             Running: true,
@@ -86,8 +86,14 @@ public static class AgentStatusCapabilities
             Failed: true,
             Ended: true),
 
-        // Grok: 터미널 훅은 아직 없고, Chat 스트림으로 작업 중·완료·실패·종료를 받는다.
-        (AgentType.Grok, AgentRunMode.Terminal) => AgentStatusCapability.Unknown,
+        // Grok: 터미널은 ~/.grok/hooks/pylon.json 훅으로 승인 대기·실패까지, Chat은 스트림으로 받는다.
+        (AgentType.Grok, AgentRunMode.Terminal) => new(
+            Running: true,
+            PermissionWaiting: true,
+            InputWaiting: false,
+            Completed: true,
+            Failed: true,
+            Ended: true),
         (AgentType.Grok, AgentRunMode.Chat) => new(
             Running: true,
             PermissionWaiting: false,
