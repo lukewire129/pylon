@@ -1538,6 +1538,11 @@ public sealed class PylonTerminalDaemonTests
             new Dictionary<string, string>(),
             SessionKey: "pwsh:shared-tab"));
         tuiMirror.Start();
+        await WaitUntilAsync(async () =>
+        {
+            var list = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            return list.SingleOrDefault(s => s.SessionKey == "pwsh:shared-tab")?.ClientCount == 2;
+        });
 
         shared.OnClosed();
         await WaitUntilAsync(async () =>

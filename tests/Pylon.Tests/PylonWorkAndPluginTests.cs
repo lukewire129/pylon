@@ -598,7 +598,7 @@ trust_level = "trusted"
             // 3. Open settings popup -> install plugins & restart open terminals
             shell.OpenSettingsCommand.Execute(null);
             Assert.True(shell.IsSettingsDialogOpen);
-            Assert.Equal(3, shell.PluginStatuses.Count);
+            Assert.Equal(4, shell.PluginStatuses.Count);
             Assert.Equal(3, shell.AgentUsageSummaries.Count);
             Assert.Contains(shell.AgentUsageSummaries, a => a.AgentType == AgentType.Claude && a.TurnCount == 1);
 
