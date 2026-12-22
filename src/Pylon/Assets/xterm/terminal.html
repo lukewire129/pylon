@@ -992,6 +992,18 @@
             return;
           }
 
+          if (msg.type === 'ptySize') {
+            const ptyCols = Number(msg.cols) || 0;
+            const ptyRows = Number(msg.rows) || 0;
+            if (!applyingSnapshot && ptyCols >= 20 && ptyRows >= 5 && (ptyCols !== term.cols || ptyRows !== term.rows)) {
+              // Match the daemon's effective multi-client ConPTY dimensions silently without sending
+              // a resize back (so the daemon keeps our full viewport size when the other client detaches).
+              term.resize(ptyCols, ptyRows);
+              term.refresh(0, Math.max(0, ptyRows - 1));
+            }
+            return;
+          }
+
           if (msg.type === 'snapshot' && typeof msg.data === 'string') {
             cancelPendingFits();
             applyingSnapshot = true;

@@ -327,6 +327,7 @@ public partial class TerminalTabView : UserControl
         {
             _boundVm.OutputChunkReceived += OnOutputChunkReceived;
             _boundVm.ReattachSnapshotReceived += OnReattachSnapshotReceived;
+            _boundVm.EffectivePtySizeChanged += OnEffectivePtySizeChanged;
             _boundVm.PropertyChanged += OnBoundVmPropertyChanged;
             _boundVm.FocusTerminalRequested += OnFocusTerminalRequested;
             UpdateInTabSplitLayout();
@@ -367,6 +368,7 @@ public partial class TerminalTabView : UserControl
         {
             _boundVm.OutputChunkReceived -= OnOutputChunkReceived;
             _boundVm.ReattachSnapshotReceived -= OnReattachSnapshotReceived;
+            _boundVm.EffectivePtySizeChanged -= OnEffectivePtySizeChanged;
             _boundVm.PropertyChanged -= OnBoundVmPropertyChanged;
             _boundVm.FocusTerminalRequested -= OnFocusTerminalRequested;
             _boundVm.DetachRenderer();
@@ -725,6 +727,33 @@ public partial class TerminalTabView : UserControl
             _outputBatchBuffer.Clear();
             _outputFlushScheduled = false;
         }
+    }
+
+    private void OnEffectivePtySizeChanged(object? sender, (int Cols, int Rows) size)
+    {
+        if (_isDisposed || !_isTerminalReady || _boundVm is null || size.Cols < 20 || size.Rows < 5)
+        {
+            return;
+        }
+
+        var vm = _boundVm;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposed || !_isTerminalReady || !IsVisible || !ReferenceEquals(_boundVm, vm) || TerminalWebView.CoreWebView2 is null)
+            {
+                return;
+            }
+
+            try
+            {
+                var payload = JsonSerializer.Serialize(new { type = "ptySize", cols = size.Cols, rows = size.Rows });
+                TerminalWebView.CoreWebView2.PostWebMessageAsJson(payload);
+            }
+            catch
+            {
+                // Ignore transient shutdown races.
+            }
+        });
     }
 
     private void OnReattachSnapshotReceived(object? sender, (string Snapshot, int Cols, int Rows, bool HasActiveAgent) args)

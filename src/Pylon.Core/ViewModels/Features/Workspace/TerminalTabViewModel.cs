@@ -150,6 +150,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
     public event EventHandler<string>? OutputChunkReceived;
     public event EventHandler<(string Snapshot, int Cols, int Rows, bool HasActiveAgent)>? ReattachSnapshotReceived;
+    public event EventHandler<(int Cols, int Rows)>? EffectivePtySizeChanged;
     public event EventHandler<string>? WorkingDirectoryChanged;
     public event EventHandler<string>? SessionTitleChanged;
     public event EventHandler? SplitPaneChanged;
@@ -261,10 +262,44 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             InitialRows: 0,
             SessionKey: tabKey));
 
-        _session.OutputReceived += OnSessionOutput;
-        _session.Exited += OnSessionExited;
+        WireSessionEvents(_session);
 
         StartSession();
+    }
+
+    private void WireSessionEvents(IPowerShellSession session)
+    {
+        session.OutputReceived += OnSessionOutput;
+        session.Exited += OnSessionExited;
+        if (session is DaemonPowerShellSession daemonSession)
+        {
+            daemonSession.EffectiveSizeChanged += OnDaemonEffectiveSizeChanged;
+        }
+    }
+
+    private void UnwireSessionEvents(IPowerShellSession session)
+    {
+        session.OutputReceived -= OnSessionOutput;
+        session.Exited -= OnSessionExited;
+        if (session is DaemonPowerShellSession daemonSession)
+        {
+            daemonSession.EffectiveSizeChanged -= OnDaemonEffectiveSizeChanged;
+        }
+    }
+
+    private void OnDaemonEffectiveSizeChanged(object? sender, (int Cols, int Rows) size)
+    {
+        if (_closed || size.Cols <= 0 || size.Rows <= 0)
+        {
+            return;
+        }
+
+        lock (_screenSync)
+        {
+            _screen.Resize(size.Cols, size.Rows);
+        }
+
+        EffectivePtySizeChanged?.Invoke(this, size);
     }
 
     public bool WasReattachedToDaemon => _session.WasReattached;
@@ -492,8 +527,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         try
         {
-            _session.OutputReceived -= OnSessionOutput;
-            _session.Exited -= OnSessionExited;
+            UnwireSessionEvents(_session);
             // Detach, not Dispose: a daemon "kill" for this key could land after the new session below took
             // the key over. The new session replaces the old shell itself (ReplaceExisting).
             _session.Detach();
@@ -515,8 +549,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
             // The same key as before, so the terminal is still this tab after the app restarts.
             SessionKey: TabKey,
             ReplaceExisting: true));
-        _session.OutputReceived += OnSessionOutput;
-        _session.Exited += OnSessionExited;
+        WireSessionEvents(_session);
         StartSession();
 
         if (!IsSplitChild)
@@ -763,8 +796,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         PersistBotSession(force: true);
 
-        _session.OutputReceived -= OnSessionOutput;
-        _session.Exited -= OnSessionExited;
+        UnwireSessionEvents(_session);
 
         if (detachOnly)
         {
@@ -806,8 +838,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         PersistBotSession(force: true);
 
-        _session.OutputReceived -= OnSessionOutput;
-        _session.Exited -= OnSessionExited;
+        UnwireSessionEvents(_session);
 
         if (HasActiveOrDaemonAgent)
         {

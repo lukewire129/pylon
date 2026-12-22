@@ -4182,7 +4182,17 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     /// </summary>
     private string? BoardKeyForTerminalTab(string tabKey)
     {
-        if (TerminalSessionKey.TryGetWorktreeId(tabKey, out var worktreeId))
+        if (string.IsNullOrWhiteSpace(tabKey))
+        {
+            return null;
+        }
+
+        // A promoted split child ("wt-resume:<id>:split", "pwsh:<dir>:split2", "pwsh:<dir>:split:1")
+        // still belongs to the same workspace's shared layout.
+        var splitIdx = tabKey.IndexOf(":split", StringComparison.OrdinalIgnoreCase);
+        var baseKey = splitIdx > 0 ? tabKey[..splitIdx] : tabKey;
+
+        if (TerminalSessionKey.TryGetWorktreeId(baseKey, out var worktreeId))
         {
             return AgentActivityBoard.WorktreeKey(worktreeId);
         }
@@ -4190,7 +4200,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         foreach (var worktree in _workspaceState.GetAllWorktrees())
         {
             if (!string.IsNullOrWhiteSpace(worktree.Path) &&
-                string.Equals(tabKey, TerminalSessionKey.ForFolder(worktree.Path), StringComparison.OrdinalIgnoreCase))
+                string.Equals(baseKey, TerminalSessionKey.ForFolder(worktree.Path), StringComparison.OrdinalIgnoreCase))
             {
                 return AgentActivityBoard.WorktreeKey(worktree.Id);
             }
@@ -4199,7 +4209,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         foreach (var project in _workspaceState.GetAllProjects())
         {
             if (!string.IsNullOrWhiteSpace(project.RootPath) &&
-                string.Equals(tabKey, TerminalSessionKey.ForFolder(project.RootPath), StringComparison.OrdinalIgnoreCase))
+                string.Equals(baseKey, TerminalSessionKey.ForFolder(project.RootPath), StringComparison.OrdinalIgnoreCase))
             {
                 return AgentActivityBoard.ProjectKey(project.Id);
             }

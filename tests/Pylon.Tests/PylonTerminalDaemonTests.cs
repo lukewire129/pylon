@@ -1900,13 +1900,164 @@ public sealed class PylonTerminalDaemonTests
         Assert.True(await condition().ConfigureAwait(false), "Condition was not met before timeout.");
     }
 
+    [Fact]
+    public async Task ConcurrentAttachOrCreate_NeverDisposesStartingSession_AndSharesSingleSession()
+    {
+        var pipeName = UniquePipe("concurrent-start");
+        var factory = new FakeDaemonInnerSessionFactory { StartDelayMs = 150 };
+
+        using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        var opts = new PowerShellSessionOptions(
+            Environment.CurrentDirectory,
+            new Dictionary<string, string>(),
+            InitialCols: 100,
+            InitialRows: 30,
+            SessionKey: "pwsh:race-split");
+
+        var client1 = (DaemonPowerShellSession)daemonFactory.Create(opts);
+        var client2 = (DaemonPowerShellSession)daemonFactory.Create(opts);
+
+        // Both GUI and TUI race to attach_or_create the exact same newly split key while Start() is still running.
+        await Task.WhenAll(
+            Task.Run(() => client1.Start()),
+            Task.Run(() => client2.Start()));
+
+        var inner = Assert.Single(factory.CreatedSessions);
+        Assert.False(inner.WasDisposed);
+        Assert.True(inner.IsRunning);
+        Assert.True(client1.IsRunning);
+        Assert.True(client2.IsRunning);
+        Assert.NotEqual(client1.WasReattached, client2.WasReattached);
+
+        var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+        var live = Assert.Single(sessions);
+        Assert.Equal(2, live.ClientCount);
+
+        client1.Detach();
+        client2.Dispose();
+        Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
+    [Fact]
+    public async Task MultiClientResize_BroadcastsEffectiveSize_AndRedrawsRemainingClientOnDetach()
+    {
+        var pipeName = UniquePipe("effective-size-redraw");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        var key = "pwsh:mirror-resize";
+
+        // 1. Larger client (GUI: 140x40) attaches first.
+        var guiClient = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory, new Dictionary<string, string>(), InitialCols: 140, InitialRows: 40, SessionKey: key));
+        var guiSizes = new ConcurrentQueue<(int Cols, int Rows)>();
+        guiClient.EffectiveSizeChanged += (_, sz) => guiSizes.Enqueue(sz);
+        guiClient.Start();
+
+        var inner = Assert.Single(factory.CreatedSessions);
+
+        // 2. Smaller client (TUI: 100x30) attaches second -> effective PTY size becomes 100x30 and GUI is notified.
+        var tuiClient = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory, new Dictionary<string, string>(), InitialCols: 100, InitialRows: 30, SessionKey: key));
+        tuiClient.Start();
+
+        Assert.Equal(100, tuiClient.EffectiveCols);
+        Assert.Equal(30, tuiClient.EffectiveRows);
+        await WaitUntilAsync(() => Task.FromResult(guiSizes.ToArray().Contains((100, 30))));
+
+        // 3. Larger client (GUI) detaches leaving TUI as the last client: effective size stays 100x30,
+        // so the daemon nudges ConPTY (99x30 -> 100x30) to trigger a clean redraw for TUI.
+        while (inner.ResizeHistory.TryDequeue(out _)) { }
+        guiClient.Detach();
+
+        await WaitUntilAsync(() =>
+        {
+            var hist = inner.ResizeHistory.ToArray();
+            return Task.FromResult(hist.Contains((99, 30)) && hist.LastOrDefault() == (100, 30));
+        });
+
+        // 4. Explicit RequestRedraw from TUI also nudges and restores 100x30.
+        while (inner.ResizeHistory.TryDequeue(out _)) { }
+        tuiClient.RequestRedraw();
+
+        await WaitUntilAsync(() =>
+        {
+            var hist = inner.ResizeHistory.ToArray();
+            return Task.FromResult(hist.Contains((99, 30)) && hist.LastOrDefault() == (100, 30));
+        });
+
+        tuiClient.Dispose();
+        Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
+    [Fact]
+    public async Task BurstOutput_PreservesStrictFifoOrderAcrossSubscribers()
+    {
+        var pipeName = UniquePipe("fifo-order");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        var client = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+            Environment.CurrentDirectory, new Dictionary<string, string>(), SessionKey: "pwsh:fifo"));
+        var received = new StringBuilder();
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.OutputReceived += (_, chunk) =>
+        {
+            lock (received)
+            {
+                received.Append(chunk);
+                if (received.ToString().Contains("<#199>", StringComparison.Ordinal))
+                {
+                    done.TrySetResult(true);
+                }
+            }
+        };
+        client.Start();
+
+        var inner = Assert.Single(factory.CreatedSessions);
+        var expected = new StringBuilder();
+        for (var i = 0; i < 200; i++)
+        {
+            var token = $"<#{i}>";
+            expected.Append(token);
+            inner.EmitOutput(token);
+        }
+
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        string actual;
+        lock (received) actual = received.ToString();
+        Assert.Contains(expected.ToString(), actual, StringComparison.Ordinal);
+
+        client.Dispose();
+        Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+        await serverTask;
+    }
+
     private sealed class FakeDaemonInnerSessionFactory : IPowerShellSessionFactory
     {
+        public int StartDelayMs { get; set; }
         public ConcurrentBag<FakeDaemonInnerSession> CreatedSessions { get; } = [];
 
         public IPowerShellSession Create(PowerShellSessionOptions options)
         {
-            var session = new FakeDaemonInnerSession(options);
+            var session = new FakeDaemonInnerSession(options, StartDelayMs);
             CreatedSessions.Add(session);
             return session;
         }
@@ -1914,6 +2065,8 @@ public sealed class PylonTerminalDaemonTests
 
     private sealed class FakeDaemonInnerSession : IPowerShellSession
     {
+        private readonly int _startDelayMs;
+
         public event EventHandler<string>? OutputReceived;
         public event EventHandler<int>? Exited { add { } remove { } }
 
@@ -1922,11 +2075,21 @@ public sealed class PylonTerminalDaemonTests
         public bool HasActiveChildProcess { get; set; }
         public bool WasDisposed { get; private set; }
         public string ShellDisplayName => "PowerShell 7";
+        public ConcurrentQueue<(int Cols, int Rows)> ResizeHistory { get; } = new();
 
-        public FakeDaemonInnerSession(PowerShellSessionOptions options) => Options = options;
+        public FakeDaemonInnerSession(PowerShellSessionOptions options, int startDelayMs = 0)
+        {
+            Options = options;
+            _startDelayMs = startDelayMs;
+        }
 
         public void Start()
         {
+            if (_startDelayMs > 0)
+            {
+                Thread.Sleep(_startDelayMs);
+            }
+
             IsRunning = true;
             OutputReceived?.Invoke(this, $"PS {Options.WorkingDirectory}> ");
         }
@@ -1938,7 +2101,7 @@ public sealed class PylonTerminalDaemonTests
         }
 
         public Task SendCommandAsync(string command) => SendInputAsync(command + "\r");
-        public void Resize(int cols, int rows) { }
+        public void Resize(int cols, int rows) => ResizeHistory.Enqueue((cols, rows));
         public void Restart() => Start();
         public void EmitOutput(string chunk) => OutputReceived?.Invoke(this, chunk);
 
