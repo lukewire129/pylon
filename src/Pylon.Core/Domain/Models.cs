@@ -790,7 +790,10 @@ public sealed record AgentHookEventRequest(
     string? OriginKey = null,
     string? HandoffFile = null,
     // The Pylon terminal the event came from (PYLON_TERMINAL_KEY).
-    string? TerminalKey = null);
+    string? TerminalKey = null,
+    string? PermissionMode = null,
+    string? Model = null,
+    string? Effort = null);
 
 public sealed record AgentHookEventResponse(
     bool Matched,
@@ -820,7 +823,8 @@ public sealed record AgentContextUsage(
     long TotalOutputTokens,
     int TurnCount,
     DateTimeOffset UpdatedAt,
-    string? ModelName = null)
+    string? ModelName = null,
+    string? Effort = null)
 {
     public double UsagePercent => ContextWindowTokens > 0
         ? Math.Min(100.0, Math.Round((double)ContextTokens / ContextWindowTokens * 100.0, 1))

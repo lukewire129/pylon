@@ -29,11 +29,14 @@ public sealed record PipeHookEnvelope(
     string? HandoffFile = null,
     // The Pylon terminal the hook ran in (the hook script sends PYLON_TERMINAL_KEY). Without it the app could
     // not tell two agents in one folder apart by terminal and fell back to their session ids.
-    string? TerminalKey = null)
+    string? TerminalKey = null,
+    string? PermissionMode = null,
+    string? Model = null,
+    string? Effort = null)
 {
     public AgentHookEventRequest ToRequest() => new(
         Event, AgentType, WorktreeId, Cwd, SessionId, TranscriptPath, SessionTitle, Summary, IsResume, ProjectId, BranchName,
-        Direction, OriginKey, HandoffFile, TerminalKey);
+        Direction, OriginKey, HandoffFile, TerminalKey, PermissionMode, Model, Effort);
 }
 
 /// <summary>
@@ -61,6 +64,12 @@ public sealed class AgentHookProcessor
     /// </summary>
     public Action<string, AgentType>? AgentObserved { get; set; }
 
+    /// <summary>
+    /// Set by the app: reports permission mode / model / effort telemetry observed on a hook event
+    /// so matching terminal panes update their bottom-right status footer immediately.
+    /// </summary>
+    public Action<string?, string?, string?, AgentType?, string?, string?, string?>? SessionTelemetryObserved { get; set; }
+
     public AgentHookEventResponse Handle(AgentHookEventRequest payload)
     {
         if (string.Equals(payload.Event?.Trim(), AgentReviewRules.OpenCardEvent, StringComparison.OrdinalIgnoreCase))
@@ -83,6 +92,7 @@ public sealed class AgentHookProcessor
         }
 
         NotifyAgentObserved(payload.TerminalKey, facts);
+        NotifySessionTelemetry(payload, facts);
 
         var (worktree, project) = AgentRunRules.ResolveTarget(
             payload.WorktreeId, payload.ProjectId, payload.Cwd, _workspaceState.GetAllWorktrees(), _workspaceState.GetAllProjects());
@@ -258,6 +268,30 @@ public sealed class AgentHookProcessor
         AgentObserved(terminalKey.Trim(), agent);
     }
 
+    private void NotifySessionTelemetry(AgentHookEventRequest payload, AgentHookFacts facts)
+    {
+        if (SessionTelemetryObserved is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(payload.PermissionMode) &&
+            string.IsNullOrWhiteSpace(payload.Model) &&
+            string.IsNullOrWhiteSpace(payload.Effort))
+        {
+            return;
+        }
+
+        SessionTelemetryObserved(
+            payload.TerminalKey,
+            payload.WorktreeId,
+            payload.Cwd,
+            facts.Agent,
+            payload.PermissionMode,
+            payload.Model,
+            payload.Effort);
+    }
+
     private static AgentHookFacts ToFacts(AgentHookEventRequest payload) =>
         AgentHookFacts.From(payload.Event, payload.AgentType, payload.SessionId, payload.TranscriptPath, payload.Summary, DateTimeOffset.Now, payload.TerminalKey);
 }
@@ -297,6 +331,13 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
     {
         get => _processor.AgentObserved;
         set => _processor.AgentObserved = value;
+    }
+
+    /// <summary>The app's handler for hook-observed mode/model/effort telemetry.</summary>
+    public Action<string?, string?, string?, AgentType?, string?, string?, string?>? SessionTelemetryObserved
+    {
+        get => _processor.SessionTelemetryObserved;
+        set => _processor.SessionTelemetryObserved = value;
     }
 
     public event EventHandler? Ready;

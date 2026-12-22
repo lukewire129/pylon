@@ -420,6 +420,7 @@ public sealed class WorktreeContextService : IWorktreeContextService
         long totalOutput = 0;
         int turnCount = 0;
         string? detectedModel = null;
+        string? detectedEffort = null;
 
         try
         {
@@ -445,6 +446,12 @@ public sealed class WorktreeContextService : IWorktreeContextService
                     if (!string.IsNullOrWhiteSpace(lineModel))
                     {
                         detectedModel = lineModel;
+                    }
+
+                    var lineEffort = TryExtractEffort(root);
+                    if (!string.IsNullOrWhiteSpace(lineEffort))
+                    {
+                        detectedEffort = lineEffort;
                     }
 
                     if (!TryFindUsageObject(root, out var usageObj))
@@ -501,7 +508,8 @@ public sealed class WorktreeContextService : IWorktreeContextService
             totalOutput,
             turnCount,
             DateTimeOffset.Now,
-            FormatShortModelName(detectedModel));
+            FormatShortModelName(detectedModel),
+            detectedEffort);
     }
 
     public static long ResolveContextWindowForModel(string? modelName, AgentType agentType, long observedContextTokens = 0)
@@ -555,6 +563,53 @@ public sealed class WorktreeContextService : IWorktreeContextService
             msgModel.ValueKind == JsonValueKind.String)
         {
             return msgModel.GetString()?.Trim();
+        }
+
+        if (root.TryGetProperty("payload", out var payload) &&
+            payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("model", out var payloadModel) &&
+            payloadModel.ValueKind == JsonValueKind.String)
+        {
+            return payloadModel.GetString()?.Trim();
+        }
+
+        return null;
+    }
+
+    private static string? TryExtractEffort(JsonElement root)
+    {
+        static string? ReadEffortFrom(JsonElement obj)
+        {
+            if (obj.TryGetProperty("effort", out var e1) && e1.ValueKind == JsonValueKind.String)
+            {
+                return AgentSessionStatus.NormalizeEffort(e1.GetString());
+            }
+
+            if (obj.TryGetProperty("reasoning_effort", out var e2) && e2.ValueKind == JsonValueKind.String)
+            {
+                return AgentSessionStatus.NormalizeEffort(e2.GetString());
+            }
+
+            if (obj.TryGetProperty("reasoning", out var reasoning) &&
+                reasoning.ValueKind == JsonValueKind.Object &&
+                reasoning.TryGetProperty("effort", out var e3) &&
+                e3.ValueKind == JsonValueKind.String)
+            {
+                return AgentSessionStatus.NormalizeEffort(e3.GetString());
+            }
+
+            return null;
+        }
+
+        var direct = ReadEffortFrom(root);
+        if (direct is not null)
+        {
+            return direct;
+        }
+
+        if (root.TryGetProperty("payload", out var payload) && payload.ValueKind == JsonValueKind.Object)
+        {
+            return ReadEffortFrom(payload);
         }
 
         return null;
