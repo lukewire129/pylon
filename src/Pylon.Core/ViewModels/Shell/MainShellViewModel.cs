@@ -490,16 +490,19 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         var results = _pluginInstaller.Install(effectiveTarget);
         RefreshSettingsStatus();
         var okCount = results.Count(r => r.Succeeded);
+        var restarted = okCount > 0 ? Workspace.RestartAllTerminalTabs() : 0;
         if (okCount == results.Count)
         {
-            var restarted = Workspace.RestartAllTerminalTabs();
             SettingsStatusMessage = restarted > 0
                 ? $"플러그인 설치 완료 ({string.Join(", ", results.Select(r => r.Target))}) · 열린 터미널 {restarted}개 자동 재시작됨"
                 : $"플러그인 설치 완료 ({string.Join(", ", results.Select(r => r.Target))})";
         }
         else
         {
-            SettingsStatusMessage = string.Join(" / ", results.Select(r => r.Message));
+            var summary = string.Join(" / ", results.Select(r => r.Message));
+            SettingsStatusMessage = restarted > 0
+                ? $"{summary} · 열린 터미널 {restarted}개 자동 재시작됨"
+                : summary;
         }
 
         StatusMessage = SettingsStatusMessage;

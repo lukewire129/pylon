@@ -1453,4 +1453,167 @@ trust_level = "trusted"
             }
         }
     }
+
+    [Fact]
+    public async Task PylonHookPipeService_Stop_DoesNotDeleteRuntimeFileOwnedByNewerInstance()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"pylon-rt-owner-{Guid.NewGuid():N}");
+        var runtimePath = Path.Combine(tempRoot, "runtime.json");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var state = new WorkspaceStateService(new FakeGitService(), SampleWorkspaceSeed.Create());
+            using var pipe1 = new PylonHookPipeService(
+                state,
+                new WorktreeContextService(Path.Combine(tempRoot, "ctx1")),
+                pipeName: $"pylon-test-rt1-{Guid.NewGuid():N}",
+                publishRuntimeFile: true,
+                runtimeInfoFilePath: runtimePath);
+            using var pipe2 = new PylonHookPipeService(
+                state,
+                new WorktreeContextService(Path.Combine(tempRoot, "ctx2")),
+                pipeName: $"pylon-test-rt2-{Guid.NewGuid():N}",
+                publishRuntimeFile: true,
+                runtimeInfoFilePath: runtimePath);
+
+            var ready1 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            pipe1.Ready += (_, _) => ready1.TrySetResult();
+            await pipe1.StartAsync(CancellationToken.None);
+            await ready1.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(File.Exists(runtimePath));
+
+            var ready2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            pipe2.Ready += (_, _) => ready2.TrySetResult();
+            await pipe2.StartAsync(CancellationToken.None);
+            await ready2.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Contains(pipe2.SessionToken, File.ReadAllText(runtimePath, Encoding.UTF8));
+
+            // Stopping the older instance must NOT delete the newer instance's runtime.json.
+            await pipe1.StopAsync(CancellationToken.None);
+            Assert.True(File.Exists(runtimePath));
+            Assert.Contains(pipe2.SessionToken, File.ReadAllText(runtimePath, Encoding.UTF8));
+
+            // Stopping the owning instance removes runtime.json cleanly.
+            await pipe2.StopAsync(CancellationToken.None);
+            Assert.False(File.Exists(runtimePath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void PluginInstaller_GetStatus_MarksOutdatedClaudeAndAgyHooksAsNeedsUpdate()
+    {
+        var tempHome = Path.Combine(Path.GetTempPath(), $"pylon-outdated-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempHome);
+
+        try
+        {
+            var installer = new PylonPluginInstallerService(tempHome);
+            installer.EnsureHookScript();
+
+            // Seed older Claude hooks (missing PostToolUse / PostToolUseFailure) and older agy hooks (missing PreInvocation).
+            var claudeDir = Path.Combine(tempHome, ".claude");
+            Directory.CreateDirectory(claudeDir);
+            File.WriteAllText(
+                Path.Combine(claudeDir, "settings.json"),
+                """{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"powershell.exe -File pylon-hook.ps1 -Agent claude -Event session_start"}]}],"Stop":[{"hooks":[{"type":"command","command":"powershell.exe -File pylon-hook.ps1 -Agent claude -Event stop"}]}]}}""",
+                Encoding.UTF8);
+
+            var agyDir = Path.Combine(tempHome, ".gemini", "config");
+            Directory.CreateDirectory(agyDir);
+            File.WriteAllText(
+                Path.Combine(agyDir, "hooks.json"),
+                """{"pylon":{"SessionStart":[{"type":"command","command":"powershell.exe -File pylon-hook.ps1 -Agent agy -Event session_start"}],"Stop":[{"type":"command","command":"powershell.exe -File pylon-hook.ps1 -Agent agy -Event stop"}]}}""",
+                Encoding.UTF8);
+
+            var before = installer.GetStatus();
+            var claudeBefore = before.Single(s => s.Target == "claude");
+            Assert.True(claudeBefore.IsInstalled);
+            Assert.True(claudeBefore.NeedsUpdate);
+            Assert.True(claudeBefore.CanInstall);
+            Assert.Equal("업데이트", claudeBefore.InstallButtonText);
+
+            var agyBefore = before.Single(s => s.Target == "agy");
+            Assert.True(agyBefore.IsInstalled);
+            Assert.True(agyBefore.NeedsUpdate);
+            Assert.True(agyBefore.CanInstall);
+            Assert.Equal("업데이트", agyBefore.InstallButtonText);
+
+            Assert.All(installer.Install("all"), r => Assert.True(r.Succeeded));
+
+            var after = installer.GetStatus();
+            Assert.All(after, s =>
+            {
+                Assert.True(s.IsInstalled);
+                Assert.False(s.NeedsUpdate);
+                Assert.False(s.CanInstall);
+                Assert.Equal("설치됨", s.InstallButtonText);
+            });
+        }
+        finally
+        {
+            if (Directory.Exists(tempHome))
+            {
+                Directory.Delete(tempHome, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void WorkspaceTabs_DefaultPipe_DoesNotPinEphemeralToken_AndSetsWorktreeIdForPowerShell()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"pylon-env-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var defaultFactory = new FakePowerShellSessionFactory();
+            var defaultApi = new FakeLocalApiInfo
+            {
+                BaseUrl = $"pipe://{PylonHookPipeService.DefaultPipeName}",
+                SessionToken = "ephemeral-default-token"
+            };
+            var defaultTabs = new Pylon.Core.ViewModels.Features.Workspace.WorkspaceTabsViewModel(
+                defaultFactory, new ImmediateUiDispatcher(), new MarkdownRenderService(), defaultApi, new FileSystemService())
+            {
+                WorktreeIdForPath = _ => "wt-resolved-1"
+            };
+
+            defaultTabs.OpenOrFocusPowerShell(tempDir, "WorktreeShell");
+            var defaultEnv = defaultFactory.CreatedSessions.Single().Options.EnvironmentVariables;
+            Assert.Equal("1", defaultEnv["PYLON_SESSION"]);
+            Assert.Equal("wt-resolved-1", defaultEnv["PYLON_WORKTREE_ID"]);
+            Assert.False(defaultEnv.ContainsKey("PYLON_API_TOKEN"));
+            Assert.False(defaultEnv.ContainsKey("PYLON_PIPE_NAME"));
+
+            var isolatedFactory = new FakePowerShellSessionFactory();
+            var isolatedApi = new FakeLocalApiInfo
+            {
+                BaseUrl = "pipe://pylon-hooks-9999",
+                SessionToken = "isolated-token"
+            };
+            var isolatedTabs = new Pylon.Core.ViewModels.Features.Workspace.WorkspaceTabsViewModel(
+                isolatedFactory, new ImmediateUiDispatcher(), new MarkdownRenderService(), isolatedApi, new FileSystemService());
+
+            isolatedTabs.OpenOrFocusPowerShell(tempDir, "IsolatedShell");
+            var isolatedEnv = isolatedFactory.CreatedSessions.Single().Options.EnvironmentVariables;
+            Assert.Equal("1", isolatedEnv["PYLON_SESSION"]);
+            Assert.Equal("pylon-hooks-9999", isolatedEnv["PYLON_PIPE_NAME"]);
+            Assert.Equal("isolated-token", isolatedEnv["PYLON_API_TOKEN"]);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }

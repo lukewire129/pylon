@@ -1013,17 +1013,13 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ? "http://127.0.0.1:0"
             : _localApiInfo.BaseUrl;
 
-        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["PYLON_PIPE_NAME"] = ResolvePipeName(),
-            ["PYLON_API_URL"] = apiUrl,
-            ["PYLON_API_TOKEN"] = _localApiInfo.SessionToken,
-            ["PYLON_BOT_ID"] = bot.Id,
-            ["PYLON_BOT_NAME"] = bot.Name,
-            ["PYLON_AGENT"] = bot.AgentBadge,
-            ["PYLON_BOT_HARNESS"] = bot.HarnessPath,
-            ["PYLON_PROJECTS"] = projectSummary
-        };
+        var env = CreateTerminalHookEnvironment();
+        env["PYLON_API_URL"] = apiUrl;
+        env["PYLON_BOT_ID"] = bot.Id;
+        env["PYLON_BOT_NAME"] = bot.Name;
+        env["PYLON_AGENT"] = bot.AgentBadge;
+        env["PYLON_BOT_HARNESS"] = bot.HarnessPath;
+        env["PYLON_PROJECTS"] = projectSummary;
 
         if (worktree is not null)
         {
@@ -1110,19 +1106,15 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             : _localApiInfo.BaseUrl;
         var agentBadge = AgentTypeMetadata.ToBadgeText(agentType);
 
-        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["PYLON_PIPE_NAME"] = ResolvePipeName(),
-            ["PYLON_API_URL"] = apiUrl,
-            ["PYLON_API_TOKEN"] = _localApiInfo.SessionToken,
-            ["PYLON_WORKTREE_ID"] = worktree.Id,
-            ["PYLON_WORKTREE_NAME"] = worktree.Name,
-            ["PYLON_WORKTREE_PATH"] = worktree.Path,
-            ["PYLON_WORKTREE_BRANCH"] = worktree.BranchName,
-            ["PYLON_WORK_ID"] = worktree.WorkId,
-            ["PYLON_AGENT"] = agentBadge,
-            ["PYLON_PROJECTS"] = projectSummary
-        };
+        var env = CreateTerminalHookEnvironment();
+        env["PYLON_API_URL"] = apiUrl;
+        env["PYLON_WORKTREE_ID"] = worktree.Id;
+        env["PYLON_WORKTREE_NAME"] = worktree.Name;
+        env["PYLON_WORKTREE_PATH"] = worktree.Path;
+        env["PYLON_WORKTREE_BRANCH"] = worktree.BranchName;
+        env["PYLON_WORK_ID"] = worktree.WorkId;
+        env["PYLON_AGENT"] = agentBadge;
+        env["PYLON_PROJECTS"] = projectSummary;
 
         if (bot is not null)
         {
@@ -1212,13 +1204,15 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ? "http://127.0.0.1:0"
             : _localApiInfo.BaseUrl;
 
-        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        var env = CreateTerminalHookEnvironment();
+        env["PYLON_API_URL"] = apiUrl;
+        env["PYLON_WORKDIR"] = normalized;
+
+        var worktreeId = WorktreeIdForPath?.Invoke(normalized);
+        if (!string.IsNullOrWhiteSpace(worktreeId))
         {
-            ["PYLON_PIPE_NAME"] = ResolvePipeName(),
-            ["PYLON_API_URL"] = apiUrl,
-            ["PYLON_API_TOKEN"] = _localApiInfo.SessionToken,
-            ["PYLON_WORKDIR"] = normalized
-        };
+            env["PYLON_WORKTREE_ID"] = worktreeId;
+        }
 
         if (!string.IsNullOrWhiteSpace(initialSessionId))
         {
@@ -1292,13 +1286,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             ? "http://127.0.0.1:0"
             : _localApiInfo.BaseUrl;
 
-        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["PYLON_PIPE_NAME"] = ResolvePipeName(),
-            ["PYLON_API_URL"] = apiUrl,
-            ["PYLON_API_TOKEN"] = _localApiInfo.SessionToken,
-            ["PYLON_WORKDIR"] = directory
-        };
+        var env = CreateTerminalHookEnvironment();
+        env["PYLON_API_URL"] = apiUrl;
+        env["PYLON_WORKDIR"] = directory;
         if (!string.IsNullOrWhiteSpace(agentBadge))
         {
             env["PYLON_AGENT"] = agentBadge;
@@ -1368,13 +1358,19 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return existing;
         }
 
+        var env = CreateTerminalHookEnvironment();
+        if (!string.IsNullOrWhiteSpace(worktreeId))
+        {
+            env["PYLON_WORKTREE_ID"] = worktreeId;
+        }
+
         var tab = new TerminalTabViewModel(
             sessionKey,
             label,
             workingDirectory,
             _sessionFactory,
             _dispatcher,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            env,
             label: label,
             worktreeId: worktreeId,
             persistGlobalSession: false);
@@ -1720,6 +1716,29 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         DocumentFileDropRequested?.Invoke(this, args);
     }
 
+
+    private Dictionary<string, string> CreateTerminalHookEnvironment()
+    {
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PYLON_SESSION"] = "1"
+        };
+
+        // For the default GUI pipe, leave PYLON_PIPE_NAME and PYLON_API_TOKEN unset so pylon-hook.ps1
+        // reads the live ~/.pylon/runtime.json (avoiding stale tokens when a daemon terminal survives a GUI restart).
+        // Isolated instances (--state-path / --smoke-test / tests) use a custom pipe name and do not publish runtime.json.
+        var pipeName = ResolvePipeName();
+        if (!string.Equals(pipeName, PylonHookPipeService.DefaultPipeName, StringComparison.OrdinalIgnoreCase))
+        {
+            env["PYLON_PIPE_NAME"] = pipeName;
+            if (!string.IsNullOrWhiteSpace(_localApiInfo.SessionToken))
+            {
+                env["PYLON_API_TOKEN"] = _localApiInfo.SessionToken;
+            }
+        }
+
+        return env;
+    }
 
     private string ResolvePipeName()
     {

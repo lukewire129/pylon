@@ -334,7 +334,7 @@ public sealed class PowerShellSession : IPowerShellSession
             };
 
             var commandLine = new StringBuilder(BuildShellCommandLine(shellExe, _options.StartupCommand));
-            envBlockPtr = AllocateUnicodeEnvironmentBlock(_options.EnvironmentVariables);
+            envBlockPtr = AllocateUnicodeEnvironmentBlock(_options.EnvironmentVariables, _options.SessionKey);
 
             if (!NativeMethods.CreateProcessW(
                     null,
@@ -610,7 +610,9 @@ public sealed class PowerShellSession : IPowerShellSession
         return $"\"{shellExe}\" -NoLogo -NoExit -Command \"{escaped}\"";
     }
 
-    private static IntPtr AllocateUnicodeEnvironmentBlock(IReadOnlyDictionary<string, string> overrides)
+    private static IntPtr AllocateUnicodeEnvironmentBlock(
+        IReadOnlyDictionary<string, string> overrides,
+        string? sessionKey = null)
     {
         var merged = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -629,6 +631,10 @@ public sealed class PowerShellSession : IPowerShellSession
         merged["COLORTERM"] = "truecolor";
         // Marks agents started from a Pylon terminal; the Pylon hook ignores sessions without it.
         merged["PYLON_SESSION"] = "1";
+        if (!string.IsNullOrWhiteSpace(sessionKey))
+        {
+            merged["PYLON_TERMINAL_KEY"] = sessionKey.Trim();
+        }
 
         foreach (var kv in overrides)
         {
