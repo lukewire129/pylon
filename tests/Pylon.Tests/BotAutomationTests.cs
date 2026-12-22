@@ -781,21 +781,40 @@ public sealed class BotAutomationTests : IDisposable
         Assert.True(deferredInfo.IsDeferred);
         Assert.StartsWith("미뤄짐 · ", deferredInfo.StatusText);
 
-        // At 09:30 today, TickAsync does NOT run it.
+        // Clear deferral before 09:00 -> returns to 12/21 09:00.
+        f.Now = Local(2026, 12, 21, 8, 30);
+        f.Service.ClearDeferral(initial.Definition);
+        var clearedBeforeDue = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.False(clearedBeforeDue.IsDeferred);
+        Assert.Equal(Local(2026, 12, 21, 9, 0), clearedBeforeDue.NextRunAt);
+
+        // Defer today again; at 09:30 today, TickAsync does NOT run it and the skipped occurrence has already passed.
+        f.Service.DeferToday(initial.Definition);
         f.Now = Local(2026, 12, 21, 9, 30);
         await f.Service.TickAsync();
         Assert.Empty(f.Runner.Runs);
+        var afterSkippedPassed = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.False(afterSkippedPassed.IsDeferred);
+        Assert.Equal(Local(2026, 12, 22, 9, 0), afterSkippedPassed.NextRunAt);
+        Assert.Equal("다음 실행 12/22 09:00", afterSkippedPassed.StatusText);
 
-        // Clear deferral -> returns to 12/21 09:00 (now due).
+        // Clear deferral after 09:00 -> does NOT fire the already-passed 12/21 09:00 run.
         f.Service.ClearDeferral(initial.Definition);
-        var cleared = Assert.Single(f.Service.List(f.Bot.RootPath));
-        Assert.False(cleared.IsDeferred);
-        Assert.Equal(Local(2026, 12, 21, 9, 0), cleared.NextRunAt);
+        var clearedAfterDue = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.False(clearedAfterDue.IsDeferred);
+        Assert.Equal(Local(2026, 12, 22, 9, 0), clearedAfterDue.NextRunAt);
+        await f.Service.TickAsync();
+        Assert.Empty(f.Runner.Runs);
 
-        // Snooze 2 hours from now (09:30 -> 11:30).
-        var snoozedAt = f.Service.Snooze(initial.Definition, TimeSpan.FromHours(2));
+        // Snooze 2 hours from 12/22 09:00 (or from now if due) -> at 12/21 09:30, next is 12/22 09:00 -> snoozed to 12/22 11:00.
+        // Test snoozing a due run on a fresh automation at 09:30.
+        f.Now = Local(2026, 12, 21, 8, 0);
+        f.Service.Save(f.Bot, new AutomationDraft("snooze-test", daily, AutomationPermission.Edit, AutomationFiles.DefaultTimeout, null, "할 일"), null, switchOn: true);
+        var snoozeDef = f.Service.Get(f.Bot.RootPath, "snooze-test")!.Definition;
+        f.Now = Local(2026, 12, 21, 9, 30);
+        var snoozedAt = f.Service.Snooze(snoozeDef, TimeSpan.FromHours(2));
         Assert.Equal(Local(2026, 12, 21, 11, 30), snoozedAt);
-        Assert.True(Assert.Single(f.Service.List(f.Bot.RootPath)).IsDeferred);
+        Assert.True(f.Service.Get(f.Bot.RootPath, "snooze-test")!.IsDeferred);
 
         // Still not due at 11:00; runs at 11:30 and clears deferral.
         f.Now = Local(2026, 12, 21, 11, 0);
@@ -805,13 +824,117 @@ public sealed class BotAutomationTests : IDisposable
         f.Now = Local(2026, 12, 21, 11, 30);
         await f.Service.TickAsync();
         Assert.Single(f.Runner.Runs);
-        var afterRun = Assert.Single(f.Service.List(f.Bot.RootPath));
+        var afterRun = f.Service.Get(f.Bot.RootPath, "snooze-test")!;
         Assert.False(afterRun.IsDeferred);
         Assert.Equal(Local(2026, 12, 22, 9, 0), afterRun.NextRunAt);
 
         // SkipNext moves 12/22 09:00 -> 12/23 09:00.
-        var skippedTo = f.Service.SkipNext(initial.Definition);
+        var skippedTo = f.Service.SkipNext(snoozeDef);
         Assert.Equal(Local(2026, 12, 23, 9, 0), skippedTo);
+    }
+
+    [Fact]
+    public async Task Deferral_ExpiresAfterSkippedOccurrencePasses_AndSidebarShowsNextRunDate()
+    {
+        var f = await CreateAsync();
+        f.Now = Local(2026, 12, 21, 8, 0); // Monday 08:00
+        Assert.True(AutomationSchedule.TryParse("mon 09:00", out var weeklyMon, out _));
+        f.Service.Save(f.Bot, new AutomationDraft("weekly", weeklyMon, AutomationPermission.Edit, AutomationFiles.DefaultTimeout, null, "주간 요약"), null, switchOn: true);
+
+        var initial = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.Equal(Local(2026, 12, 21, 9, 0), initial.NextRunAt);
+        Assert.Equal("월 09:00", new SidebarAutomationItem(f.Bot, initial).ScheduleText);
+
+        // Defer today -> pushed to next Monday (12/28 09:00); sidebar shows next run date instead of "미뤄짐".
+        f.Service.DeferToday(initial.Definition);
+        var deferred = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.True(deferred.IsDeferred);
+        Assert.Equal(Local(2026, 12, 28, 9, 0), deferred.NextRunAt);
+        Assert.Equal("12/28 09:00", new SidebarAutomationItem(f.Bot, deferred).ScheduleText);
+
+        var changedCount = 0;
+        f.Service.Changed += () => changedCount++;
+
+        // Next day (Tuesday 12/22): deferral has expired, TickAsync fires Changed, NextRunAt stays 12/28 09:00 (not pushed further).
+        f.Now = Local(2026, 12, 22, 10, 0);
+        await f.Service.TickAsync();
+        Assert.Equal(1, changedCount);
+        Assert.Empty(f.Runner.Runs);
+
+        var nextDay = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.False(nextDay.IsDeferred);
+        Assert.Equal(Local(2026, 12, 28, 9, 0), nextDay.NextRunAt);
+        Assert.Equal("다음 실행 12/28 09:00", nextDay.StatusText);
+        Assert.Equal("월 09:00", new SidebarAutomationItem(f.Bot, nextDay).ScheduleText);
+        Assert.Null(f.Service.PreviewPullEarlier(initial.Definition));
+
+        // Another day passes (Wednesday 12/23): still stays fixed at 12/28 09:00.
+        f.Now = Local(2026, 12, 23, 10, 0);
+        await f.Service.TickAsync();
+        var wednesday = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.False(wednesday.IsDeferred);
+        Assert.Equal(Local(2026, 12, 28, 9, 0), wednesday.NextRunAt);
+    }
+
+    [Fact]
+    public async Task PullEarlier_StepsBackDeferredAndSnoozedRuns_WithoutTriggeringPastOccurrences()
+    {
+        var f = await CreateAsync();
+        f.Now = Local(2026, 12, 21, 8, 0); // Monday 08:00
+        Assert.True(AutomationSchedule.TryParse("mon 09:00", out var weeklyMon, out _));
+        f.Service.Save(f.Bot, new AutomationDraft("weekly", weeklyMon, AutomationPermission.Edit, AutomationFiles.DefaultTimeout, null, "주간 요약"), null, switchOn: true);
+        var def = Assert.Single(f.Service.List(f.Bot.RootPath)).Definition;
+
+        // Accidentally skip 3 times: 12/21 -> 12/28 -> 1/4 -> 1/11.
+        Assert.Equal(Local(2026, 12, 28, 9, 0), f.Service.SkipNext(def));
+        Assert.Equal(Local(2027, 1, 4, 9, 0), f.Service.SkipNext(def));
+        Assert.Equal(Local(2027, 1, 11, 9, 0), f.Service.SkipNext(def));
+
+        // Pull earlier once on Mon 08:00 -> 1/4 09:00.
+        Assert.Equal(Local(2027, 1, 4, 9, 0), f.Service.PreviewPullEarlier(def));
+        Assert.Equal(Local(2027, 1, 4, 9, 0), f.Service.PullEarlier(def));
+        var afterFirstPull = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.True(afterFirstPull.IsDeferred);
+        Assert.Equal("1/4 09:00", new SidebarAutomationItem(f.Bot, afterFirstPull).ScheduleText);
+
+        // Next day (Tue 12/22 10:00): still deferred because 12/28 09:00 (future) is still skipped.
+        f.Now = Local(2026, 12, 22, 10, 0);
+        var onTuesday = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.True(onTuesday.IsDeferred);
+        Assert.Equal(Local(2026, 12, 28, 9, 0), f.Service.PreviewPullEarlier(def));
+
+        // Pull earlier on Tue 12/22 -> lands on 12/28 09:00 (not past 12/21 09:00!) and clears IsDeferred.
+        Assert.Equal(Local(2026, 12, 28, 9, 0), f.Service.PullEarlier(def));
+        var pulledToNextMon = Assert.Single(f.Service.List(f.Bot.RootPath));
+        Assert.False(pulledToNextMon.IsDeferred);
+        Assert.Equal(Local(2026, 12, 28, 9, 0), pulledToNextMon.NextRunAt);
+        Assert.Null(f.Service.PreviewPullEarlier(def));
+
+        await f.Service.TickAsync();
+        Assert.Empty(f.Runner.Runs);
+
+        // Snooze pull-earlier steps back 1 hour at a time back to regular scheduled time.
+        f.Now = Local(2026, 12, 21, 8, 0);
+        Assert.True(AutomationSchedule.TryParse("daily 09:00", out var daily, out _));
+        f.Service.Save(f.Bot, new AutomationDraft("daily-snooze", daily, AutomationPermission.Edit, AutomationFiles.DefaultTimeout, null, "매일"), null, switchOn: true);
+        var dailyDef = f.Service.Get(f.Bot.RootPath, "daily-snooze")!.Definition;
+        Assert.Equal(Local(2026, 12, 21, 12, 0), f.Service.Snooze(dailyDef, TimeSpan.FromHours(3)));
+        Assert.Equal(Local(2026, 12, 21, 11, 0), f.Service.PullEarlier(dailyDef));
+        Assert.Equal(Local(2026, 12, 21, 10, 0), f.Service.PullEarlier(dailyDef));
+        Assert.Equal(Local(2026, 12, 21, 9, 0), f.Service.PullEarlier(dailyDef));
+        Assert.False(f.Service.Get(f.Bot.RootPath, "daily-snooze")!.IsDeferred);
+        Assert.Null(f.Service.PreviewPullEarlier(dailyDef));
+
+        // Interval schedule pull-earlier steps back by interval.
+        Assert.True(AutomationSchedule.TryParse("every 2h", out var every2h, out _));
+        f.Service.Save(f.Bot, new AutomationDraft("interval-job", every2h, AutomationPermission.Edit, AutomationFiles.DefaultTimeout, null, "주기"), null, switchOn: true);
+        var intervalDef = f.Service.Get(f.Bot.RootPath, "interval-job")!.Definition;
+        Assert.Equal(Local(2026, 12, 21, 12, 0), f.Service.SkipNext(intervalDef));
+        Assert.Equal(Local(2026, 12, 21, 14, 0), f.Service.SkipNext(intervalDef));
+        Assert.Equal(Local(2026, 12, 21, 12, 0), f.Service.PullEarlier(intervalDef));
+        Assert.Equal(Local(2026, 12, 21, 10, 0), f.Service.PullEarlier(intervalDef));
+        Assert.False(f.Service.Get(f.Bot.RootPath, "interval-job")!.IsDeferred);
+        Assert.Null(f.Service.PreviewPullEarlier(intervalDef));
     }
 
     [Fact]

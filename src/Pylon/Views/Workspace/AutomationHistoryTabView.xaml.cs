@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using Pylon.Core.ViewModels.Features.Workspace;
@@ -40,10 +41,21 @@ public partial class AutomationHistoryTabView : UserControl
         AddOption("3일 미루기", () => vm.DeferDays(3));
         AddOption("1주일 미루기", () => vm.DeferDays(7));
 
-        if (vm.IsDeferred)
+        var pullEarlierTarget = vm.PreviewPullEarlier();
+        if (pullEarlierTarget is not null || vm.IsDeferred)
         {
             menu.Items.Add(new Separator());
-            AddOption("미루기 해제 (원래 일정대로)", vm.ClearDeferral);
+            if (pullEarlierTarget is { } earlier)
+            {
+                AddOption(
+                    $"한 회차 앞당기기 ({earlier.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture)})",
+                    () => vm.PullEarlier());
+            }
+
+            if (vm.IsDeferred)
+            {
+                AddOption("미루기 해제 (원래 일정대로)", vm.ClearDeferral);
+            }
         }
 
         menu.IsOpen = true;

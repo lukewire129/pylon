@@ -165,6 +165,41 @@ public sealed partial class AutomationSchedule
         }
     }
 
+    /// <summary>
+    /// The latest scheduled occurrence strictly before <paramref name="before"/>. Null for a manual schedule.
+    /// </summary>
+    public DateTimeOffset? PreviousBefore(DateTimeOffset before)
+    {
+        switch (Kind)
+        {
+            case AutomationScheduleKind.Interval:
+                return before - Interval;
+
+            case AutomationScheduleKind.TimeOfDay:
+                var local = before.ToLocalTime();
+                for (var offset = 0; offset <= 7; offset++)
+                {
+                    var day = local.Date.AddDays(-offset);
+                    if (!Days.Contains(day.DayOfWeek))
+                    {
+                        continue;
+                    }
+
+                    var at = day + At.ToTimeSpan();
+                    var candidate = new DateTimeOffset(at, TimeZoneInfo.Local.GetUtcOffset(at));
+                    if (candidate < before)
+                    {
+                        return candidate;
+                    }
+                }
+
+                return null;
+
+            default:
+                return null;
+        }
+    }
+
     /// <summary>The schedule as it is written in the file (what <see cref="TryParse"/> reads back), e.g. "weekdays 09:00".</summary>
     public string ToText()
     {

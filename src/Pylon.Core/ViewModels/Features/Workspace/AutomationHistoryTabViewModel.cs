@@ -363,6 +363,8 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
     public DateTimeOffset? DeferDays(int days) => Info is { Definition.IsValid: true } info ? _automations.DeferDays(info.Definition, days) : null;
     public DateTimeOffset? SkipNext() => Info is { Definition.IsValid: true } info ? _automations.SkipNext(info.Definition) : null;
     public DateTimeOffset? Snooze(TimeSpan duration) => Info is { Definition.IsValid: true } info ? _automations.Snooze(info.Definition, duration) : null;
+    public DateTimeOffset? PreviewPullEarlier() => Info is { Definition.IsValid: true } info ? _automations.PreviewPullEarlier(info.Definition) : null;
+    public DateTimeOffset? PullEarlier() => Info is { Definition.IsValid: true } info ? _automations.PullEarlier(info.Definition) : null;
 
     public void ClearDeferral()
     {
