@@ -382,6 +382,7 @@ public sealed class AgentPresenceTracker
             "claude" => AgentType.Claude,
             "codex" => AgentType.Codex,
             "agy" or "antigravity" => AgentType.Agy,
+            "grok" => AgentType.Grok,
             _ => null
         };
     }

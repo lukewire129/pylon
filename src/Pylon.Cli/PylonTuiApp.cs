@@ -641,7 +641,7 @@ internal static class PylonTuiApp
             string? initialReplay = null;
             var heldLiveOutput = new StringBuilder();
 
-            void ApplyPaneOutput(string chunk)
+            void ApplyPaneOutput(string chunk, bool allowTerminalReplies = true)
             {
                 var before = pane.ActiveAgent;
                 pane.Presence.OnOutput(chunk);
@@ -649,12 +649,37 @@ internal static class PylonTuiApp
 
                 var oscCwd = TerminalTranscriptBuffer.TryExtractOscWorkingDirectory(chunk);
                 string? promptCwd;
+                List<string>? replies = null;
                 lock (renderLock)
                 {
-                    pane.Buffer.Feed(chunk);
+                    if (allowTerminalReplies)
+                    {
+                        pane.Buffer.Feed(chunk, reply => (replies ??= []).Add(reply));
+                    }
+                    else
+                    {
+                        pane.Buffer.Feed(chunk);
+                    }
+
                     promptCwd = oscCwd is null ? pane.Buffer.ShellPromptFolder() : null;
                     pane.StatusTracker.UpdateFromScreen(pane.Buffer, pane.ActiveAgent, pane.WorkingDirectory);
                     dirty = true;
+                }
+
+                if (replies is { Count: > 0 })
+                {
+                    var replyPayload = string.Concat(replies);
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await pane.Session.SendInputAsync(replyPayload);
+                        }
+                        catch
+                        {
+                            // Ignore transient pipe/shutdown races on synthetic capability replies.
+                        }
+                    });
                 }
 
                 var effectiveCwd = oscCwd ?? promptCwd;
@@ -721,7 +746,7 @@ internal static class PylonTuiApp
 
             if (!string.IsNullOrEmpty(replay))
             {
-                ApplyPaneOutput(replay);
+                ApplyPaneOutput(replay, allowTerminalReplies: false);
             }
 
             string leftover;
@@ -1583,9 +1608,19 @@ internal static class PylonTuiApp
                     return (canonicalKey, null);
                 }
 
-                var projects = persisted?.Projects ?? [];
-                var worktrees = persisted?.Worktrees ?? [];
+                // Scratch pads are GUI-only (Chat UI) and intentionally hidden from the TUI sidebar
+                // (both workspaces and agents sections), matching both GroupId and on-disk .memory/bot.json.
+                static bool IsScratchProject(ProjectModel p) =>
+                    string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase)
+                    || ScratchFolder.IsScratch(p.RootPath);
+
+                var projects = (persisted?.Projects ?? [])
+                    .Where(p => !IsScratchProject(p))
+                    .ToList();
                 var projectsById = projects.ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
+                var worktrees = (persisted?.Worktrees ?? [])
+                    .Where(w => projectsById.ContainsKey(w.ProjectId))
+                    .ToList();
                 knownProjects = projects;
                 knownWorktrees = worktrees;
 
@@ -1664,10 +1699,10 @@ internal static class PylonTuiApp
 
                 var next = new List<SidebarEntry>();
 
-                // Scratch pads are GUI-only (Chat UI) and intentionally hidden from the TUI sidebar.
+                // Scratch pads are already excluded from `projects` above.
                 next.Add(new SidebarEntry("ws", "workspaces", string.Empty, FgMuted, string.Empty, string.Empty, WorktreeRunStatus.Idle, IsHeader: true));
                 next.Add(Spacer("ws"));
-                foreach (var p in projects.Where(p => !ScratchFolder.IsScratch(p.RootPath)).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+                foreach (var p in projects.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
                 {
 
                     var norm = NormalizePath(p.RootPath);
@@ -3184,7 +3219,7 @@ internal static class PylonTuiApp
                     {
                         // Typing returns a scrolled-back card to live output. (No local clear on agent launch:
                         // wiping only our model desyncs it from ConPTY and garbles the agent's first frame.)
-                        bool enhancedKeyboard;
+                        TerminalKeyboardState keyboardState;
                         lock (renderLock)
                         {
                             if (focusedPane.Buffer.ScrollOffset > 0)
@@ -3193,12 +3228,12 @@ internal static class PylonTuiApp
                                 dirty = true;
                             }
 
-                            enhancedKeyboard = focusedPane.Buffer.UsesEnhancedKeyboard;
+                            keyboardState = focusedPane.Buffer.KeyboardState;
                         }
 
-                        var agentActive = TerminalKeys.UsesEscEnter(focusedPane.ActiveAgent) || enhancedKeyboard;
+                        var activeAgent = focusedPane.ActiveAgent;
                         string seq;
-                        if (TryCollectVtKeySequence(inputRecords, i, count, agentActive, out var translatedVt, out var vtConsumed))
+                        if (TryCollectVtKeySequence(inputRecords, i, count, keyboardState, activeAgent, out var translatedVt, out var vtConsumed))
                         {
                             seq = translatedVt;
                             i += vtConsumed - 1;
@@ -3208,17 +3243,23 @@ internal static class PylonTuiApp
                             var effectiveVk = TerminalKeys.ResolveVirtualKey(vk, scan, ch);
                             var isShift = (ke.dwControlKeyState & Win32Console.SHIFT_PRESSED) != 0;
                             var isAlt = (ke.dwControlKeyState & (Win32Console.LEFT_ALT_PRESSED | Win32Console.RIGHT_ALT_PRESSED)) != 0;
-                            if (!isShift && !isCtrl && !isAlt &&
-                                (effectiveVk == Win32Console.VK_TAB || ch == '\t') &&
+                            if (!isShift &&
+                                IsShiftFallbackKey(effectiveVk, ch) &&
                                 Win32Console.IsShiftKeyPhysicallyDown())
                             {
                                 isShift = true;
                             }
 
-                            seq = TerminalKeys.FromKey(effectiveVk, ch, isCtrl,
+                            seq = TerminalKeys.EncodeKey(
+                                effectiveVk,
+                                scan,
+                                ch,
+                                ke.dwControlKeyState,
+                                ctrl: isCtrl,
                                 shift: isShift,
                                 alt: isAlt,
-                                agentActive: agentActive);
+                                keyboard: keyboardState,
+                                activeAgent: activeAgent);
                         }
 
                         if (!string.IsNullOrEmpty(seq))
@@ -3352,13 +3393,15 @@ internal static class PylonTuiApp
 
     /// <summary>
     /// Detects a VT/Kitty/modifyOtherKeys escape sequence delivered as raw character KEY_EVENTs
-    /// (e.g. CSI Z, CSI 9;2u, CSI 27;2;9~ from an outer terminal) and translates it atomically.
+    /// (e.g. CSI Z, CSI 9;2u, CSI 27;2;9~ from an outer terminal) and translates it atomically
+    /// according to the pane's active keyboard protocol.
     /// </summary>
     private static bool TryCollectVtKeySequence(
         Win32Console.INPUT_RECORD[] records,
         int start,
         int count,
-        bool agentActive,
+        TerminalKeyboardState keyboard,
+        AgentType? activeAgent,
         out string translated,
         out int consumed)
     {
@@ -3416,7 +3459,7 @@ internal static class PylonTuiApp
             return false;
         }
 
-        if (!TerminalKeys.TryTranslateVtKeySequence(seq[..len], agentActive, out translated))
+        if (!TerminalKeys.TryTranslateVtKeySequence(seq[..len], keyboard, activeAgent, out translated))
         {
             return false;
         }
@@ -3424,6 +3467,14 @@ internal static class PylonTuiApp
         consumed = i - start;
         return true;
     }
+
+    private static bool IsShiftFallbackKey(ushort vk, char ch) =>
+        vk is Win32Console.VK_TAB or Win32Console.VK_RETURN or Win32Console.VK_BACK or Win32Console.VK_ESCAPE
+            or Win32Console.VK_SPACE or Win32Console.VK_UP or Win32Console.VK_DOWN or Win32Console.VK_LEFT
+            or Win32Console.VK_RIGHT or Win32Console.VK_HOME or Win32Console.VK_END or Win32Console.VK_INSERT
+            or Win32Console.VK_DELETE or Win32Console.VK_PRIOR or Win32Console.VK_NEXT
+        || (vk >= Win32Console.VK_F1 && vk <= Win32Console.VK_F12)
+        || ch is '\t' or '\r';
 
     /// <summary>
     /// Builds a single-row ANSI footer for a TUI pane with right-aligned Mode badge, Model, and Effort.
@@ -3769,6 +3820,7 @@ internal static class PylonTuiApp
         public const ushort VK_TAB = 0x09;
         public const ushort VK_RETURN = 0x0D;
         public const ushort VK_ESCAPE = 0x1B;
+        public const ushort VK_SPACE = 0x20;
         public const ushort VK_PRIOR = 0x21;
         public const ushort VK_NEXT = 0x22;
         public const ushort VK_END = 0x23;
@@ -3777,7 +3829,10 @@ internal static class PylonTuiApp
         public const ushort VK_UP = 0x26;
         public const ushort VK_RIGHT = 0x27;
         public const ushort VK_DOWN = 0x28;
+        public const ushort VK_INSERT = 0x2D;
         public const ushort VK_DELETE = 0x2E;
+        public const ushort VK_F1 = 0x70;
+        public const ushort VK_F12 = 0x7B;
         public const ushort VK_B = 0x42;
         public const ushort VK_L = 0x4C;
         public const ushort VK_Q = 0x51;

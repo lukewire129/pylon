@@ -3,6 +3,19 @@ using System.Text;
 namespace Pylon.Core.Terminal;
 
 /// <summary>
+/// Snapshot of the keyboard input modes currently negotiated by a pane's running program.
+/// Drives protocol-aware key encoding in the TUI (Kitty keyboard → modifyOtherKeys → win32-input-mode → VT).
+/// </summary>
+public readonly record struct TerminalKeyboardState(
+    bool Win32InputEnabled,
+    int KittyKeyboardFlags,
+    int ModifyOtherKeysLevel,
+    bool AppCursorKeys)
+{
+    public bool UsesEnhancedKeyboard => KittyKeyboardFlags != 0 || ModifyOtherKeysLevel > 0;
+}
+
+/// <summary>
 /// Lightweight 2D VT100/ANSI screen buffer for rendering a ConPTY terminal inside a clipped TUI pane
 /// with accurate cursor positioning (CUP/CUU/CUD/CUF/CUB/ED/EL), per-cell SGR colors,
 /// xterm-style deferred wrap, alternate screen save/restore, mouse-mode tracking and a local
@@ -117,13 +130,31 @@ public sealed class VtScreenBuffer
     public bool MouseTrackingEnabled => _mouseX10 || _mouseButtonEvent || _mouseAnyEvent;
     public bool MouseSgrEncoding { get; private set; }
 
+    /// <summary>True while ConPTY or the program has enabled win32-input-mode (DECSET 9001).</summary>
+    public bool Win32InputEnabled => _win32Input;
+
+    /// <summary>Active Kitty keyboard protocol flags on top of the stack (0 when disabled).</summary>
+    public int KittyKeyboardFlags => _kittyKeyboardStack.Count > 0 ? _kittyKeyboardStack.Peek() : 0;
+
+    /// <summary>Active xterm modifyOtherKeys level (0 = off, 1 or 2 = on).</summary>
+    public int ModifyOtherKeysLevel => _modifyOtherKeys;
+
+    /// <summary>True while DECCKM application cursor keys mode (DECSET 1) is enabled.</summary>
+    public bool AppCursorKeys => _appCursorKeys;
+
+    /// <summary>Atomic snapshot of all keyboard input modes currently active on this screen.</summary>
+    public TerminalKeyboardState KeyboardState => new(
+        _win32Input,
+        KittyKeyboardFlags,
+        _modifyOtherKeys,
+        _appCursorKeys);
+
     /// <summary>
     /// True while a TUI inside the pane has enabled Kitty keyboard protocol (CSI &gt; flags u) or xterm
     /// modifyOtherKeys (CSI &gt; 4 ; level m). Such TUIs (e.g. agy / bubbletea v2) read VT input where ConPTY
-    /// strips Shift from win32 Shift+Enter, so Shift+Enter must be sent as ESC+CR.
+    /// strips Shift from win32 Shift+Enter, so Shift+Enter must be sent as ESC+CR (or Kitty CSI-u).
     /// </summary>
-    public bool UsesEnhancedKeyboard =>
-        (_kittyKeyboardStack.Count > 0 && _kittyKeyboardStack.Peek() != 0) || _modifyOtherKeys > 0;
+    public bool UsesEnhancedKeyboard => KittyKeyboardFlags != 0 || _modifyOtherKeys > 0;
 
     /// <summary>
     /// True while the program has enabled bracketed paste (DECSET 2004). Pasted text must then be
@@ -324,7 +355,15 @@ public sealed class VtScreenBuffer
         return !string.IsNullOrWhiteSpace(folder) && Path.IsPathFullyQualified(folder) ? folder : null;
     }
 
-    public void Feed(string chunk)
+    public void Feed(string chunk) => Feed(chunk, onTerminalReply: null);
+
+    /// <summary>
+    /// Feeds VT output into the screen buffer. When <paramref name="onTerminalReply"/> is provided
+    /// (for live TUI output, never for replay snapshots), terminal capability queries such as
+    /// Kitty keyboard query (<c>CSI ? u</c>) and DA1/DA2 (<c>CSI c</c>, <c>CSI &gt; c</c>) invoke it
+    /// with the standard response sequence to send back into the PTY.
+    /// </summary>
+    public void Feed(string chunk, Action<string>? onTerminalReply)
     {
         if (string.IsNullOrEmpty(chunk))
         {
@@ -351,7 +390,7 @@ public sealed class VtScreenBuffer
                 case EscapeState.Csi:
                     if (ch >= '@' && ch <= '~')
                     {
-                        ExecuteCsi(_escBuf.ToString(), ch);
+                        ExecuteCsi(_escBuf.ToString(), ch, onTerminalReply);
                         _escBuf.Clear();
                         _escState = EscapeState.Normal;
                     }
@@ -973,7 +1012,7 @@ public sealed class VtScreenBuffer
         }
     }
 
-    private void ExecuteCsi(string rawParams, char cmd)
+    private void ExecuteCsi(string rawParams, char cmd, Action<string>? onTerminalReply)
     {
         if (rawParams.StartsWith('?'))
         {
@@ -984,6 +1023,25 @@ public sealed class VtScreenBuffer
                     SetPrivateMode(mode.Trim(), cmd == 'h');
                 }
             }
+            else if (cmd == 'u' && rawParams == "?")
+            {
+                // Kitty keyboard protocol query (CSI ? u) -> report current active flags on top of stack.
+                onTerminalReply?.Invoke($"\x1b[?{KittyKeyboardFlags}u");
+            }
+            return;
+        }
+
+        // Primary Device Attributes (DA1: CSI c / CSI 0 c) — terminates Kitty/ultraviolet/crossterm probes.
+        if (cmd == 'c' && (rawParams.Length == 0 || rawParams == "0"))
+        {
+            onTerminalReply?.Invoke("\x1b[?62;22c");
+            return;
+        }
+
+        // Secondary Device Attributes (DA2: CSI > c / CSI > 0 c).
+        if (cmd == 'c' && (rawParams == ">" || rawParams == ">0"))
+        {
+            onTerminalReply?.Invoke("\x1b[>0;10;1c");
             return;
         }
 
