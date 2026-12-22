@@ -115,6 +115,7 @@ public sealed class BotAutomationService
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
     private readonly HashSet<string> _running = new(StringComparer.Ordinal);
     private readonly HashSet<string> _moving = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _lastDeferredState = new(StringComparer.Ordinal);
     private int _ticking;
 
     public BotAutomationService(
@@ -361,10 +362,46 @@ public sealed class BotAutomationService
         return NextRun(definition, updated);
     }
 
-    /// <summary>Clears any active deferral or snooze so the automation returns to its regular schedule.</summary>
+    /// <summary>
+    /// Returns the next run time that <see cref="PullEarlier"/> would move to, or null when the automation is already
+    /// at its earliest upcoming scheduled run.
+    /// </summary>
+    public DateTimeOffset? PreviewPullEarlier(AutomationDefinition definition)
+    {
+        var current = _store.Get(definition.Key);
+        return ComputePullEarlier(definition, current, _now()).TargetNext;
+    }
+
+    /// <summary>
+    /// Pulls a deferred or snoozed automation earlier by one scheduled occurrence (or 1 hour for an active snooze),
+    /// never moving earlier than the earliest upcoming regular occurrence.
+    /// </summary>
+    public DateTimeOffset? PullEarlier(AutomationDefinition definition)
+    {
+        var current = _store.Get(definition.Key);
+        var (targetNext, updatedRecord) = ComputePullEarlier(definition, current, _now());
+        if (updatedRecord is null)
+        {
+            return NextRun(definition, current);
+        }
+
+        _store.Update(definition.Key, _ => updatedRecord);
+        Changed?.Invoke();
+        return targetNext;
+    }
+
+    /// <summary>
+    /// Clears any active deferral or snooze so the automation returns to its regular schedule without triggering
+    /// already-passed occurrences immediately.
+    /// </summary>
     public void ClearDeferral(AutomationDefinition definition)
     {
-        _store.Update(definition.Key, r => r with { DeferredUntil = null, SnoozedUntil = null });
+        var now = _now();
+        _store.Update(definition.Key, r =>
+        {
+            var normalNext = NextRun(definition, r with { DeferredUntil = null, SnoozedUntil = null });
+            return ClearDeferralRecord(r, normalNext, now);
+        });
         Changed?.Invoke();
     }
 
@@ -397,9 +434,13 @@ public sealed class BotAutomationService
             running = _running.Contains(definition.Key);
         }
 
+        var now = _now();
         var nextRun = approved ? NextRun(definition, record) : null;
-        var normalNext = approved ? NextRun(definition, record with { DeferredUntil = null, SnoozedUntil = null }) : null;
-        var isDeferred = approved && nextRun is not null && (normalNext is null || nextRun > normalNext);
+        var isDeferred = approved && IsCurrentlyDeferred(definition, record, nextRun, now);
+        lock (_running)
+        {
+            _lastDeferredState[definition.Key] = isDeferred;
+        }
 
         return new AutomationInfo(
             definition,
@@ -412,6 +453,113 @@ public sealed class BotAutomationService
             isDeferred);
     }
 
+    private static DateTimeOffset? BaseFrom(AutomationRecord record) =>
+        record.LastRunAt is { } last && record.EnabledAt is { } on ? (last > on ? last : on)
+        : record.LastRunAt ?? record.EnabledAt;
+
+    private static DateTimeOffset? EarliestUpcoming(AutomationDefinition definition, DateTimeOffset? normalNext, DateTimeOffset now) =>
+        normalNext is { } n && n > now
+            ? n
+            : definition.Schedule.NextAfter(now);
+
+    private static AutomationRecord ClearDeferralRecord(AutomationRecord record, DateTimeOffset? normalNext, DateTimeOffset now) =>
+        normalNext is { } n && n <= now
+            ? record with { DeferredUntil = now, SnoozedUntil = null }
+            : record with { DeferredUntil = null, SnoozedUntil = null };
+
+    private static bool IsCurrentlyDeferred(
+        AutomationDefinition definition,
+        AutomationRecord record,
+        DateTimeOffset? nextRun,
+        DateTimeOffset now)
+    {
+        if (nextRun is null || definition.Schedule.Kind == AutomationScheduleKind.Manual)
+        {
+            return false;
+        }
+
+        if (record.SnoozedUntil is { } snoozed && snoozed > now && nextRun.Value == snoozed)
+        {
+            return true;
+        }
+
+        if (record.DeferredUntil is { } deferred && deferred > now)
+        {
+            var normalNext = NextRun(definition, record with { DeferredUntil = null, SnoozedUntil = null });
+            var earliest = EarliestUpcoming(definition, normalNext, now);
+            return earliest is null || nextRun.Value > earliest.Value;
+        }
+
+        return false;
+    }
+
+    private static (DateTimeOffset? TargetNext, AutomationRecord? UpdatedRecord) ComputePullEarlier(
+        AutomationDefinition definition,
+        AutomationRecord record,
+        DateTimeOffset now)
+    {
+        if (!definition.IsValid || definition.Schedule.Kind == AutomationScheduleKind.Manual)
+        {
+            return (null, null);
+        }
+
+        var currentNext = NextRun(definition, record);
+        if (currentNext is null)
+        {
+            return (null, null);
+        }
+
+        var scheduled = NextRun(definition, record with { SnoozedUntil = null });
+        if (record.SnoozedUntil is { } snoozed &&
+            snoozed > now &&
+            (scheduled is null || snoozed > scheduled.Value) &&
+            currentNext.Value == snoozed)
+        {
+            var oneHourEarlier = snoozed - TimeSpan.FromHours(1);
+            if (scheduled is { } sched && sched > now)
+            {
+                if (oneHourEarlier <= sched)
+                {
+                    return (sched, record with { SnoozedUntil = null });
+                }
+
+                return (oneHourEarlier, record with { SnoozedUntil = oneHourEarlier });
+            }
+
+            if (oneHourEarlier > now)
+            {
+                return (oneHourEarlier, record with { SnoozedUntil = oneHourEarlier });
+            }
+
+            return (null, null);
+        }
+
+        var normalNext = NextRun(definition, record with { DeferredUntil = null, SnoozedUntil = null });
+        var earliest = EarliestUpcoming(definition, normalNext, now);
+        if (earliest is null || currentNext.Value <= earliest.Value)
+        {
+            return (null, null);
+        }
+
+        var previous = definition.Schedule.PreviousBefore(currentNext.Value);
+        if (previous is null || previous.Value <= earliest.Value)
+        {
+            var cleared = ClearDeferralRecord(record, normalNext, now);
+            return (NextRun(definition, cleared), cleared);
+        }
+
+        var anchor = definition.Schedule.PreviousBefore(previous.Value);
+        var baseFrom = BaseFrom(record);
+        if (anchor is null || (baseFrom is { } bf && anchor.Value <= bf))
+        {
+            var cleared = ClearDeferralRecord(record, normalNext, now);
+            return (NextRun(definition, cleared), cleared);
+        }
+
+        var updated = record with { DeferredUntil = anchor.Value, SnoozedUntil = null };
+        return (NextRun(definition, updated), updated);
+    }
+
     private static DateTimeOffset? NextRun(AutomationDefinition definition, AutomationRecord record)
     {
         if (definition.Schedule.Kind == AutomationScheduleKind.Manual)
@@ -421,8 +569,7 @@ public sealed class BotAutomationService
 
         // Counted from the later of "last ran" and "switched on": switching on must not run something at once
         // just because its time of day already passed today.
-        var baseFrom = record.LastRunAt is { } last && record.EnabledAt is { } on ? (last > on ? last : on)
-            : record.LastRunAt ?? record.EnabledAt;
+        var baseFrom = BaseFrom(record);
         if (baseFrom is null)
         {
             return null;
@@ -491,6 +638,7 @@ public sealed class BotAutomationService
             return;
         }
 
+        var deferredStateChanged = false;
         try
         {
             foreach (var bot in Bots())
@@ -538,7 +686,20 @@ public sealed class BotAutomationService
                         continue; // just switched on: its first run is at its next time, not now
                     }
 
-                    if (NextRun(definition, record) is { } due && due <= _now())
+                    var now = _now();
+                    var nextRun = NextRun(definition, record);
+                    var currentlyDeferred = IsCurrentlyDeferred(definition, record, nextRun, now);
+                    lock (_running)
+                    {
+                        if (_lastDeferredState.TryGetValue(definition.Key, out var wasDeferred) && wasDeferred != currentlyDeferred)
+                        {
+                            deferredStateChanged = true;
+                        }
+
+                        _lastDeferredState[definition.Key] = currentlyDeferred;
+                    }
+
+                    if (nextRun is { } due && due <= now)
                     {
                         await RunAsync(bot, definition, cancellationToken).ConfigureAwait(false);
                     }
@@ -552,6 +713,11 @@ public sealed class BotAutomationService
         finally
         {
             Interlocked.Exchange(ref _ticking, 0);
+        }
+
+        if (deferredStateChanged)
+        {
+            Changed?.Invoke();
         }
     }
 

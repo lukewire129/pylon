@@ -413,19 +413,41 @@ public partial class AutomationEditorDialogWindow : Window
         AddOption("3일 미루기", () => _automations.DeferDays(info.Definition, 3));
         AddOption("1주일 미루기", () => _automations.DeferDays(info.Definition, 7));
 
-        if (info.IsDeferred)
+        var pullEarlierTarget = _automations.PreviewPullEarlier(info.Definition);
+        if (pullEarlierTarget is not null || info.IsDeferred)
         {
             menu.Items.Add(new Separator());
-            var clearItem = new MenuItem { Header = "미루기 해제 (원래 일정대로)" };
-            clearItem.Click += (_, _) =>
+            if (pullEarlierTarget is { } earlier)
             {
-                ClearMessages();
-                _automations.ClearDeferral(info.Definition);
-                _anyChange = true;
-                RefreshList(selectName: info.Definition.Name, preserveCreateMode: false);
-                ShowFeedback($"'{info.Definition.Name}' 미루기를 해제했습니다.");
-            };
-            menu.Items.Add(clearItem);
+                var pullItem = new MenuItem
+                {
+                    Header = $"한 회차 앞당기기 ({earlier.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture)})"
+                };
+                pullItem.Click += (_, _) =>
+                {
+                    ClearMessages();
+                    var next = _automations.PullEarlier(info.Definition);
+                    _anyChange = true;
+                    RefreshList(selectName: info.Definition.Name, preserveCreateMode: false);
+                    var nextText = next is { } dt ? dt.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture) : "-";
+                    ShowFeedback($"'{info.Definition.Name}' 일정을 앞당겼습니다. (다음 실행: {nextText})");
+                };
+                menu.Items.Add(pullItem);
+            }
+
+            if (info.IsDeferred)
+            {
+                var clearItem = new MenuItem { Header = "미루기 해제 (원래 일정대로)" };
+                clearItem.Click += (_, _) =>
+                {
+                    ClearMessages();
+                    _automations.ClearDeferral(info.Definition);
+                    _anyChange = true;
+                    RefreshList(selectName: info.Definition.Name, preserveCreateMode: false);
+                    ShowFeedback($"'{info.Definition.Name}' 미루기를 해제했습니다.");
+                };
+                menu.Items.Add(clearItem);
+            }
         }
 
         menu.IsOpen = true;

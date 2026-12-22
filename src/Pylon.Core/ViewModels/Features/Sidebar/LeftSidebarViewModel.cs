@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
@@ -74,7 +75,8 @@ public sealed record SidebarAutomationItem(ProjectModel Bot, AutomationInfo Info
     public string ScheduleText => !Info.Definition.IsValid ? "오류"
         : Info.IsRunning ? "실행 중"
         : !Info.IsApproved ? "꺼짐"
-        : Info.IsDeferred ? "미뤄짐"
+        : Info.IsDeferred && Info.NextRunAt is { } next
+            ? next.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture)
         : Info.Definition.Schedule.Describe();
 
     public string StatusDotKey => !Info.Definition.IsValid ? "failed"

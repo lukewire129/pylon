@@ -496,9 +496,19 @@ public partial class LeftSidebarView : UserControl
                 deferToday.Click += (_, _) => automations.DeferToday(item.Info.Definition);
                 menu.Items.Add(deferToday);
 
+                if (automations.PreviewPullEarlier(item.Info.Definition) is { } earlier)
+                {
+                    var pullEarlier = new MenuItem
+                    {
+                        Header = $"한 회차 앞당기기 ({earlier.ToLocalTime().ToString("M/d HH:mm", CultureInfo.InvariantCulture)})"
+                    };
+                    pullEarlier.Click += (_, _) => automations.PullEarlier(item.Info.Definition);
+                    menu.Items.Add(pullEarlier);
+                }
+
                 if (item.Info.IsDeferred)
                 {
-                    var clearDefer = new MenuItem { Header = "미루기 해제" };
+                    var clearDefer = new MenuItem { Header = "미루기 해제 (원래 일정대로)" };
                     clearDefer.Click += (_, _) => automations.ClearDeferral(item.Info.Definition);
                     menu.Items.Add(clearDefer);
                 }
