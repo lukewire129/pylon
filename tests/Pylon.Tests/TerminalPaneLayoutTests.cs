@@ -313,4 +313,71 @@ public sealed class TerminalPaneLayoutTests
         Assert.NotNull(saved);
         Assert.Equal(2, saved!.Slots().Count());
     }
+
+    [Fact]
+    public void PaneHeaderText_AndSharedLayoutSync_FormatAndSyncProjectPaneNames()
+    {
+        using var f = new SharedLayoutFixture();
+        var root = f.Open("wt-resume:w1");
+
+        // Single pane with no custom alias shows only the workspace/project name.
+        Assert.Equal("Root", root.PaneHeaderText);
+
+        // Splitting turns headers into project/1 and project/2 automatically.
+        root.SplitHorizontal();
+        var child = root.SplitPaneTerminal!;
+        Assert.Equal("Root/1", root.PaneHeaderText);
+        Assert.Equal("Root/2", child.PaneHeaderText);
+
+        // Setting a custom alias updates PaneHeaderText and persists to layouts.json.
+        child.SetPaneName("review");
+        Assert.Equal("Root/review", child.PaneHeaderText);
+        var saved = f.Store.Load("wt:w1");
+        Assert.NotNull(saved);
+        Assert.Equal("review", WorkspaceLayoutOps.FindSlot(saved, child.TabKey)?.PaneName);
+
+        // External rename written to layouts.json (e.g. from TUI) syncs back even when split shape is unchanged.
+        f.Store.Update("wt:w1", old =>
+        {
+            var copy = old!.Clone();
+            WorkspaceLayoutOps.FindSlot(copy, root.TabKey)!.PaneName = "api";
+            return copy;
+        });
+        Assert.True(f.Sync.ApplyShared(root));
+        Assert.Equal("Root/api", root.PaneHeaderText);
+        Assert.Equal("Root/review", child.PaneHeaderText);
+    }
+
+    [Fact]
+    public void DaemonSessionResolver_ResolvesProjectPaneAddressesAndCustomAliases()
+    {
+        var t0 = DateTimeOffset.Parse("2026-12-23T00:00:00Z");
+        var sessions = new List<DaemonSessionInfo>
+        {
+            new("pwsh:C:\\repo\\pylon", @"C:\repo\pylon", true, "pwsh", 1, t0, ActiveAgent: "Agy", DisplayName: "pylon"),
+            new("pwsh:C:\\repo\\pylon:split", @"C:\repo\pylon", true, "pwsh", 1, t0.AddSeconds(1), ActiveAgent: "Claude", DisplayName: "pylon", PaneName: "review"),
+            new("pwsh:C:\\repo\\other", @"C:\repo\other", true, "pwsh", 1, t0.AddSeconds(2), ActiveAgent: "Grok", DisplayName: "other")
+        };
+
+        var addresses = DaemonSessionResolver.BuildAddresses(sessions);
+        Assert.Equal("pylon/1", addresses["pwsh:C:\\repo\\pylon"]);
+        Assert.Equal("pylon/review", addresses["pwsh:C:\\repo\\pylon:split"]);
+        Assert.Equal("other", addresses["pwsh:C:\\repo\\other"]);
+
+        // Address by project/pane (slash or colon), unique custom alias, or single-pane project name.
+        Assert.Equal("pwsh:C:\\repo\\pylon", DaemonSessionResolver.Resolve(sessions, "pylon/1").Session?.SessionKey);
+        Assert.Equal("pwsh:C:\\repo\\pylon:split", DaemonSessionResolver.Resolve(sessions, "pylon/review").Session?.SessionKey);
+        Assert.Equal("pwsh:C:\\repo\\pylon:split", DaemonSessionResolver.Resolve(sessions, "pylon:review").Session?.SessionKey);
+        Assert.Equal("pwsh:C:\\repo\\pylon:split", DaemonSessionResolver.Resolve(sessions, "review").Session?.SessionKey);
+        Assert.Equal("pwsh:C:\\repo\\other", DaemonSessionResolver.Resolve(sessions, "other").Session?.SessionKey);
+
+        // Plain "pylon" stays safely ambiguous when two panes share the project.
+        var ambiguous = DaemonSessionResolver.Resolve(sessions, "pylon");
+        Assert.True(ambiguous.IsAmbiguous);
+        Assert.Equal(2, ambiguous.Candidates.Count);
+
+        // Normalization strips slashes and control chars, blank returns null.
+        Assert.Equal("apiv2", DaemonSessionResolver.NormalizePaneName("  api/v2\n "));
+        Assert.Null(DaemonSessionResolver.NormalizePaneName("   /\\ "));
+    }
 }

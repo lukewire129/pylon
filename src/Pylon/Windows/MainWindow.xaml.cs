@@ -22,6 +22,8 @@ public partial class MainWindow : FluentWindow
     public MainShellViewModel ViewModel => _viewModel;
     private readonly IPylonUpdateService? _updateService;
     private PylonUpdateCheckResult? _availableUpdate;
+    private PylonUpdateService? _siblingCliUpdateService;
+    private PylonUpdateCheckResult? _availableCliUpdate;
     private bool _isUpdating;
     private bool _isCheckingForAppUpdates;
     private DispatcherTimer? _appUpdateCheckTimer;
@@ -331,6 +333,7 @@ public partial class MainWindow : FluentWindow
         if (_isUpdating
             || _isCheckingForAppUpdates
             || _availableUpdate is { IsUpdateAvailable: true }
+            || _availableCliUpdate is { IsUpdateAvailable: true }
             || !CanCheckForAppUpdates())
         {
             return;
@@ -339,15 +342,18 @@ public partial class MainWindow : FluentWindow
         _isCheckingForAppUpdates = true;
         try
         {
-            var result = await _updateService!.CheckForUpdatesAsync();
+            var appResult = await _updateService!.CheckForUpdatesAsync();
+            var (cliService, cliResult) = await CheckSiblingCliUpdateAsync();
             if (!IsLoaded)
             {
                 return;
             }
 
-            if (result.IsUpdateAvailable && !string.IsNullOrWhiteSpace(result.TargetVersion))
+            if (HasAnyAvailableUpdate(appResult, cliResult, out var summary))
             {
-                await RememberAvailableUpdateAsync(result);
+                _siblingCliUpdateService = cliService;
+                _availableCliUpdate = cliResult;
+                await RememberAvailableUpdateAsync(appResult, summary);
             }
         }
         catch
@@ -363,7 +369,12 @@ public partial class MainWindow : FluentWindow
     internal string CurrentAppVersion =>
         _updateService?.CurrentVersion ?? PylonUpdateConfig.GetAssemblyVersionString();
 
-    internal PylonUpdateCheckResult? KnownAvailableAppUpdate => _availableUpdate;
+    internal PylonUpdateCheckResult? KnownAvailableAppUpdate =>
+        _availableUpdate is { IsUpdateAvailable: true }
+            ? _availableUpdate
+            : _availableCliUpdate is { IsUpdateAvailable: true }
+                ? _availableCliUpdate
+                : _availableUpdate;
 
     internal async Task<PylonUpdateCheckResult> CheckAppUpdateNowAsync()
     {
@@ -381,22 +392,27 @@ public partial class MainWindow : FluentWindow
         _isCheckingForAppUpdates = true;
         try
         {
-            var result = await _updateService.CheckForUpdatesAsync();
+            var appResult = await _updateService.CheckForUpdatesAsync();
+            var (cliService, cliResult) = await CheckSiblingCliUpdateAsync();
             if (!IsLoaded)
             {
-                return result;
+                return appResult;
             }
 
-            if (result.IsUpdateAvailable && !string.IsNullOrWhiteSpace(result.TargetVersion))
+            if (HasAnyAvailableUpdate(appResult, cliResult, out var summary))
             {
-                await RememberAvailableUpdateAsync(result);
+                _siblingCliUpdateService = cliService;
+                _availableCliUpdate = cliResult;
+                await RememberAvailableUpdateAsync(appResult, summary);
+                return summary;
             }
-            else if (result.IsSupported && string.IsNullOrWhiteSpace(result.ErrorMessage))
+
+            if (appResult.IsSupported && string.IsNullOrWhiteSpace(appResult.ErrorMessage))
             {
                 await ClearAvailableUpdateAsync();
             }
 
-            return result;
+            return appResult;
         }
         finally
         {
@@ -404,24 +420,70 @@ public partial class MainWindow : FluentWindow
         }
     }
 
+    private static async Task<(PylonUpdateService? Service, PylonUpdateCheckResult? Result)> CheckSiblingCliUpdateAsync()
+    {
+        try
+        {
+            var cliService = PylonUpdateService.TryCreateSibling(PylonUpdateChannels.Cli);
+            if (cliService is null)
+            {
+                return (null, null);
+            }
+
+            var cliResult = await cliService.CheckForUpdatesAsync();
+            return (cliService, cliResult);
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    private static bool HasAnyAvailableUpdate(
+        PylonUpdateCheckResult appResult,
+        PylonUpdateCheckResult? cliResult,
+        out PylonUpdateCheckResult summary)
+    {
+        if (appResult.IsUpdateAvailable && !string.IsNullOrWhiteSpace(appResult.TargetVersion))
+        {
+            summary = appResult;
+            return true;
+        }
+
+        if (cliResult is { IsUpdateAvailable: true, TargetVersion: { Length: > 0 } cliTarget })
+        {
+            summary = new PylonUpdateCheckResult(
+                IsSupported: true,
+                IsUpdateAvailable: true,
+                CurrentVersion: appResult.CurrentVersion,
+                TargetVersion: cliTarget,
+                UpdateInfo: cliResult.UpdateInfo);
+            return true;
+        }
+
+        summary = appResult;
+        return false;
+    }
+
     internal async Task ApplyAvailableUpdateAsync(Window confirmOwner)
     {
-        if (_isUpdating || _updateService is null || _availableUpdate is not { IsUpdateAvailable: true, TargetVersion: { } targetVersion } update)
+        if (_isUpdating || _updateService is null)
         {
             return;
         }
 
-        var hasCli = PylonUpdateConfig.FindInstalledCliExecutable() is not null;
-        var cliNote = hasCli
-            ? "\n\n참고: 별도 설치된 Pylon CLI는 업데이트 후 터미널에서 `pylon update`로 최신화할 수 있습니다."
-            : string.Empty;
+        var appUpdate = _availableUpdate is { IsUpdateAvailable: true, TargetVersion: { Length: > 0 } } a ? a : null;
+        var cliUpdate = _availableCliUpdate is { IsUpdateAvailable: true, TargetVersion: { Length: > 0 } } c ? c : null;
+        var targetVersion = appUpdate?.TargetVersion ?? cliUpdate?.TargetVersion;
+        if (string.IsNullOrWhiteSpace(targetVersion))
+        {
+            return;
+        }
 
         var confirm = System.Windows.MessageBox.Show(
             confirmOwner,
             $"Pylon v{targetVersion}(으)로 업데이트할까요?\n\n" +
-            $"현재 버전: v{update.CurrentVersion}\n" +
-            "업데이트 적용 전에 ~/.pylon/state.json이 자동 백업되며,\n" +
-            "실행 중인 터미널 데몬과 앱이 재시작됩니다." + cliNote,
+            $"현재 버전: v{CurrentAppVersion}",
             "Pylon 업데이트",
             System.Windows.MessageBoxButton.YesNo,
             System.Windows.MessageBoxImage.Question,
@@ -438,24 +500,77 @@ public partial class MainWindow : FluentWindow
 
         try
         {
-            await _updateService.DownloadUpdatesAsync(update, percent =>
+            if (cliUpdate is null && _siblingCliUpdateService is null)
             {
-                _ = Dispatcher.InvokeAsync(() => UpdateAvailableText.Text = $"다운로드 중 {percent}%");
-            });
+                var (cliService, refreshedCli) = await CheckSiblingCliUpdateAsync();
+                if (refreshedCli is { IsUpdateAvailable: true, TargetVersion: { Length: > 0 } })
+                {
+                    _siblingCliUpdateService = cliService;
+                    _availableCliUpdate = refreshedCli;
+                    cliUpdate = refreshedCli;
+                }
+            }
 
-            UpdateAvailableText.Text = "적용 준비 중...";
+            if (appUpdate is not null)
+            {
+                await _updateService.DownloadUpdatesAsync(appUpdate, percent =>
+                {
+                    _ = Dispatcher.InvokeAsync(() => UpdateAvailableText.Text = $"다운로드 중 {percent}%");
+                });
+            }
+
+            if (cliUpdate is not null && _siblingCliUpdateService is not null)
+            {
+                try
+                {
+                    await _siblingCliUpdateService.DownloadUpdatesAsync(cliUpdate, percent =>
+                    {
+                        if (appUpdate is null)
+                        {
+                            _ = Dispatcher.InvokeAsync(() => UpdateAvailableText.Text = $"다운로드 중 {percent}%");
+                        }
+                    });
+                }
+                catch when (appUpdate is not null)
+                {
+                    cliUpdate = null;
+                }
+            }
+
+            UpdateAvailableText.Text = "적용 중...";
             await _updateService.PrepareForApplyAsync(targetVersion);
 
-            try
+            if (cliUpdate is not null && _siblingCliUpdateService is not null)
             {
-                _viewModel.Shutdown();
-            }
-            catch
-            {
-                // Best-effort cleanup before restart.
+                try
+                {
+                    await _siblingCliUpdateService.ApplySiblingUpdatesAsync(cliUpdate, restart: false);
+                }
+                catch when (appUpdate is not null)
+                {
+                    // Best-effort sibling apply: still proceed with desktop restart.
+                }
             }
 
-            _updateService.ApplyUpdatesAndRestart(update);
+            if (appUpdate is not null)
+            {
+                try
+                {
+                    _viewModel.Shutdown();
+                }
+                catch
+                {
+                    // Best-effort cleanup before restart.
+                }
+
+                _updateService.ApplyUpdatesAndRestart(appUpdate);
+            }
+            else
+            {
+                _isUpdating = false;
+                await ClearAvailableUpdateAsync();
+                _viewModel.StatusMessage = $"Pylon v{targetVersion} 업데이트를 완료했습니다.";
+            }
         }
         catch (Exception ex)
         {
@@ -471,14 +586,14 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    private async Task RememberAvailableUpdateAsync(PylonUpdateCheckResult result)
+    private async Task RememberAvailableUpdateAsync(PylonUpdateCheckResult appResult, PylonUpdateCheckResult summary)
     {
-        _availableUpdate = result;
+        _availableUpdate = appResult;
         StopAppUpdateWatch();
         await Dispatcher.InvokeAsync(() =>
         {
-            UpdateAvailableText.Text = $"v{result.TargetVersion} 업데이트";
-            UpdateAvailableButton.ToolTip = $"현재 v{result.CurrentVersion} → v{result.TargetVersion} 업데이트 설치";
+            UpdateAvailableText.Text = $"v{summary.TargetVersion} 업데이트";
+            UpdateAvailableButton.ToolTip = $"현재 v{summary.CurrentVersion} → v{summary.TargetVersion} 업데이트 설치";
             UpdateAvailableButton.Visibility = Visibility.Visible;
         });
     }
@@ -491,9 +606,12 @@ public partial class MainWindow : FluentWindow
         }
 
         _availableUpdate = null;
+        _availableCliUpdate = null;
+        _siblingCliUpdateService = null;
         await Dispatcher.InvokeAsync(() =>
         {
             UpdateAvailableButton.Visibility = Visibility.Collapsed;
+            UpdateAvailableButton.IsEnabled = true;
         });
         StartAppUpdateWatchIfNeeded();
     }

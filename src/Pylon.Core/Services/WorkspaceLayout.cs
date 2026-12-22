@@ -26,6 +26,9 @@ public sealed class LayoutNode
     /// <summary>The terminal session shown in this slot (daemon session key). Null while the slot is empty.</summary>
     public string? SessionKey { get; set; }
     public string? Title { get; set; }
+    /// <summary>Optional user-assigned pane alias within the workspace (e.g. "review", "api").</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PaneName { get; set; }
     public string? WorkingDirectory { get; set; }
     public string? WorktreeId { get; set; }
 
@@ -36,10 +39,11 @@ public sealed class LayoutNode
     public bool IsSplit => Split is not null && First is not null && Second is not null;
 
     public static LayoutNode Slot(string? sessionKey, string? title = null, string? workingDirectory = null,
-        string? worktreeId = null, string? launchCommand = null) => new()
+        string? worktreeId = null, string? launchCommand = null, string? paneName = null) => new()
     {
         SessionKey = sessionKey,
         Title = title,
+        PaneName = DaemonSessionResolver.NormalizePaneName(paneName),
         WorkingDirectory = workingDirectory,
         WorktreeId = worktreeId,
         LaunchCommand = launchCommand
@@ -73,7 +77,7 @@ public sealed class LayoutNode
 
     public LayoutNode Clone() => IsSplit
         ? WithRatio(Join(Split!, First!.Clone(), Second!.Clone()), Ratio)
-        : Slot(SessionKey, Title, WorkingDirectory, WorktreeId, LaunchCommand);
+        : Slot(SessionKey, Title, WorkingDirectory, WorktreeId, LaunchCommand, PaneName);
 }
 
 /// <summary>Pure edits of a <see cref="LayoutNode"/> tree. Every method returns a new tree and leaves its input alone.</summary>

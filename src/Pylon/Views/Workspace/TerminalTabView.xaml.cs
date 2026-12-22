@@ -89,6 +89,26 @@ public partial class TerminalTabView : UserControl
         e.Handled = true;
     }
 
+    private void OnRenamePaneMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (_boundVm is null)
+        {
+            return;
+        }
+
+        var owner = Window.GetWindow(this);
+        var updated = Pylon.Windows.ScratchNameDialogWindow.AskPaneName(owner, _boundVm.PaneName ?? string.Empty);
+        if (updated is not null)
+        {
+            _boundVm.SetPaneName(updated);
+        }
+    }
+
+    private void OnResetPaneNameMenuClick(object sender, RoutedEventArgs e)
+    {
+        _boundVm?.SetPaneName(null);
+    }
+
     private void OnPaneHeaderMouseUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (_isHeaderDragPending)

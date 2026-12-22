@@ -108,6 +108,9 @@ internal static class PylonTuiApp
         /// <summary>What started this card's agent when it was opened beside another (kept in the layout so any screen can start it).</summary>
         public string? LaunchCommand { get; set; }
 
+        /// <summary>Optional user-assigned pane alias within the workspace (e.g. "review", "api").</summary>
+        public string? PaneName { get; set; }
+
         /// <summary>Agent running in this card (launch/typed command or its title; ends when the shell returns).</summary>
         public AgentPresenceTracker Presence { get; } = new(AgentPresenceTracker.DefaultPromptResetGracePeriod);
         public AgentSessionStatusTracker StatusTracker { get; } = new();
@@ -120,11 +123,8 @@ internal static class PylonTuiApp
         private int _effectivePtyCols;
         private int _effectivePtyRows;
 
-        public bool HasStatusFooter(int paneHeight) =>
-            paneHeight >= 5 && ActiveAgent.HasValue && SessionStatus.HasAny;
-
-        public int ContentRowsFor(int paneHeight) =>
-            Math.Max(1, paneHeight - (HasStatusFooter(paneHeight) ? 2 : 1));
+        public int ContentRowsFor(int paneHeight, bool showHeader) =>
+            Math.Max(1, paneHeight - (showHeader ? 1 : 0));
 
         public TerminalPane(string title, string workingDirectory, string sessionKey, DaemonPowerShellSession session, VtScreenBuffer buffer)
         {
@@ -369,6 +369,9 @@ internal static class PylonTuiApp
 
         // Right-click menu on a sidebar entry.
         (int X, int Y, List<(string Label, Action Run)> Items, int Selected)? contextMenu = null;
+        // Ctrl+B , : inline rename of the focused pane alias (addressable as project/pane).
+        TerminalPane? renamingPane = null;
+        var renameBuffer = new StringBuilder();
         // Startup overlay listing detached daemon sessions (ClientCount == 0) so the user can attach or kill them.
         (List<DaemonSessionInfo> Sessions, int Selected)? detachedOverlay = null;
 
@@ -489,15 +492,19 @@ internal static class PylonTuiApp
             }
         }
 
+        bool IsMultiPaneLocked() => rootTile is not null && !rootTile.IsLeaf;
+
         void SyncAllPaneSizes(bool flushPtyNow = true)
         {
             GetWorkspaceBounds(out var wsX, out var wsY, out var wsW, out var wsH, out _, out _);
             lock (renderLock)
             {
-                foreach (var pr in ComputeLayout(rootTile, wsX, wsY, wsW, wsH))
+                var rects = ComputeLayout(rootTile, wsX, wsY, wsW, wsH);
+                var showHeader = rects.Count > 1;
+                foreach (var pr in rects)
                 {
-                    // Single title row at top; optional per-pane status footer row at bottom when agent info is active.
-                    pr.Pane.ApplyLocalSize(pr.Width, pr.Pane.ContentRowsFor(pr.Height));
+                    // Single pane hides the top header bar; split panes show a 1-row tab header.
+                    pr.Pane.ApplyLocalSize(pr.Width, pr.Pane.ContentRowsFor(pr.Height, showHeader));
                 }
             }
 
@@ -525,8 +532,9 @@ internal static class PylonTuiApp
                 var count = Math.Clamp(Math.Abs(notches), 1, 10);
                 if (buf.MouseTrackingEnabled)
                 {
+                    var headerRows = IsMultiPaneLocked() ? 1 : 0;
                     var col = Math.Clamp(mouseX - pr.X + 1, 1, buf.Cols);
-                    var row = Math.Clamp(mouseY - pr.Y, 1, buf.Rows);
+                    var row = Math.Clamp(mouseY - pr.Y - headerRows + 1, 1, buf.Rows);
                     var button = up ? 64 : 65;
                     var one = buf.MouseSgrEncoding
                         ? $"\x1b[<{button};{col};{row}M"
@@ -549,8 +557,8 @@ internal static class PylonTuiApp
             }
         }
 
-        // Left click inside a card's content (row 0 of the rect is the title bar). Only the live screen is
-        // clickable; a scrolled-back view shows rows that no longer match what the app draws.
+        // Left click inside a card's content (row 0 of the rect is the tab header only in multi-pane mode).
+        // Only the live screen is clickable; a scrolled-back view shows rows that no longer match what the app draws.
         async Task ClickInPaneAsync(PaneRect pr, int mouseX, int mouseY, bool ctrl)
         {
             var pane = pr.Pane;
@@ -559,8 +567,9 @@ internal static class PylonTuiApp
             lock (renderLock)
             {
                 var buf = pane.Buffer;
+                var headerRows = IsMultiPaneLocked() ? 1 : 0;
                 var col = mouseX - pr.X;
-                var row = mouseY - pr.Y - 1;
+                var row = mouseY - pr.Y - headerRows;
                 if (buf.ScrollOffset != 0 || col < 0 || row < 0 || col >= buf.Cols || row >= buf.Rows)
                 {
                     return;
@@ -1033,7 +1042,7 @@ internal static class PylonTuiApp
             if (node.IsLeaf && node.Pane is { } p)
             {
                 return LayoutNode.Slot(p.SessionKey, p.Title, p.WorkingDirectory,
-                    AgentActivityBoard.ParseKey(p.BoardKey).WorktreeId, p.LaunchCommand);
+                    AgentActivityBoard.ParseKey(p.BoardKey).WorktreeId, p.LaunchCommand, p.PaneName);
             }
 
             var first = TileToLayout(node.First);
@@ -1051,7 +1060,7 @@ internal static class PylonTuiApp
                 : (n.SessionKey ?? "_").ToLowerInvariant();
 
         // The cards on screen, as the workspace's layout.
-        void SaveLayout()
+        void SaveLayout(bool syncPaneNames = false)
         {
             var key = layoutKey;
             if (key is null) return;
@@ -1063,9 +1072,36 @@ internal static class PylonTuiApp
 
             try
             {
-                // Same cards in the same places: keep what is saved (the app's split sizes ride along in it).
+                // Same cards in the same places: keep what is saved (the app's split sizes ride along in it),
+                // copying updated pane aliases onto the existing tree when requested.
                 layoutStore.Update(key, old =>
-                    WorkspaceLayoutOps.Signature(old) == WorkspaceLayoutOps.Signature(snapshot) ? old : snapshot);
+                {
+                    if (old is not null && snapshot is not null &&
+                        WorkspaceLayoutOps.Signature(old) == WorkspaceLayoutOps.Signature(snapshot))
+                    {
+                        if (!syncPaneNames)
+                        {
+                            return old;
+                        }
+
+                        var copy = old.Clone();
+                        var namesByKey = snapshot.Slots()
+                            .Where(s => !string.IsNullOrWhiteSpace(s.SessionKey))
+                            .ToDictionary(s => s.SessionKey!, s => s.PaneName, StringComparer.OrdinalIgnoreCase);
+                        foreach (var slot in copy.Slots())
+                        {
+                            if (!string.IsNullOrWhiteSpace(slot.SessionKey) &&
+                                namesByKey.TryGetValue(slot.SessionKey, out var name))
+                            {
+                                slot.PaneName = name;
+                            }
+                        }
+
+                        return copy;
+                    }
+
+                    return snapshot;
+                });
             }
             catch (IOException)
             {
@@ -1103,7 +1139,32 @@ internal static class PylonTuiApp
                 have = EnumeratePanes(rootTile).ToList();
             }
 
-            if (LayoutSignature(saved) == current) return false;
+            if (LayoutSignature(saved) == current)
+            {
+                var namesByKey = saved.Slots()
+                    .Where(s => !string.IsNullOrWhiteSpace(s.SessionKey))
+                    .ToDictionary(s => s.SessionKey!, s => DaemonSessionResolver.NormalizePaneName(s.PaneName), StringComparer.OrdinalIgnoreCase);
+                var nameChanged = false;
+                lock (renderLock)
+                {
+                    foreach (var p in have)
+                    {
+                        if (namesByKey.TryGetValue(p.SessionKey, out var nextName) &&
+                            !string.Equals(p.PaneName, nextName, StringComparison.Ordinal))
+                        {
+                            p.PaneName = nextName;
+                            nameChanged = true;
+                        }
+                    }
+
+                    if (nameChanged)
+                    {
+                        dirty = true;
+                    }
+                }
+
+                return nameChanged;
+            }
 
             GetWorkspaceBounds(out _, out _, out var wsW, out var wsH, out _, out _);
             var panes = new Dictionary<string, TerminalPane>(StringComparer.OrdinalIgnoreCase);
@@ -1137,6 +1198,7 @@ internal static class PylonTuiApp
                     panes[n.SessionKey] = pane;
                 }
 
+                pane.PaneName = DaemonSessionResolver.NormalizePaneName(n.PaneName);
                 used.Add(pane);
                 return TuiTileNode.Leaf(pane);
             }
@@ -1535,9 +1597,9 @@ internal static class PylonTuiApp
                 WorktreeRunStatus.Idle, IsHeader: true, IsDetail: true));
         }
 
-        // Saved branch, unless it's a placeholder (non-git folders are stored as "HEAD").
+        // Saved branch (including "HEAD" for non-git folders, matching the GUI sidebar).
         static string? KnownBranch(string? saved) =>
-            string.IsNullOrWhiteSpace(saved) || saved.Trim().Equals("HEAD", StringComparison.OrdinalIgnoreCase) ? null : saved.Trim();
+            string.IsNullOrWhiteSpace(saved) ? null : saved.Trim();
 
         // The branch actually checked out right now (reads .git/HEAD, works for worktrees too).
         static string? CurrentBranch(string? path)
@@ -1636,6 +1698,14 @@ internal static class PylonTuiApp
                     openPanes = EnumeratePanes(rootTile).ToList();
                     foreach (var pane in openPanes)
                     {
+                        if (activeByKey.TryGetValue(pane.SessionKey, out var liveInfo) &&
+                            DaemonSessionResolver.NormalizePaneName(liveInfo.PaneName) is { } daemonPaneName &&
+                            !string.Equals(pane.PaneName, daemonPaneName, StringComparison.Ordinal))
+                        {
+                            pane.PaneName = daemonPaneName;
+                            dirty = true;
+                        }
+
                         if (pane.ActiveAgent.HasValue && !string.IsNullOrWhiteSpace(pane.BoardKey))
                         {
                             liveAgents[pane.BoardKey] = pane.ActiveAgent.Value;
@@ -1919,7 +1989,7 @@ internal static class PylonTuiApp
 
             var primaryKey = workspaceLive.FirstOrDefault()?.SessionKey ?? entry.SessionKey;
             var primaryDir = workspaceLive.FirstOrDefault()?.WorkingDirectory ?? entry.WorkingDirectory;
-            var pane = CreatePane(entry.Label.Trim(), primaryDir, primaryKey, Math.Max(TuiPaneDimensions.MinCols, wsW), Math.Max(TuiPaneDimensions.MinRows, wsH - 1), startupCommand: entry.ResumeCommand, boardKey: entry.BoardKey);
+            var pane = CreatePane(entry.Label.Trim(), primaryDir, primaryKey, Math.Max(TuiPaneDimensions.MinCols, wsW), Math.Max(TuiPaneDimensions.MinRows, wsH), startupCommand: entry.ResumeCommand, boardKey: entry.BoardKey);
             lock (renderLock)
             {
                 rootTile = TuiTileNode.Leaf(pane);
@@ -1973,7 +2043,7 @@ internal static class PylonTuiApp
                 focusedPane = null;
             }
 
-            var pane = CreatePane(title, session.WorkingDirectory, session.SessionKey, Math.Max(TuiPaneDimensions.MinCols, wsW), Math.Max(TuiPaneDimensions.MinRows, wsH - 1), boardKey: boardKey);
+            var pane = CreatePane(title, session.WorkingDirectory, session.SessionKey, Math.Max(TuiPaneDimensions.MinCols, wsW), Math.Max(TuiPaneDimensions.MinRows, wsH), boardKey: boardKey);
             lock (renderLock)
             {
                 rootTile = TuiTileNode.Leaf(pane);
@@ -1984,6 +2054,41 @@ internal static class PylonTuiApp
             }
 
             RecordLastView(boardKey);
+        }
+
+        string ResolvePaneBaseName(TerminalPane pane)
+        {
+            var (wtId, projId) = AgentActivityBoard.ParseKey(pane.BoardKey);
+            if (wtId is not null)
+            {
+                var wt = knownWorktrees.FirstOrDefault(w => string.Equals(w.Id, wtId, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrWhiteSpace(wt?.Name))
+                {
+                    return wt.Name.Trim();
+                }
+            }
+
+            if (projId is not null)
+            {
+                var proj = knownProjects.FirstOrDefault(p => string.Equals(p.Id, projId, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrWhiteSpace(proj?.Name))
+                {
+                    return proj.Name.Trim();
+                }
+            }
+
+            var folder = Path.GetFileName(pane.WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                return folder;
+            }
+
+            var title = pane.Title?.Trim() ?? string.Empty;
+            var dotIdx = title.IndexOf(" · ", StringComparison.Ordinal);
+            if (dotIdx > 0) title = title[..dotIdx].Trim();
+            var hashIdx = title.IndexOf(" #", StringComparison.Ordinal);
+            if (hashIdx > 0) title = title[..hashIdx].Trim();
+            return string.IsNullOrWhiteSpace(title) ? "terminal" : title;
         }
 
         string ActiveWorkspaceBreadcrumb()
@@ -2029,6 +2134,7 @@ internal static class PylonTuiApp
             int runCount;
             int waitCount;
             int reviewCount;
+            int singlePaneScrollOffset = 0;
 
             lock (renderLock)
             {
@@ -2168,43 +2274,66 @@ internal static class PylonTuiApp
                 else
                 {
                     var isMultiPane = rects.Count > 1;
-                    foreach (var pr in rects)
+                    var headerRows = isMultiPane ? 1 : 0;
+                    for (var paneIdx = 0; paneIdx < rects.Count; paneIdx++)
                     {
+                        var pr = rects[paneIdx];
                         var isPaneFocused = focus == FocusRegion.Terminal && ReferenceEquals(pr.Pane, focusedPane);
-                        var showFooter = pr.Pane.HasStatusFooter(pr.Height);
                         var paneContentW = pr.Width;
-                        var paneContentH = pr.Pane.ContentRowsFor(pr.Height);
+                        var paneContentH = pr.Pane.ContentRowsFor(pr.Height, showHeader: isMultiPane);
                         pr.Pane.ApplyLocalSize(paneContentW, paneContentH);
                         var renderW = paneContentW;
                         var renderH = Math.Min(pr.Pane.Buffer.Rows, paneContentH);
                         var scrolledBack = pr.Pane.Buffer.ScrollOffset;
-
-                        // Minimal title row: agent kind only (no ● dot, no full path).
-                        sb.Append($"\x1b[{pr.Y + 1};{pr.X + 1}H");
-                        var agentLabel = pr.Pane.ActiveAgent.HasValue
-                            ? AgentTypeMetadata.ToBadgeText(pr.Pane.ActiveAgent.Value).ToLowerInvariant()
-                            : "shell";
-                        var scrollBadge = scrolledBack > 0 ? $"  ↑{scrolledBack}줄 (입력 시 복귀)" : string.Empty;
                         var titleBg = isPaneFocused ? (isMultiPane ? BgElevated : BgSurface) : BgSurface;
-                        var titleFg = isPaneFocused ? FgPrimary : FgMuted;
-                        sb.Append(titleBg);
-                        if (isMultiPane && isPaneFocused)
+
+                        if (!isMultiPane && scrolledBack > 0)
                         {
-                            sb.Append(FgAccent).Append('▌').Append(titleFg)
-                              .Append(PadOrTruncatePlain($" {agentLabel}{scrollBadge}", Math.Max(0, pr.Width - 1)));
+                            singlePaneScrollOffset = scrolledBack;
                         }
-                        else
+
+                        // Single pane hides the top header bar; split panes render a clean 1-row
+                        // "project/pane" header (e.g. pylon/1, pylon/review) matching GUI and `pylon agent`.
+                        if (isMultiPane)
                         {
-                            sb.Append(titleFg)
-                              .Append(PadOrTruncatePlain($" {agentLabel}{scrollBadge}", pr.Width));
+                            sb.Append($"\x1b[{pr.Y + 1};{pr.X + 1}H");
+                            var baseName = ResolvePaneBaseName(pr.Pane);
+                            var paneAddress = DaemonSessionResolver.FormatPaneAddress(
+                                baseName,
+                                pr.Pane.PaneName,
+                                paneIndex: paneIdx + 1,
+                                paneCount: rects.Count);
+                            var scrollTag = scrolledBack > 0 ? $"↑{scrolledBack}줄 " : string.Empty;
+                            var scrollTagCols = DisplayWidth(scrollTag);
+
+                            var titleFg = isPaneFocused ? FgPrimary : FgMuted;
+                            sb.Append(titleBg);
+                            sb.Append(isPaneFocused ? $"{FgAccent}▌" : " ");
+
+                            var showScroll = scrollTagCols > 0 && pr.Width >= scrollTagCols + 8;
+                            var leftBudget = Math.Max(0, pr.Width - 1 - (showScroll ? scrollTagCols + 1 : 0));
+                            var fittedLeft = TruncatePlain($" {paneAddress}", leftBudget, out var leftCols);
+                            sb.Append(titleFg).Append(fittedLeft);
+
+                            var padCols = Math.Max(0, pr.Width - 1 - leftCols - (showScroll ? scrollTagCols : 0));
+                            if (padCols > 0)
+                            {
+                                sb.Append(titleBg).Append(' ', padCols);
+                            }
+
+                            if (showScroll)
+                            {
+                                sb.Append(FgWait).Append(scrollTag);
+                            }
+
+                            sb.Append("\x1b[0m");
                         }
-                        sb.Append("\x1b[0m");
 
                         // Terminal content rows (borderless). Clipped to pane bounds and padded when ConPTY
                         // is constrained to a smaller effective size by another attached client.
                         for (var r = 0; r < renderH; r++)
                         {
-                            sb.Append($"\x1b[{pr.Y + 2 + r};{pr.X + 1}H");
+                            sb.Append($"\x1b[{pr.Y + 1 + headerRows + r};{pr.X + 1}H");
                             var selFrom = -1;
                             var selTo = -1;
                             if (selView is { } sv && ReferenceEquals(sv.Pane, pr.Pane))
@@ -2221,15 +2350,8 @@ internal static class PylonTuiApp
 
                         for (var r = renderH; r < paneContentH; r++)
                         {
-                            sb.Append($"\x1b[{pr.Y + 2 + r};{pr.X + 1}H");
+                            sb.Append($"\x1b[{pr.Y + 1 + headerRows + r};{pr.X + 1}H");
                             sb.Append(' ', renderW);
-                        }
-
-                        // Per-pane bottom status bar: right-aligned [Mode] · Model · Effort.
-                        if (showFooter)
-                        {
-                            sb.Append($"\x1b[{pr.Y + pr.Height};{pr.X + 1}H");
-                            sb.Append(BuildPaneFooterAnsi(pr.Width, pr.Pane.SessionStatus, titleBg));
                         }
 
                         if (ReferenceEquals(toastPane, pr.Pane) && Environment.TickCount64 < toastUntil)
@@ -2238,7 +2360,7 @@ internal static class PylonTuiApp
                             var toastW = DisplayWidth(toastText);
                             if (pr.Width >= toastW + 2)
                             {
-                                var toastRow = pr.Y + 1 + paneContentH;
+                                var toastRow = pr.Y + headerRows + paneContentH;
                                 sb.Append($"\x1b[{toastRow};{pr.X + 1 + (pr.Width - toastW) / 2}H{BgElevated}{FgPrimary}{toastText}\x1b[0m");
                             }
                         }
@@ -2246,7 +2368,7 @@ internal static class PylonTuiApp
                         if (isPaneFocused && scrolledBack == 0 && pr.Pane.Buffer.CursorVisible &&
                             pr.Pane.Buffer.CursorRow < renderH && pr.Pane.Buffer.CursorCol < renderW)
                         {
-                            cursorRow = Math.Clamp(pr.Y + 2 + pr.Pane.Buffer.CursorRow, pr.Y + 2, pr.Y + 1 + paneContentH);
+                            cursorRow = Math.Clamp(pr.Y + 1 + headerRows + pr.Pane.Buffer.CursorRow, pr.Y + 1 + headerRows, pr.Y + headerRows + paneContentH);
                             cursorCol = Math.Clamp(pr.X + 1 + pr.Pane.Buffer.CursorCol, pr.X + 1, pr.X + pr.Width);
                         }
                     }
@@ -2351,22 +2473,31 @@ internal static class PylonTuiApp
             if (statusPlainLen > 0) statusPlainLen += 1; // right padding
 
             // Determine left-aligned message/command space inside the right area.
-            var hideStatusForMessage = prefixActive;
+            var hideStatusForMessage = prefixActive || renamingPane is not null;
             var msgSpace = hideStatusForMessage
                 ? rightWidth
                 : Math.Max(0, rightWidth - (statusPlainLen > 0 ? statusPlainLen + 2 : 0));
 
-            if (prefixActive)
+            if (renamingPane is not null)
+            {
+                var promptText = $"  패널 이름: {renameBuffer}█   (Enter 저장 · 빈 값 초기화 · Esc 취소)";
+                sb.Append(BgElevated).Append(FgAccent).Append(PadOrTruncatePlain(promptText, msgSpace));
+            }
+            else if (prefixActive)
             {
                 sb.Append(BgElevated).Append(FgAccent).Append("  Ctrl+B")
                   .Append(FgSecondary)
-                  .Append(PadOrTruncatePlain("  v 세로 · - 가로 · x 닫기 · ↑↓←→ 이동 · w 작업공간 · a 에이전트 · L 사이드바 · r 다시그리기 · Q 종료 · Esc 취소", Math.Max(0, msgSpace - 8)));
+                  .Append(PadOrTruncatePlain("  v 세로 · - 가로 · , 이름 · x 닫기 · ↑↓←→ 이동 · w 작업공간 · a 에이전트 · L 사이드바 · r 다시그리기 · Q 종료", Math.Max(0, msgSpace - 8)));
             }
             else if (navSection is not null)
             {
                 var walkLabel = navSection == "ws" ? "  [workspaces]" : "  [agents]";
                 var walkText = walkLabel + "  ↑↓ 고르기 · Enter 전환 · Esc 취소";
                 sb.Append(FgAccent).Append(PadOrTruncatePlain(walkText, msgSpace));
+            }
+            else if (singlePaneScrollOffset > 0)
+            {
+                sb.Append(FgWait).Append(PadOrTruncatePlain($"  ↑{singlePaneScrollOffset}줄 (입력 시 복귀)", msgSpace));
             }
             else
             {
@@ -2443,8 +2574,8 @@ internal static class PylonTuiApp
                 sb.Append($"\x1b[{by + 4 + visibleCount};{bx + 1}H{BgElevated}{FgBorderFocus}╰{new string('─', innerW)}╯\x1b[0m");
             }
 
-            var cursorVisible = cursorRow > 0 && cursorCol > 0 && !prefixActive && detachedOverlay is null;
-            var layoutKey = $"{width}x{height}|sb:{showSidebar}|lw:{leftW}|div:{dividers.Count}|menu:{contextMenu is not null}|overlay:{detachedOverlay is not null}";
+            var cursorVisible = cursorRow > 0 && cursorCol > 0 && !prefixActive && renamingPane is null && detachedOverlay is null;
+            var layoutKey = $"{width}x{height}|sb:{showSidebar}|lw:{leftW}|div:{dividers.Count}|menu:{contextMenu is not null}|rename:{renamingPane is not null}|overlay:{detachedOverlay is not null}";
             var frame = TuiScreenFrame.FromAnsi(width, height, sb.ToString(), cursorRow, cursorCol, cursorVisible);
             var paint = screenPainter.Paint(frame, layoutKey);
             if (paint is not null)
@@ -2738,16 +2869,19 @@ internal static class PylonTuiApp
                         if (paneDrag is { } drag && (m.dwEventFlags == Win32Console.MOUSE_MOVED || !leftDown))
                         {
                             PaneRect dragRect;
+                            int dragHeaderRows;
                             lock (renderLock)
                             {
-                                dragRect = ComputeLayout(rootTile, wsX, wsY, wsW, wsH).FirstOrDefault(r => ReferenceEquals(r.Pane, drag.Pane));
+                                var dragRects = ComputeLayout(rootTile, wsX, wsY, wsW, wsH);
+                                dragHeaderRows = dragRects.Count > 1 ? 1 : 0;
+                                dragRect = dragRects.FirstOrDefault(r => ReferenceEquals(r.Pane, drag.Pane));
                             }
 
                             if (dragRect.Pane is not null)
                             {
                                 var buf = dragRect.Pane.Buffer;
                                 var headCol = Math.Clamp(m.dwMousePosition.X - dragRect.X, 0, buf.Cols - 1);
-                                var headRow = Math.Clamp(m.dwMousePosition.Y - dragRect.Y - 1, 0, buf.Rows - 1);
+                                var headRow = Math.Clamp(m.dwMousePosition.Y - dragRect.Y - dragHeaderRows, 0, buf.Rows - 1);
                                 if (headCol != drag.HeadCol || headRow != drag.HeadRow)
                                 {
                                     drag.HeadCol = headCol;
@@ -2890,11 +3024,12 @@ internal static class PylonTuiApp
                                     focus = FocusRegion.Terminal;
                                     RecordLastView(hit.Pane.BoardKey);
                                     dirty = true;
-                                    // Clicking on the title or footer row only focuses the card; drag/click starts in content rows.
-                                    if (m.dwMousePosition.Y >= hit.Y + 1 && m.dwMousePosition.Y < hit.Y + 1 + hit.Pane.Buffer.Rows)
+                                    // Clicking on the tab header (when split) or footer row only focuses the card; drag/click starts in content rows.
+                                    var hitHeaderRows = rects.Count > 1 ? 1 : 0;
+                                    if (m.dwMousePosition.Y >= hit.Y + hitHeaderRows && m.dwMousePosition.Y < hit.Y + hitHeaderRows + hit.Pane.Buffer.Rows)
                                     {
                                         var startCol = Math.Clamp(m.dwMousePosition.X - hit.X, 0, hit.Pane.Buffer.Cols - 1);
-                                        var startRow = Math.Clamp(m.dwMousePosition.Y - hit.Y - 1, 0, hit.Pane.Buffer.Rows - 1);
+                                        var startRow = Math.Clamp(m.dwMousePosition.Y - hit.Y - hitHeaderRows, 0, hit.Pane.Buffer.Rows - 1);
                                         paneDrag = new PaneDrag(hit.Pane, startRow, startCol, wasFocused);
                                         selView = paneDrag;
                                     }
@@ -3042,6 +3177,43 @@ internal static class PylonTuiApp
                         continue;
                     }
 
+                    if (renamingPane is { } renameTarget)
+                    {
+                        if (vk == Win32Console.VK_ESCAPE || scan == Win32Console.SCAN_ESC)
+                        {
+                            renamingPane = null;
+                            renameBuffer.Clear();
+                        }
+                        else if (vk == Win32Console.VK_RETURN)
+                        {
+                            var normalized = DaemonSessionResolver.NormalizePaneName(renameBuffer.ToString());
+                            lock (renderLock)
+                            {
+                                renameTarget.PaneName = normalized;
+                            }
+
+                            renamingPane = null;
+                            renameBuffer.Clear();
+                            SaveLayout(syncPaneNames: true);
+                            var targetKey = renameTarget.SessionKey;
+                            _ = Task.Run(() => PylonTerminalDaemonClient.RenameSessionAsync(targetKey, normalized));
+                        }
+                        else if (vk == Win32Console.VK_BACK)
+                        {
+                            if (renameBuffer.Length > 0)
+                            {
+                                renameBuffer.Length--;
+                            }
+                        }
+                        else if (ch >= 0x20 && !char.IsControl(ch) && ch is not '/' and not '\\' && renameBuffer.Length < 32)
+                        {
+                            renameBuffer.Append(ch);
+                        }
+
+                        dirty = true;
+                        continue;
+                    }
+
                     // Prefix mode (Ctrl+B) — 100% IME-independent via hardware scan code + VK + Hangul/ASCII fallback
                     if (prefixActive)
                     {
@@ -3051,6 +3223,18 @@ internal static class PylonTuiApp
 
                         if (vk == Win32Console.VK_ESCAPE || scan == Win32Console.SCAN_ESC || isCtrlB)
                         {
+                            dirty = true;
+                            continue;
+                        }
+
+                        if ((vk == Win32Console.VK_OEM_COMMA || scan == Win32Console.SCAN_COMMA || ch == ',') && focusedPane is not null)
+                        {
+                            renamingPane = focusedPane;
+                            renameBuffer.Clear();
+                            if (!string.IsNullOrWhiteSpace(focusedPane.PaneName))
+                            {
+                                renameBuffer.Append(focusedPane.PaneName);
+                            }
                             dirty = true;
                             continue;
                         }
@@ -3843,6 +4027,7 @@ internal static class PylonTuiApp
         public const ushort VK_A = 0x41;
         public const ushort VK_X = 0x58;
         public const ushort VK_SUBTRACT = 0x6D;
+        public const ushort VK_OEM_COMMA = 0xBC;
         public const ushort VK_OEM_MINUS = 0xBD;
 
         // Hardware PS/2 Set-1 scan codes (100% invariant under Korean/English IME even when VK == VK_PROCESSKEY)
@@ -3858,6 +4043,7 @@ internal static class PylonTuiApp
         public const ushort SCAN_V = 0x2F;
         public const ushort SCAN_N = 0x31;
         public const ushort SCAN_B = 0x30;
+        public const ushort SCAN_COMMA = 0x33;
         public const ushort SCAN_UP = 0x48;
         public const ushort SCAN_NUM_MINUS = 0x4A;
         public const ushort SCAN_LEFT = 0x4B;

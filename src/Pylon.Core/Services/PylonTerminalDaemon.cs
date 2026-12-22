@@ -57,7 +57,9 @@ public sealed record DaemonSessionInfo(
     // Human-friendly workspace name (pinned scratch pad name, worktree name, or project name), when known.
     string? DisplayName = null,
     // True when the shell currently owns a running child process (dev server, watcher, agent CLI, etc.).
-    bool HasActiveChildProcess = false);
+    bool HasActiveChildProcess = false,
+    // Optional user-assigned pane alias within a workspace (e.g. "review", "api"), addressable as "project/pane".
+    string? PaneName = null);
 
 public sealed record DaemonPingResult(
     int Pid,
@@ -349,6 +351,14 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                         (AgentRunRules.ParseAgent(initial.Data) ?? (Enum.TryParse<AgentType>(initial.Data, ignoreCase: true, out var parsedNoteAgent) ? parsedNoteAgent : (AgentType?)null)) is { } notedAgent)
                     {
                         NoteSessionAgent(initial.SessionKey, notedAgent);
+                    }
+                    await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("ok"), serverToken).ConfigureAwait(false);
+                    return;
+
+                case "rename_session":
+                    if (!string.IsNullOrWhiteSpace(initial.SessionKey))
+                    {
+                        RenameSession(initial.SessionKey, initial.Data);
                     }
                     await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("ok"), serverToken).ConfigureAwait(false);
                     return;
@@ -838,6 +848,19 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         if (_sessions.TryGetValue(sessionKey.Trim(), out var session) && !session.IsDisposed)
         {
             session.NoteHookAgent(agent);
+        }
+    }
+
+    private void RenameSession(string? sessionKey, string? paneName)
+    {
+        if (string.IsNullOrWhiteSpace(sessionKey))
+        {
+            return;
+        }
+
+        if (_sessions.TryGetValue(sessionKey.Trim(), out var session) && !session.IsDisposed)
+        {
+            session.SetPaneName(paneName);
         }
     }
 
@@ -1598,15 +1621,18 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _agentPresence.ActiveAgent?.ToString(),
             agentStatus,
             displayName,
-            _session.HasActiveChildProcess);
+            _session.HasActiveChildProcess,
+            PaneName);
 
         private readonly AgentPresenceTracker _agentPresence = new(AgentPresenceTracker.DefaultPromptResetGracePeriod);
         private readonly Action<string, AgentType>? _onAgentEnded;
         private long _outputSeq;
 
+        public string? PaneName { get; private set; }
         public AgentType? ActiveAgent => _agentPresence.ActiveAgent;
         public long OutputSeq => Interlocked.Read(ref _outputSeq);
 
+        public void SetPaneName(string? name) => PaneName = DaemonSessionResolver.NormalizePaneName(name);
         public void NoteLaunchCommand(string? startupCommand) => _agentPresence.OnLaunchCommand(startupCommand);
         public void NoteHookAgent(AgentType agent) => _agentPresence.OnHookAgent(agent);
 

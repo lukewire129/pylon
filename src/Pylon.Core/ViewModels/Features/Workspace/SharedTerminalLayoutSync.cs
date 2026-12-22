@@ -126,6 +126,16 @@ public sealed class SharedTerminalLayoutSync : IDisposable
 
         if (WorkspaceLayoutOps.Signature(saved) == WorkspaceLayoutOps.Signature(tab.CaptureLayout()))
         {
+            // Keep custom pane aliases synchronized even when the split shape itself did not change.
+            _applying = true;
+            try
+            {
+                tab.SyncPaneNamesFromLayout(saved);
+            }
+            finally
+            {
+                _applying = false;
+            }
             return true;
         }
 

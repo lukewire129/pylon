@@ -189,6 +189,27 @@ public static class PylonTerminalDaemonClient
         return resp is not null && string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static async Task<bool> RenameSessionAsync(
+        string sessionKey,
+        string? paneName,
+        string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 500,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sessionKey))
+        {
+            return false;
+        }
+
+        var resp = await SendOneShotAsync(
+            pipeName,
+            new DaemonClientMessage("rename_session", SessionKey: sessionKey.Trim(), Data: paneName ?? string.Empty),
+            timeoutMs,
+            cancellationToken).ConfigureAwait(false);
+
+        return resp is not null && string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static async Task<bool> EnqueueBufferedHookAsync(
         string rawHookJson,
         string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,

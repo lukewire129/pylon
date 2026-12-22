@@ -57,6 +57,8 @@ public sealed partial class TerminalTabViewModel
             pane.OnPropertyChanged(nameof(ShowSplitToolbar));
             pane.OnPropertyChanged(nameof(PaneCount));
             pane.OnPropertyChanged(nameof(IsInMultiPaneTab));
+            pane.OnPropertyChanged(nameof(PaneName));
+            pane.OnPropertyChanged(nameof(PaneHeaderText));
         }
     }
 
@@ -325,7 +327,7 @@ public sealed partial class TerminalTabViewModel
     {
         if (node.Pane is { } pane)
         {
-            return LayoutNode.Slot(pane.TabKey, pane.Title, pane.WorkingDirectory, pane.WorktreeId);
+            return LayoutNode.Slot(pane.TabKey, pane.Title, pane.WorkingDirectory, pane.WorktreeId, paneName: pane.PaneName);
         }
 
         var joined = LayoutNode.Join(
@@ -344,6 +346,27 @@ public sealed partial class TerminalTabViewModel
     /// keyed <paramref name="savedRootKey"/> (default: this tab's key) is this tab. A layout without that slot, or
     /// with a key twice, is not used.
     /// </summary>
+    /// <summary>Updates pane aliases from a synced layout snapshot without rewriting layouts.json.</summary>
+    public void SyncPaneNamesFromLayout(LayoutNode saved)
+    {
+        var byKey = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var slot in saved.Slots())
+        {
+            if (!string.IsNullOrWhiteSpace(slot.SessionKey))
+            {
+                byKey[slot.SessionKey] = slot.PaneName;
+            }
+        }
+
+        foreach (var pane in RootTab.EnumeratePanes())
+        {
+            if (byKey.TryGetValue(pane.TabKey, out var name))
+            {
+                pane.SetPaneName(name, syncDaemonAndLayout: false);
+            }
+        }
+    }
+
     public bool RestoreLayout(
         LayoutNode saved,
         Func<string, (string? Command, string? SessionId)>? resolveLaunch = null,
@@ -395,11 +418,13 @@ public sealed partial class TerminalTabViewModel
             {
                 if (string.Equals(node.SessionKey, rootKey, StringComparison.OrdinalIgnoreCase))
                 {
+                    SetPaneName(node.PaneName, syncDaemonAndLayout: false);
                     return TerminalPaneNode.Leaf(this);
                 }
 
                 if (existing.TryGetValue(node.SessionKey!, out var reused))
                 {
+                    reused.SetPaneName(node.PaneName, syncDaemonAndLayout: false);
                     kept.Add(reused);
                     return TerminalPaneNode.Leaf(reused);
                 }
@@ -410,7 +435,9 @@ public sealed partial class TerminalTabViewModel
                 var (command, sessionId) = !string.IsNullOrWhiteSpace(node.LaunchCommand)
                     ? (node.LaunchCommand, null)
                     : resolveLaunch?.Invoke(dir) ?? (null, null);
-                return TerminalPaneNode.Leaf(CreateChildPane(node.SessionKey!, dir, command, sessionId));
+                var created = CreateChildPane(node.SessionKey!, dir, command, sessionId);
+                created.SetPaneName(node.PaneName, syncDaemonAndLayout: false);
+                return TerminalPaneNode.Leaf(created);
             }
 
             return TerminalPaneNode.Split(

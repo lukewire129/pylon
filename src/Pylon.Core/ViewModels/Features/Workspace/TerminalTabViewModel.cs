@@ -114,20 +114,99 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public bool HasModelAndEffort => HasSessionModel && HasSessionEffort;
     public bool HasModeAndDetails => HasSessionMode && (HasSessionModel || HasSessionEffort);
 
+    private string? _paneName;
+
+    /// <summary>Optional user-assigned pane alias within the workspace (e.g. "review", "api").</summary>
+    public string? PaneName => _paneName;
+
     public AgentType? AgentType => ActiveAgentType;
     public bool UsesEscEnterForShiftEnter =>
         TerminalKeys.UsesEscEnter(ActiveAgentType) || UsesEnhancedKeyboard;
     public bool HasAgentLogo => ActiveAgentType is Core.Domain.AgentType.Claude
         or Core.Domain.AgentType.Codex
-        or Core.Domain.AgentType.Agy;
+        or Core.Domain.AgentType.Agy
+        or Core.Domain.AgentType.Grok;
     public override AgentType? TabAgentType => (FocusedPane ?? this).ActiveAgentType;
     public string PaneDisplayName => ActiveAgentType switch
     {
         Core.Domain.AgentType.Claude => "Claude Code",
         Core.Domain.AgentType.Codex => "Codex",
         Core.Domain.AgentType.Agy => "Antigravity",
+        Core.Domain.AgentType.Grok => "Grok",
         _ => string.IsNullOrWhiteSpace(ShellName) ? "PowerShell" : ShellName
     };
+
+    /// <summary>
+    /// Unified pane header label shared across GUI, TUI, and <c>pylon agent</c>:
+    /// <c>project/pane</c> when split or named (e.g. <c>pylon/1</c>, <c>pylon/review</c>), else <c>project</c>.
+    /// </summary>
+    public string PaneHeaderText
+    {
+        get
+        {
+            var root = RootTab ?? this;
+            var baseName = ResolveWorkspaceBaseName(root);
+            var panes = root._paneLayout?.Panes().ToList() ?? [this];
+            var idx = panes.IndexOf(this);
+            return DaemonSessionResolver.FormatPaneAddress(
+                baseName,
+                _paneName,
+                paneIndex: idx >= 0 ? idx + 1 : 1,
+                paneCount: Math.Max(1, panes.Count));
+        }
+    }
+
+    private static string ResolveWorkspaceBaseName(TerminalTabViewModel root)
+    {
+        var candidate = !string.IsNullOrWhiteSpace(root.Label) ? root.Label.Trim() : root.Title?.Trim() ?? string.Empty;
+        if (candidate.EndsWith(" (분할)", StringComparison.Ordinal))
+        {
+            candidate = candidate[..^" (분할)".Length].Trim();
+        }
+
+        if (string.IsNullOrWhiteSpace(candidate) ||
+            candidate.Equals("Terminal", StringComparison.OrdinalIgnoreCase) ||
+            candidate.Equals("PowerShell", StringComparison.OrdinalIgnoreCase))
+        {
+            var dir = !string.IsNullOrWhiteSpace(root.InitialWorkingDirectory)
+                ? root.InitialWorkingDirectory
+                : root.WorkingDirectory;
+            var folder = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                return folder;
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(candidate) ? "terminal" : candidate;
+    }
+
+    /// <summary>
+    /// Sets or clears this pane's alias (e.g. "review"), syncing both the PTY daemon (for <c>pylon agent</c>)
+    /// and the shared workspace layout file (for live TUI ↔ GUI mirroring).
+    /// </summary>
+    public void SetPaneName(string? name, bool syncDaemonAndLayout = true)
+    {
+        var normalized = DaemonSessionResolver.NormalizePaneName(name);
+        if (string.Equals(_paneName, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _paneName = normalized;
+        OnPropertyChanged(nameof(PaneName));
+        OnPropertyChanged(nameof(PaneHeaderText));
+
+        if (syncDaemonAndLayout)
+        {
+            if (_session is DaemonPowerShellSession)
+            {
+                _ = PylonTerminalDaemonClient.RenameSessionAsync(TabKey, _paneName);
+            }
+
+            RootTab.NotifyLayoutChanged();
+        }
+    }
 
     public void UpdateLabel(string label)
     {
@@ -139,6 +218,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         Label = trimmed;
         OnPropertyChanged(nameof(Label));
+        RootTab.RefreshAllPaneStates();
         RootTab.SyncRootTabHeader();
     }
 

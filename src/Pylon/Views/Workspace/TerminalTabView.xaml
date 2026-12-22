@@ -37,7 +37,7 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <!-- Per-Pane Compact Header: [Logo] Agent Name  WorkingDirectory ... [Split H][Split V][Close] -->
+                    <!-- Per-Pane Compact Header: [Logo] project/pane ... [Split H][Split V][Close] -->
                     <Border Grid.Row="0"
                             Margin="1,1,1,0"
                             Background="{DynamicResource AppSurfaceBrush}"
@@ -46,10 +46,16 @@
                             CornerRadius="7,7,0,0"
                             Padding="8,0,4,0"
                             Cursor="SizeAll"
-                            ToolTip="드래그: 위치 이동 · 더블클릭: 별도 창으로 분리"
+                            ToolTip="{Binding WorkingDirectory}"
                             MouseLeftButtonDown="OnPaneHeaderMouseDown"
                             MouseLeftButtonUp="OnPaneHeaderMouseUp"
                             MouseMove="OnPaneHeaderMouseMove">
+                        <Border.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="패널 이름 변경…" Click="OnRenamePaneMenuClick" />
+                                <MenuItem Header="패널 이름 초기화" Click="OnResetPaneNameMenuClick" />
+                            </ContextMenu>
+                        </Border.ContextMenu>
                         <DockPanel VerticalAlignment="Center">
                             <StackPanel DockPanel.Dock="Right"
                                         Orientation="Horizontal"
@@ -112,21 +118,13 @@
                                             </Style>
                                         </ui:SymbolIcon.Style>
                                     </ui:SymbolIcon>
-                                    <TextBlock Text="{Binding PaneDisplayName}"
+                                    <TextBlock Text="{Binding PaneHeaderText}"
                                                FontSize="12"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}"
+                                               TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
-
-                                <TextBlock Text="{Binding WorkingDirectory}"
-                                           FontFamily="{DynamicResource MonoFontFamily}"
-                                           FontSize="11.5"
-                                           Foreground="{DynamicResource TextMutedBrush}"
-                                           Margin="8,0,0,0"
-                                           TextTrimming="CharacterEllipsis"
-                                           VerticalAlignment="Center"
-                                           ToolTip="{Binding WorkingDirectory}" />
                             </DockPanel>
                         </DockPanel>
                     </Border>

@@ -151,7 +151,7 @@ switch (command)
 
     case "v":
     case "version":
-        Console.WriteLine($"pylon {PylonUpdateConfig.GetAssemblyVersionString()}");
+        Console.WriteLine($"v{PylonUpdateConfig.GetAssemblyVersionString()}");
         return 0;
 
     default:
@@ -878,6 +878,7 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
     }
 
     var sessions = await PylonTerminalDaemonClient.ListSessionsAsync();
+    var addresses = DaemonSessionResolver.BuildAddresses(sessions);
 
     if (sub == "list")
     {
@@ -896,7 +897,8 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
         foreach (var s in sessions)
         {
             var me = string.Equals(s.SessionKey, selfKey, StringComparison.OrdinalIgnoreCase) ? "*" : " ";
-            Console.WriteLine($"{me} {s.SessionKey}\tname={s.DisplayName ?? "-"}\tagent={s.ActiveAgent ?? "-"}\tstatus={s.AgentStatus ?? "-"}\trunning={s.IsRunning}\t{s.WorkingDirectory}");
+            var addr = addresses.TryGetValue(s.SessionKey, out var resolvedAddr) ? resolvedAddr : (s.DisplayName ?? "-");
+            Console.WriteLine($"{me} {s.SessionKey}\tname={addr}\tagent={s.ActiveAgent ?? "-"}\tstatus={s.AgentStatus ?? "-"}\trunning={s.IsRunning}\t{s.WorkingDirectory}");
         }
 
         return 0;
@@ -930,10 +932,11 @@ static async Task<int> HandleAgentCommandAsync(string[] subArgs)
     {
         if (resolution.IsAmbiguous)
         {
-            Console.Error.WriteLine($"'{rest[0]}' matches {resolution.Candidates.Count} terminals; use a full session key:");
+            Console.Error.WriteLine($"'{rest[0]}' matches {resolution.Candidates.Count} terminals; use a project/pane name or full session key:");
             foreach (var c in resolution.Candidates)
             {
-                Console.Error.WriteLine($"  {c.SessionKey}\tname={c.DisplayName ?? "-"}\tagent={c.ActiveAgent ?? "-"}\tstatus={c.AgentStatus ?? "-"}\t{c.WorkingDirectory}");
+                var addr = addresses.TryGetValue(c.SessionKey, out var resolvedAddr) ? resolvedAddr : (c.DisplayName ?? "-");
+                Console.Error.WriteLine($"  {c.SessionKey}\tname={addr}\tagent={c.ActiveAgent ?? "-"}\tstatus={c.AgentStatus ?? "-"}\t{c.WorkingDirectory}");
             }
 
             return 2;
@@ -1226,7 +1229,7 @@ static void PrintUsage()
     Console.WriteLine("  pylon --install <claude|codex|agy|grok|all>    Install Pylon lifecycle hooks");
     Console.WriteLine("  pylon --uninstall <claude|codex|agy|grok|all>  Remove Pylon lifecycle hooks");
     Console.WriteLine("  pylon --status                             Show Pylon paths, daemon and hook status");
-    Console.WriteLine("  pylon update [--check] [--yes] [--prerelease]  Check and apply Pylon CLI updates");
+    Console.WriteLine("  pylon update [--check] [--prerelease]          Check and apply Pylon updates");
     Console.WriteLine("  pylon --version                            Show Pylon CLI version");
     Console.WriteLine("  pylon agent list [--json]                  List running Pylon terminals");
     Console.WriteLine("  pylon agent read <target> [--lines N]      Read another terminal's recent output");
@@ -1314,69 +1317,124 @@ static void EnableVirtualTerminalOutput()
 static async Task<int> HandleUpdateCommandAsync(string[] subArgs)
 {
     var checkOnly = subArgs.Any(a => string.Equals(a, "--check", StringComparison.OrdinalIgnoreCase));
-    var autoYes = subArgs.Any(a =>
-        string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase));
     bool? prerelease = subArgs.Any(a => string.Equals(a, "--prerelease", StringComparison.OrdinalIgnoreCase))
         ? true
         : null;
 
-    var updateService = new PylonUpdateService(PylonUpdateChannels.Cli);
-    Console.WriteLine($"Pylon CLI v{updateService.CurrentVersion} (channel: {updateService.Channel})");
+    var cliUpdateService = new PylonUpdateService(PylonUpdateChannels.Cli);
+    Console.WriteLine($"Pylon v{cliUpdateService.CurrentVersion}");
 
-    var result = await updateService.CheckForUpdatesAsync(prerelease);
-    if (!result.IsSupported)
+    var cliResult = await cliUpdateService.CheckForUpdatesAsync(prerelease);
+    var appUpdateService = PylonUpdateService.TryCreateSibling(PylonUpdateChannels.App);
+    PylonUpdateCheckResult? appResult = null;
+    if (appUpdateService is not null)
     {
-        Console.Error.WriteLine($"[INFO] {result.ErrorMessage}");
+        try
+        {
+            appResult = await appUpdateService.CheckForUpdatesAsync(prerelease);
+        }
+        catch
+        {
+            appResult = null;
+        }
+    }
+
+    var cliHasUpdate = cliResult.IsUpdateAvailable && !string.IsNullOrWhiteSpace(cliResult.TargetVersion);
+    var appHasUpdate = appResult is { IsUpdateAvailable: true, TargetVersion: { Length: > 0 } };
+
+    if (!cliResult.IsSupported && !(appResult?.IsSupported ?? false))
+    {
+        Console.Error.WriteLine($"[INFO] {cliResult.ErrorMessage}");
         return 1;
     }
 
-    if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
+    if (!cliHasUpdate && !appHasUpdate)
     {
-        Console.Error.WriteLine($"[ERR] 업데이트 확인 실패: {result.ErrorMessage}");
-        return 1;
-    }
+        if (!string.IsNullOrWhiteSpace(cliResult.ErrorMessage))
+        {
+            Console.Error.WriteLine($"[ERR] 업데이트 확인 실패: {cliResult.ErrorMessage}");
+            return 1;
+        }
 
-    if (!result.IsUpdateAvailable || string.IsNullOrWhiteSpace(result.TargetVersion))
-    {
+        if (appResult is not null && !string.IsNullOrWhiteSpace(appResult.ErrorMessage) && !cliResult.IsSupported)
+        {
+            Console.Error.WriteLine($"[ERR] 업데이트 확인 실패: {appResult.ErrorMessage}");
+            return 1;
+        }
+
         Console.WriteLine("이미 최신 버전입니다.");
         return 0;
     }
 
-    Console.WriteLine($"새 버전 발견: v{result.CurrentVersion} -> v{result.TargetVersion}");
+    var targetVersion = cliHasUpdate ? cliResult.TargetVersion! : appResult!.TargetVersion!;
+    var currentDisplay = cliHasUpdate ? cliResult.CurrentVersion : appResult!.CurrentVersion;
+    Console.WriteLine($"새 버전 발견: v{currentDisplay} -> v{targetVersion}");
     if (checkOnly)
     {
         return 0;
     }
 
-    if (!autoYes)
+    async Task DownloadWithProgressAsync(PylonUpdateService service, PylonUpdateCheckResult check, string label)
     {
-        Console.Write("업데이트를 다운로드하고 적용할까요? (실행 중인 터미널 데몬이 종료됩니다) [y/N]: ");
-        var answer = Console.ReadLine()?.Trim();
-        if (!string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase))
+        var lastPercent = -1;
+        await service.DownloadUpdatesAsync(check, percent =>
         {
-            Console.WriteLine("업데이트를 취소했습니다.");
-            return 0;
+            if (percent != lastPercent && (percent == 100 || percent - lastPercent >= 10))
+            {
+                lastPercent = percent;
+                Console.Write($"\r{label} 다운로드 중... {percent}%   ");
+            }
+        });
+        Console.WriteLine($"\r{label} 다운로드 완료 (100%).          ");
+    }
+
+    if (cliHasUpdate)
+    {
+        await DownloadWithProgressAsync(cliUpdateService, cliResult, "Pylon");
+    }
+
+    if (appHasUpdate && appUpdateService is not null && appResult is not null)
+    {
+        try
+        {
+            await DownloadWithProgressAsync(appUpdateService, appResult, cliHasUpdate ? "Pylon 데스크탑" : "Pylon");
+        }
+        catch (Exception ex) when (cliHasUpdate)
+        {
+            Console.Error.WriteLine($"[WARN] 데스크탑 앱 다운로드 건너뜀: {ex.Message}");
+            appHasUpdate = false;
         }
     }
 
-    var lastPercent = -1;
-    await updateService.DownloadUpdatesAsync(result, percent =>
+    await cliUpdateService.PrepareForApplyAsync(targetVersion);
+
+    if (appHasUpdate && appUpdateService is not null && appResult is not null)
     {
-        if (percent != lastPercent && (percent == 100 || percent - lastPercent >= 10))
+        var desktopExe = PylonUpdateConfig.FindInstalledAppExecutable();
+        var wasDesktopRunning = !string.IsNullOrWhiteSpace(desktopExe)
+            && await PylonUpdateService.StopRunningDesktopAppAsync(desktopExe);
+        try
         {
-            lastPercent = percent;
-            Console.Write($"\r다운로드 중... {percent}%   ");
+            Console.WriteLine($"v{targetVersion} 업데이트를 적용합니다...");
+            await appUpdateService.ApplySiblingUpdatesAsync(appResult, restart: wasDesktopRunning);
         }
-    });
-    Console.WriteLine("\r다운로드 완료 (100%).          ");
+        catch (Exception ex) when (cliHasUpdate)
+        {
+            Console.Error.WriteLine($"[WARN] 데스크탑 앱 업데이트 적용 실패: {ex.Message}");
+        }
+    }
 
-    Console.WriteLine("~/.pylon/state.json 백업 및 데몬 종료 중...");
-    await updateService.PrepareForApplyAsync(result.TargetVersion);
+    if (cliHasUpdate)
+    {
+        if (!appHasUpdate)
+        {
+            Console.WriteLine($"v{targetVersion} 업데이트를 적용합니다...");
+        }
+        cliUpdateService.ApplyUpdatesAndExit(cliResult);
+        return 0;
+    }
 
-    Console.WriteLine($"v{result.TargetVersion} 업데이트를 적용합니다...");
-    updateService.ApplyUpdatesAndExit(result);
+    Console.WriteLine($"v{targetVersion} 업데이트를 완료했습니다.");
     return 0;
 }
 

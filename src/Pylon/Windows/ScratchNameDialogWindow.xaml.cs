@@ -36,6 +36,10 @@ public partial class ScratchNameDialogWindow : Window
     public static string? AskRename(Window? owner, string currentName)
         => ShowDialogCore(owner, currentName, "낙서 이름 변경", "고정된 낙서 이름 변경", "변경");
 
+    /// <summary>Returns the trimmed new alias for a terminal pane (addressable as project/pane), or null when cancelled.</summary>
+    public static string? AskPaneName(Window? owner, string currentName)
+        => ShowDialogCore(owner, currentName, "패널 이름 변경", "패널 이름 지정 (예: review, api)", "저장");
+
     private static string? ShowDialogCore(
         Window? owner,
         string initialName,

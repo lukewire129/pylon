@@ -88,4 +88,63 @@ public sealed class PylonUpdateServiceTests
         Assert.False(File.Exists(Path.Combine(AppContext.BaseDirectory, "sq.version")));
         Assert.False(PylonPathEnvironmentHelper.EnsureInstalledCliOnUserPath());
     }
+
+    [Fact]
+    public void StripWaitPidArgs_RemovesWaitPidPairAndEqualsForm_WhilePreservingOtherFlags()
+    {
+        var stripped = PylonUpdateService.StripWaitPidArgs([
+            "--silent", "apply", "--package", "a.nupkg", "--waitPid", "12345", "--norestart", "--rootDir", "C:\\app"
+        ]);
+        Assert.Equal(["--silent", "apply", "--package", "a.nupkg", "--norestart", "--rootDir", "C:\\app"], stripped);
+
+        var strippedEquals = PylonUpdateService.StripWaitPidArgs([
+            "--silent", "apply", "--waitPid=99999", "--package", "a.nupkg"
+        ]);
+        Assert.Equal(["--silent", "apply", "--package", "a.nupkg"], strippedEquals);
+    }
+
+    [Fact]
+    public void SiblingUpdateService_ReadsInstalledVersionFromTargetVelopackDirectory()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var tempRoot = Directory.CreateTempSubdirectory("pylon-sibling-vpk-");
+        try
+        {
+            var currentDir = Directory.CreateDirectory(Path.Combine(tempRoot.FullName, "current"));
+            Directory.CreateDirectory(Path.Combine(tempRoot.FullName, "packages"));
+            File.WriteAllText(Path.Combine(tempRoot.FullName, "Update.exe"), string.Empty);
+            var exePath = Path.Combine(currentDir.FullName, "Pylon.exe");
+            File.WriteAllText(exePath, string.Empty);
+            File.WriteAllText(
+                Path.Combine(currentDir.FullName, "sq.version"),
+                """
+                <?xml version="1.0" encoding="utf-8"?>
+                <package xmlns="http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd">
+                  <metadata>
+                    <id>Pylon</id>
+                    <version>0.0.5</version>
+                    <authors>test</authors>
+                    <description>test</description>
+                    <channel>win-app</channel>
+                  </metadata>
+                </package>
+                """);
+
+            var svc = new PylonUpdateService(
+                PylonUpdateChannels.App,
+                repoUrlOverride: "https://github.com/example/pylon",
+                targetExecutablePathOverride: exePath);
+
+            Assert.True(svc.IsInstalled);
+            Assert.Equal("0.0.5", svc.CurrentVersion);
+        }
+        finally
+        {
+            tempRoot.Delete(recursive: true);
+        }
+    }
 }

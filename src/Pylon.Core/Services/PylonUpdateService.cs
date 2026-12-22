@@ -1,8 +1,11 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
 using Velopack;
+using Velopack.Locators;
+using Velopack.Logging;
 using Velopack.Sources;
 
 namespace Pylon.Core.Services;
@@ -129,16 +132,47 @@ public sealed class PylonUpdateService : IPylonUpdateService
 {
     private readonly string? _repoUrlOverride;
     private readonly string? _accessTokenOverride;
+    private readonly string? _targetExecutablePathOverride;
     private UpdateManager? _cachedManager;
+    private SiblingProcessImpl? _siblingProcess;
 
     public string Channel { get; }
     public string? RepoUrl => _repoUrlOverride ?? PylonUpdateConfig.ResolveRepoUrl();
 
-    public PylonUpdateService(string channel, string? repoUrlOverride = null, string? accessTokenOverride = null)
+    public PylonUpdateService(
+        string channel,
+        string? repoUrlOverride = null,
+        string? accessTokenOverride = null,
+        string? targetExecutablePathOverride = null)
     {
         Channel = channel;
         _repoUrlOverride = string.IsNullOrWhiteSpace(repoUrlOverride) ? null : repoUrlOverride.Trim().TrimEnd('/');
         _accessTokenOverride = string.IsNullOrWhiteSpace(accessTokenOverride) ? null : accessTokenOverride.Trim();
+        _targetExecutablePathOverride = string.IsNullOrWhiteSpace(targetExecutablePathOverride) ? null : targetExecutablePathOverride.Trim();
+    }
+
+    /// <summary>
+    /// Creates an updater targeting a sibling Velopack installation (e.g. Desktop updating installed CLI,
+    /// or CLI updating installed Desktop) directly via its own Velopack locator. Returns null when the
+    /// sibling executable is not installed on this machine.
+    /// </summary>
+    public static PylonUpdateService? TryCreateSibling(
+        string siblingChannel,
+        string? repoUrlOverride = null,
+        string? accessTokenOverride = null)
+    {
+        var exe = string.Equals(siblingChannel, PylonUpdateChannels.App, StringComparison.OrdinalIgnoreCase)
+            ? PylonUpdateConfig.FindInstalledAppExecutable()
+            : string.Equals(siblingChannel, PylonUpdateChannels.Cli, StringComparison.OrdinalIgnoreCase)
+                ? PylonUpdateConfig.FindInstalledCliExecutable()
+                : null;
+
+        if (string.IsNullOrWhiteSpace(exe))
+        {
+            return null;
+        }
+
+        return new PylonUpdateService(siblingChannel, repoUrlOverride, accessTokenOverride, targetExecutablePathOverride: exe);
     }
 
     public bool IsInstalled
@@ -249,15 +283,292 @@ public sealed class PylonUpdateService : IPylonUpdateService
     public async Task PrepareForApplyAsync(string targetVersion, CancellationToken cancellationToken = default)
     {
         PylonStateBackupHelper.BackupStateJson(CurrentVersion, targetVersion);
+        await StopDaemonAndWaitAsync(cancellationToken).ConfigureAwait(false);
+    }
 
+    /// <summary>
+    /// Stops the background terminal daemon and waits until its process actually exits so that
+    /// Velopack can replace <c>pylon.exe</c> cleanly without manual <c>pylon --daemon stop</c>.
+    /// </summary>
+    public static async Task StopDaemonAndWaitAsync(CancellationToken cancellationToken = default)
+    {
+        int daemonPid = 0;
         try
         {
+            var ping = await PylonTerminalDaemonClient.PingAsync(timeoutMs: 400, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            if (ping is null)
+            {
+                return;
+            }
+
+            daemonPid = ping.Pid;
             await PylonTerminalDaemonClient.StopDaemonAsync(timeoutMs: 1500, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
         catch
         {
-            // Non-fatal: daemon may not be running.
+            // Non-fatal: daemon may have already exited.
+        }
+
+        var deadline = Environment.TickCount64 + 3000;
+        while (Environment.TickCount64 < deadline && !cancellationToken.IsCancellationRequested)
+        {
+            var pidAlive = daemonPid > 0 && IsPylonProcessAlive(daemonPid);
+            if (!pidAlive)
+            {
+                var stillResponding = await PylonTerminalDaemonClient.PingAsync(timeoutMs: 200, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+                if (stillResponding is null)
+                {
+                    return;
+                }
+
+                daemonPid = stillResponding.Pid;
+            }
+
+            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (daemonPid > 0 && daemonPid != Environment.ProcessId && IsPylonProcessAlive(daemonPid))
+        {
+            TryTerminatePylonProcess(daemonPid);
+        }
+    }
+
+    /// <summary>
+    /// Gracefully closes any running Desktop Pylon.exe process located at <paramref name="appExePath"/>
+    /// so its Velopack folder can be replaced. Returns true if at least one desktop window was running
+    /// (so the caller can restart it after the update finishes).
+    /// </summary>
+    public static async Task<bool> StopRunningDesktopAppAsync(string appExePath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(appExePath))
+        {
+            return false;
+        }
+
+        var normalizedExe = Path.GetFullPath(appExePath);
+        var targets = new List<Process>();
+        try
+        {
+            foreach (var proc in Process.GetProcessesByName("Pylon"))
+            {
+                if (proc.Id == Environment.ProcessId)
+                {
+                    proc.Dispose();
+                    continue;
+                }
+
+                var matches = false;
+                try
+                {
+                    var path = proc.MainModule?.FileName;
+                    matches = !string.IsNullOrWhiteSpace(path) &&
+                              string.Equals(Path.GetFullPath(path), normalizedExe, StringComparison.OrdinalIgnoreCase);
+                }
+                catch
+                {
+                    matches = proc.MainWindowHandle != IntPtr.Zero;
+                }
+
+                if (matches)
+                {
+                    targets.Add(proc);
+                }
+                else
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort process enumeration.
+        }
+
+        if (targets.Count == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            foreach (var proc in targets)
+            {
+                try
+                {
+                    proc.CloseMainWindow();
+                }
+                catch
+                {
+                    // Ignore if already exiting.
+                }
+            }
+
+            var deadline = Environment.TickCount64 + 4000;
+            while (Environment.TickCount64 < deadline && !cancellationToken.IsCancellationRequested)
+            {
+                if (targets.All(HasProcessExitedSafe))
+                {
+                    return true;
+                }
+
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var proc in targets)
+            {
+                if (!HasProcessExitedSafe(proc))
+                {
+                    try
+                    {
+                        proc.Kill(entireProcessTree: false);
+                        proc.WaitForExit(1500);
+                    }
+                    catch
+                    {
+                        // Ignore race on exit.
+                    }
+                }
+            }
+
+            return true;
+        }
+        finally
+        {
+            foreach (var proc in targets)
+            {
+                proc.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Applies a downloaded update to a sibling Velopack installation (created via <see cref="TryCreateSibling"/>)
+    /// immediately and waits for its <c>Update.exe</c> process to complete.
+    /// </summary>
+    public async Task ApplySiblingUpdatesAsync(
+        PylonUpdateCheckResult checkResult,
+        bool restart,
+        CancellationToken cancellationToken = default)
+    {
+        if (checkResult.UpdateInfo is null)
+        {
+            throw new InvalidOperationException("적용할 업데이트 정보가 없습니다.");
+        }
+
+        if (_siblingProcess is null)
+        {
+            throw new InvalidOperationException("형제 앱 업데이터에서만 ApplySiblingUpdatesAsync를 호출할 수 있습니다.");
+        }
+
+        var mgr = _cachedManager ?? TryCreateManager(includePrerelease: false)
+            ?? throw new InvalidOperationException("UpdateManager가 초기화되지 않았습니다.");
+
+        _siblingProcess.ResetCapturedLaunch();
+        mgr.WaitExitThenApplyUpdates(checkResult.UpdateInfo.TargetFullRelease, silent: true, restart: restart);
+
+        var launch = _siblingProcess.CapturedLaunch
+            ?? throw new InvalidOperationException("Velopack Update.exe 실행 명령을 생성하지 못했습니다.");
+
+        var effectiveArgs = StripWaitPidArgs(launch.Args);
+        var psi = new ProcessStartInfo
+        {
+            FileName = launch.ExePath,
+            WorkingDirectory = string.IsNullOrWhiteSpace(launch.WorkDir)
+                ? Path.GetDirectoryName(launch.ExePath) ?? Environment.CurrentDirectory
+                : launch.WorkDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+        foreach (var arg in effectiveArgs)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var proc = Process.Start(psi)
+            ?? throw new InvalidOperationException("Velopack Update.exe 프로세스를 시작하지 못했습니다.");
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(60));
+        await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+
+        if (proc.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Update.exe 종료 코드 {proc.ExitCode}");
+        }
+    }
+
+    /// <summary>
+    /// Removes <c>--waitPid &lt;pid&gt;</c> from Velopack's <c>Update.exe</c> arguments so a sibling
+    /// update applies immediately instead of waiting on the calling process.
+    /// </summary>
+    public static IReadOnlyList<string> StripWaitPidArgs(IEnumerable<string> args)
+    {
+        var result = new List<string>();
+        using var enumerator = args.GetEnumerator();
+        while (enumerator.MoveNext())
+        {
+            var current = enumerator.Current;
+            if (string.Equals(current, "--waitPid", StringComparison.OrdinalIgnoreCase))
+            {
+                _ = enumerator.MoveNext(); // skip pid value
+                continue;
+            }
+
+            if (current.StartsWith("--waitPid=", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            result.Add(current);
+        }
+
+        return result;
+    }
+
+    private static bool IsPylonProcessAlive(int pid)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            return !proc.HasExited &&
+                   string.Equals(proc.ProcessName, "pylon", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void TryTerminatePylonProcess(int pid)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            if (!proc.HasExited && string.Equals(proc.ProcessName, "pylon", StringComparison.OrdinalIgnoreCase))
+            {
+                proc.Kill(entireProcessTree: false);
+                proc.WaitForExit(1000);
+            }
+        }
+        catch
+        {
+            // Ignore exit races.
+        }
+    }
+
+    private static bool HasProcessExitedSafe(Process proc)
+    {
+        try
+        {
+            return proc.HasExited;
+        }
+        catch
+        {
+            return true;
         }
     }
 
@@ -305,12 +616,47 @@ public sealed class PylonUpdateService : IPylonUpdateService
             var token = _accessTokenOverride ?? PylonUpdateConfig.ResolveAccessToken();
             var source = new GithubSource(repoUrl, token, includePrerelease);
             var options = new UpdateOptions { ExplicitChannel = Channel };
+
+            if (!string.IsNullOrWhiteSpace(_targetExecutablePathOverride) && OperatingSystem.IsWindows())
+            {
+                _siblingProcess = new SiblingProcessImpl(_targetExecutablePathOverride);
+                var locator = CreateWindowsSiblingLocator(_siblingProcess);
+                _cachedManager = new UpdateManager(source, options, locator);
+                return _cachedManager;
+            }
+
+            _siblingProcess = null;
             _cachedManager = new UpdateManager(source, options);
             return _cachedManager;
         }
         catch
         {
             return null;
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static IVelopackLocator CreateWindowsSiblingLocator(IProcessImpl processImpl) =>
+        new WindowsVelopackLocator(processImpl, NullVelopackLogger.Instance);
+
+    private sealed record CapturedProcessLaunch(string ExePath, IReadOnlyList<string> Args, string WorkDir);
+
+    private sealed class SiblingProcessImpl(string targetExecutablePath) : IProcessImpl
+    {
+        public CapturedProcessLaunch? CapturedLaunch { get; private set; }
+
+        public void ResetCapturedLaunch() => CapturedLaunch = null;
+
+        public string GetCurrentProcessPath() => targetExecutablePath;
+
+        public uint GetCurrentProcessId() => (uint)Environment.ProcessId;
+
+        public void StartProcess(string exePath, IEnumerable<string> args, string workDir, bool showWindow) =>
+            CapturedLaunch = new CapturedProcessLaunch(exePath, args.ToList(), workDir);
+
+        public void Exit(int code)
+        {
+            // Never terminate the caller process when driving a sibling installation.
         }
     }
 }
