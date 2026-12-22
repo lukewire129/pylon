@@ -201,6 +201,7 @@ public sealed partial class TerminalTranscriptBuffer
         if (lower.Contains("claude")) return AgentType.Claude;
         if (lower.Contains("codex")) return AgentType.Codex;
         if (lower.Contains("antigravity") || lower.Contains("agy")) return AgentType.Agy;
+        if (lower.Contains("grok")) return AgentType.Grok;
         return null;
     }
 

@@ -328,4 +328,40 @@ public sealed class VtScreenBufferTests
         b.Reset();
         Assert.False(b.UsesBracketedPaste);
     }
+
+    [Fact]
+    public void KeyboardState_ExposesActiveModes_AndAnswersKittyAndDaQueries()
+    {
+        var b = new VtScreenBuffer(40, 5);
+        var replies = new List<string>();
+
+        // ConPTY enables win32-input-mode; agy probes Kitty keyboard + DA1 (even split across chunks).
+        b.Feed("\x1b[?9001h\x1b[?", replies.Add);
+        b.Feed("u\x1b[c\x1b[>c", replies.Add);
+
+        Assert.True(b.Win32InputEnabled);
+        Assert.Equal(0, b.KittyKeyboardFlags);
+        Assert.Equal(0, b.ModifyOtherKeysLevel);
+        Assert.False(b.AppCursorKeys);
+        Assert.Equal(["\x1b[?0u", "\x1b[?62;22c", "\x1b[>0;10;1c"], replies);
+
+        // After agy pushes Kitty flags=5, modifyOtherKeys=2, and app cursor keys, subsequent CSI ? u reports 5.
+        replies.Clear();
+        b.Feed("\x1b[>4;2m\x1b[>5u\x1b[?1h\x1b[?u", replies.Add);
+
+        var state = b.KeyboardState;
+        Assert.True(state.Win32InputEnabled);
+        Assert.Equal(5, state.KittyKeyboardFlags);
+        Assert.Equal(2, state.ModifyOtherKeysLevel);
+        Assert.True(state.AppCursorKeys);
+        Assert.True(state.UsesEnhancedKeyboard);
+        Assert.Equal(["\x1b[?5u"], replies);
+
+        // Serialized snapshot restores all modes without emitting any queries.
+        var replayReplies = new List<string>();
+        var copy = new VtScreenBuffer(40, 5);
+        copy.Feed(b.Serialize(), replayReplies.Add);
+        Assert.Empty(replayReplies);
+        Assert.Equal(state, copy.KeyboardState);
+    }
 }

@@ -380,4 +380,94 @@ public sealed class TerminalKeysTests
         // Unrelated sequence is not claimed
         Assert.False(TerminalKeys.TryTranslateVtKeySequence("\x1b[A", agentActive: true, osBuild: 26100, out _));
     }
+
+    [Fact]
+    public void EncodeKey_KittyProtocol_EncodesShiftTabShiftEnterAndModifiedNavKeys()
+    {
+        var kittyAgy = new TerminalKeyboardState(Win32InputEnabled: true, KittyKeyboardFlags: 5, ModifyOtherKeysLevel: 2, AppCursorKeys: false);
+
+        Assert.Equal("\x1b[9;2u", TerminalKeys.EncodeKey(0x09, 0x0F, '\0', 0x10, ctrl: false, shift: true, alt: false, kittyAgy, AgentType.Agy, 26100));
+        Assert.Equal("\x1b[13;2u", TerminalKeys.EncodeKey(0x0D, 0x1C, '\r', 0x10, ctrl: false, shift: true, alt: false, kittyAgy, AgentType.Agy, 26100));
+        Assert.Equal("\x1b[1;2A", TerminalKeys.EncodeKey(0x26, 0x48, '\0', 0x10, ctrl: false, shift: true, alt: false, kittyAgy, AgentType.Agy, 26100));
+        Assert.Equal("\x1b[1;2H", TerminalKeys.EncodeKey(0x24, 0x47, '\0', 0x10, ctrl: false, shift: true, alt: false, kittyAgy, AgentType.Agy, 26100));
+        Assert.Equal("\x1b[3;2~", TerminalKeys.EncodeKey(0x2E, 0x53, '\0', 0x10, ctrl: false, shift: true, alt: false, kittyAgy, AgentType.Agy, 26100));
+        Assert.Equal("\x1b[127;2u", TerminalKeys.EncodeKey(0x08, 0x0E, '\b', 0x10, ctrl: false, shift: true, alt: false, kittyAgy, AgentType.Agy, 26100));
+        Assert.Equal("\x1b[27u", TerminalKeys.EncodeKey(0x1B, 0x01, '\x1b', 0, ctrl: false, shift: false, alt: false, kittyAgy, AgentType.Agy, 26100));
+        Assert.Equal("\x1b[99;5u", TerminalKeys.EncodeKey(0x43, 0x2E, '\x03', 0x08, ctrl: true, shift: false, alt: false, kittyAgy, AgentType.Agy, 26100));
+        Assert.Equal("\x1b[97:65;6u", TerminalKeys.EncodeKey(0x41, 0x1E, '\x01', 0x18, ctrl: true, shift: true, alt: false, kittyAgy, AgentType.Agy, 26100));
+        // Plain shifted text and Hangul stay text under flags=5 (disambiguate + alternate keys).
+        Assert.Equal("A", TerminalKeys.EncodeKey(0x41, 0x1E, 'A', 0x10, ctrl: false, shift: true, alt: false, kittyAgy, AgentType.Agy, 26100));
+        Assert.Equal("한", TerminalKeys.EncodeKey(0, 0, '한', 0, ctrl: false, shift: false, alt: false, kittyAgy, AgentType.Agy, 26100));
+    }
+
+    [Fact]
+    public void EncodeKey_ModifyOtherKeys_EncodesShiftEnterAndModifiedKeys()
+    {
+        var mok = new TerminalKeyboardState(Win32InputEnabled: true, KittyKeyboardFlags: 0, ModifyOtherKeysLevel: 2, AppCursorKeys: false);
+
+        Assert.Equal("\x1b[27;2;13~", TerminalKeys.EncodeKey(0x0D, 0x1C, '\r', 0x10, ctrl: false, shift: true, alt: false, mok, AgentType.Agy, 26100));
+        Assert.Equal(TerminalKeys.BackTab, TerminalKeys.EncodeKey(0x09, 0x0F, '\0', 0x10, ctrl: false, shift: true, alt: false, mok, AgentType.Agy, 26100));
+        Assert.Equal("\x1b[1;2D", TerminalKeys.EncodeKey(0x25, 0x4B, '\0', 0x10, ctrl: false, shift: true, alt: false, mok, AgentType.Agy, 26100));
+    }
+
+    [Fact]
+    public void EncodeKey_Win32InputMode_PreservesShiftForGrokAndShell_AndUsesEscEnterForLegacyClaude()
+    {
+        var win32Only = new TerminalKeyboardState(Win32InputEnabled: true, KittyKeyboardFlags: 0, ModifyOtherKeysLevel: 0, AppCursorKeys: false);
+
+        // Grok (crossterm / ReadConsoleInputW): gets real win32 Shift+Enter, Shift+Tab, and Shift+Up.
+        Assert.Equal(TerminalKeys.Win32ShiftEnter, TerminalKeys.EncodeKey(0x0D, 0x1C, '\r', 0x10, ctrl: false, shift: true, alt: false, win32Only, AgentType.Grok, 26100));
+        Assert.Equal(TerminalKeys.Win32ShiftTab, TerminalKeys.EncodeKey(0x09, 0x0F, '\0', 0x10, ctrl: false, shift: true, alt: false, win32Only, AgentType.Grok, 26100));
+        Assert.Equal("\x1b[38;72;0;1;272;1_\x1b[38;72;0;0;272;1_", TerminalKeys.EncodeKey(0x26, 0x48, '\0', 0x110, ctrl: false, shift: true, alt: false, win32Only, AgentType.Grok, 26100));
+
+        // Legacy VT Claude (without Kitty): Shift+Enter falls back to ESC+CR, while Shift+Tab uses Win32ShiftTab (ConPTY -> CSI Z).
+        Assert.Equal(TerminalKeys.EscEnter, TerminalKeys.EncodeKey(0x0D, 0x1C, '\r', 0x10, ctrl: false, shift: true, alt: false, win32Only, AgentType.Claude, 26100));
+        Assert.Equal(TerminalKeys.Win32ShiftTab, TerminalKeys.EncodeKey(0x09, 0x0F, '\0', 0x10, ctrl: false, shift: true, alt: false, win32Only, AgentType.Claude, 26100));
+
+        // Plain uppercase and Korean IME characters pass through directly as text.
+        Assert.Equal("A", TerminalKeys.EncodeKey(0x41, 0x1E, 'A', 0x10, ctrl: false, shift: true, alt: false, win32Only, AgentType.Grok, 26100));
+        Assert.Equal("한", TerminalKeys.EncodeKey(0, 0, '한', 0, ctrl: false, shift: false, alt: false, win32Only, AgentType.Grok, 26100));
+    }
+
+    [Fact]
+    public void EncodeKey_LegacyVtFallback_PreservesShiftOnNavigationKeys()
+    {
+        var plainVt = new TerminalKeyboardState(Win32InputEnabled: false, KittyKeyboardFlags: 0, ModifyOtherKeysLevel: 0, AppCursorKeys: false);
+
+        Assert.Equal("\x1b[1;2A", TerminalKeys.EncodeKey(0x26, 0x48, '\0', 0x10, ctrl: false, shift: true, alt: false, plainVt, null, 26100));
+        Assert.Equal("\x1b[1;2H", TerminalKeys.EncodeKey(0x24, 0x47, '\0', 0x10, ctrl: false, shift: true, alt: false, plainVt, null, 26100));
+        Assert.Equal("\x1b[3;2~", TerminalKeys.EncodeKey(0x2E, 0x53, '\0', 0x10, ctrl: false, shift: true, alt: false, plainVt, null, 26100));
+        Assert.Equal("\x1b[1;2A", TerminalKeys.FromKey(0x26, '\0', ctrl: false, shift: true, alt: false, agentActive: true, osBuild: 26100));
+    }
+
+    [Fact]
+    public void TryTranslateVtKeySequence_ProtocolAware_PreservesKittyAndWin32Modes()
+    {
+        var kitty = new TerminalKeyboardState(Win32InputEnabled: true, KittyKeyboardFlags: 5, ModifyOtherKeysLevel: 2, AppCursorKeys: false);
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[9;2u", kitty, AgentType.Agy, 26100, out var kittyTab));
+        Assert.Equal("\x1b[9;2u", kittyTab);
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[Z", kitty, AgentType.Agy, 26100, out var backTabToKitty));
+        Assert.Equal("\x1b[9;2u", backTabToKitty);
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[13;2u", kitty, AgentType.Agy, 26100, out var kittyEnter));
+        Assert.Equal("\x1b[13;2u", kittyEnter);
+
+        var win32 = new TerminalKeyboardState(Win32InputEnabled: true, KittyKeyboardFlags: 0, ModifyOtherKeysLevel: 0, AppCursorKeys: false);
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[Z", win32, AgentType.Grok, 26100, out var win32Tab));
+        Assert.Equal(TerminalKeys.Win32ShiftTab, win32Tab);
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[13;2u", win32, AgentType.Grok, 26100, out var grokEnter));
+        Assert.Equal(TerminalKeys.Win32ShiftEnter, grokEnter);
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[13;2u", win32, AgentType.Claude, 26100, out var claudeEnter));
+        Assert.Equal(TerminalKeys.EscEnter, claudeEnter);
+    }
+
+    [Fact]
+    public void PresenceTracker_DetectsGrokFromCommandAndTitle_AndUsesWin32ShiftEnter()
+    {
+        var tracker = new AgentPresenceTracker();
+        tracker.OnInput("grok\r");
+        Assert.Equal(AgentType.Grok, tracker.ActiveAgent);
+        Assert.False(TerminalKeys.UsesEscEnter(AgentType.Grok));
+
+        Assert.Equal(AgentType.Grok, TerminalTranscriptBuffer.TryDetectAgentFromTitle("Grok Build CLI"));
+    }
 }
