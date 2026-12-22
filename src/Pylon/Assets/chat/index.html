@@ -18,6 +18,20 @@
     --err: #E5645A;
     --warn: #E0A93B;
     --code-bg: #101114;
+    --mode-auto: #22C55E;
+    --mode-auto-bg: rgba(34, 197, 94, .14);
+    --mode-plan: #38BDF8;
+    --mode-plan-bg: rgba(56, 189, 248, .14);
+    --mode-edits: #A78BFA;
+    --mode-edits-bg: rgba(167, 139, 250, .14);
+    --mode-default: #A1A1AA;
+    --mode-default-bg: rgba(255, 255, 255, .07);
+    --effort-low: #93939E;
+    --effort-medium: #38BDF8;
+    --effort-high: #F59E0B;
+    --effort-xhigh: #FB923C;
+    --effort-max: #C084FC;
+    --effort-auto: #22C55E;
     --font: "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
     --mono: "Cascadia Mono", Consolas, monospace;
   }
@@ -34,6 +48,20 @@
     --err: #D0463C;
     --warn: #B7791F;
     --code-bg: #F1F5F9;
+    --mode-auto: #15803D;
+    --mode-auto-bg: rgba(22, 163, 74, .12);
+    --mode-plan: #0284C7;
+    --mode-plan-bg: rgba(2, 132, 199, .12);
+    --mode-edits: #7C3AED;
+    --mode-edits-bg: rgba(124, 58, 237, .12);
+    --mode-default: #475569;
+    --mode-default-bg: rgba(15, 23, 42, .07);
+    --effort-low: #526074;
+    --effort-medium: #0284C7;
+    --effort-high: #B45309;
+    --effort-xhigh: #C2410C;
+    --effort-max: #7E22CE;
+    --effort-auto: #15803D;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
@@ -171,15 +199,29 @@
               font-size: 12px; line-height: 1.5; white-space: nowrap; transition: background .12s, color .12s; }
   button.tb:hover, button.tb.open { background: var(--surface2); color: var(--text); }
   #modelBtn, #effortBtn { font-family: var(--mono); font-size: 11.5px; }
+  #modelBtn { color: var(--text); }
   #effortBtn.unknown { opacity: .6; }
+  #effortBtn.eff-low, #effortBtn.eff-minimal { color: var(--effort-low); }
+  #effortBtn.eff-medium { color: var(--effort-medium); font-weight: 600; }
+  #effortBtn.eff-high { color: var(--effort-high); font-weight: 600; }
+  #effortBtn.eff-xhigh { color: var(--effort-xhigh); font-weight: 600; }
+  #effortBtn.eff-max { color: var(--effort-max); font-weight: 600; }
+  #effortBtn.eff-auto { color: var(--effort-auto); font-weight: 600; }
 
   /* 권한 모드: 위로 열리는 팝업 */
   .modewrap { position: relative; }
   .modebtn .caret { margin-left: 4px; font-size: 9px; opacity: .7; }
-  .modebtn.plan, .modebtn.auto { color: var(--accent); }
+  #modeBtn { font-family: var(--mono); font-size: 11px; font-weight: 600; border-radius: 5px;
+             background: var(--mode-default-bg); color: var(--mode-default); padding: 2px 8px; }
+  #modeBtn::before { content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+                     background: currentColor; margin-right: 5px; vertical-align: middle; }
+  #modeBtn.auto { background: var(--mode-auto-bg); color: var(--mode-auto); }
+  #modeBtn.plan { background: var(--mode-plan-bg); color: var(--mode-plan); }
+  #modeBtn.acceptEdits { background: var(--mode-edits-bg); color: var(--mode-edits); }
   .modemenu { position: absolute; left: 0; bottom: calc(100% + 8px); width: 290px; background: var(--surface);
               border: 1px solid var(--border); border-radius: 10px; padding: 4px; z-index: 5;
               box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+  .modewrap.align-right .modemenu { left: auto; right: 0; }
   .modemenu.hidden { display: none; }
   .mopt { display: flex; gap: 8px; align-items: flex-start; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
   .mopt:hover, .mopt.kb { background: var(--surface2); }
@@ -329,7 +371,10 @@
         <div id="agentMenu" class="modemenu hidden" role="menu"></div>
       </div>
       <span class="tsep"></span>
-      <div class="modewrap">
+      <button id="history" class="tb" title="이 폴더의 이전 대화를 불러옵니다">이전 대화</button>
+      <button id="newchat" class="tb" title="지금 대화를 비우고 새로 시작합니다">새 대화</button>
+      <span class="spacer"></span>
+      <div class="modewrap align-right">
         <button id="modeBtn" class="tb modebtn" title="권한 모드 (Shift+Tab 으로 전환)"><span id="modeLabel">Default</span><span class="caret">▾</span></button>
         <div id="modeMenu" class="modemenu hidden" role="menu"></div>
       </div>
@@ -337,9 +382,6 @@
       <button id="modelBtn" class="tb" title="모델 선택 (/model)"><span id="modelLabel">Default</span></button>
       <span class="slash">/</span>
       <button id="effortBtn" class="tb" title="effort 선택 (/effort)"><span id="effortLabel">effort</span></button>
-      <span class="spacer"></span>
-      <button id="history" class="tb" title="이 폴더의 이전 대화를 불러옵니다">이전 대화</button>
-      <button id="newchat" class="tb" title="지금 대화를 비우고 새로 시작합니다">새 대화</button>
     </div>
   </div></footer>
 </div>
@@ -545,9 +587,11 @@
   function renderInfo() {
     $('modelLabel').textContent = prettyModel(info.model || currentModel);
     $('modelBtn').title = '모델 선택 (/model)' + (info.model ? ' · ' + info.model : '');
-    $('effortLabel').textContent = info.effort || 'effort';
-    $('effortBtn').classList.toggle('unknown', !info.effort);
-    $('effortBtn').title = info.effort ? 'effort 선택 (/effort)' : 'effort 선택 (/effort) · 첫 메시지를 보내면 현재 값이 표시됩니다';
+    var eff = info.effort ? String(info.effort).toLowerCase() : '';
+    $('effortLabel').textContent = eff || 'effort';
+    var eBtn = $('effortBtn');
+    eBtn.className = 'tb' + (eff ? ' eff-' + eff : ' unknown');
+    eBtn.title = eff ? 'effort 선택 (/effort)' : 'effort 선택 (/effort) · 첫 메시지를 보내면 현재 값이 표시됩니다';
   }
   function refreshInfo() { post({ type: 'sessionInfo' }); }
 
@@ -1655,6 +1699,7 @@
     $('modeLabel').textContent = m.label;
     $('modeBtn').classList.toggle('plan', currentMode === 'plan');
     $('modeBtn').classList.toggle('auto', currentMode === 'auto');
+    $('modeBtn').classList.toggle('acceptEdits', currentMode === 'acceptEdits');
     var menu = $('modeMenu');
     menu.innerHTML = '';
     MODES.forEach(function (x) {

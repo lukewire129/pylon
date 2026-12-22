@@ -43,6 +43,29 @@ internal static class PylonTuiApp
     private const string FgRun = "\x1b[38;2;34;197;94m";         // #22C55E StatusSuccessColor
     private const string FgFail = "\x1b[38;2;239;68;68m";        // #EF4444 StatusDangerColor
 
+    // Agent execution mode & effort semantic colors (aligned with WPF DarkTheme)
+    private const string FgModeAuto = "\x1b[38;2;34;197;94m";         // #22C55E
+    private const string BgModeAuto = "\x1b[48;2;19;42;29m";
+    private const string FgModePlan = "\x1b[38;2;56;189;248m";        // #38BDF8
+    private const string BgModePlan = "\x1b[48;2;19;38;50m";
+    private const string FgModeAcceptEdits = "\x1b[38;2;167;139;250m"; // #A78BFA
+    private const string BgModeAcceptEdits = "\x1b[48;2;34;29;50m";
+    private const string FgModeBypass = "\x1b[38;2;248;113;113m";     // #F87171
+    private const string BgModeBypass = "\x1b[48;2;48;22;26m";
+    private const string FgModeDontAsk = "\x1b[38;2;245;158;11m";     // #F59E0B
+    private const string BgModeDontAsk = "\x1b[48;2;47;35;17m";
+    private const string FgModeReadOnly = "\x1b[38;2;45;212;191m";    // #2DD4BF
+    private const string BgModeReadOnly = "\x1b[48;2;18;43;42m";
+    private const string FgModeDefault = "\x1b[38;2;161;161;170m";    // #A1A1AA
+    private const string BgModeDefault = "\x1b[48;2;29;29;34m";
+
+    private const string FgEffortLow = "\x1b[38;2;147;147;158m";      // #93939E
+    private const string FgEffortMedium = "\x1b[38;2;56;189;248m";    // #38BDF8
+    private const string FgEffortHigh = "\x1b[38;2;245;158;11m";      // #F59E0B
+    private const string FgEffortXHigh = "\x1b[38;2;251;146;60m";     // #FB923C
+    private const string FgEffortMax = "\x1b[38;2;192;132;252m";      // #C084FC
+    private const string FgEffortAuto = "\x1b[38;2;34;197;94m";       // #22C55E
+
     private enum FocusRegion
     {
         Sidebar,
@@ -87,9 +110,17 @@ internal static class PylonTuiApp
 
         /// <summary>Agent running in this card (launch/typed command or its title; ends when the shell returns).</summary>
         public AgentPresenceTracker Presence { get; } = new(AgentPresenceTracker.DefaultPromptResetGracePeriod);
+        public AgentSessionStatusTracker StatusTracker { get; } = new();
         public AgentType? ActiveAgent => Presence.ActiveAgent;
+        public AgentSessionStatus SessionStatus => StatusTracker.Current;
         private int _ptyCols;
         private int _ptyRows;
+
+        public bool HasStatusFooter(int paneHeight) =>
+            paneHeight >= 5 && ActiveAgent.HasValue && SessionStatus.HasAny;
+
+        public int ContentRowsFor(int paneHeight) =>
+            Math.Max(1, paneHeight - (HasStatusFooter(paneHeight) ? 2 : 1));
 
         public TerminalPane(string title, string workingDirectory, string sessionKey, DaemonPowerShellSession session, VtScreenBuffer buffer)
         {
@@ -431,8 +462,8 @@ internal static class PylonTuiApp
             {
                 foreach (var pr in ComputeLayout(rootTile, wsX, wsY, wsW, wsH))
                 {
-                    // Single title row at top; no side/bottom box borders.
-                    pr.Pane.ApplyLocalSize(pr.Width, Math.Max(1, pr.Height - 1));
+                    // Single title row at top; optional per-pane status footer row at bottom when agent info is active.
+                    pr.Pane.ApplyLocalSize(pr.Width, pr.Pane.ContentRowsFor(pr.Height));
                 }
             }
 
@@ -586,6 +617,7 @@ internal static class PylonTuiApp
                 {
                     pane.Buffer.Feed(chunk);
                     promptCwd = oscCwd is null ? pane.Buffer.ShellPromptFolder() : null;
+                    pane.StatusTracker.UpdateFromScreen(pane.Buffer, pane.ActiveAgent, pane.WorkingDirectory);
                     dirty = true;
                 }
 
@@ -659,12 +691,19 @@ internal static class PylonTuiApp
             if (!session.WasReattached)
             {
                 pane.Presence.OnLaunchCommand(startupCommand);
+                pane.StatusTracker.OnLaunchCommand(startupCommand);
+                pane.StatusTracker.SetActiveAgent(pane.ActiveAgent, pane.WorkingDirectory);
             }
             else if (!pane.ActiveAgent.HasValue &&
                      !string.IsNullOrWhiteSpace(session.InitialActiveAgent) &&
                      AgentTypeMetadata.TryParseAgentType(session.InitialActiveAgent, out var daemonAgent))
             {
                 pane.Presence.OnHookAgent(daemonAgent);
+                pane.StatusTracker.SetActiveAgent(pane.ActiveAgent, pane.WorkingDirectory);
+            }
+            else if (pane.ActiveAgent.HasValue)
+            {
+                pane.StatusTracker.SetActiveAgent(pane.ActiveAgent, pane.WorkingDirectory);
             }
 
             if (!string.IsNullOrWhiteSpace(startupCommand))
@@ -704,6 +743,8 @@ internal static class PylonTuiApp
                 if (idleShell)
                 {
                     pane.Presence.OnLaunchCommand(resumeCommand);
+                    pane.StatusTracker.OnLaunchCommand(resumeCommand);
+                    pane.StatusTracker.SetActiveAgent(pane.ActiveAgent, pane.WorkingDirectory);
                     await pane.Session.SendInputAsync(resumeCommand + "\r");
                 }
             }
@@ -1450,9 +1491,11 @@ internal static class PylonTuiApp
                 // Live agents = every daemon session running an agent (WPF tabs included), then our own cards.
                 var liveAgents = AgentActivityBoard.MapDaemonAgents(daemonSessions, projects, worktrees);
                 string? viewedKey;
+                List<TerminalPane> openPanes;
                 lock (renderLock)
                 {
-                    foreach (var pane in EnumeratePanes(rootTile))
+                    openPanes = EnumeratePanes(rootTile).ToList();
+                    foreach (var pane in openPanes)
                     {
                         if (pane.ActiveAgent.HasValue && !string.IsNullOrWhiteSpace(pane.BoardKey))
                         {
@@ -1461,6 +1504,32 @@ internal static class PylonTuiApp
                     }
 
                     viewedKey = focus == FocusRegion.Terminal ? focusedPane?.BoardKey : null;
+                }
+
+                // Best-effort transcript sync for open TUI panes (fills model/effort when hooks write transcripts).
+                foreach (var pane in openPanes)
+                {
+                    if (!pane.ActiveAgent.HasValue || string.IsNullOrWhiteSpace(pane.BoardKey))
+                    {
+                        continue;
+                    }
+
+                    var (wtId, projId) = AgentActivityBoard.ParseKey(pane.BoardKey);
+                    var transcriptPath = wtId is not null
+                        ? worktrees.FirstOrDefault(w => string.Equals(w.Id, wtId, StringComparison.OrdinalIgnoreCase))?.RunTranscriptPath
+                        : projId is not null
+                            ? projects.FirstOrDefault(p => string.Equals(p.Id, projId, StringComparison.OrdinalIgnoreCase))?.RunTranscriptPath
+                            : null;
+                    if (string.IsNullOrWhiteSpace(transcriptPath))
+                    {
+                        continue;
+                    }
+
+                    var usage = WorktreeContextService.ExtractContextUsage(transcriptPath, pane.ActiveAgent.Value, sessionId: null);
+                    if (usage is not null && pane.StatusTracker.OnHookTelemetry(null, usage.ModelName, usage.Effort))
+                    {
+                        dirty = true;
+                    }
                 }
 
                 HashSet<string> reviewedNow;
@@ -1891,7 +1960,9 @@ internal static class PylonTuiApp
                     foreach (var pr in rects)
                     {
                         var isPaneFocused = focus == FocusRegion.Terminal && ReferenceEquals(pr.Pane, focusedPane);
-                        pr.Pane.ApplyLocalSize(pr.Width, Math.Max(1, pr.Height - 1));
+                        var showFooter = pr.Pane.HasStatusFooter(pr.Height);
+                        var contentRows = pr.Pane.ContentRowsFor(pr.Height);
+                        pr.Pane.ApplyLocalSize(pr.Width, contentRows);
                         var contentW = pr.Pane.Buffer.Cols;
                         var contentH = pr.Pane.Buffer.Rows;
                         var scrolledBack = pr.Pane.Buffer.ScrollOffset;
@@ -1935,19 +2006,27 @@ internal static class PylonTuiApp
                             pr.Pane.Buffer.RenderRow(sb, r, contentW, selFrom, selTo);
                         }
 
+                        // Per-pane bottom status bar: right-aligned [Mode] · Model · Effort.
+                        if (showFooter)
+                        {
+                            sb.Append($"\x1b[{pr.Y + pr.Height};{pr.X + 1}H");
+                            sb.Append(BuildPaneFooterAnsi(pr.Width, pr.Pane.SessionStatus, titleBg));
+                        }
+
                         if (ReferenceEquals(toastPane, pr.Pane) && Environment.TickCount64 < toastUntil)
                         {
                             const string toastText = " 복사되었습니다. ";
                             var toastW = DisplayWidth(toastText);
                             if (pr.Width >= toastW + 2)
                             {
-                                sb.Append($"\x1b[{pr.Y + pr.Height};{pr.X + 1 + (pr.Width - toastW) / 2}H{BgElevated}{FgPrimary}{toastText}\x1b[0m");
+                                var toastRow = pr.Y + 1 + contentH;
+                                sb.Append($"\x1b[{toastRow};{pr.X + 1 + (pr.Width - toastW) / 2}H{BgElevated}{FgPrimary}{toastText}\x1b[0m");
                             }
                         }
 
                         if (isPaneFocused && scrolledBack == 0 && pr.Pane.Buffer.CursorVisible)
                         {
-                            cursorRow = Math.Clamp(pr.Y + 2 + pr.Pane.Buffer.CursorRow, pr.Y + 2, pr.Y + pr.Height);
+                            cursorRow = Math.Clamp(pr.Y + 2 + pr.Pane.Buffer.CursorRow, pr.Y + 2, pr.Y + 1 + contentH);
                             cursorCol = Math.Clamp(pr.X + 1 + pr.Pane.Buffer.CursorCol, pr.X + 1, pr.X + pr.Width);
                         }
                     }
@@ -2279,6 +2358,12 @@ internal static class PylonTuiApp
 
                 var agentBefore = focusedPane.ActiveAgent;
                 focusedPane.Presence.OnInput(payload);
+                var statusChanged = focusedPane.StatusTracker.OnInput(payload)
+                    | focusedPane.StatusTracker.SetActiveAgent(focusedPane.ActiveAgent, focusedPane.WorkingDirectory);
+                if (statusChanged)
+                {
+                    dirty = true;
+                }
                 if (agentBefore != focusedPane.ActiveAgent)
                 {
                     _ = Task.Run(ReloadEntriesAsync);
@@ -2370,7 +2455,7 @@ internal static class PylonTuiApp
 
                                 var target = wheelRects.FirstOrDefault(r =>
                                     m.dwMousePosition.X >= r.X && m.dwMousePosition.X < r.X + r.Width &&
-                                    m.dwMousePosition.Y >= r.Y + 1 && m.dwMousePosition.Y < r.Y + r.Height);
+                                    m.dwMousePosition.Y >= r.Y + 1 && m.dwMousePosition.Y < r.Y + 1 + r.Pane.Buffer.Rows);
                                 if (target.Pane is not null && delta != 0)
                                 {
                                     var notches = Math.Max(1, Math.Abs(delta) / 120) * (delta > 0 ? 1 : -1);
@@ -2566,8 +2651,8 @@ internal static class PylonTuiApp
                                     focus = FocusRegion.Terminal;
                                     RecordLastView(hit.Pane.BoardKey);
                                     dirty = true;
-                                    // Clicking on the title row only focuses the card; drag/click starts in content rows.
-                                    if (m.dwMousePosition.Y >= hit.Y + 1)
+                                    // Clicking on the title or footer row only focuses the card; drag/click starts in content rows.
+                                    if (m.dwMousePosition.Y >= hit.Y + 1 && m.dwMousePosition.Y < hit.Y + 1 + hit.Pane.Buffer.Rows)
                                     {
                                         var startCol = Math.Clamp(m.dwMousePosition.X - hit.X, 0, hit.Pane.Buffer.Cols - 1);
                                         var startRow = Math.Clamp(m.dwMousePosition.Y - hit.Y - 1, 0, hit.Pane.Buffer.Rows - 1);
@@ -2907,6 +2992,12 @@ internal static class PylonTuiApp
                         {
                             var agentBefore = focusedPane.ActiveAgent;
                             focusedPane.Presence.OnInput(seq);
+                            var statusChanged = focusedPane.StatusTracker.OnInput(seq)
+                                | focusedPane.StatusTracker.SetActiveAgent(focusedPane.ActiveAgent, focusedPane.WorkingDirectory);
+                            if (statusChanged)
+                            {
+                                dirty = true;
+                            }
                             if (agentBefore != focusedPane.ActiveAgent)
                             {
                                 _ = Task.Run(ReloadEntriesAsync);
@@ -3024,6 +3115,110 @@ internal static class PylonTuiApp
         text = chars.ToString();
         return true;
     }
+
+    /// <summary>
+    /// Builds a single-row ANSI footer for a TUI pane with right-aligned Mode badge, Model, and Effort.
+    /// Guarantees the visible column count matches <paramref name="width"/> without overflowing narrow panes.
+    /// </summary>
+    internal static string BuildPaneFooterAnsi(int width, AgentSessionStatus status, string barBg = BgSurface)
+    {
+        if (width <= 0)
+        {
+            return string.Empty;
+        }
+
+        if (!status.HasAny)
+        {
+            return barBg + new string(' ', width) + "\x1b[0m";
+        }
+
+        var segments = new List<(string Text, string Style)>();
+
+        if (status.HasMode && !string.IsNullOrWhiteSpace(status.ModeLabel))
+        {
+            var (fg, bg) = ModeBadgeAnsi(status.ModeColorKey);
+            segments.Add(($" ● {status.ModeLabel} ", bg + fg));
+        }
+
+        var model = status.DisplayModel;
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            if (segments.Count > 0)
+            {
+                segments.Add((" · ", barBg + FgMuted));
+            }
+
+            segments.Add((model, barBg + FgPrimary));
+        }
+
+        var effort = status.EffortLabel;
+        if (!string.IsNullOrWhiteSpace(effort))
+        {
+            if (segments.Count > 0)
+            {
+                segments.Add((" · ", barBg + FgMuted));
+            }
+
+            segments.Add((effort, barBg + EffortAnsi(status.EffortColorKey)));
+        }
+
+        // Right margin of 1 column when space permits.
+        const int rightMargin = 1;
+        var available = Math.Max(0, width - rightMargin);
+        var totalCols = segments.Sum(s => DisplayWidth(s.Text));
+
+        // If the full footer is wider than the pane, trim from the left (keeping right-aligned mode/model/effort tidy).
+        if (totalCols > available)
+        {
+            var sbPlain = new StringBuilder();
+            foreach (var seg in segments)
+            {
+                sbPlain.Append(seg.Text);
+            }
+
+            var fitted = TailThatFits(sbPlain.ToString(), available);
+            var pad = Math.Max(0, width - DisplayWidth(fitted) - rightMargin);
+            var trail = Math.Max(0, width - pad - DisplayWidth(fitted));
+            return $"{barBg}{new string(' ', pad)}{FgSecondary}{fitted}{new string(' ', trail)}\x1b[0m";
+        }
+
+        var leftPad = Math.Max(0, width - totalCols - rightMargin);
+        var sb = new StringBuilder(width * 2);
+        sb.Append(barBg);
+        if (leftPad > 0)
+        {
+            sb.Append(' ', leftPad);
+        }
+
+        foreach (var (text, style) in segments)
+        {
+            sb.Append(style).Append(text);
+        }
+
+        sb.Append(barBg).Append(' ', Math.Max(0, width - leftPad - totalCols)).Append("\x1b[0m");
+        return sb.ToString();
+    }
+
+    private static (string Fg, string Bg) ModeBadgeAnsi(string colorKey) => colorKey switch
+    {
+        "auto" => (FgModeAuto, BgModeAuto),
+        "plan" => (FgModePlan, BgModePlan),
+        "acceptEdits" => (FgModeAcceptEdits, BgModeAcceptEdits),
+        "bypass" => (FgModeBypass, BgModeBypass),
+        "dontAsk" => (FgModeDontAsk, BgModeDontAsk),
+        "readOnly" => (FgModeReadOnly, BgModeReadOnly),
+        _ => (FgModeDefault, BgModeDefault)
+    };
+
+    private static string EffortAnsi(string colorKey) => colorKey switch
+    {
+        "medium" => FgEffortMedium,
+        "high" => FgEffortHigh,
+        "xhigh" => FgEffortXHigh,
+        "max" => FgEffortMax,
+        "auto" => FgEffortAuto,
+        _ => FgEffortLow
+    };
 
     private static bool IsModifierOnlyVirtualKey(ushort vk) => vk is
         0x10 or 0x11 or 0x12 or 0x14 or 0x15 or 0x17 or 0x18 or 0x19 or

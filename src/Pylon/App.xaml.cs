@@ -249,6 +249,7 @@ public partial class App : Application
             }
             var hookPipe = _host.Services.GetRequiredService<PylonHookPipeService>();
             hookPipe.CardOpener = shell.OpenCardFromAgent;
+            hookPipe.SessionTelemetryObserved = shell.ApplyHookSessionTelemetry;
             if (!disableDaemon)
             {
                 hookPipe.AgentObserved = (terminalKey, agent) => _ = PylonTerminalDaemonClient.NoteAgentAsync(terminalKey, agent);
