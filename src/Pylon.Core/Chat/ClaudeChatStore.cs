@@ -68,17 +68,19 @@ public sealed class ClaudeChatStore
                     return ClaudeChatSnapshot.Empty;
                 }
 
-                var events = new List<JsonObject>();
+                var rawEvents = new List<JsonObject>();
                 if (root["events"] is JsonArray array)
                 {
                     foreach (var item in array)
                     {
                         if (item is JsonObject obj)
                         {
-                            events.Add(ClaudeTranscriptReader.NormalizeRestoredEvent((JsonObject)obj.DeepClone()));
+                            rawEvents.Add(obj);
                         }
                     }
                 }
+
+                var events = ClaudeTranscriptReader.NormalizeRestoredEvents(rawEvents);
 
                 return new ClaudeChatSnapshot(
                     root["sessionId"]?.GetValue<string>(),

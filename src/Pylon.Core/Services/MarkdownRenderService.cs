@@ -167,7 +167,10 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
                     setBodyHtml(html) {
                         const root = document.getElementById('md-content');
                         if (root) {
+                            const scrollX = window.scrollX;
+                            const scrollY = window.scrollY;
                             root.innerHTML = html || '';
+                            window.scrollTo(scrollX, scrollY);
                         }
                     }
                 };

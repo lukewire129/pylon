@@ -13,6 +13,7 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
     public string FilePath { get; }
     public string Extension { get; }
     public bool IsVirtual { get; }
+    public DiskFileStamp LastKnownDiskStamp { get; private set; }
     public bool CanOpenExternally => !IsVirtual && !string.IsNullOrWhiteSpace(FilePath);
     public bool IsReadOnly => IsVirtual || _isForcedReadOnly || _fileSystem is null;
 
@@ -64,6 +65,7 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
         FilePath = filePath;
         Extension = extension;
         IsVirtual = isVirtual;
+        LastKnownDiskStamp = isVirtual ? default : DiskFileStamp.Capture(filePath);
         _readOnlyReason = readOnlyReason ?? string.Empty;
         _content = content ?? string.Empty;
         _savedContent = _content;
@@ -77,6 +79,11 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
     partial void OnSavedContentChanged(string value)
     {
         RefreshDirtyTitle();
+    }
+
+    public void MarkDiskStampChecked(DiskFileStamp stamp)
+    {
+        LastKnownDiskStamp = stamp;
     }
 
     public void ReloadFromDiskContent(string content, bool isForcedReadOnly = false, string? readOnlyReason = null)
@@ -93,6 +100,7 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(CanSave));
 
+        LastKnownDiskStamp = IsVirtual ? default : DiskFileStamp.Capture(FilePath);
         SavedContent = content ?? string.Empty;
         Content = SavedContent;
     }
@@ -122,6 +130,7 @@ public sealed partial class CodeViewerTabViewModel : WorkspaceTabViewModel
         try
         {
             await _fileSystem.WriteFileContentAsync(FilePath, Content);
+            LastKnownDiskStamp = DiskFileStamp.Capture(FilePath);
             SavedContent = Content;
             SaveStatusMessage = $"저장됨 · {DateTimeOffset.Now:HH:mm:ss}";
             FileSaved?.Invoke(this, FilePath);

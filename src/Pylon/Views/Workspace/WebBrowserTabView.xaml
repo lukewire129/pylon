@@ -13,6 +13,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -258,8 +259,54 @@
             </Grid>
         </Border>
 
+        <!-- External File Modification Banner (Non-intrusive reload prompt for WebView files) -->
+        <Border Grid.Row="2"
+                Visibility="{Binding HasExternalUpdate, Converter={StaticResource BoolToVisibility}}"
+                Background="{DynamicResource AppSurfaceBrush}"
+                BorderBrush="{DynamicResource AccentPrimaryBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,6"
+                AutomationProperties.AutomationId="WebBrowserExternalUpdateBanner">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="8,0,0,0">
+                    <ui:Button Content="새로고침"
+                               Icon="{ui:SymbolIcon ArrowClockwise16}"
+                               Appearance="Primary"
+                               Command="{Binding ApplyExternalReloadCommand}"
+                               Padding="8,3"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Margin="0,0,4,0"
+                               ToolTip="변경된 파일을 다시 불러옵니다"
+                               AutomationProperties.Name="변경된 파일 새로고침" />
+                    <ui:Button Command="{Binding DismissExternalUpdateCommand}"
+                               Appearance="Transparent"
+                               Padding="5,3"
+                               ToolTip="알림 닫기"
+                               AutomationProperties.Name="변경 알림 닫기">
+                        <ui:SymbolIcon Symbol="Dismiss12" FontSize="12" />
+                    </ui:Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:SymbolIcon Symbol="Info16"
+                                   FontSize="14"
+                                   Foreground="{DynamicResource AccentPrimaryBrush}"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center" />
+                    <TextBlock Text="파일이 외부에서 변경되었습니다."
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
         <!-- Content Grid: Optional Code Editor + WebView2 -->
-        <Grid x:Name="ContentGrid" Grid.Row="2">
+        <Grid x:Name="ContentGrid" Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="EditorColumn" Width="0" />
                 <ColumnDefinition x:Name="SplitterColumn" Width="0" />

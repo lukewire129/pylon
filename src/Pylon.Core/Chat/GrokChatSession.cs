@@ -179,7 +179,13 @@ public sealed class GrokChatSession : CliChatSessionBase
             DeletePromptFile();
 
             // 한 턴이 끝나 grok 이 정상 종료한 것: 사용량 기준을 비우고(턴마다 새 프로세스) 다음 메시지로 넘어간다.
-            Raise(new System.Text.Json.Nodes.JsonObject { ["type"] = "processEnd" });
+            var processEnd = new System.Text.Json.Nodes.JsonObject { ["type"] = "processEnd" };
+            if (_turnEnded)
+            {
+                processEnd["reason"] = "turnExit";
+            }
+
+            Raise(processEnd);
             if (!_turnEnded)
             {
                 base.OnProcessExited(exitCode, stderrTail);

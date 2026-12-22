@@ -449,23 +449,27 @@
   }
 
   // 답변 중에 보낸 메시지: 응답이 이어서 그려지는 자리를 흩뜨리지 않게 맨 아래 대기열에 따로 둔다.
-  function queuedRow(text) {
+  function queuedRow(id, text) {
     clearEmpty();
     var row = el('div', 'row user queued');
+    if (id) row.setAttribute('data-qid', id);
     row.appendChild(el('div', 'bubble', text));
     row.appendChild(el('div', 'qtag', '대기 중 · 지금 답변이 끝나면 이어서 처리합니다'));
     $('queue').appendChild(row);
   }
-  // 턴이 끝나면 대기열의 메시지를 대화로 옮긴다. 다음 응답은 그 아래에 이어진다.
-  function flushQueue() {
-    var rows = $('queue').querySelectorAll('.row');
-    if (!rows.length) return;
-    Array.prototype.forEach.call(rows, function (row) {
-      row.classList.remove('queued');
-      var tag = row.querySelector('.qtag'); if (tag) tag.remove();
-      msgs.appendChild(row);
-    });
-    lastRow = null;
+  function removeQueuedRow(id) {
+    var q = $('queue');
+    if (id) {
+      var rows = q.querySelectorAll('.row');
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].getAttribute('data-qid') === id) { rows[i].remove(); return; }
+      }
+    }
+    var first = q.querySelector('.row');
+    if (first) first.remove();
+  }
+  function clearQueue() {
+    $('queue').innerHTML = '';
   }
 
   // ---- 답하지 않은 권한 요청: 상태줄에 개수를 보이고, 누르면 가장 오래된 요청으로 이동한다 ----
@@ -748,7 +752,10 @@
     chatTransfer: function (m) { finishChatTransfer(m); },
     theme: function (m) { setTheme(m.mode); },
 
-    userMessage: function (m) { stickBottom(function () { if (m.queued) queuedRow(m.text); else userRow(m.text); }); },
+    userMessage: function (m) { stickBottom(function () { userRow(m.text); }); },
+    queueAdd: function (m) { stickBottom(function () { queuedRow(m.id, m.text); }); },
+    queueRemove: function (m) { stickBottom(function () { removeQueuedRow(m.id); }); },
+    queueClear: function () { clearQueue(); },
     systemNotice: function (m) {
       if (!m.text) return;
       stickBottom(function () {
@@ -865,17 +872,16 @@
         if (m.durationMs != null) bits.push((m.durationMs / 1000).toFixed(1) + '초');
         if (bits.length && m.numTurns !== 0) msgs.appendChild(el('div', 'meta', bits.join(' · ')));
         lastRow = null;
-        flushQueue();
       });
       refreshInfo();   // /effort, /model 같은 명령도 턴으로 끝나므로 여기서 표시를 맞춘다
     },
 
     error: function (m) {
-      stickBottom(function () { setBusy(false); assistantStack().appendChild(el('div', 'notice err', m.message)); lastRow = null; flushQueue(); });
+      stickBottom(function () { setBusy(false); assistantStack().appendChild(el('div', 'notice err', m.message)); lastRow = null; clearQueue(); });
     },
     exited: function (m) {
       stickBottom(function () {
-        flushQueue();
+        clearQueue();
         var wasBusy = busy;
         setBusy(false);
         if (wasBusy || m.code) {

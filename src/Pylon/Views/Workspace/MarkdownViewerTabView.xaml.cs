@@ -14,7 +14,9 @@ namespace Pylon.Views.Workspace;
 public partial class MarkdownViewerTabView : UserControl
 {
     private readonly DispatcherTimer _previewDebounceTimer;
+    private readonly WebView2CornerClipper _cornerClipper;
     private MarkdownViewerTabViewModel? _boundVm;
+    private bool _hasInitialEditorSync;
     private bool _isInitializing;
     private bool _isWebViewInitialized;
     private bool _isDocumentLoaded;
@@ -29,6 +31,7 @@ public partial class MarkdownViewerTabView : UserControl
     {
         InitializeComponent();
         MarkdownWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
+        _cornerClipper = new WebView2CornerClipper(MarkdownWebView);
 
         _previewDebounceTimer = new DispatcherTimer
         {
@@ -184,6 +187,7 @@ public partial class MarkdownViewerTabView : UserControl
     {
         _isDisposed = true;
         _isDocumentLoaded = false;
+        _cornerClipper.Dispose();
         _previewDebounceTimer.Stop();
         _previewDebounceTimer.Tick -= OnPreviewDebounceTick;
         DetachViewModel();
@@ -239,6 +243,7 @@ public partial class MarkdownViewerTabView : UserControl
 
         DetachViewModel();
         _boundVm = vm;
+        _hasInitialEditorSync = false;
         if (_boundVm is not null)
         {
             _boundVm.PropertyChanged += OnViewModelPropertyChanged;
@@ -280,7 +285,7 @@ public partial class MarkdownViewerTabView : UserControl
 
         if (e.PropertyName == nameof(MarkdownViewerTabViewModel.MarkdownContent))
         {
-            Dispatcher.Invoke(SyncEditorFromViewModel);
+            Dispatcher.Invoke(() => SyncEditorFromViewModel(preserveViewport: _hasInitialEditorSync));
         }
     }
 
@@ -381,21 +386,23 @@ public partial class MarkdownViewerTabView : UserControl
         }
     }
 
-    private void SyncEditorFromViewModel()
+    private void SyncEditorFromViewModel(bool preserveViewport = false)
     {
         if (_boundVm is null)
         {
             return;
         }
 
-        if (string.Equals(MarkdownEditor.Text, _boundVm.MarkdownContent, StringComparison.Ordinal))
-        {
-            return;
-        }
-
         _isSyncingEditorText = true;
-        MarkdownEditor.Text = _boundVm.MarkdownContent;
-        _isSyncingEditorText = false;
+        try
+        {
+            AvalonEditTextSync.SetText(MarkdownEditor, _boundVm.MarkdownContent, preserveViewport);
+            _hasInitialEditorSync = true;
+        }
+        finally
+        {
+            _isSyncingEditorText = false;
+        }
     }
 
     private void ApplyViewModeLayout()
@@ -419,6 +426,7 @@ public partial class MarkdownViewerTabView : UserControl
                 PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
                 PreviewColumn.MinWidth = 220;
                 MarkdownWebView.Visibility = Visibility.Visible;
+                _cornerClipper.SetRoundedCorners(roundBottomLeft: false, roundBottomRight: true);
                 break;
 
             default:
@@ -428,6 +436,7 @@ public partial class MarkdownViewerTabView : UserControl
                 PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
                 PreviewColumn.MinWidth = 0;
                 MarkdownWebView.Visibility = Visibility.Visible;
+                _cornerClipper.SetRoundedCorners(roundBottomLeft: true, roundBottomRight: true);
                 break;
         }
     }

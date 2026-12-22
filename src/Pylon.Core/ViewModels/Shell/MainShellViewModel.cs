@@ -4477,17 +4477,30 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                     continue;
                 }
 
+                var stamp = DiskFileStamp.Capture(codeTab.FilePath);
+                if (!stamp.Exists || stamp == codeTab.LastKnownDiskStamp)
+                {
+                    continue;
+                }
+
                 await ReloadFileTabFromDiskAsync(
                     codeTab.FilePath,
                     codeTab.SavedContent,
                     codeTab.IsReadOnly,
                     codeTab.ReadOnlyReason,
                     () => codeTab.IsDirty,
+                    () => codeTab.MarkDiskStampChecked(stamp),
                     result => codeTab.ReloadFromDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason));
             }
             else if (tab is MarkdownViewerTabViewModel mdTab)
             {
                 if (mdTab.IsDirty)
+                {
+                    continue;
+                }
+
+                var stamp = DiskFileStamp.Capture(mdTab.FilePath);
+                if (!stamp.Exists || stamp == mdTab.LastKnownDiskStamp)
                 {
                     continue;
                 }
@@ -4498,29 +4511,20 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                     mdTab.IsReadOnly,
                     mdTab.ReadOnlyReason,
                     () => mdTab.IsDirty,
+                    () => mdTab.MarkDiskStampChecked(stamp),
                     result => mdTab.ReloadFromDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason));
             }
             else if (tab is WebBrowserTabViewModel { IsLocalFile: true, FilePath: not null } webTab)
             {
-                if (webTab.IsDirty)
+                var stamp = DiskFileStamp.Capture(webTab.FilePath);
+                if (!stamp.Exists || stamp == webTab.LastKnownDiskStamp)
                 {
                     continue;
                 }
 
-                if (webTab.SupportsCodeEditing)
-                {
-                    await ReloadFileTabFromDiskAsync(
-                        webTab.FilePath,
-                        webTab.SavedContent,
-                        webTab.IsReadOnly,
-                        webTab.ReadOnlyReason,
-                        () => webTab.IsDirty,
-                        result => webTab.ReloadFromDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason));
-                }
-                else
-                {
-                    _dispatcher.Invoke(webTab.NotifyExternalFileChanged);
-                }
+                // WebView 기반 뷰어(PDF/이미지/HTML 등)는 에이전트가 파일을 자주 갱신할 때
+                // 자동 리로드하면 화면이 깜빡이고 보던 페이지/스크롤이 초기화되므로 알림 배너만 띄운다.
+                _dispatcher.Invoke(() => webTab.MarkExternallyModified(stamp));
             }
         }
     }
@@ -4531,6 +4535,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         bool currentIsReadOnly,
         string currentReadOnlyReason,
         Func<bool> isDirty,
+        Action markUnchanged,
         Action<FileReadResult> applyReload)
     {
         if (string.IsNullOrWhiteSpace(filePath))
@@ -4561,6 +4566,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 currentIsReadOnly == readResult.IsReadOnly &&
                 string.Equals(currentReadOnlyReason, incomingReason, StringComparison.Ordinal))
             {
+                markUnchanged();
                 return;
             }
 

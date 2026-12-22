@@ -132,6 +132,98 @@ public static class ClaudeTranscriptReader
         return evt;
     }
 
+    /// <summary>
+    /// 저장된 화면 기록을 복원할 때 예전 버전에서 남긴 기록을 정리한다.
+    /// - 자동 압축 요약이 userMessage 로 저장된 경우 systemNotice 로 바꾼다.
+    /// - 답변 중에 보낸 메시지가 queued:true 로 저장된 경우:
+    ///   - turnEnd 뒤에 이어진 에이전트 응답이 있으면 별도 턴으로 실행된 것이므로 해당 turnEnd 뒤로 옮기고 queued 를 뗀다.
+    ///   - turnEnd 뒤에 이어진 응답이 없으면 진행 중인 턴에 흡수된 것이므로 원래 위치에 두고 queued 만 뗀다.
+    /// </summary>
+    public static List<JsonObject> NormalizeRestoredEvents(IReadOnlyList<JsonObject> rawEvents)
+    {
+        var normalized = new List<JsonObject>(rawEvents.Count);
+        foreach (var evt in rawEvents)
+        {
+            normalized.Add(NormalizeRestoredEvent((JsonObject)evt.DeepClone()));
+        }
+
+        var deferredAfterTurnEnd = new Dictionary<int, List<JsonObject>>();
+        var result = new List<JsonObject>(normalized.Count);
+
+        for (var i = 0; i < normalized.Count; i++)
+        {
+            var evt = normalized[i];
+            if (string.Equals(evt["type"]?.GetValue<string>(), "userMessage", StringComparison.Ordinal) &&
+                evt["queued"]?.GetValue<bool>() == true)
+            {
+                evt.Remove("queued");
+                var candidate = FindNextTurnEndIndex(normalized, i + 1);
+                while (candidate >= 0 && deferredAfterTurnEnd.ContainsKey(candidate))
+                {
+                    var nextCandidate = FindNextTurnEndIndex(normalized, candidate + 1);
+                    if (nextCandidate < 0)
+                    {
+                        break;
+                    }
+
+                    candidate = nextCandidate;
+                }
+
+                if (candidate >= 0 && HasAssistantResponseBeforeNextUser(normalized, candidate + 1))
+                {
+                    if (!deferredAfterTurnEnd.TryGetValue(candidate, out var list))
+                    {
+                        list = [];
+                        deferredAfterTurnEnd[candidate] = list;
+                    }
+
+                    list.Add(evt);
+                    continue;
+                }
+            }
+
+            result.Add(evt);
+            if (deferredAfterTurnEnd.TryGetValue(i, out var ready))
+            {
+                result.AddRange(ready);
+            }
+        }
+
+        return result;
+    }
+
+    private static int FindNextTurnEndIndex(IReadOnlyList<JsonObject> events, int startIndex)
+    {
+        for (var i = startIndex; i < events.Count; i++)
+        {
+            if (string.Equals(events[i]["type"]?.GetValue<string>(), "turnEnd", StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool HasAssistantResponseBeforeNextUser(IReadOnlyList<JsonObject> events, int startIndex)
+    {
+        for (var i = startIndex; i < events.Count; i++)
+        {
+            var type = events[i]["type"]?.GetValue<string>();
+            if (type is "userMessage" or "turnEnd")
+            {
+                return false;
+            }
+
+            if (type is "blockStart" or "textDelta" or "assistantText" or "toolInput" or "toolResult" or "permission")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static List<JsonObject> ReadEvents(string path)
     {
         var events = new List<JsonObject>();

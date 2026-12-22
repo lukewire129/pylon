@@ -12,6 +12,7 @@ public partial class CodeViewerTabView : UserControl
 {
     private CodeViewerTabViewModel? _boundVm;
     private bool _isSyncingText;
+    private bool _hasInitialTextSync;
 
     public CodeViewerTabView()
     {
@@ -58,6 +59,7 @@ public partial class CodeViewerTabView : UserControl
 
         DetachViewModel();
         _boundVm = vm;
+        _hasInitialTextSync = false;
         if (_boundVm is not null)
         {
             _boundVm.PropertyChanged += OnViewModelPropertyChanged;
@@ -77,7 +79,7 @@ public partial class CodeViewerTabView : UserControl
     {
         if (e.PropertyName == nameof(CodeViewerTabViewModel.Content))
         {
-            Dispatcher.Invoke(SyncEditorTextOnly);
+            Dispatcher.Invoke(() => SyncEditorTextOnly(preserveViewport: _hasInitialTextSync));
         }
     }
 
@@ -113,28 +115,26 @@ public partial class CodeViewerTabView : UserControl
 
     private void SyncEditor()
     {
-        SyncEditorTextOnly();
+        SyncEditorTextOnly(preserveViewport: _hasInitialTextSync);
         ApplyTheme();
     }
 
-    private void SyncEditorTextOnly()
+    private void SyncEditorTextOnly(bool preserveViewport = false)
     {
         if (_boundVm is null)
         {
             return;
         }
 
-        if (!string.Equals(CodeEditor.Text, _boundVm.Content, StringComparison.Ordinal))
+        _isSyncingText = true;
+        try
         {
-            _isSyncingText = true;
-            try
-            {
-                CodeEditor.Text = _boundVm.Content;
-            }
-            finally
-            {
-                _isSyncingText = false;
-            }
+            AvalonEditTextSync.SetText(CodeEditor, _boundVm.Content, preserveViewport);
+            _hasInitialTextSync = true;
+        }
+        finally
+        {
+            _isSyncingText = false;
         }
     }
 

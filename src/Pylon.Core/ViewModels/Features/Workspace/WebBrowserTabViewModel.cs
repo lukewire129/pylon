@@ -37,6 +37,7 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
     public string? MappingRootPath { get; }
     public bool IsLocalFile => !string.IsNullOrWhiteSpace(FilePath);
     public bool IsVirtual { get; }
+    public DiskFileStamp LastKnownDiskStamp { get; private set; }
     public bool SupportsCodeEditing => ContentKind is WebBrowserContentKind.Html or WebBrowserContentKind.Svg;
     public bool ShowAddressBar => ContentKind == WebBrowserContentKind.Web;
     public bool IsReadOnly => IsVirtual || _isForcedReadOnly || _fileSystem is null || !SupportsCodeEditing;
@@ -81,6 +82,9 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
 
     [ObservableProperty]
     private string _saveStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasExternalUpdate;
 
     public bool IsDirty => SupportsCodeEditing && !IsReadOnly && !string.Equals(SourceContent, SavedContent, StringComparison.Ordinal);
     public bool CanSave => SupportsCodeEditing && !IsReadOnly && IsDirty;
@@ -153,6 +157,7 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
             ? Path.GetDirectoryName(filePath)
             : mappingRootPath;
         IsVirtual = isVirtual;
+        LastKnownDiskStamp = isVirtual ? default : DiskFileStamp.Capture(filePath);
         _fileSystem = fileSystem;
         _baseTitle = fileName;
         _isForcedReadOnly = isForcedReadOnly;
@@ -727,6 +732,11 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
             return;
         }
 
+        ApplyDiskContent(content, isForcedReadOnly, readOnlyReason);
+    }
+
+    private void ApplyDiskContent(string content, bool isForcedReadOnly, string? readOnlyReason)
+    {
         _isForcedReadOnly = isForcedReadOnly;
         _readOnlyReason = readOnlyReason ?? string.Empty;
         OnPropertyChanged(nameof(IsReadOnly));
@@ -735,9 +745,22 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(CanSave));
 
+        LastKnownDiskStamp = IsVirtual ? default : DiskFileStamp.Capture(FilePath);
+        HasExternalUpdate = false;
         SavedContent = content ?? string.Empty;
         SourceContent = SavedContent;
         ReloadRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void MarkExternallyModified(DiskFileStamp diskStamp)
+    {
+        if (!IsLocalFile || IsVirtual)
+        {
+            return;
+        }
+
+        LastKnownDiskStamp = diskStamp;
+        HasExternalUpdate = true;
     }
 
     public void NotifyExternalFileChanged()
@@ -747,7 +770,51 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
             return;
         }
 
+        LastKnownDiskStamp = IsVirtual ? default : DiskFileStamp.Capture(FilePath);
+        HasExternalUpdate = false;
         ReloadRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public async Task ApplyExternalReloadAsync()
+    {
+        if (!IsLocalFile || string.IsNullOrWhiteSpace(FilePath))
+        {
+            return;
+        }
+
+        if (SupportsCodeEditing && !IsVirtual && _fileSystem is not null)
+        {
+            try
+            {
+                var node = new FileTreeNode
+                {
+                    Name = Path.GetFileName(FilePath),
+                    FullPath = FilePath,
+                    RelativePath = Path.GetFileName(FilePath),
+                    IsDirectory = false,
+                    IsVirtual = false,
+                    Extension = FileExtension
+                };
+                var result = await Task.Run(() => _fileSystem.ReadFileAsync(node));
+                ApplyDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason);
+                return;
+            }
+            catch
+            {
+                // Fall back to refreshing the WebView directly if the file read fails transiently.
+            }
+        }
+
+        LastKnownDiskStamp = IsVirtual ? default : DiskFileStamp.Capture(FilePath);
+        HasExternalUpdate = false;
+        ReloadRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void DismissExternalUpdate()
+    {
+        HasExternalUpdate = false;
     }
 
     [RelayCommand]
@@ -771,6 +838,17 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
     [RelayCommand]
     public void Reload()
     {
+        if (IsLocalFile && HasExternalUpdate)
+        {
+            _ = ApplyExternalReloadAsync();
+            return;
+        }
+
+        if (IsLocalFile && !IsVirtual)
+        {
+            LastKnownDiskStamp = DiskFileStamp.Capture(FilePath);
+        }
+
         ReloadRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -845,6 +923,8 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         try
         {
             await _fileSystem.WriteFileContentAsync(FilePath, SourceContent);
+            LastKnownDiskStamp = DiskFileStamp.Capture(FilePath);
+            HasExternalUpdate = false;
             SavedContent = SourceContent;
             SaveStatusMessage = $"저장됨 · {DateTimeOffset.Now:HH:mm:ss}";
             FileSaved?.Invoke(this, FilePath);

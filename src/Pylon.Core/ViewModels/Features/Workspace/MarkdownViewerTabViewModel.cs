@@ -16,6 +16,7 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
 
     public string FilePath { get; }
     public bool IsVirtual { get; }
+    public DiskFileStamp LastKnownDiskStamp { get; private set; }
     public bool IsReadOnly => IsVirtual || _isForcedReadOnly;
     public string ReadOnlyReason => _readOnlyReason;
     public bool HasReadOnlyReason => IsReadOnly && !string.IsNullOrWhiteSpace(_readOnlyReason);
@@ -81,6 +82,7 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
 
         FilePath = filePath;
         IsVirtual = isVirtual;
+        LastKnownDiskStamp = isVirtual ? default : DiskFileStamp.Capture(filePath);
         _markdownContent = markdownContent ?? string.Empty;
         _savedContent = _markdownContent;
         _renderedBodyHtml = _markdownRenderer.RenderBodyHtml(_markdownContent);
@@ -98,6 +100,11 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
         RefreshDirtyTitle();
     }
 
+    public void MarkDiskStampChecked(DiskFileStamp stamp)
+    {
+        LastKnownDiskStamp = stamp;
+    }
+
     public void ReloadFromDiskContent(string content, bool isForcedReadOnly = false, string? readOnlyReason = null)
     {
         if (IsDirty)
@@ -113,6 +120,7 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(CanSave));
 
+        LastKnownDiskStamp = IsVirtual ? default : DiskFileStamp.Capture(FilePath);
         SavedContent = content;
         MarkdownContent = content;
     }
@@ -164,6 +172,7 @@ public sealed partial class MarkdownViewerTabViewModel : WorkspaceTabViewModel
         try
         {
             await _fileSystem.WriteFileContentAsync(FilePath, MarkdownContent);
+            LastKnownDiskStamp = DiskFileStamp.Capture(FilePath);
             SavedContent = MarkdownContent;
             SaveStatusMessage = $"저장됨 · {DateTimeOffset.Now:HH:mm:ss}";
             FileSaved?.Invoke(this, FilePath);

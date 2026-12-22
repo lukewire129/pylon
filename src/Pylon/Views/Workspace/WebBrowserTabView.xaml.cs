@@ -19,9 +19,11 @@ public partial class WebBrowserTabView : UserControl
     private sealed record VirtualHostMapping(string MappedRoot, string? PrimaryFileDir);
 
     private readonly DispatcherTimer _previewDebounceTimer;
+    private readonly WebView2CornerClipper _cornerClipper;
     private readonly Dictionary<string, VirtualHostMapping> _mappedHosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _registeredFilterHosts = new(StringComparer.OrdinalIgnoreCase);
     private WebBrowserTabViewModel? _boundVm;
+    private bool _hasInitialEditorSync;
     private bool _isInitializing;
     private bool _isWebViewInitialized;
     private bool _isSyncingEditorText;
@@ -38,6 +40,7 @@ public partial class WebBrowserTabView : UserControl
     {
         InitializeComponent();
         BrowserWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
+        _cornerClipper = new WebView2CornerClipper(BrowserWebView);
 
         _previewDebounceTimer = new DispatcherTimer
         {
@@ -257,6 +260,7 @@ public partial class WebBrowserTabView : UserControl
         }
 
         _isDisposed = true;
+        _cornerClipper.Dispose();
         _previewDebounceTimer.Stop();
         _previewDebounceTimer.Tick -= OnPreviewDebounceTick;
         DetachViewModel();
@@ -324,6 +328,7 @@ public partial class WebBrowserTabView : UserControl
 
         DetachViewModel();
         _boundVm = vm;
+        _hasInitialEditorSync = false;
         if (_boundVm is not null)
         {
             _boundVm.PropertyChanged += OnViewModelPropertyChanged;
@@ -392,7 +397,7 @@ public partial class WebBrowserTabView : UserControl
 
         if (e.PropertyName == nameof(WebBrowserTabViewModel.SourceContent))
         {
-            Dispatcher.Invoke(SyncEditorFromViewModel);
+            Dispatcher.Invoke(() => SyncEditorFromViewModel(preserveViewport: _hasInitialEditorSync));
         }
     }
 
@@ -953,21 +958,23 @@ public partial class WebBrowserTabView : UserControl
         BrowserWebView.NavigateToString(BuildStartPageHtml(CurrentTheme()));
     }
 
-    private void SyncEditorFromViewModel()
+    private void SyncEditorFromViewModel(bool preserveViewport = false)
     {
         if (_boundVm is null || !_boundVm.SupportsCodeEditing)
         {
             return;
         }
 
-        if (string.Equals(SourceEditor.Text, _boundVm.SourceContent, StringComparison.Ordinal))
-        {
-            return;
-        }
-
         _isSyncingEditorText = true;
-        SourceEditor.Text = _boundVm.SourceContent;
-        _isSyncingEditorText = false;
+        try
+        {
+            AvalonEditTextSync.SetText(SourceEditor, _boundVm.SourceContent, preserveViewport);
+            _hasInitialEditorSync = true;
+        }
+        finally
+        {
+            _isSyncingEditorText = false;
+        }
     }
 
     private void ApplyViewModeLayout()
@@ -980,6 +987,7 @@ public partial class WebBrowserTabView : UserControl
             PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
             PreviewColumn.MinWidth = 0;
             BrowserWebView.Visibility = Visibility.Visible;
+            _cornerClipper.SetRoundedCorners(roundBottomLeft: true, roundBottomRight: true);
             return;
         }
 
@@ -1001,6 +1009,7 @@ public partial class WebBrowserTabView : UserControl
                 PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
                 PreviewColumn.MinWidth = 220;
                 BrowserWebView.Visibility = Visibility.Visible;
+                _cornerClipper.SetRoundedCorners(roundBottomLeft: false, roundBottomRight: true);
                 break;
 
             default:
@@ -1010,6 +1019,7 @@ public partial class WebBrowserTabView : UserControl
                 PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
                 PreviewColumn.MinWidth = 0;
                 BrowserWebView.Visibility = Visibility.Visible;
+                _cornerClipper.SetRoundedCorners(roundBottomLeft: true, roundBottomRight: true);
                 break;
         }
     }

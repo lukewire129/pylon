@@ -330,4 +330,213 @@ public sealed class ClaudeChatTests : IDisposable
         Assert.Equal("systemNotice", evt["type"]?.GetValue<string>());
         Assert.Equal(ClaudeTranscriptReader.CompactionNoticeText, evt["text"]?.GetValue<string>());
     }
+
+    // ---------- 답변 중 추가 메시지 대기열 ----------
+
+    private sealed class RecordingChatSession : IAgentChatSession
+    {
+        public event Action<JsonObject>? UiEvent;
+        public List<string> SentMessages { get; } = [];
+        public int InterruptCount { get; private set; }
+
+        public AgentType Agent => AgentType.Claude;
+        public string WorkingDirectory => @"C:\work\queue";
+        public string? SessionId { get; private set; }
+        public string? PermissionMode { get; private set; }
+        public string? Model { get; private set; }
+
+        public void Emit(JsonObject evt) => UiEvent?.Invoke(evt);
+
+        public void Restore(string? sessionId, string? permissionMode, string? model)
+        {
+            SessionId = sessionId;
+            PermissionMode = permissionMode;
+            Model = model;
+        }
+
+        public void SendUserMessage(string text) => SentMessages.Add(text);
+        public void RespondPermission(string requestId, bool allow, bool remember, string? message = null) { }
+        public void Interrupt() => InterruptCount++;
+        public void SetPermissionMode(string? mode) => PermissionMode = mode;
+        public Task<string?> SetModelAsync(string? model) { Model = model; return Task.FromResult(model); }
+        public void StartNewConversation() => SessionId = null;
+        public void ResumeFrom(string sessionId) => SessionId = sessionId;
+        public Task<JsonObject> LoadCatalogAsync() => Task.FromResult(new JsonObject { ["type"] = "slashCatalog" });
+        public Task<JsonObject> LoadMcpStatusAsync() => Task.FromResult(new JsonObject { ["type"] = "mcpStatus" });
+        public Task<JsonObject> LoadSessionInfoAsync() => Task.FromResult(new JsonObject { ["type"] = "sessionInfo" });
+        public Task ReconnectMcpAsync(string server) => Task.CompletedTask;
+        public Task SetMcpEnabledAsync(string server, bool enabled) => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void Mid_turn_messages_wait_in_viewmodel_queue_and_dispatch_one_per_turn()
+    {
+        var dir = Path.Combine(_root, "queue-seq");
+        var session = new RecordingChatSession();
+        var chat = NewChat(dir);
+        chat.SessionFactory = (_, _) => session;
+
+        var live = new List<JsonObject>();
+        chat.AttachView(json => live.Add(JsonNode.Parse(json)!.AsObject()));
+
+        // 1번 메시지 전송 -> 즉시 CLI 로 전달된다.
+        chat.SendUserMessage("첫 번째 작업");
+        Assert.Equal(["첫 번째 작업"], session.SentMessages);
+
+        // 1번 턴이 도는 중에 2번·3번 메시지를 보낸다 -> CLI 로 아직 나가지 않고 화면 대기열에만 오른다.
+        chat.SendUserMessage("두 번째 작업");
+        chat.SendUserMessage("세 번째 작업");
+        Assert.Equal(["첫 번째 작업"], session.SentMessages);
+
+        var queueAdds = live.Where(e => e["type"]?.GetValue<string>() == "queueAdd").ToList();
+        Assert.Equal(2, queueAdds.Count);
+        Assert.Equal("두 번째 작업", queueAdds[0]["text"]?.GetValue<string>());
+        Assert.Equal("세 번째 작업", queueAdds[1]["text"]?.GetValue<string>());
+
+        // 새 웹뷰가 붙으면 저장 로그 뒤에 대기열 항목도 함께 되감는다.
+        var reattached = chat.AttachView(_ => { }).Select(j => JsonNode.Parse(j)!.AsObject()).ToList();
+        Assert.Equal(2, reattached.Count(e => e["type"]?.GetValue<string>() == "queueAdd"));
+        // 영속 로그에는 아직 실제로 보내지 않은 2·3번 메시지가 들어가지 않는다.
+        Assert.Single(chat.SnapshotLog(), e => e["type"]?.GetValue<string>() == "userMessage");
+
+        // 1번 턴 완료 -> 2번만 대기열에서 빠지고 CLI 로 전송된다 (3번은 여전히 대기).
+        session.Emit(new JsonObject { ["type"] = "assistantText", ["text"] = "1번 답변" });
+        session.Emit(new JsonObject { ["type"] = "turnEnd", ["isError"] = false });
+
+        Assert.Equal(["첫 번째 작업", "두 번째 작업"], session.SentMessages);
+        Assert.True(chat.IsTurnRunning);
+        Assert.Single(live, e => e["type"]?.GetValue<string>() == "queueRemove" && e["id"]?.GetValue<string>() == queueAdds[0]["id"]?.GetValue<string>());
+
+        // 2번 턴 완료 -> 3번이 CLI 로 전송된다.
+        session.Emit(new JsonObject { ["type"] = "assistantText", ["text"] = "2번 답변" });
+        session.Emit(new JsonObject { ["type"] = "turnEnd", ["isError"] = false });
+
+        Assert.Equal(["첫 번째 작업", "두 번째 작업", "세 번째 작업"], session.SentMessages);
+        Assert.True(chat.IsTurnRunning);
+
+        // 3번 턴 완료 -> 모든 턴 종료, 로그는 프롬프트-답변 순서가 정확히 맞고 queued 플래그가 없다.
+        session.Emit(new JsonObject { ["type"] = "assistantText", ["text"] = "3번 답변" });
+        session.Emit(new JsonObject { ["type"] = "turnEnd", ["isError"] = false });
+
+        Assert.False(chat.IsTurnRunning);
+        var timeline = chat.SnapshotLog()
+            .Where(e => e["type"]?.GetValue<string>() is "userMessage" or "assistantText" or "turnEnd")
+            .Select(e => e["type"]!.GetValue<string>() + ":" + (e["text"]?.GetValue<string>() ?? ""))
+            .ToArray();
+        Assert.Equal(
+            [
+                "userMessage:첫 번째 작업",
+                "assistantText:1번 답변",
+                "turnEnd:",
+                "userMessage:두 번째 작업",
+                "assistantText:2번 답변",
+                "turnEnd:",
+                "userMessage:세 번째 작업",
+                "assistantText:3번 답변",
+                "turnEnd:"
+            ],
+            timeline);
+        Assert.All(chat.SnapshotLog().Where(e => e["type"]?.GetValue<string>() == "userMessage"), e => Assert.Null(e["queued"]));
+    }
+
+    [Fact]
+    public void Interrupt_or_error_turn_clears_queued_messages_without_sending_them()
+    {
+        var dir = Path.Combine(_root, "queue-cancel");
+        var session = new RecordingChatSession();
+        var chat = NewChat(dir);
+        chat.SessionFactory = (_, _) => session;
+
+        var live = new List<JsonObject>();
+        chat.AttachView(json => live.Add(JsonNode.Parse(json)!.AsObject()));
+
+        chat.SendUserMessage("첫 번째");
+        chat.SendUserMessage("취소될 대기 메시지");
+
+        chat.Interrupt();
+        Assert.Equal(1, session.InterruptCount);
+        Assert.Contains(live, e => e["type"]?.GetValue<string>() == "queueClear");
+
+        session.Emit(new JsonObject { ["type"] = "turnEnd", ["isError"] = false });
+        Assert.Equal(["첫 번째"], session.SentMessages);
+        Assert.False(chat.IsTurnRunning);
+
+        // 오류로 끝난 턴도 대기 메시지를 자동으로 이어서 보내지 않고 비운다.
+        live.Clear();
+        chat.SendUserMessage("두 번째");
+        chat.SendUserMessage("오류 뒤 취소될 메시지");
+        session.Emit(new JsonObject { ["type"] = "turnEnd", ["isError"] = true });
+
+        Assert.Equal(["첫 번째", "두 번째"], session.SentMessages);
+        Assert.Contains(live, e => e["type"]?.GetValue<string>() == "queueClear");
+        Assert.False(chat.IsTurnRunning);
+    }
+
+    [Fact]
+    public void Restoring_legacy_queued_message_absorbed_in_same_turn_keeps_prompt_above_its_answer()
+    {
+        var dir = Path.Combine(_root, "legacy-same-turn");
+        ClaudeChatStore.Default.Save(dir, new ClaudeChatSnapshot(
+            "sess-legacy",
+            null,
+            [
+                new JsonObject { ["type"] = "userMessage", ["text"] = "문서 만들어줘" },
+                new JsonObject { ["type"] = "blockStart", ["id"] = "t0", ["kind"] = "thinking" },
+                new JsonObject { ["type"] = "userMessage", ["text"] = "옛날 문서 지워줘", ["queued"] = true },
+                new JsonObject { ["type"] = "assistantText", ["text"] = "문서를 만들었고 옛날 문서 삭제를 시도했어요." },
+                new JsonObject { ["type"] = "turnEnd", ["isError"] = false }
+            ]));
+
+        var loaded = ClaudeChatStore.Default.Load(dir);
+        var order = loaded.Events
+            .Where(e => e["type"]?.GetValue<string>() is "userMessage" or "assistantText" or "turnEnd")
+            .Select(e => e["type"]!.GetValue<string>() + ":" + (e["text"]?.GetValue<string>() ?? ""))
+            .ToArray();
+
+        Assert.Equal(
+            [
+                "userMessage:문서 만들어줘",
+                "userMessage:옛날 문서 지워줘",
+                "assistantText:문서를 만들었고 옛날 문서 삭제를 시도했어요.",
+                "turnEnd:"
+            ],
+            order);
+        Assert.All(loaded.Events.Where(e => e["type"]?.GetValue<string>() == "userMessage"), e => Assert.Null(e["queued"]));
+    }
+
+    [Fact]
+    public void Restoring_legacy_queued_message_run_in_separate_turn_places_it_before_the_next_answer()
+    {
+        var dir = Path.Combine(_root, "legacy-next-turn");
+        ClaudeChatStore.Default.Save(dir, new ClaudeChatSnapshot(
+            "sess-grok-legacy",
+            null,
+            [
+                new JsonObject { ["type"] = "userMessage", ["text"] = "1번 질문" },
+                new JsonObject { ["type"] = "userMessage", ["text"] = "2번 질문", ["queued"] = true },
+                new JsonObject { ["type"] = "assistantText", ["text"] = "1번 답변" },
+                new JsonObject { ["type"] = "turnEnd", ["isError"] = false },
+                new JsonObject { ["type"] = "assistantText", ["text"] = "2번 답변" },
+                new JsonObject { ["type"] = "turnEnd", ["isError"] = false }
+            ]));
+
+        var loaded = ClaudeChatStore.Default.Load(dir);
+        var order = loaded.Events
+            .Where(e => e["type"]?.GetValue<string>() is "userMessage" or "assistantText" or "turnEnd")
+            .Select(e => e["type"]!.GetValue<string>() + ":" + (e["text"]?.GetValue<string>() ?? ""))
+            .ToArray();
+
+        Assert.Equal(
+            [
+                "userMessage:1번 질문",
+                "assistantText:1번 답변",
+                "turnEnd:",
+                "userMessage:2번 질문",
+                "assistantText:2번 답변",
+                "turnEnd:"
+            ],
+            order);
+        Assert.All(loaded.Events.Where(e => e["type"]?.GetValue<string>() == "userMessage"), e => Assert.Null(e["queued"]));
+    }
 }

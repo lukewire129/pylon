@@ -30,6 +30,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     private string? _activeGuestId;
     private Action? _cancelActiveGuest;
     private readonly List<ChatGuestExchange> _pendingGuestExchanges = new();
+    private readonly Queue<QueuedUserMessage> _queuedMessages = new();
     private string? _sessionId;
     private string? _permissionMode;
     private string? _model;
@@ -158,6 +159,8 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         get { lock (_gate) { return _guestRunning; } }
     }
 
+    private sealed record QueuedUserMessage(string Id, string ShownText, string PromptText);
+
     public void SendUserMessage(string text) => SendUserMessage(text, displayText: null);
 
     public void SendUserMessage(string text, string? displayText)
@@ -170,30 +173,55 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
 
         MarkActive();
         var shown = string.IsNullOrWhiteSpace(displayText) ? trimmed : displayText.Trim();
-        string outgoing;
-        bool queued;
+        QueuedUserMessage? enqueued = null;
+        Action<string>[]? queueSinks = null;
+        string? outgoing = null;
         lock (_gate)
         {
-            queued = _turnRunning;   // 답변 중에 보낸 메시지는 지금 턴이 끝난 뒤에 처리된다
-            _turnRunning = true;
-            if (_pendingGuestExchanges.Count > 0)
+            if (_turnRunning)
             {
-                outgoing = ChatMentionPromptBuilder.PrependGuestBridge(trimmed, _pendingGuestExchanges);
-                _pendingGuestExchanges.Clear();
+                // 진행 중인 턴이 끝나기 전에 CLI로 바로 흘려보내면 Claude가 현재 턴에 흡수해 순서가 뒤집힌다.
+                // 턴이 끝날 때까지 뷰모델 대기열에 보관해 두었다가 차례로 한 건씩 보낸다.
+                enqueued = new QueuedUserMessage(Guid.NewGuid().ToString("N")[..8], shown, trimmed);
+                _queuedMessages.Enqueue(enqueued);
+                queueSinks = _sinks.ToArray();
             }
             else
             {
-                outgoing = trimmed;
+                _turnRunning = true;
+                outgoing = PrepareOutgoingPromptLocked(trimmed);
             }
         }
 
-        var userMessage = new JsonObject { ["type"] = "userMessage", ["text"] = shown };
-        if (queued)
+        if (enqueued is not null)
         {
-            userMessage["queued"] = true;
+            var queueJson = BuildQueueAddEvent(enqueued).ToJsonString();
+            foreach (var sink in queueSinks!)
+            {
+                sink(queueJson);
+            }
+
+            return;
         }
 
-        Publish(userMessage);
+        DispatchTurn(shown, outgoing!);
+    }
+
+    private string PrepareOutgoingPromptLocked(string promptText)
+    {
+        if (_pendingGuestExchanges.Count > 0)
+        {
+            var bridged = ChatMentionPromptBuilder.PrependGuestBridge(promptText, _pendingGuestExchanges);
+            _pendingGuestExchanges.Clear();
+            return bridged;
+        }
+
+        return promptText;
+    }
+
+    private void DispatchTurn(string shown, string outgoing)
+    {
+        Publish(new JsonObject { ["type"] = "userMessage", ["text"] = shown });
         Publish(new JsonObject { ["type"] = "busy", ["value"] = true, ["label"] = "응답 대기 중…" });
         if (OutgoingMessageHook is { } hook)
         {
@@ -210,6 +238,19 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
 
         GetOrCreateSession().SendUserMessage(outgoing);
     }
+
+    private static JsonObject BuildQueueAddEvent(QueuedUserMessage item) => new()
+    {
+        ["type"] = "queueAdd",
+        ["id"] = item.Id,
+        ["text"] = item.ShownText
+    };
+
+    private static JsonObject BuildQueueRemoveEvent(string id) => new()
+    {
+        ["type"] = "queueRemove",
+        ["id"] = id
+    };
 
     /// <summary>
     /// 이 Chat의 에이전트를 바꾼다. 기존 대화가 있으면 핸드오프 파일을 쓰고 화면을 비운 뒤 새 에이전트로 자동 전달한다.
@@ -272,6 +313,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
 
             _turnRunning = false;
             _guestRunning = false;
+            _queuedMessages.Clear();
             _pendingGuestExchanges.Clear();
             _runTranslator = new ChatRunStateTranslator(Agent, TabKey, null);
 
@@ -639,9 +681,22 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     public void Interrupt()
     {
         Action? cancelGuest;
+        bool clearedQueue;
+        Action<string>[] sinks;
         lock (_gate)
         {
             cancelGuest = _guestRunning ? _cancelActiveGuest : null;
+            clearedQueue = _queuedMessages.Count > 0;
+            _queuedMessages.Clear();
+            sinks = clearedQueue ? _sinks.ToArray() : [];
+        }
+
+        if (clearedQueue)
+        {
+            foreach (var sink in sinks)
+            {
+                sink("""{"type":"queueClear"}""");
+            }
         }
 
         if (cancelGuest is not null)
@@ -757,6 +812,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         lock (_gate)
         {
             cancelGuest = _guestRunning ? _cancelActiveGuest : null;
+            _queuedMessages.Clear();
             _pendingGuestExchanges.Clear();
         }
 
@@ -823,6 +879,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
                 {
                     _sessionId = sessionId;
                     _turnRunning = false;
+                    _queuedMessages.Clear();
                     _runTranslator.SetSessionId(sessionId);
                     endedFacts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
                 }
@@ -851,6 +908,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         {
             _sessionId = sessionId;
             _turnRunning = false;
+            _queuedMessages.Clear();
             _runTranslator.SetSessionId(sessionId);
             facts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
         }
@@ -871,7 +929,18 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         lock (_gate)
         {
             _sinks.Add(sink);
-            return _log.Select(e => e.ToJsonString()).ToList();
+            var replay = new List<string>(_log.Count + _queuedMessages.Count);
+            foreach (var evt in _log)
+            {
+                replay.Add(evt.ToJsonString());
+            }
+
+            foreach (var queued in _queuedMessages)
+            {
+                replay.Add(BuildQueueAddEvent(queued).ToJsonString());
+            }
+
+            return replay;
         }
     }
 
@@ -894,6 +963,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         {
             _turnRunning = false;
             _guestRunning = false;
+            _queuedMessages.Clear();
             facts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
         }
 
@@ -932,6 +1002,9 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         Action<string>[] sinks;
         var usageChanged = false;
         var clearBusyOnProcessEnd = false;
+        var clearQueueOnSink = false;
+        QueuedUserMessage? nextQueued = null;
+        string? nextOutgoing = null;
         AgentHookFacts? runFacts;
         lock (_gate)
         {
@@ -941,21 +1014,60 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
                 usageChanged = type == "turnEnd";
             }
 
-            if (type is "turnEnd" or "exited" or "error")
+            var isTurnExitProcessEnd = type == "processEnd" &&
+                string.Equals(evt["reason"]?.GetValue<string>(), "turnExit", StringComparison.Ordinal);
+
+            if (type == "turnEnd")
+            {
+                var isError = evt["isError"]?.GetValue<bool>() == true;
+                var isInterrupted = string.Equals(evt["subtype"]?.GetValue<string>(), "interrupted", StringComparison.OrdinalIgnoreCase);
+                if (!isError && !isInterrupted && _queuedMessages.Count > 0)
+                {
+                    nextQueued = _queuedMessages.Dequeue();
+                    nextOutgoing = PrepareOutgoingPromptLocked(nextQueued.PromptText);
+                    _turnRunning = true;
+                }
+                else
+                {
+                    _turnRunning = false;
+                    if (_queuedMessages.Count > 0)
+                    {
+                        _queuedMessages.Clear();
+                        clearQueueOnSink = true;
+                    }
+                }
+            }
+            else if (type is "exited" or "error")
             {
                 _turnRunning = false;
+                if (_queuedMessages.Count > 0)
+                {
+                    _queuedMessages.Clear();
+                    clearQueueOnSink = true;
+                }
             }
-            else if (type == "processEnd")
+            else if (type == "processEnd" && !isTurnExitProcessEnd)
             {
                 clearBusyOnProcessEnd = _turnRunning;
                 _turnRunning = false;
+                if (_queuedMessages.Count > 0)
+                {
+                    _queuedMessages.Clear();
+                    clearQueueOnSink = true;
+                }
             }
             else if (type == "session" && evt["sessionId"]?.GetValue<string>() is { Length: > 0 } sid)
             {
                 _sessionId = sid;
             }
 
-            runFacts = _runTranslator.TranslateEvent(evt, DateTimeOffset.UtcNow);
+            runFacts = isTurnExitProcessEnd ? null : _runTranslator.TranslateEvent(evt, DateTimeOffset.UtcNow);
+            if (nextQueued is not null)
+            {
+                // 바로 다음 대기 턴을 이어서 실행하므로 중간에 완료/검토 상태가 깜빡이지 않게 억제한다.
+                runFacts = null;
+            }
+
             AppendToLog(evt);
             sinks = _sinks.ToArray();
         }
@@ -966,6 +1078,11 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             if (clearBusyOnProcessEnd)
             {
                 sink("""{"type":"busy","value":false}""");
+            }
+
+            if (clearQueueOnSink)
+            {
+                sink("""{"type":"queueClear"}""");
             }
         }
 
@@ -982,6 +1099,23 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         if (type is "userMessage" or "turnEnd" or "exited" or "error" or "session" or "guestEnd" or "chatForwarded" or "handoffBanner")
         {
             SaveSoon();
+        }
+
+        if (nextQueued is not null)
+        {
+            var removeJson = BuildQueueRemoveEvent(nextQueued.Id).ToJsonString();
+            Action<string>[] currentSinks;
+            lock (_gate)
+            {
+                currentSinks = _sinks.ToArray();
+            }
+
+            foreach (var sink in currentSinks)
+            {
+                sink(removeJson);
+            }
+
+            DispatchTurn(nextQueued.ShownText, nextOutgoing!);
         }
     }
 

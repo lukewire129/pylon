@@ -20,6 +20,7 @@ public partial class AgentChatTabView : UserControl
 {
     private const string VirtualHostName = "chat.pylon.local";
 
+    private readonly WebView2CornerClipper _cornerClipper;
     private AgentChatTabViewModel? _boundVm;
     private bool _isInitializing;
     private bool _isInitialized;
@@ -32,6 +33,7 @@ public partial class AgentChatTabView : UserControl
     {
         InitializeComponent();
         ChatWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
+        _cornerClipper = new WebView2CornerClipper(ChatWebView);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         IsVisibleChanged += OnIsVisibleChanged;
@@ -173,6 +175,7 @@ public partial class AgentChatTabView : UserControl
     {
         _isDisposed = true;
         _isPageReady = false;
+        _cornerClipper.Dispose();
         DetachSink();
         if (App.ThemeService is not null)
         {

@@ -163,6 +163,44 @@ public sealed class ChatRunStatusTests : IDisposable
     }
 
     [Fact]
+    public void Queued_turn_stays_running_across_turnEnd_and_grok_turnExit_processEnd()
+    {
+        var fake = new FakeChatSession();
+        var vm = new AgentChatTabViewModel("agentchat:grok:queued", "Chat", @"C:\work\demo", agent: AgentType.Grok)
+        {
+            SessionFactory = (_, _) => fake
+        };
+
+        var statuses = new List<WorktreeRunStatus>();
+        var wt = CreateWorktree();
+        vm.RunEvent += (_, facts) =>
+        {
+            wt = AgentRunRules.Apply(wt, facts);
+            statuses.Add(wt.RunStatus);
+        };
+
+        vm.SendUserMessage("1번");
+        vm.SendUserMessage("2번");
+        Assert.Equal(WorktreeRunStatus.Running, wt.RunStatus);
+
+        // 1번 턴이 끝나자마자 2번 턴이 이어지므로 중간에 Completed 가 깜빡이지 않는다.
+        fake.Emit(new JsonObject { ["type"] = "turnEnd", ["isError"] = false });
+        Assert.True(vm.IsTurnRunning);
+        Assert.Equal(WorktreeRunStatus.Running, wt.RunStatus);
+        Assert.DoesNotContain(WorktreeRunStatus.Completed, statuses);
+
+        // 직후 1번 프로세스가 정상 종료(reason: turnExit)해도 이미 시작된 2번 턴 상태를 끄면 안 된다.
+        fake.Emit(new JsonObject { ["type"] = "processEnd", ["reason"] = "turnExit" });
+        Assert.True(vm.IsTurnRunning);
+        Assert.Equal(WorktreeRunStatus.Running, wt.RunStatus);
+
+        fake.Emit(new JsonObject { ["type"] = "turnEnd", ["isError"] = false });
+        Assert.False(vm.IsTurnRunning);
+        Assert.Equal(WorktreeRunStatus.Completed, wt.RunStatus);
+        Assert.True(wt.RunNeedsReview);
+    }
+
+    [Fact]
     public void ProcessEnd_while_turn_running_clears_busy_indicator_and_ends_run()
     {
         var fake = new FakeChatSession();
