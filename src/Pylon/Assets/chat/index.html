@@ -130,7 +130,28 @@
   #status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.1s infinite; }
   #status.hidden > * { visibility: hidden; }
 
-  footer { padding: 4px 0 16px; }
+  footer { position: relative; padding: 4px 0 16px; }
+  button.scroll-bottom {
+    position: absolute; left: 50%; bottom: calc(100% + 8px);
+    transform: translate(-50%, 0);
+    width: 34px; height: 34px; padding: 0; border-radius: 999px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--border);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .28);
+    z-index: 4;
+    opacity: 1;
+    transition: opacity .15s ease, transform .15s ease, border-color .12s, background .12s, color .12s;
+  }
+  html[data-theme="light"] button.scroll-bottom { box-shadow: 0 4px 12px rgba(15, 23, 42, .12); }
+  button.scroll-bottom:hover { background: var(--surface2); border-color: var(--accent); color: var(--accent); }
+  button.scroll-bottom:active { transform: translate(-50%, 1px) scale(.96); }
+  button.scroll-bottom.hidden { opacity: 0; pointer-events: none; transform: translate(-50%, 6px); }
+  button.scroll-bottom .unread-dot {
+    position: absolute; top: 4px; right: 4px; width: 7px; height: 7px;
+    border-radius: 50%; background: var(--accent); display: none;
+  }
+  button.scroll-bottom.unread .unread-dot { display: block; }
   .composer { display: flex; gap: 8px; align-items: flex-end; background: var(--surface);
               border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; }
   .composer:focus-within { border-color: var(--accent); }
@@ -283,7 +304,14 @@
     <div class="col" id="msgs"><div class="empty" id="empty">무엇을 도와드릴까요?</div></div>
     <div class="col" id="queue"></div>
   </div>
-  <footer><div class="col">
+  <footer>
+    <button id="scrollBottom" class="scroll-bottom hidden" type="button" title="맨 아래로 이동" aria-label="맨 아래로 이동">
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <path d="M8 3v9.5M3.75 8.75 8 13l4.25-4.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="unread-dot" aria-hidden="true"></span>
+    </button>
+    <div class="col">
     <div id="status" class="hidden"><span class="dot"></span><span id="statusText">응답 대기 중…</span></div>
     <div class="composer-wrap">
       <div id="mentionChips" class="mchips hidden"></div>
@@ -445,7 +473,9 @@
     msgs.innerHTML = '<div class="empty" id="empty">무엇을 도와드릴까요?</div>';
     $('queue').innerHTML = '';
     blocks = {}; tools = {}; perms = {}; guests = {}; lastRow = null;
+    hasUnreadBelow = false;
     setBusy(false);
+    updateScrollBottom();
   }
 
   // 답변 중에 보낸 메시지: 응답이 이어서 그려지는 자리를 흩뜨리지 않게 맨 아래 대기열에 따로 둔다.
@@ -474,6 +504,18 @@
     for (var id in perms) { if (perms[id] && !perms[id].classList.contains('decided') && perms[id].isConnected) list.push(perms[id]); }
     return list;
   }
+  function settlePerm(box, label) {
+    if (!box || box.classList.contains('decided')) return;
+    box.innerHTML = '';
+    box.classList.add('decided');
+    box.appendChild(el('div', 'done', label));
+  }
+  function clearPendingPerms(label) {
+    var list = pendingPerms();
+    if (!list.length) return;
+    list.forEach(function (box) { settlePerm(box, label || '처리되었습니다'); });
+    updatePendingPerms();
+  }
   function updatePendingPerms() {
     var n = pendingPerms().length;
     $('status').classList.toggle('perm-wait', n > 0);
@@ -481,6 +523,7 @@
     else if (busy) setBusy(true, '응답 중…');
   }
   $('status').addEventListener('click', function () {
+    if (!$('status').classList.contains('perm-wait')) return;
     var first = pendingPerms()[0];
     if (first && first.scrollIntoView) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
   });
@@ -504,10 +547,38 @@
   }
   function refreshInfo() { post({ type: 'sessionInfo' }); }
 
+  var scrollBottomBtn = $('scrollBottom');
+  var hasUnreadBelow = false;
+
+  function distFromBottom() {
+    return log.scrollHeight - log.scrollTop - log.clientHeight;
+  }
+
+  function updateScrollBottom() {
+    var away = distFromBottom() > 100;
+    if (!away) hasUnreadBelow = false;
+    scrollBottomBtn.classList.toggle('hidden', !away);
+    scrollBottomBtn.classList.toggle('unread', away && hasUnreadBelow);
+  }
+
+  log.addEventListener('scroll', updateScrollBottom, { passive: true });
+  window.addEventListener('resize', updateScrollBottom);
+  scrollBottomBtn.addEventListener('click', function () {
+    hasUnreadBelow = false;
+    scrollBottomBtn.classList.remove('unread');
+    log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
+  });
+
   function stickBottom(fn) {
-    var near = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+    var near = distFromBottom() < 80;
     fn();
-    if (near) log.scrollTop = log.scrollHeight;
+    if (near) {
+      log.scrollTop = log.scrollHeight;
+      hasUnreadBelow = false;
+    } else if (distFromBottom() > 100) {
+      hasUnreadBelow = true;
+    }
+    updateScrollBottom();
   }
 
   function clearEmpty() { var e = $('empty'); if (e) e.remove(); }
@@ -572,7 +643,7 @@
     inPre.style.display = outPre.style.display = 'none';
     body.append(inLabel, inPre, outLabel, outPre, kids);
     card.append(head, body);
-    head.addEventListener('click', function () { card.classList.toggle('open'); });
+    head.addEventListener('click', function () { card.classList.toggle('open'); updateScrollBottom(); });
     containerFor(parent).appendChild(card);
     var t = { card: card, name: nm, sum: sum, state: state, inLabel: inLabel, inPre: inPre,
               outLabel: outLabel, outPre: outPre, kids: kids, body: body };
@@ -732,7 +803,10 @@
       info.effort = m.effort || info.effort;
       renderInfo();
     },
-    busy: function (m) { setBusy(!!m.value, m.label); },
+    busy: function (m) {
+      if (!m.value) clearPendingPerms('요청이 종료되었습니다');
+      setBusy(!!m.value, m.label);
+    },
     slashCatalog: function (m) { slash.catalog = m; slash.loading = false; if (slash.open) updateSlash(); renderModels(); },
     mcpStatus: function (m) { renderMcp(m.servers || []); },
     model: function (m) { currentModel = m.value || 'default'; info.model = m.resolved || null; renderInfo(); refreshInfo(); },
@@ -812,6 +886,7 @@
         if (t) showInput(t, m.input);
         var isPlan = m.tool === 'ExitPlanMode';
         var box = el('div', t ? 'perm' : 'perm standalone-perm');
+        if (isPlan) box.setAttribute('data-plan', '1');
         if (isPlan && m.input && m.input.plan) {
           var plan = el('div', 'text plan folded');
           plan.innerHTML = render(String(m.input.plan));
@@ -829,9 +904,7 @@
         var btns = el('div', 'btns');
         function decide(allow, remember, label) {
           return function () {
-            box.innerHTML = '';
-            box.classList.add('decided');
-            box.appendChild(el('div', 'done', label));
+            settlePerm(box, label);
             post({ type: 'permission', requestId: m.requestId, allow: allow, remember: remember });
             updatePendingPerms();
           };
@@ -850,14 +923,25 @@
         updatePendingPerms();
       });
     },
+    permissionDecided: function (m) {
+      var box = perms[m.requestId];
+      if (!box) return;
+      var isPlan = box.getAttribute('data-plan') === '1';
+      var label = isPlan
+        ? (m.allow ? '계획을 승인했습니다' : '계획을 승인하지 않았습니다')
+        : (m.allow ? (m.remember ? '이 세션 동안 허용했습니다' : '허용했습니다') : '거부했습니다');
+      settlePerm(box, label);
+      updatePendingPerms();
+    },
     permissionCancel: function (m) {
       var box = perms[m.requestId];
-      if (box) { box.innerHTML = ''; box.classList.add('decided'); box.appendChild(el('div', 'done', '요청이 취소되었습니다')); }
+      if (box) settlePerm(box, '요청이 취소되었습니다');
       updatePendingPerms();
     },
 
     turnEnd: function (m) {
       stickBottom(function () {
+        clearPendingPerms('처리되었습니다');
         setBusy(false);
         lastRow = null;
         if (m.isError && m.text) { var s = assistantStack(); s.appendChild(el('div', 'text err', m.text)); }
@@ -871,12 +955,13 @@
     },
 
     error: function (m) {
-      stickBottom(function () { setBusy(false); assistantStack().appendChild(el('div', 'notice err', m.message)); lastRow = null; flushQueue(); });
+      stickBottom(function () { clearPendingPerms('요청이 종료되었습니다'); setBusy(false); assistantStack().appendChild(el('div', 'notice err', m.message)); lastRow = null; flushQueue(); });
     },
     exited: function (m) {
       stickBottom(function () {
         flushQueue();
         var wasBusy = busy;
+        clearPendingPerms('요청이 종료되었습니다');
         setBusy(false);
         if (wasBusy || m.code) {
           var msg = agent.key + ' 프로세스가 종료되었습니다 (코드 ' + m.code + '). 다음 메시지를 보내면 같은 대화를 이어갑니다.';

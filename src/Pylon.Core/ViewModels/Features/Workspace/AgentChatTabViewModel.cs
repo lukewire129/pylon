@@ -624,16 +624,34 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     public void RespondPermission(string requestId, bool allow, bool remember)
     {
         _session?.RespondPermission(requestId, allow, remember);
+        var decided = new JsonObject
+        {
+            ["type"] = "permissionDecided",
+            ["requestId"] = requestId,
+            ["allow"] = allow,
+            ["remember"] = remember
+        };
+        var json = decided.ToJsonString();
         AgentHookFacts? facts;
+        Action<string>[] sinks;
         lock (_gate)
         {
             facts = _runTranslator.OnPermissionResponded(requestId, DateTimeOffset.UtcNow);
+            AppendToLog(decided);
+            sinks = _sinks.ToArray();
+        }
+
+        foreach (var sink in sinks)
+        {
+            sink(json);
         }
 
         if (facts is not null)
         {
             RunEvent?.Invoke(this, facts);
         }
+
+        SaveSoon();
     }
 
     public void Interrupt()

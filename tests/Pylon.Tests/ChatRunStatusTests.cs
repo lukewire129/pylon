@@ -139,6 +139,42 @@ public sealed class ChatRunStatusTests : IDisposable
     }
 
     [Fact]
+    public void Permission_response_is_recorded_in_log_so_replay_restores_decided_state()
+    {
+        var fake = new FakeChatSession();
+        var vm = new AgentChatTabViewModel("agentchat:claude:perm-replay", "Chat", @"C:\work\demo", agent: AgentType.Claude)
+        {
+            SessionFactory = (_, _) => fake
+        };
+
+        var live = new List<string>();
+        vm.AttachView(live.Add);
+
+        vm.SendUserMessage("테스트 실행해줘");
+        fake.Emit(new JsonObject
+        {
+            ["type"] = "permission",
+            ["requestId"] = "req-42",
+            ["tool"] = "Bash",
+            ["description"] = "dotnet test"
+        });
+
+        vm.RespondPermission("req-42", allow: true, remember: true);
+
+        Assert.Contains(live, m => m.Contains("\"type\":\"permissionDecided\"", StringComparison.Ordinal) &&
+                                   m.Contains("\"requestId\":\"req-42\"", StringComparison.Ordinal));
+
+        var replayed = vm.AttachView(_ => { })
+            .Select(json => JsonNode.Parse(json)!.AsObject())
+            .ToList();
+
+        var decided = Assert.Single(replayed, e => e["type"]?.GetValue<string>() == "permissionDecided");
+        Assert.Equal("req-42", decided["requestId"]?.GetValue<string>());
+        Assert.True(decided["allow"]?.GetValue<bool>());
+        Assert.True(decided["remember"]?.GetValue<bool>());
+    }
+
+    [Fact]
     public void Grok_post_turn_processEnd_does_not_clear_completed_review_dot()
     {
         var fake = new FakeChatSession();
