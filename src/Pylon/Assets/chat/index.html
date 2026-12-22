@@ -514,6 +514,10 @@
   function reset() {
     msgs.innerHTML = '<div class="empty" id="empty">무엇을 도와드릴까요?</div>';
     $('queue').innerHTML = '';
+    // 예전 화면은 시스템 안내를 #msgs 밖(#log 끝)에 붙여 두었다. 다시 그릴 때 그 잔여 줄도 지운다.
+    Array.prototype.slice.call(log.children).forEach(function (child) {
+      if (child !== msgs && child.id !== 'queue') child.remove();
+    });
     blocks = {}; tools = {}; perms = {}; guests = {}; lastRow = null;
     hasUnreadBelow = false;
     setBusy(false);
@@ -877,9 +881,10 @@
     systemNotice: function (m) {
       if (!m.text) return;
       stickBottom(function () {
+        clearEmpty();
         var row = el('div', 'row system');
         row.appendChild(el('span', '', m.text));
-        $('log').appendChild(row);
+        msgs.appendChild(row);
         lastRow = null;
       });
     },
