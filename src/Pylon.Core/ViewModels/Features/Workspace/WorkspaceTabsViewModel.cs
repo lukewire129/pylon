@@ -396,6 +396,23 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                string.Equals(tab.AreaWorktreeId, ActiveWorktreeId, StringComparison.OrdinalIgnoreCase);
     }
 
+    private bool MatchesArea(WorkspaceTabViewModel tab, string? projectId, string? worktreeId)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            return false;
+        }
+
+        if (tab.Kind is WorkspaceTabKind.WorkGraph or WorkspaceTabKind.GroupChat)
+        {
+            return false;
+        }
+
+        return !string.IsNullOrWhiteSpace(tab.ProjectId) &&
+               string.Equals(tab.ProjectId, projectId, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(tab.AreaWorktreeId, worktreeId, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// Show one area: a project root (<paramref name="worktreeId"/> null) or one of its worktrees.
     /// </summary>
@@ -409,7 +426,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return;
         }
 
-        if (ActiveAreaKey is { } previousArea && ActiveTab is not null)
+        var previousProjectId = ActiveProjectId;
+        var previousWorktreeId = ActiveWorktreeId;
+        var previousArea = ActiveAreaKey;
+
+        if (previousArea is not null && ActiveTab is not null)
         {
             _lastActiveTabByProject[previousArea] = ActiveTab;
         }
@@ -418,6 +439,63 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         ActiveWorktreeId = normalizedWt;
         RebuildVisibleTabStrips();
         ProjectScopeChanged?.Invoke(this, (ActiveProjectId, ActiveWorktreeId));
+
+        if (!string.IsNullOrWhiteSpace(previousProjectId))
+        {
+            CleanupIdleAutoOpenedTerminalsInArea(previousProjectId, previousWorktreeId);
+        }
+    }
+
+    private void CleanupIdleAutoOpenedTerminalsInArea(string projectId, string? worktreeId)
+    {
+        var candidates = Tabs
+            .OfType<TerminalTabViewModel>()
+            .Where(t => MatchesArea(t, projectId, worktreeId) && t.CanAutoCloseOnScopeLeave())
+            .ToList();
+
+        foreach (var tab in candidates)
+        {
+            if (!tab.UsesDaemonSession)
+            {
+                CloseTab(tab);
+                continue;
+            }
+
+            var pipeName = tab.DaemonPipeName ?? TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+            _ = Task.Run(async () =>
+            {
+                var sessions = await PylonTerminalDaemonClient.TryListSessionsAsync(pipeName: pipeName, timeoutMs: 400)
+                    .ConfigureAwait(false);
+                if (sessions is null)
+                {
+                    // Daemon unreachable or timed out: keep running sessions alive rather than risking active work.
+                    if (tab.IsSessionRunning)
+                    {
+                        return;
+                    }
+                }
+                else
+                {
+                    var info = sessions.FirstOrDefault(s =>
+                        string.Equals(s.SessionKey, tab.TabKey, StringComparison.OrdinalIgnoreCase));
+                    if (info is not null &&
+                        (info.ClientCount > 1 ||
+                         !string.IsNullOrWhiteSpace(info.ActiveAgent) ||
+                         info.HasActiveChildProcess))
+                    {
+                        return;
+                    }
+                }
+
+                _dispatcher.Invoke(() =>
+                {
+                    if (Tabs.Contains(tab) && !MatchesActiveProject(tab) && tab.CanAutoCloseOnScopeLeave())
+                    {
+                        CloseTab(tab);
+                    }
+                });
+            });
+        }
     }
 
     private void RebuildVisibleTabStrips()
@@ -1002,7 +1080,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         string? sessionId,
         BotModel? bot,
         IReadOnlyList<ProjectModel> registeredProjects,
-        string fallbackWorkingDirectory)
+        string fallbackWorkingDirectory,
+        bool autoOpened = false)
     {
         var key = TerminalSessionKey.ForWorktree(worktree.Id);
 
@@ -1010,6 +1089,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         // show it instead of resuming the same conversation in a second process.
         if ((FindTab<TerminalTabViewModel>(key) ?? FindTerminalForDirectory(worktree.Path)) is { } existing)
         {
+            if (!autoOpened)
+            {
+                existing.MarkExplicitlyOpened();
+            }
+
             FocusExistingOrRestoreVisible(existing);
             return existing;
         }
@@ -1069,7 +1153,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             persistGlobalSession: false,
             overrideLaunchCommand: launchCommand,
             overrideAgentBadge: launchCommand is null ? null : agentBadge,
-            initialSessionId: sessionId);
+            initialSessionId: sessionId,
+            isAutoOpened: autoOpened && launchCommand is null);
 
         tab.ProjectId = worktree.ProjectId;
         tab.SessionTitleChanged += (_, newTitle) =>
@@ -1101,7 +1186,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         string label,
         string? startupCommand = null,
         string? initialSessionId = null,
-        string? projectId = null)
+        string? projectId = null,
+        bool autoOpened = false)
     {
         var normalized = WorkspacePath.Normalize(workingDirectory);
         var key = TerminalSessionKey.ForFolder(normalized);
@@ -1109,6 +1195,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         var sameFolder = string.IsNullOrWhiteSpace(startupCommand) ? null : FindTerminalForDirectory(normalized);
         if ((FindTab<TerminalTabViewModel>(key) ?? sameFolder) is { } existing)
         {
+            if (!autoOpened)
+            {
+                existing.MarkExplicitlyOpened();
+            }
+
             if (string.IsNullOrWhiteSpace(existing.ProjectId) && !string.IsNullOrWhiteSpace(projectId))
             {
                 existing.ProjectId = projectId;
@@ -1144,7 +1235,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             bot: null,
             label: label,
             overrideLaunchCommand: startupCommand,
-            initialSessionId: initialSessionId);
+            initialSessionId: initialSessionId,
+            isAutoOpened: autoOpened && string.IsNullOrWhiteSpace(startupCommand));
 
         tab.ProjectId = projectId ?? ActiveProjectId;
         tab.SplitPaneChanged += (_, _) => TabsChanged?.Invoke(this, EventArgs.Empty);
@@ -2186,6 +2278,8 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return;
         }
 
+        var wasInActiveArea = MatchesActiveProject(tab);
+
         if (tab is TerminalTabViewModel closingTerm)
         {
             UnwireTerminalNavigation(closingTerm);
@@ -2226,7 +2320,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSplitTab));
         TabsChanged?.Invoke(this, EventArgs.Empty);
 
-        if (ActiveTab is TerminalTabViewModel remainingTerm)
+        if (wasInActiveArea && ActiveTab is TerminalTabViewModel remainingTerm)
         {
             (remainingTerm.FocusedPane ?? remainingTerm).RequestTerminalFocus();
         }

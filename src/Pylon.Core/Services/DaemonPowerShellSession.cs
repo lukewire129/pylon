@@ -46,12 +46,24 @@ public static class PylonTerminalDaemonClient
         int timeoutMs = 1000,
         CancellationToken cancellationToken = default)
     {
+        return await TryListSessionsAsync(pipeName, timeoutMs, cancellationToken).ConfigureAwait(false)
+            ?? Array.Empty<DaemonSessionInfo>();
+    }
+
+    /// <summary>
+    /// Returns the daemon's session list, or <see langword="null"/> when the daemon is unreachable or timed out.
+    /// </summary>
+    public static async Task<IReadOnlyList<DaemonSessionInfo>?> TryListSessionsAsync(
+        string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 1000,
+        CancellationToken cancellationToken = default)
+    {
         var resp = await SendOneShotAsync(pipeName, new DaemonClientMessage("list"), timeoutMs, cancellationToken)
             .ConfigureAwait(false);
 
         if (resp?.Sessions is null)
         {
-            return Array.Empty<DaemonSessionInfo>();
+            return null;
         }
 
         return resp.Sessions;
@@ -462,6 +474,7 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
     public event EventHandler<int>? Exited;
 
     public bool IsRunning => _fallbackSession is not null ? _fallbackSession.IsRunning : _isRunning;
+    public bool HasActiveChildProcess => _fallbackSession?.HasActiveChildProcess ?? false;
     public string ShellDisplayName { get; private set; } = "PowerShell";
     public bool WasReattached { get; private set; }
     public string? InitialActiveAgent { get; private set; }

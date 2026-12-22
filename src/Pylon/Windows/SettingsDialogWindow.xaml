@@ -554,7 +554,7 @@
                                                FontSize="{StaticResource FontSizeBody}"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock Text="화면이 닫혀 연결된 클라이언트가 없는 유휴 세션을 자동 종료할 시간입니다. 빈 데몬은 항상 3분 뒤 종료됩니다."
+                                    <TextBlock Text="화면이 닫혀 연결된 클라이언트가 없는 유휴 세션을 자동 종료할 시간입니다. 빈 데몬은 항상 30초 뒤 종료됩니다."
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                TextWrapping="Wrap"

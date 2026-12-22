@@ -9,6 +9,7 @@ internal sealed class FakePowerShellSession : IPowerShellSession
     public PowerShellSessionOptions Options { get; }
     public bool IsDisposed { get; private set; }
     public bool IsRunning { get; private set; }
+    public bool HasActiveChildProcess { get; set; }
     public string ShellDisplayName => "pwsh-fake";
     public bool WasReattached { get; init; }
 

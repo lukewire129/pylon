@@ -43,6 +43,10 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     private bool _closed;
 
     public bool IsAgentTerminal => _bot is not null || !string.IsNullOrWhiteSpace(_agentBadgeOverride);
+    public bool IsAutoOpened { get; private set; }
+    public bool IsClosed => _closed;
+    public bool UsesDaemonSession => _session is DaemonPowerShellSession;
+    public string? DaemonPipeName => (_session as DaemonPowerShellSession)?.PipeName;
     public string? BotId => _bot?.Id;
     public string? BotName => _bot?.Name;
     public string? AgentBadge => _bot?.AgentBadge ?? _agentBadgeOverride;
@@ -176,7 +180,8 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         string? initialSessionId = null,
         bool isSplitChild = false,
         TerminalTabViewModel? parentPane = null,
-        TerminalTabViewModel? rootTab = null)
+        TerminalTabViewModel? rootTab = null,
+        bool isAutoOpened = false)
         : base(
             tabKey,
             bot is not null || !string.IsNullOrWhiteSpace(overrideAgentBadge)
@@ -193,6 +198,7 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
         _environmentVariables = environmentVariables;
         _dispatcher = dispatcher;
         _bot = bot;
+        IsAutoOpened = isAutoOpened && !isSplitChild;
         _agentBadgeOverride = string.IsNullOrWhiteSpace(overrideAgentBadge) ? null : overrideAgentBadge.Trim();
         _botSessionStore = botSessionStore;
         _persistGlobalSession = persistGlobalSession;
@@ -267,6 +273,53 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
     public bool HasActiveOrDaemonAgent =>
         ActiveAgentType.HasValue ||
         (_session is DaemonPowerShellSession { InitialActiveAgent: { Length: > 0 } });
+
+    public bool IsInAlternateScreen
+    {
+        get
+        {
+            lock (_screenSync)
+            {
+                return _screen.IsAlternateScreen;
+            }
+        }
+    }
+
+    public bool HasPendingTypedInput => _presence.HasPendingTypedInput;
+    public bool HasActiveChildProcess => _session.HasActiveChildProcess;
+
+    public void MarkExplicitlyOpened() => IsAutoOpened = false;
+
+    /// <summary>
+    /// True when this terminal was auto-opened on workspace switch and is currently idle
+    /// (single pane, no active agent, no alternate-screen TUI, no unsubmitted prompt text,
+    /// and no local child process). Daemon-backed tabs must additionally confirm child-process
+    /// and multi-client state with the daemon before closing.
+    /// </summary>
+    public bool CanAutoCloseOnScopeLeave()
+    {
+        if (_closed || !IsAutoOpened || IsSplitChild || HasSplitPane || IsInMultiPaneTab)
+        {
+            return false;
+        }
+
+        if (IsAgentTerminal || !string.IsNullOrWhiteSpace(AgentLaunchCommand))
+        {
+            return false;
+        }
+
+        if (HasActiveOrDaemonAgent || HasActiveAgentInAnyPane())
+        {
+            return false;
+        }
+
+        if (IsInAlternateScreen || HasPendingTypedInput || HasActiveChildProcess)
+        {
+            return false;
+        }
+
+        return true;
+    }
 
     public string AttachRendererAndTakeInitialOutput() =>
         AttachRendererAndTakeInitialOutputWithState().Output;

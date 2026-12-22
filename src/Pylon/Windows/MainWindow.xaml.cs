@@ -1491,6 +1491,11 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        if (tab is TerminalTabViewModel poppedTerminal)
+        {
+            poppedTerminal.MarkExplicitlyOpened();
+        }
+
         TerminalTabViewModel? detachedTermParent = null;
         DocumentWorkspaceTabViewModel? detachedDocParent = null;
         WorkspaceSplitOrientation detachedPaneOrientation = WorkspaceSplitOrientation.Horizontal;

@@ -1761,6 +1761,129 @@ public sealed class PylonTerminalDaemonTests
         }
     }
 
+    [Fact]
+    public async Task DaemonServer_PingAndListPolling_DoNotPreventEmptyIdleShutdown()
+    {
+        var pipeName = UniquePipe("poll-idle-exit");
+        var factory = new FakeDaemonInnerSessionFactory();
+
+        using var server = new PylonTerminalDaemonServer(
+            factory,
+            pipeName,
+            idleShutdownDelay: TimeSpan.FromMilliseconds(350));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        // Repeated read-only ping/list polls (like MainShellViewModel's 3s status polling) must not reset the timer.
+        var pollTask = Task.Run(async () =>
+        {
+            while (!serverTask.IsCompleted && !cts.IsCancellationRequested)
+            {
+                _ = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName, timeoutMs: 200);
+                _ = await PylonTerminalDaemonClient.PingAsync(pipeName, timeoutMs: 200);
+                await Task.Delay(75);
+            }
+        });
+
+        var ran = await serverTask.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(ran);
+        await pollTask.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task DaemonBackedSwitchAway_ClosesIdleAutoOpenedTerminal_KeepsChildProcess_AndAutoExitsEmptyDaemon()
+    {
+        var root = Directory.CreateTempSubdirectory("pylon-daemon-autoclose-");
+        var idleDir = Directory.CreateDirectory(Path.Combine(root.FullName, "IdleRepo")).FullName;
+        var busyDir = Directory.CreateDirectory(Path.Combine(root.FullName, "BusyRepo")).FullName;
+        var scratchDir = Directory.CreateDirectory(Path.Combine(root.FullName, "ChatRepo")).FullName;
+        var statePath = Path.Combine(root.FullName, "state.json");
+        var pipeName = UniquePipe("daemon-autoclose");
+        var innerFactory = new FakeDaemonInnerSessionFactory();
+
+        var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+        var git = new FakeGitService();
+        var dispatcher = new ImmediateDispatcher();
+        var api = new DummyLocalApiInfo();
+        var state = new WorkspaceStateService(git, seedData: null, appStateStore: new JsonAppStateStore(statePath));
+        var idleProj = await state.RegisterLocalProjectAsync(idleDir, activeWorkId: null);
+        var busyProj = await state.RegisterLocalProjectAsync(busyDir, activeWorkId: null);
+        var chatProj = await state.RegisterLocalProjectAsync(scratchDir, activeWorkId: null);
+        var shell = new Pylon.Core.ViewModels.Shell.MainShellViewModel(
+            state, api, dispatcher,
+            new Pylon.Core.ViewModels.Features.Sidebar.LeftSidebarViewModel(state, new DummyFolderPicker()),
+            new WorkspaceTabsViewModel(daemonFactory, dispatcher, new MarkdownRenderService(), api),
+            new Pylon.Core.ViewModels.Features.Inspector.RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()),
+            gitService: git);
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+        using var server = new PylonTerminalDaemonServer(
+            innerFactory,
+            pipeName,
+            idleShutdownDelay: TimeSpan.FromMilliseconds(600));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var serverTask = server.RunAsync(cts.Token);
+        await WaitForDaemonReadyAsync(pipeName);
+
+        try
+        {
+            // Click IdleRepo -> auto-opens plain terminal in daemon.
+            shell.Sidebar.SelectProjectCommand.Execute(idleProj);
+            await WaitUntilAsync(() => Task.FromResult(shell.Workspace.ActiveTab is TerminalTabViewModel));
+            var idleTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            await WaitUntilAsync(async () => (await PylonTerminalDaemonClient.ListSessionsAsync(pipeName)).Count == 1);
+
+            // Switch to BusyRepo -> IdleRepo's idle terminal is closed and killed in daemon.
+            shell.Sidebar.SelectProjectCommand.Execute(busyProj);
+            await WaitUntilAsync(() => Task.FromResult(shell.Workspace.ActiveTab is TerminalTabViewModel t && !ReferenceEquals(t, idleTab)));
+            var busyTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            await WaitUntilAsync(async () =>
+            {
+                var list = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+                return list.Count == 1 && list[0].SessionKey == busyTab.TabKey;
+            });
+            Assert.DoesNotContain(idleTab, shell.Workspace.Tabs);
+
+            // Simulate a persistent child process (e.g. dev server) running inside BusyRepo's shell.
+            var busyInner = innerFactory.CreatedSessions.First(s => s.Options.SessionKey == busyTab.TabKey);
+            busyInner.HasActiveChildProcess = true;
+
+            // Switch to ChatRepo in Chat mode -> BusyRepo's terminal MUST stay alive because of the child process.
+            shell.IsCliInstalled = _ => true;
+            shell.PickWorkspaceAgent = _ => "claude";
+            shell.SetAgentOpenMode(Pylon.Core.ViewModels.Shell.MainShellViewModel.AgentOpenModeChat);
+            shell.Sidebar.SelectProjectCommand.Execute(chatProj);
+            await Task.Delay(200);
+            Assert.Contains(busyTab, shell.Workspace.Tabs);
+            var sessionsWhileBusy = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            var keptSession = Assert.Single(sessionsWhileBusy);
+            Assert.Equal(busyTab.TabKey, keptSession.SessionKey);
+            Assert.True(keptSession.HasActiveChildProcess);
+
+            // Switch back to BusyRepo, stop the child process, then switch to ChatRepo -> terminal closes AND empty daemon auto-exits!
+            shell.SetAgentOpenMode(Pylon.Core.ViewModels.Shell.MainShellViewModel.AgentOpenModeTerminal);
+            shell.Sidebar.SelectProjectCommand.Execute(busyProj);
+            busyInner.HasActiveChildProcess = false;
+
+            shell.SetAgentOpenMode(Pylon.Core.ViewModels.Shell.MainShellViewModel.AgentOpenModeChat);
+            shell.Sidebar.SelectProjectCommand.Execute(chatProj);
+
+            await WaitUntilAsync(async () => !shell.Workspace.Tabs.Contains(busyTab));
+            var daemonExited = await serverTask.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(daemonExited);
+
+            shell.Shutdown();
+        }
+        finally
+        {
+            await PylonTerminalDaemonClient.StopDaemonAsync(pipeName);
+            try { await serverTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+            try { root.Delete(recursive: true); } catch { }
+        }
+    }
+
     private static async Task WaitUntilAsync(Func<Task<bool>> condition, int timeoutMs = 4000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
@@ -1796,6 +1919,7 @@ public sealed class PylonTerminalDaemonTests
 
         public PowerShellSessionOptions Options { get; }
         public bool IsRunning { get; private set; }
+        public bool HasActiveChildProcess { get; set; }
         public bool WasDisposed { get; private set; }
         public string ShellDisplayName => "PowerShell 7";
 
@@ -1867,7 +1991,14 @@ public sealed class PylonTerminalDaemonTests
 
     private sealed class ImmediateDispatcher : IUiDispatcher
     {
-        public void Invoke(Action action) => action();
+        private readonly object _sync = new();
+        public void Invoke(Action action)
+        {
+            lock (_sync)
+            {
+                action();
+            }
+        }
     }
 
     private sealed class DummyLocalApiInfo : ILocalApiInfo

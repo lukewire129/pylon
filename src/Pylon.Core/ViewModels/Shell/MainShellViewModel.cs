@@ -599,7 +599,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         var project = ResolveCurrentProject();
         if (project is not null)
         {
-            _ = OpenWorkspaceInCurrentModeAsync(project.RootPath, project.Name, project.Id, worktreeId: null);
+            _ = OpenWorkspaceInCurrentModeAsync(project.RootPath, project.Name, project.Id, worktreeId: null, autoOpened: true);
             return;
         }
 
@@ -1714,7 +1714,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             Sidebar.SelectedWorktreeId = firstWorktree?.Id;
             if (autoOpenFirstWorktree && firstWorktree is not null)
             {
-                ResumeWorktreeInTerminal(firstWorktree.Id);
+                ResumeWorktreeInTerminal(firstWorktree.Id, autoOpened: true);
             }
 
             StatusMessage = $"작업 전환: {scope.DisplayName} ({ActiveWorkOpenProjectsSummary})";
@@ -2052,7 +2052,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             }
         }
 
-        _ = OpenWorkspaceInCurrentModeAsync(project.RootPath, project.Name, project.Id, worktreeId: null);
+        _ = OpenWorkspaceInCurrentModeAsync(project.RootPath, project.Name, project.Id, worktreeId: null, autoOpened: true);
     }
 
     private int _workspaceTerminalRequest;
@@ -2082,27 +2082,34 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         if (Workspace.UsesTerminalDaemon)
         {
-            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
-            if (request != _workspaceTerminalRequest)
+            var pipeName = Workspace.TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName: pipeName, timeoutMs: 600);
+            _dispatcher.Invoke(() =>
             {
-                return;
-            }
-
-            var live = sessions
-                .Where(s => s.IsRunning && WorkspacePath.IsSame(s.WorkingDirectory, path))
-                .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
-                .FirstOrDefault();
-            if (live is not null && Workspace.FindTerminalForDirectory(path) is null)
-            {
-                if (!string.IsNullOrWhiteSpace(projectId))
+                if (request != _workspaceTerminalRequest)
                 {
-                    Workspace.SwitchProjectScope(projectId, worktreeId);
+                    return;
                 }
 
-                Workspace.AttachToDaemonSession(live.SessionKey, live.WorkingDirectory, label, projectId, worktreeId);
-                StatusMessage = $"실행 중인 터미널에 연결: {label}";
-                return;
-            }
+                var live = sessions
+                    .Where(s => s.IsRunning && WorkspacePath.IsSame(s.WorkingDirectory, path))
+                    .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
+                    .FirstOrDefault();
+                if (live is not null && Workspace.FindTerminalForDirectory(path) is null)
+                {
+                    if (!string.IsNullOrWhiteSpace(projectId))
+                    {
+                        Workspace.SwitchProjectScope(projectId, worktreeId);
+                    }
+
+                    Workspace.AttachToDaemonSession(live.SessionKey, live.WorkingDirectory, label, projectId, worktreeId);
+                    StatusMessage = $"실행 중인 터미널에 연결: {label}";
+                    return;
+                }
+
+                openNew();
+            });
+            return;
         }
 
         openNew();
@@ -2152,7 +2159,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             return;
         }
 
-        ResumeWorktreeInTerminal(worktree.Id);
+        ResumeWorktreeInTerminal(worktree.Id, autoOpened: true);
     }
 
     private void OnPowerShellOpenRequested(object? sender, (string Path, string Label) args)
@@ -2860,7 +2867,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
 
     /// <summary>The worktree's own terminal tab ("wt-resume:&lt;id&gt;"), resuming its agent when it opens a new session.</summary>
-    private TerminalTabViewModel OpenWorktreeResumeTab(WorktreeModel worktree)
+    private TerminalTabViewModel OpenWorktreeResumeTab(WorktreeModel worktree, bool autoOpened = false)
     {
         var bot = !string.IsNullOrWhiteSpace(worktree.AssignedBotId)
             ? _workspaceState.GetBot(worktree.AssignedBotId)
@@ -2873,10 +2880,13 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             ? projectRoot
             : (projects.FirstOrDefault(p => p.IsRealPath)?.RootPath ?? Directory.GetCurrentDirectory());
 
-        return Workspace.OpenOrFocusWorktreeResumeTerminal(worktree, agentType, launch.Command, launch.SessionId, bot, projects, fallbackDir);
+        return Workspace.OpenOrFocusWorktreeResumeTerminal(worktree, agentType, launch.Command, launch.SessionId, bot, projects, fallbackDir, autoOpened: autoOpened);
     }
 
     public void ResumeWorktreeInTerminal(string worktreeId)
+        => ResumeWorktreeInTerminal(worktreeId, autoOpened: false);
+
+    public void ResumeWorktreeInTerminal(string worktreeId, bool autoOpened)
     {
         var worktree = _workspaceState.GetWorktree(worktreeId);
         if (worktree is null)
@@ -2887,7 +2897,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         _workspaceState.SetWorktreeStatus(worktree.Id, WorkStatus.InProgress);
         _ = OpenWorkspaceTerminalAsync(worktree.Path, worktree.Name, worktree.ProjectId, worktree.Id, openNew: () =>
         {
-            var tab = OpenWorktreeResumeTab(worktree);
+            var tab = OpenWorktreeResumeTab(worktree, autoOpened: autoOpened);
             var sessionNote = !string.IsNullOrWhiteSpace(worktree.RunSessionId)
                 ? $"세션 {worktree.RunSessionId}"
                 : "최근 세션 이어하기";
@@ -4214,7 +4224,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
     private void OpenPowerShellForPath(string path, string label, string? projectId)
         => OpenPowerShellForPath(path, label, null, null, projectId);
 
-    private void OpenPowerShellForPath(string path, string label, string? startupCommand, string? initialSessionId, string? projectId = null)
+    private void OpenPowerShellForPath(string path, string label, string? startupCommand, string? initialSessionId, string? projectId = null, bool autoOpened = false)
     {
         var effectiveProjectId = projectId ?? ResolveProjectIdForPath(path);
         // Show the area the terminal belongs to (project root or that worktree) before opening it.
@@ -4223,7 +4233,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             Workspace.SwitchProjectScope(effectiveProjectId, FindWorktreeIdForPath(path));
         }
 
-        Workspace.OpenOrFocusPowerShell(ResolveEffectivePowerShellPath(path), label, startupCommand, initialSessionId, effectiveProjectId);
+        Workspace.OpenOrFocusPowerShell(ResolveEffectivePowerShellPath(path), label, startupCommand, initialSessionId, effectiveProjectId, autoOpened: autoOpened);
     }
 
     /// <summary>The Pylon worktree whose folder contains <paramref name="path"/> (null for project roots).</summary>

@@ -112,7 +112,7 @@ public sealed partial class MainShellViewModel
     /// Scratch pads always open in Chat mode. Chat mode with an existing folder terminal still attaches
     /// that terminal so two processes do not resume the same conversation.
     /// </summary>
-    private Task OpenWorkspaceInCurrentModeAsync(string path, string label, string? projectId, string? worktreeId)
+    private Task OpenWorkspaceInCurrentModeAsync(string path, string label, string? projectId, string? worktreeId, bool autoOpened = false)
     {
         if (IsChatOpenMode || ScratchFolder.IsScratch(path))
         {
@@ -122,7 +122,7 @@ public sealed partial class MainShellViewModel
         return OpenWorkspaceTerminalAsync(path, label, projectId, worktreeId, openNew: () =>
         {
             var (resumeCmd, resumeId) = ResolveResumeCommandForDirectory(path);
-            OpenPowerShellForPath(path, label, resumeCmd, resumeId, projectId);
+            OpenPowerShellForPath(path, label, resumeCmd, resumeId, projectId, autoOpened: autoOpened);
             StatusMessage = !string.IsNullOrWhiteSpace(resumeCmd)
                 ? $"작업공간 에이전트 복구: {label}"
                 : $"작업공간 터미널 열기: {label}";
@@ -158,27 +158,34 @@ public sealed partial class MainShellViewModel
 
         if (Workspace.UsesTerminalDaemon)
         {
-            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
-            if (request != _workspaceTerminalRequest)
+            var pipeName = Workspace.TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName: pipeName, timeoutMs: 600);
+            _dispatcher.Invoke(() =>
             {
-                return;
-            }
-
-            var live = sessions
-                .Where(s => s.IsRunning && WorkspacePath.IsSame(s.WorkingDirectory, path))
-                .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
-                .FirstOrDefault();
-            if (live is not null && Workspace.FindTerminalForDirectory(path) is null)
-            {
-                if (!string.IsNullOrWhiteSpace(projectId))
+                if (request != _workspaceTerminalRequest)
                 {
-                    Workspace.SwitchProjectScope(projectId, worktreeId);
+                    return;
                 }
 
-                Workspace.AttachToDaemonSession(live.SessionKey, live.WorkingDirectory, label, projectId, worktreeId);
-                StatusMessage = $"실행 중인 터미널에 연결: {label}";
-                return;
-            }
+                var live = sessions
+                    .Where(s => s.IsRunning && WorkspacePath.IsSame(s.WorkingDirectory, path))
+                    .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
+                    .FirstOrDefault();
+                if (live is not null && Workspace.FindTerminalForDirectory(path) is null)
+                {
+                    if (!string.IsNullOrWhiteSpace(projectId))
+                    {
+                        Workspace.SwitchProjectScope(projectId, worktreeId);
+                    }
+
+                    Workspace.AttachToDaemonSession(live.SessionKey, live.WorkingDirectory, label, projectId, worktreeId);
+                    StatusMessage = $"실행 중인 터미널에 연결: {label}";
+                    return;
+                }
+
+                StartWorkspaceChat(path, label, projectId);
+            });
+            return;
         }
 
         StartWorkspaceChat(path, label, projectId);

@@ -27,6 +27,26 @@ public sealed class AgentPresenceTracker
 
     public AgentType? ActiveAgent { get; private set; }
 
+    /// <summary>True when non-whitespace text has been typed at the shell prompt without submitting yet.</summary>
+    public bool HasPendingTypedInput
+    {
+        get
+        {
+            lock (_sync)
+            {
+                for (var i = 0; i < _typedLine.Length; i++)
+                {
+                    if (!char.IsWhiteSpace(_typedLine[i]))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+    }
+
     /// <summary>The session was started with this command (e.g. "claude --resume …").</summary>
     public void OnLaunchCommand(string? commandLine)
     {
