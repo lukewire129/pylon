@@ -9,10 +9,11 @@ public sealed record PylonPluginTargetStatus(
     string ConfigPath,
     bool IsInstalled,
     string Detail,
-    bool IsCliInstalled = true)
+    bool IsCliInstalled = true,
+    bool NeedsUpdate = false)
 {
-    public bool CanInstall => !IsInstalled;
-    public string InstallButtonText => IsInstalled ? "설치됨" : "설치";
+    public bool CanInstall => !IsInstalled || NeedsUpdate;
+    public string InstallButtonText => !IsInstalled ? "설치" : (NeedsUpdate ? "업데이트" : "설치됨");
     public string CliStatusText => IsCliInstalled ? "CLI 설치됨" : "CLI 미설치";
 }
 
@@ -127,26 +128,32 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
         var agyCli = Pylon.Core.Chat.AgentCliLocator.IsInstalled("agy");
 
         var claudeInstalled = hookExists && FileContainsMarker(ClaudeSettingsPath);
+        var claudeNeedsUpdate = claudeInstalled && !IsClaudeHookUpToDate(ClaudeSettingsPath);
+        var codexInstalled = hookExists && FileContainsMarker(CodexConfigPath);
+        var agyInstalled = hookExists && FileContainsMarker(AgyHookConfigPath);
+        var agyNeedsUpdate = agyInstalled && !IsAgyHookUpToDate(AgyHookConfigPath);
         var items = new List<PylonPluginTargetStatus>
         {
             new(
                 "claude",
                 ClaudeSettingsPath,
                 claudeInstalled,
-                claudeInstalled ? "훅 설치됨" : "훅 미설치",
-                claudeCli),
+                !claudeInstalled ? "훅 미설치" : (claudeNeedsUpdate ? "훅 업데이트 필요 (재설치)" : "훅 설치됨"),
+                claudeCli,
+                claudeNeedsUpdate),
             new(
                 "codex",
                 CodexConfigPath,
-                hookExists && FileContainsMarker(CodexConfigPath),
-                hookExists && FileContainsMarker(CodexConfigPath) ? "훅 설치됨" : "훅 미설치",
+                codexInstalled,
+                codexInstalled ? "훅 설치됨" : "훅 미설치",
                 codexCli),
             new(
                 "agy",
                 AgyHookConfigPath,
-                hookExists && FileContainsMarker(AgyHookConfigPath),
-                hookExists && FileContainsMarker(AgyHookConfigPath) ? "훅 설치됨" : "훅 미설치",
-                agyCli)
+                agyInstalled,
+                !agyInstalled ? "훅 미설치" : (agyNeedsUpdate ? "훅 업데이트 필요 (재설치)" : "훅 설치됨"),
+                agyCli,
+                agyNeedsUpdate)
         };
 
         return items
@@ -603,6 +610,70 @@ public sealed class PylonPluginInstallerService : IPylonPluginInstallerService
 
     private static bool FileContainsMarker(string path) => FileContainsText(path, PylonMarker);
 
+    private static bool IsClaudeHookUpToDate(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            var root = LoadJsonObjectOrEmpty(path);
+            if (root["hooks"] is not JsonObject hooks)
+            {
+                return false;
+            }
+
+            foreach (var eventName in new[] { "SessionStart", "UserPromptSubmit", "Notification", "PostToolUse", "PostToolUseFailure", "Stop" })
+            {
+                if (hooks[eventName] is not JsonArray arr ||
+                    !arr.Any(item => item?.ToJsonString().Contains(PylonMarker, StringComparison.OrdinalIgnoreCase) == true))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsAgyHookUpToDate(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            var root = LoadJsonObjectOrEmpty(path);
+            if (root["pylon"] is not JsonObject pylon)
+            {
+                return false;
+            }
+
+            foreach (var eventName in new[] { "SessionStart", "PreInvocation", "Stop" })
+            {
+                if (pylon[eventName] is not JsonArray arr ||
+                    !arr.Any(item => item?.ToJsonString().Contains(PylonMarker, StringComparison.OrdinalIgnoreCase) == true))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static bool FileContainsText(string path, string needle)
     {
         try
@@ -637,6 +708,12 @@ param(
 
 $ErrorActionPreference = "SilentlyContinue"
 
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+try {
+    [Console]::InputEncoding = $utf8NoBom
+    [Console]::OutputEncoding = $utf8NoBom
+} catch { }
+
 # Only sessions launched from a Pylon terminal are tracked (resume target, run status, context handoff).
 # Agents started elsewhere (VS Code, Orca, a plain terminal) in a registered folder are left alone.
 $launchedByPylon = $false
@@ -648,16 +725,42 @@ if (-not $launchedByPylon) {
     exit 0
 }
 
-$pipeName = $env:PYLON_PIPE_NAME
-$token = $env:PYLON_API_TOKEN
-if ([string]::IsNullOrWhiteSpace($pipeName) -or [string]::IsNullOrWhiteSpace($token)) {
-    $rtPath = Join-Path $HOME ".pylon\runtime.json"
-    if (Test-Path $rtPath) {
-        try {
-            $rt = Get-Content -Raw -Path $rtPath | ConvertFrom-Json
-            if ($rt.pipeName) { $pipeName = [string]$rt.pipeName }
-            if ($rt.token) { $token = [string]$rt.token }
-        } catch { }
+function Read-PylonRuntimeInfo {
+    $profileDir = $env:USERPROFILE
+    if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath("UserProfile") }
+    if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = $HOME }
+    if ([string]::IsNullOrWhiteSpace($profileDir)) { return $null }
+    $rtPath = Join-Path $profileDir ".pylon\runtime.json"
+    if (-not (Test-Path $rtPath)) { return $null }
+    try {
+        $rt = Get-Content -Raw -Path $rtPath -Encoding UTF8 | ConvertFrom-Json
+        if ($null -ne $rt -and -not [string]::IsNullOrWhiteSpace([string]$rt.pipeName) -and -not [string]::IsNullOrWhiteSpace([string]$rt.token)) {
+            return @{ pipeName = [string]$rt.pipeName; token = [string]$rt.token }
+        }
+    } catch { }
+    return $null
+}
+
+$envPipeName = $env:PYLON_PIPE_NAME
+$envToken = $env:PYLON_API_TOKEN
+$pipeName = $envPipeName
+$token = $envToken
+
+# For the default app pipe (or when no pipe/token env vars are set), prefer ~/.pylon/runtime.json
+# so terminals that survived a Pylon GUI restart always pick up the live GUI's fresh session token.
+# Isolated instances and tests that pass a custom PYLON_PIPE_NAME keep their explicit pipe/token.
+$useRuntimeFirst = [string]::IsNullOrWhiteSpace($envPipeName) -or
+    [string]::IsNullOrWhiteSpace($envToken) -or
+    ($envPipeName -eq "pylon-hooks")
+if ($useRuntimeFirst) {
+    $rtInfo = Read-PylonRuntimeInfo
+    if ($null -ne $rtInfo) {
+        $pipeName = $rtInfo.pipeName
+        $token = $rtInfo.token
+    } elseif ($envPipeName -eq "pylon-hooks") {
+        # No runtime.json means the default GUI app is not running; skip waiting 1.5s on a dead pipe.
+        $pipeName = $null
+        $token = $null
     }
 }
 
@@ -665,7 +768,17 @@ $hasUiPipe = -not [string]::IsNullOrWhiteSpace($pipeName) -and -not [string]::Is
 
 $rawInput = $PayloadArg
 if ([string]::IsNullOrWhiteSpace($rawInput) -and [Console]::IsInputRedirected) {
-    $rawInput = [Console]::In.ReadToEnd()
+    # Read redirected stdin as raw UTF-8 bytes so payloads with non-ASCII paths (e.g. Korean
+    # on CP949 Windows) decode cleanly even when there is no console handle for SetConsoleCP.
+    $stdinReader = $null
+    try {
+        $stdinReader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8NoBom, $true)
+        $rawInput = $stdinReader.ReadToEnd()
+    } catch {
+        $rawInput = $null
+    } finally {
+        if ($null -ne $stdinReader) { $stdinReader.Dispose() }
+    }
 }
 
 $parsed = $null
@@ -683,7 +796,12 @@ if ($Agent -eq "agy" -and $Event -eq "prompt_submit" -and $null -ne $parsed -and
 # Only blocking waits (permission_prompt, elicitation_dialog, or older builds without the field)
 # and idle_prompt (which only clears a stuck Running) are forwarded; informational notices such as
 # auth_success are ignored so they never show up as "waiting for input".
-if ($Agent -eq "claude" -and $Event -eq "notification" -and $null -ne $parsed) {
+if ($Agent -eq "claude" -and $Event -eq "notification") {
+    if ($null -eq $parsed) {
+        # Empty or unparseable stdin: never fall through to Waiting, or a broken idle_prompt
+        # would falsely trap a finished turn in "waiting for user".
+        exit 0
+    }
     $notice = [string]$parsed.notification_type
     if ($notice -eq "permission_prompt") { $Event = "blocked" }
     elseif ($notice -eq "idle_prompt") { $Event = "idle_prompt" }
@@ -715,71 +833,101 @@ if ($null -ne $parsed) {
     elseif ($parsed.summary) { $summary = [string]$parsed.summary }
 }
 
-$body = @{
-    token = $token
-    event = $Event
-    agentType = $Agent
-    worktreeId = $env:PYLON_WORKTREE_ID
-    terminalKey = $env:PYLON_TERMINAL_KEY
-    cwd = $cwd
-    sessionId = $sessionId
-    transcriptPath = $transcriptPath
-    summary = $summary
-    isResume = $isResume
-} | ConvertTo-Json -Compress
+function Build-HookPayload([string]$tok) {
+    return (@{
+        token = $tok
+        event = $Event
+        agentType = $Agent
+        worktreeId = $env:PYLON_WORKTREE_ID
+        terminalKey = $env:PYLON_TERMINAL_KEY
+        cwd = $cwd
+        sessionId = $sessionId
+        transcriptPath = $transcriptPath
+        summary = $summary
+        isResume = $isResume
+    } | ConvertTo-Json -Compress)
+}
 
-$pipe = $null
-$wroteOutput = $false
-$deliveredToUi = $false
-if ($hasUiPipe) {
+function Invoke-PylonUiPipe([string]$targetPipe, [string]$payloadJson) {
+    $pipe = $null
     try {
-        $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", $pipeName, [System.IO.Pipes.PipeDirection]::InOut)
+        $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", $targetPipe, [System.IO.Pipes.PipeDirection]::InOut)
         $pipe.Connect(1500)
-        $utf8 = New-Object System.Text.UTF8Encoding($false)
-        $writer = New-Object System.IO.StreamWriter($pipe, $utf8, 4096, $true)
+        $writer = New-Object System.IO.StreamWriter($pipe, $utf8NoBom, 4096, $true)
         $writer.AutoFlush = $true
-        $reader = New-Object System.IO.StreamReader($pipe, $utf8, $false, 4096, $true)
+        $reader = New-Object System.IO.StreamReader($pipe, $utf8NoBom, $false, 4096, $true)
 
-        $writer.WriteLine($body)
+        $writer.WriteLine($payloadJson)
         $respLine = $reader.ReadLine()
         $writer.Dispose()
         $reader.Dispose()
-        $deliveredToUi = $true
 
-        if ($Event -eq "session_start" -and -not [string]::IsNullOrWhiteSpace($respLine)) {
-            $resp = $respLine | ConvertFrom-Json
-            if ($null -ne $resp -and -not [string]::IsNullOrWhiteSpace($resp.additionalContext)) {
-                if ($Agent -eq "claude") {
-                    $out = @{
-                        hookSpecificOutput = @{
-                            hookEventName = "SessionStart"
-                            additionalContext = [string]$resp.additionalContext
-                        }
-                    } | ConvertTo-Json -Depth 4 -Compress
-                    Write-Output $out
-                    $wroteOutput = $true
-                } elseif ($Agent -eq "agy") {
-                    $out = @{
-                        injectSteps = @(
-                            @{
-                                systemMessage = @{
-                                    systemMessage = [string]$resp.additionalContext
-                                }
-                            }
-                        )
-                    } | ConvertTo-Json -Depth 5 -Compress
-                    Write-Output $out
-                    $wroteOutput = $true
-                } else {
-                    Write-Output ([string]$resp.additionalContext)
-                    $wroteOutput = $true
-                }
-            }
+        if ([string]::IsNullOrWhiteSpace($respLine)) {
+            return @{ status = "failed"; resp = $null }
         }
+
+        $resp = $null
+        try { $resp = $respLine | ConvertFrom-Json } catch { $resp = $null }
+        if ($null -ne $resp -and $resp.matched -eq $false -and [string]$resp.message -eq "Invalid session token.") {
+            return @{ status = "invalid_token"; resp = $resp }
+        }
+
+        return @{ status = "ok"; resp = $resp }
     } catch {
-        $deliveredToUi = $false
+        return @{ status = "failed"; resp = $null }
     } finally {
         if ($null -ne $pipe) { $pipe.Dispose() }
+    }
+}
+
+$body = Build-HookPayload $token
+
+$wroteOutput = $false
+$deliveredToUi = $false
+if ($hasUiPipe) {
+    $attempt = Invoke-PylonUiPipe $pipeName $body
+    if ($attempt.status -eq "invalid_token") {
+        # The GUI may have restarted between reading runtime.json and connecting (or env held a stale token).
+        # Re-read runtime.json and retry once when it targets the same pipe (or default pipe).
+        $fresh = Read-PylonRuntimeInfo
+        if ($null -ne $fresh -and ($useRuntimeFirst -or $fresh.pipeName -eq $pipeName) -and ($fresh.token -ne $token -or $fresh.pipeName -ne $pipeName)) {
+            $pipeName = $fresh.pipeName
+            $token = $fresh.token
+            $body = Build-HookPayload $token
+            $attempt = Invoke-PylonUiPipe $pipeName $body
+        }
+    }
+
+    if ($attempt.status -eq "ok") {
+        $deliveredToUi = $true
+        $resp = $attempt.resp
+        if ($Event -eq "session_start" -and $null -ne $resp -and -not [string]::IsNullOrWhiteSpace($resp.additionalContext)) {
+            if ($Agent -eq "claude") {
+                $out = @{
+                    hookSpecificOutput = @{
+                        hookEventName = "SessionStart"
+                        additionalContext = [string]$resp.additionalContext
+                    }
+                } | ConvertTo-Json -Depth 4 -Compress
+                Write-Output $out
+                $wroteOutput = $true
+            } elseif ($Agent -eq "agy") {
+                $out = @{
+                    injectSteps = @(
+                        @{
+                            systemMessage = @{
+                                systemMessage = [string]$resp.additionalContext
+                            }
+                        }
+                    )
+                } | ConvertTo-Json -Depth 5 -Compress
+                Write-Output $out
+                $wroteOutput = $true
+            } else {
+                Write-Output ([string]$resp.additionalContext)
+                $wroteOutput = $true
+            }
+        }
     }
 }
 
@@ -790,10 +938,9 @@ if (-not $deliveredToUi) {
     try {
         $daemonPipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "pylon-pty-daemon", [System.IO.Pipes.PipeDirection]::InOut)
         $daemonPipe.Connect(400)
-        $utf8 = New-Object System.Text.UTF8Encoding($false)
-        $dWriter = New-Object System.IO.StreamWriter($daemonPipe, $utf8, 4096, $true)
+        $dWriter = New-Object System.IO.StreamWriter($daemonPipe, $utf8NoBom, 4096, $true)
         $dWriter.AutoFlush = $true
-        $dReader = New-Object System.IO.StreamReader($daemonPipe, $utf8, $false, 4096, $true)
+        $dReader = New-Object System.IO.StreamReader($daemonPipe, $utf8NoBom, $false, 4096, $true)
         $envelope = @{ type = "hook_enqueue"; data = $body } | ConvertTo-Json -Compress
         $dWriter.WriteLine($envelope)
         $null = $dReader.ReadLine()

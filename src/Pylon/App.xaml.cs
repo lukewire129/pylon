@@ -111,9 +111,10 @@ public partial class App : Application
             InstructionHealthStore.UseStateFile(stateFile);
             SafetyScanStore.UseStateFile(stateFile);
             var disableDaemon = isSmokeTest || e.Args.Any(a => string.Equals(a, "--no-daemon", StringComparison.OrdinalIgnoreCase));
+            var isIsolatedInstance = isSmokeTest || !string.IsNullOrWhiteSpace(statePathOverride);
 
             var builder = Host.CreateApplicationBuilder(e.Args);
-            ConfigureServices(builder.Services, statePathOverride, useTerminalDaemon: !disableDaemon);
+            ConfigureServices(builder.Services, statePathOverride, useTerminalDaemon: !disableDaemon, isIsolatedInstance: isIsolatedInstance);
 
             _host = builder.Build();
             WebViewEnvironment = _host.Services.GetRequiredService<WebView2EnvironmentProvider>();
@@ -127,8 +128,6 @@ public partial class App : Application
             }
 
             ThemeAdapter.ApplyCurrentTheme();
-
-            await _host.StartAsync();
 
             WireContextCleanup(workspaceState, _host.Services.GetRequiredService<IWorktreeContextService>());
 
@@ -254,6 +253,11 @@ public partial class App : Application
             {
                 hookPipe.AgentObserved = (terminalKey, agent) => _ = PylonTerminalDaemonClient.NoteAgentAsync(terminalKey, agent);
             }
+
+            // Start hosted services (PylonHookPipeService) after the hook script is refreshed and
+            // MainShellViewModel + CardOpener/AgentObserved are wired, so early hooks and Ready events never race.
+            await _host.StartAsync();
+
             mainWindow.Show();
 
             if (isSmokeTest)
@@ -337,7 +341,11 @@ public partial class App : Application
         Console.Error.WriteLine($"Unhandled exception: {e.Exception}");
     }
 
-    private static void ConfigureServices(IServiceCollection services, string? statePathOverride, bool useTerminalDaemon)
+    private static void ConfigureServices(
+        IServiceCollection services,
+        string? statePathOverride,
+        bool useTerminalDaemon,
+        bool isIsolatedInstance)
     {
         // Core Services
         var isolatedBotsDir = !string.IsNullOrWhiteSpace(statePathOverride)
@@ -374,12 +382,16 @@ public partial class App : Application
             botHarnessService: sp.GetRequiredService<IBotHarnessService>(),
             appStateStore: sp.GetRequiredService<IAppStateStore>()));
 
-        // Port-free Windows Named Pipe IPC BackgroundService (\\.\pipe\pylon-hooks)
+        // Port-free Windows Named Pipe IPC BackgroundService (\\.\pipe\pylon-hooks).
+        // Isolated runs (--state-path / --smoke-test) use a per-process pipe and do not touch ~/.pylon/runtime.json.
+        var hookPipeName = isIsolatedInstance
+            ? $"{PylonHookPipeService.DefaultPipeName}-{Environment.ProcessId}"
+            : PylonHookPipeService.DefaultPipeName;
         services.AddSingleton<PylonHookPipeService>(sp => new PylonHookPipeService(
             sp.GetRequiredService<IWorkspaceStateService>(),
             sp.GetRequiredService<IWorktreeContextService>(),
-            pipeName: PylonHookPipeService.DefaultPipeName,
-            publishRuntimeFile: true));
+            pipeName: hookPipeName,
+            publishRuntimeFile: !isIsolatedInstance));
         services.AddSingleton<ILocalApiInfo>(sp => sp.GetRequiredService<PylonHookPipeService>());
         services.AddHostedService(sp => sp.GetRequiredService<PylonHookPipeService>());
 

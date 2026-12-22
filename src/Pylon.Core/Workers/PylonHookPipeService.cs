@@ -279,6 +279,7 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
 
     private readonly AgentHookProcessor _processor;
     private readonly bool _publishRuntimeFile;
+    private readonly string _runtimeInfoFilePath;
 
     public string PipeName { get; }
     public string BaseUrl => $"pipe://{PipeName}";
@@ -305,11 +306,15 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
         IWorkspaceStateService workspaceState,
         IWorktreeContextService? worktreeContextService = null,
         string? pipeName = null,
-        bool publishRuntimeFile = false)
+        bool publishRuntimeFile = false,
+        string? runtimeInfoFilePath = null)
     {
         _processor = new AgentHookProcessor(workspaceState, worktreeContextService ?? new WorktreeContextService());
         PipeName = string.IsNullOrWhiteSpace(pipeName) ? DefaultPipeName : pipeName.Trim();
         _publishRuntimeFile = publishRuntimeFile;
+        _runtimeInfoFilePath = string.IsNullOrWhiteSpace(runtimeInfoFilePath)
+            ? PylonPaths.RuntimeInfoFilePath
+            : runtimeInfoFilePath.Trim();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -491,7 +496,7 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
 
         try
         {
-            var dir = Path.GetDirectoryName(PylonPaths.RuntimeInfoFilePath);
+            var dir = Path.GetDirectoryName(_runtimeInfoFilePath);
             if (!string.IsNullOrWhiteSpace(dir))
             {
                 Directory.CreateDirectory(dir);
@@ -501,9 +506,21 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
             {
                 pipeName = PipeName,
                 token = SessionToken,
+                pid = Environment.ProcessId,
                 updatedAt = DateTimeOffset.Now
             });
-            File.WriteAllText(PylonPaths.RuntimeInfoFilePath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            var tempPath = $"{_runtimeInfoFilePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tempPath, json, utf8NoBom);
+                File.Move(tempPath, _runtimeInfoFilePath, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                File.WriteAllText(_runtimeInfoFilePath, json, utf8NoBom);
+            }
         }
         catch
         {
@@ -520,10 +537,21 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
 
         try
         {
-            if (File.Exists(PylonPaths.RuntimeInfoFilePath))
+            if (!File.Exists(_runtimeInfoFilePath))
             {
-                File.Delete(PylonPaths.RuntimeInfoFilePath);
+                return;
             }
+
+            // Only remove runtime.json when it still belongs to this instance, so closing an older
+            // GUI window never wipes out a newer running instance's discovery file.
+            using var doc = JsonDocument.Parse(File.ReadAllText(_runtimeInfoFilePath, Encoding.UTF8));
+            var fileToken = doc.RootElement.TryGetProperty("token", out var tokenProp) ? tokenProp.GetString() : null;
+            if (!string.Equals(fileToken, SessionToken, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            File.Delete(_runtimeInfoFilePath);
         }
         catch
         {
