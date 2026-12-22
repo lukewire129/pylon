@@ -574,6 +574,63 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             { UsagePercent: >= 60 } => "warning",
             _ => "normal"
         };
+
+        if (usage is not null && (!string.IsNullOrWhiteSpace(usage.ModelName) || !string.IsNullOrWhiteSpace(usage.Effort)))
+        {
+            (term.FocusedPane ?? term).ApplyHookSessionTelemetry(null, usage.ModelName, usage.Effort);
+        }
+    }
+
+    public void ApplyHookSessionTelemetry(
+        string? terminalKey,
+        string? worktreeId,
+        string? cwd,
+        AgentType? agent,
+        string? permissionMode,
+        string? model,
+        string? effort)
+    {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        _dispatcher.Invoke(() =>
+        {
+            foreach (var tab in Workspace.Tabs)
+            {
+                if (tab is not TerminalTabViewModel root)
+                {
+                    continue;
+                }
+
+                foreach (var pane in root.AllPanes)
+                {
+                    var matched =
+                        (!string.IsNullOrWhiteSpace(terminalKey) &&
+                         string.Equals(pane.TabKey, terminalKey.Trim(), StringComparison.OrdinalIgnoreCase))
+                        || (string.IsNullOrWhiteSpace(terminalKey) &&
+                            !string.IsNullOrWhiteSpace(worktreeId) &&
+                            string.Equals(pane.WorktreeId, worktreeId.Trim(), StringComparison.OrdinalIgnoreCase))
+                        || (string.IsNullOrWhiteSpace(terminalKey) &&
+                            string.IsNullOrWhiteSpace(worktreeId) &&
+                            !string.IsNullOrWhiteSpace(cwd) &&
+                            WorkspacePath.IsSame(pane.WorkingDirectory, cwd));
+
+                    if (!matched)
+                    {
+                        continue;
+                    }
+
+                    if (agent.HasValue && !pane.ActiveAgentType.HasValue)
+                    {
+                        pane.UpdateDetectedAgent(agent.Value);
+                    }
+
+                    pane.ApplyHookSessionTelemetry(permissionMode, model, effort);
+                }
+            }
+        });
     }
 
     /// <summary>The project a worktree-less "open" in the empty workspace card acts on: the selected one, else the active scope's, else the first.</summary>

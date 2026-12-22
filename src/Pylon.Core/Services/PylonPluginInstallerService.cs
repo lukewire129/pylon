@@ -696,6 +696,9 @@ $transcriptPath = $null
 $cwd = (Get-Location).Path
 $isResume = $false
 $summary = $null
+$permissionMode = $null
+$model = $null
+$effort = $null
 
 if ($null -ne $parsed) {
     if ($parsed.session_id) { $sessionId = [string]$parsed.session_id }
@@ -713,6 +716,13 @@ if ($null -ne $parsed) {
     if ($parsed.source -and ([string]$parsed.source -match 'resume|compact')) { $isResume = $true }
     if ($parsed.'last-assistant-message') { $summary = [string]$parsed.'last-assistant-message' }
     elseif ($parsed.summary) { $summary = [string]$parsed.summary }
+
+    if ($parsed.permission_mode) { $permissionMode = [string]$parsed.permission_mode }
+    elseif ($parsed.permissionMode) { $permissionMode = [string]$parsed.permissionMode }
+
+    if ($parsed.model) { $model = [string]$parsed.model }
+    if ($parsed.effort) { $effort = [string]$parsed.effort }
+    elseif ($parsed.reasoning_effort) { $effort = [string]$parsed.reasoning_effort }
 }
 
 $body = @{
@@ -726,6 +736,9 @@ $body = @{
     transcriptPath = $transcriptPath
     summary = $summary
     isResume = $isResume
+    permissionMode = $permissionMode
+    model = $model
+    effort = $effort
 } | ConvertTo-Json -Compress
 
 $pipe = $null
