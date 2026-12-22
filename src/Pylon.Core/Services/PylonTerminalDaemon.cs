@@ -54,7 +54,9 @@ public sealed record DaemonSessionInfo(
     // Lifecycle status for the running agent ("idle"/"working"/"blocked"/"done"/"unknown"), when known.
     string? AgentStatus = null,
     // Human-friendly workspace name (pinned scratch pad name, worktree name, or project name), when known.
-    string? DisplayName = null);
+    string? DisplayName = null,
+    // True when the shell currently owns a running child process (dev server, watcher, agent CLI, etc.).
+    bool HasActiveChildProcess = false);
 
 public sealed record DaemonPingResult(
     int Pid,
@@ -144,7 +146,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
     {
         _sessionFactory = sessionFactory ?? new PowerShellSessionFactory();
         _pipeName = string.IsNullOrWhiteSpace(pipeName) ? PylonTerminalDaemonProtocol.DefaultPipeName : pipeName.Trim();
-        _idleShutdownDelay = idleShutdownDelay ?? TimeSpan.FromMinutes(3);
+        _idleShutdownDelay = idleShutdownDelay ?? TimeSpan.FromSeconds(30);
         _explicitOrphanIdleShutdownDelay = orphanIdleShutdownDelay;
         _replayBufferMaxChars = Math.Clamp(replayBufferMaxChars, 4096, 2_097_152);
         if (!string.IsNullOrWhiteSpace(stateFilePath))
@@ -285,7 +287,6 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             switch (initial.Type.Trim().ToLowerInvariant())
             {
                 case "ping":
-                    ResetIdleShutdownTimerIfEmpty();
                     await WriteMessageAsync(
                         writer,
                         writeLock,
@@ -298,7 +299,6 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     return;
 
                 case "list":
-                    ResetIdleShutdownTimerIfEmpty();
                     var listState = LoadStateSafe();
                     var list = _sessions.Values
                         .Select(s => s.ToInfo(ResolveAgentStatus(s, listState), ResolveDisplayName(s, listState)))
@@ -637,9 +637,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         if (_sessions.TryRemove(sessionKey, out var removed))
         {
             removed.Dispose();
+            ResetIdleShutdownTimerIfEmpty();
         }
-
-        ResetIdleShutdownTimerIfEmpty();
     }
 
     private void KillSession(string sessionKey, ManagedDaemonSession? expected = null)
@@ -656,9 +655,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             }
 
             session.Dispose();
+            ResetIdleShutdownTimerIfEmpty();
         }
-
-        ResetIdleShutdownTimerIfEmpty();
     }
 
     /// <summary>
@@ -1402,7 +1400,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             CreatedAt,
             _agentPresence.ActiveAgent?.ToString(),
             agentStatus,
-            displayName);
+            displayName,
+            _session.HasActiveChildProcess);
 
         private readonly AgentPresenceTracker _agentPresence = new(AgentPresenceTracker.DefaultPromptResetGracePeriod);
         private readonly Action<string, AgentType>? _onAgentEnded;

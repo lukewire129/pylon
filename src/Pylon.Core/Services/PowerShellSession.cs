@@ -37,6 +37,12 @@ public interface IPowerShellSession : IDisposable
     /// Its replay then already holds the earlier output, so a saved transcript must not be shown in front of it.
     /// </summary>
     bool WasReattached => false;
+
+    /// <summary>
+    /// True when the shell currently owns a running child process (e.g. dev server, watcher, agent CLI).
+    /// False when the shell is idle at its prompt or has exited.
+    /// </summary>
+    bool HasActiveChildProcess => false;
 }
 
 public interface IPowerShellSessionFactory
@@ -88,6 +94,35 @@ public sealed class PowerShellSession : IPowerShellSession
     public event EventHandler<int>? Exited;
 
     public bool IsRunning => _isRunning;
+
+    public bool HasActiveChildProcess
+    {
+        get
+        {
+            int pid;
+            lock (_sync)
+            {
+                if (!_isRunning || _disposed || _processId <= 0)
+                {
+                    return false;
+                }
+
+                pid = _processId;
+            }
+
+            return ProcessHasActiveChild(pid);
+        }
+    }
+
+    public static bool ProcessHasActiveChild(int parentPid)
+    {
+        if (parentPid <= 0 || !OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        return NativeMethods.HasActiveChildProcess(parentPid);
+    }
 
     public string ShellDisplayName { get; private set; } = "PowerShell";
 
@@ -744,5 +779,83 @@ public sealed class PowerShellSession : IPowerShellSession
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool CloseHandle(IntPtr hObject);
+
+        private const uint Th32csSnapProcess = 0x00000002;
+        private static readonly IntPtr InvalidHandleValue = new(-1);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct ProcessEntry32W
+        {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID;
+            public uint cntThreads;
+            public uint th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szExeFile;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool Process32FirstW(IntPtr hSnapshot, ref ProcessEntry32W lppe);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool Process32NextW(IntPtr hSnapshot, ref ProcessEntry32W lppe);
+
+        public static bool HasActiveChildProcess(int parentPid)
+        {
+            var snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
+            if (snapshot == IntPtr.Zero || snapshot == InvalidHandleValue)
+            {
+                return false;
+            }
+
+            try
+            {
+                var entry = new ProcessEntry32W
+                {
+                    dwSize = (uint)Marshal.SizeOf<ProcessEntry32W>()
+                };
+
+                if (!Process32FirstW(snapshot, ref entry))
+                {
+                    return false;
+                }
+
+                var targetParent = (uint)parentPid;
+                do
+                {
+                    if (entry.th32ParentProcessID == targetParent &&
+                        entry.th32ProcessID != targetParent &&
+                        !IsConsoleHostHelper(entry.szExeFile))
+                    {
+                        return true;
+                    }
+                }
+                while (Process32NextW(snapshot, ref entry));
+
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                CloseHandle(snapshot);
+            }
+        }
+
+        private static bool IsConsoleHostHelper(string? exeName) =>
+            string.Equals(exeName, "conhost.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exeName, "OpenConsole.exe", StringComparison.OrdinalIgnoreCase);
     }
 }

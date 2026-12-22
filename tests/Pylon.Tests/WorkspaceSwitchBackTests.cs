@@ -56,7 +56,11 @@ public sealed class WorkspaceSwitchBackTests
             sessions.CreatedSessions[0].EmitOutput("\x1b[?1049h╭ Claude Code ╮\r\n> ");
             wTab.DetachRenderer();
             Click(a); var aTab = Shown();
+            SpinWait.SpinUntil(() => sessions.CreatedSessions.Count >= 2 && sessions.CreatedSessions[1].IsRunning, TimeSpan.FromSeconds(5));
+            sessions.CreatedSessions[1].HasActiveChildProcess = true; // e.g. dev server running in project A
             Click(b); var bTab = Shown();
+            SpinWait.SpinUntil(() => sessions.CreatedSessions.Count >= 3 && sessions.CreatedSessions[2].IsRunning, TimeSpan.FromSeconds(5));
+            sessions.CreatedSessions[2].HasActiveChildProcess = true; // e.g. dev server running in project B
             Assert.Equal(3, sessions.CreatedSessions.Count);
 
             Click(w); Assert.Same(wTab, Shown());
@@ -437,5 +441,112 @@ public sealed class WorkspaceSwitchBackTests
         Assert.Contains("wide-line", secondSnapshot);
 
         tab.OnClosed();
+    }
+
+    [Fact]
+    public async Task Switching_away_from_idle_auto_opened_terminal_closes_it_unless_active_work_exists()
+    {
+        var root = Directory.CreateTempSubdirectory("pylon-autoclose-");
+        var idleDir = Directory.CreateDirectory(Path.Combine(root.FullName, "Idle")).FullName;
+        var oneOffDir = Directory.CreateDirectory(Path.Combine(root.FullName, "OneOff")).FullName;
+        var childProcDir = Directory.CreateDirectory(Path.Combine(root.FullName, "DevServer")).FullName;
+        var agentDir = Directory.CreateDirectory(Path.Combine(root.FullName, "Agent")).FullName;
+        var draftDir = Directory.CreateDirectory(Path.Combine(root.FullName, "Draft")).FullName;
+        var splitDir = Directory.CreateDirectory(Path.Combine(root.FullName, "Split")).FullName;
+        var manualDir = Directory.CreateDirectory(Path.Combine(root.FullName, "Manual")).FullName;
+        var statePath = Path.Combine(root.FullName, "state.json");
+        try
+        {
+            var git = new FakeGitService();
+            var dispatcher = new ImmediateUiDispatcher();
+            var api = new FakeLocalApiInfo();
+            var state = new WorkspaceStateService(git, seedData: null, appStateStore: new JsonAppStateStore(statePath));
+            var idleProj = await state.RegisterLocalProjectAsync(idleDir, activeWorkId: null);
+            var oneOffProj = await state.RegisterLocalProjectAsync(oneOffDir, activeWorkId: null);
+            var childProcProj = await state.RegisterLocalProjectAsync(childProcDir, activeWorkId: null);
+            var agentProj = await state.RegisterLocalProjectAsync(agentDir, activeWorkId: null);
+            var draftProj = await state.RegisterLocalProjectAsync(draftDir, activeWorkId: null);
+            var splitProj = await state.RegisterLocalProjectAsync(splitDir, activeWorkId: null);
+            var manualProj = await state.RegisterLocalProjectAsync(manualDir, activeWorkId: null);
+            var sessions = new FakePowerShellSessionFactory();
+            var shell = new MainShellViewModel(
+                state, api, dispatcher,
+                new LeftSidebarViewModel(state, new FakeFolderPickerService()),
+                new WorkspaceTabsViewModel(sessions, dispatcher, new MarkdownRenderService(), api, new FileSystemService()),
+                new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService()),
+                gitService: git);
+            await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+
+            // 1. Untouched auto-opened terminal -> closed when switching away.
+            shell.Sidebar.SelectProjectCommand.Execute(idleProj);
+            var idleTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            var idleSession = sessions.CreatedSessions[^1];
+            Assert.True(idleTab.IsAutoOpened);
+
+            // 2. Auto-opened terminal where a quick one-off command finished -> closed when switching away.
+            shell.Sidebar.SelectProjectCommand.Execute(oneOffProj);
+            Assert.DoesNotContain(idleTab, shell.Workspace.Tabs);
+            Assert.True(idleSession.IsDisposed);
+
+            var oneOffTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            var oneOffSession = sessions.CreatedSessions[^1];
+            await oneOffTab.SendRawInputAsync("git status\r");
+            Assert.False(oneOffTab.HasPendingTypedInput);
+
+            // 3. Persistent child process (e.g. dev server) -> kept alive when switching away.
+            shell.Sidebar.SelectProjectCommand.Execute(childProcProj);
+            Assert.DoesNotContain(oneOffTab, shell.Workspace.Tabs);
+            Assert.True(oneOffSession.IsDisposed);
+
+            var childProcTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            var childProcSession = sessions.CreatedSessions[^1];
+            childProcSession.HasActiveChildProcess = true;
+
+            // 4. Active AI agent -> kept alive when switching away.
+            shell.Sidebar.SelectProjectCommand.Execute(agentProj);
+            Assert.Contains(childProcTab, shell.Workspace.Tabs);
+            Assert.False(childProcSession.IsDisposed);
+
+            var agentTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            await agentTab.SendRawInputAsync("claude\r");
+            Assert.Equal(AgentType.Claude, agentTab.ActiveAgentType);
+
+            // 5. Unsubmitted typed command at the prompt -> kept alive when switching away.
+            shell.Sidebar.SelectProjectCommand.Execute(draftProj);
+            Assert.Contains(agentTab, shell.Workspace.Tabs);
+
+            var draftTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            await draftTab.SendRawInputAsync("git commit -m \"wip");
+            Assert.True(draftTab.HasPendingTypedInput);
+
+            // 6. Split pane terminal -> kept alive when switching away.
+            shell.Sidebar.SelectProjectCommand.Execute(splitProj);
+            Assert.Contains(draftTab, shell.Workspace.Tabs);
+
+            var splitTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            splitTab.SplitHorizontal();
+
+            // 7. Explicitly opened terminal (via Inspector button) -> kept alive when switching away.
+            shell.Sidebar.SelectProjectCommand.Execute(manualProj);
+            Assert.Contains(splitTab, shell.Workspace.Tabs);
+
+            var manualTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            await shell.Inspector.LoadProjectAsync(manualProj);
+            shell.Inspector.OpenActiveTargetPowerShellCommand.Execute(null);
+            Assert.False(manualTab.IsAutoOpened);
+
+            // Switching back to idleProj re-opens a fresh terminal cleanly, while manualTab stays open.
+            shell.Sidebar.SelectProjectCommand.Execute(idleProj);
+            Assert.Contains(manualTab, shell.Workspace.Tabs);
+            var reopenedIdleTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
+            Assert.NotSame(idleTab, reopenedIdleTab);
+            Assert.False(shell.HasLastClosedAgentSession);
+
+            shell.Shutdown();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 }

@@ -42,8 +42,8 @@ public sealed partial class MainShellViewModel
     }
 
     public string DaemonAutoShutdownPolicyText => _daemonOrphanIdleMinutes is > 0
-        ? $"자동 종료 정책: 빈 데몬 3분 · 미연결 유휴 세션 {FormatOrphanIdleDuration(_daemonOrphanIdleMinutes.Value)} 뒤 종료"
-        : "자동 종료 정책: 빈 데몬만 3분 뒤 종료 (열린 세션은 유지)";
+        ? $"자동 종료 정책: 빈 데몬 30초 · 미연결 유휴 세션 {FormatOrphanIdleDuration(_daemonOrphanIdleMinutes.Value)} 뒤 종료"
+        : "자동 종료 정책: 빈 데몬만 30초 뒤 종료 (열린 세션은 유지)";
 
     private void InitDaemonSettings()
     {
