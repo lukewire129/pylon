@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.Channels;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Scratch;
@@ -106,7 +107,11 @@ public sealed record DaemonServerMessage(
     long? OutputSeq = null,
     // "attached": the size the screen snapshot in Replay is laid out for (the PTY's size).
     int? Cols = null,
-    int? Rows = null);
+    int? Rows = null,
+    // "attached": effective PTY size after registering this subscriber (may differ from Cols/Rows when
+    // the new subscriber changed the multi-client minimum size).
+    int? EffectiveCols = null,
+    int? EffectiveRows = null);
 
 /// <summary>
 /// Out-of-process ConPTY terminal daemon over Windows Named Pipes (NDJSON).
@@ -123,6 +128,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
     private readonly int _replayBufferMaxChars;
     private readonly JsonAppStateStore? _stateStore;
     private readonly ConcurrentDictionary<string, ManagedDaemonSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionKeyLocks = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<string> _bufferedHooks = new();
     private readonly ConcurrentDictionary<string, bool> _runningHookTargets = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _idleSync = new();
@@ -435,12 +441,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                         ? $"term:{Guid.NewGuid():N}"
                         : initial.SessionKey.Trim();
 
-                    if (initial.Replace == true && _sessions.TryRemove(key, out var replaced))
-                    {
-                        replaced.Dispose();
-                    }
-
-                    var (session, reattached) = GetOrCreateSession(key, initial);
+                    var (session, reattached) = await GetOrCreateSessionAsync(key, initial, initial.Replace == true, serverToken).ConfigureAwait(false);
                     attachedSession = session;
                     subscriber = new DaemonClientSubscriber(writer, writeLock);
 
@@ -449,7 +450,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     await writeLock.WaitAsync(serverToken).ConfigureAwait(false);
                     try
                     {
-                        var (replay, replayCols, replayRows, isRunning, shellName) = session.AttachSubscriber(subscriber, initial.Cols ?? 0, initial.Rows ?? 0);
+                        var (replay, replayCols, replayRows, effectiveCols, effectiveRows, isRunning, shellName) =
+                            session.AttachSubscriber(subscriber, initial.Cols ?? 0, initial.Rows ?? 0);
                         CancelOrphanIdleTimer();
 
                         var attachedJson = JsonSerializer.Serialize(
@@ -462,7 +464,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                                 Replay: replay,
                                 ActiveAgent: session.ActiveAgent?.ToString(),
                                 Cols: replayCols,
-                                Rows: replayRows),
+                                Rows: replayRows,
+                                EffectiveCols: effectiveCols,
+                                EffectiveRows: effectiveRows),
                             PylonTerminalDaemonProtocol.JsonOptions);
                         await writer.WriteLineAsync(attachedJson.AsMemory(), serverToken).ConfigureAwait(false);
                     }
@@ -470,6 +474,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     {
                         writeLock.Release();
                     }
+
+                    // Drain queued live output / resize / exit messages in strict FIFO order after "attached".
+                    subscriber.StartPump();
 
                     // Enter streaming loop until client disconnects, detaches, or kills.
                     // Do not check pipe.IsConnected here: the client may close its handle right after flushing
@@ -531,6 +538,10 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                                 }
                                 break;
 
+                            case "redraw":
+                                session.RequestRedraw();
+                                break;
+
                             case "restart":
                                 session.Restart();
                                 break;
@@ -569,67 +580,93 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 EvaluateOrphanIdleShutdown();
             }
 
+            if (subscriber is not null)
+            {
+                await subscriber.StopAsync().ConfigureAwait(false);
+            }
+
             writeLock.Dispose();
         }
     }
 
-    private (ManagedDaemonSession Session, bool Reattached) GetOrCreateSession(string sessionKey, DaemonClientMessage request)
+    private async Task<(ManagedDaemonSession Session, bool Reattached)> GetOrCreateSessionAsync(
+        string sessionKey,
+        DaemonClientMessage request,
+        bool replace,
+        CancellationToken cancellationToken)
     {
-        if (_sessions.TryGetValue(sessionKey, out var existing) && !existing.IsDisposed && existing.IsRunning)
+        var keyGate = _sessionKeyLocks.GetOrAdd(sessionKey, _ => new SemaphoreSlim(1, 1));
+        await keyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            CancelIdleTimer();
-            return (existing, true);
-        }
-
-        // Remove stale exited session if present.
-        if (existing is not null && _sessions.TryRemove(sessionKey, out var stale))
-        {
-            stale.Dispose();
-        }
-
-        var workingDir = !string.IsNullOrWhiteSpace(request.WorkingDirectory) && Directory.Exists(request.WorkingDirectory)
-            ? request.WorkingDirectory
-            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-
-        var env = request.EnvironmentVariables is not null
-            ? new Dictionary<string, string>(request.EnvironmentVariables, StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        // Lets a process inside this terminal know which session it is (`pylon agent` refuses to message itself).
-        env["PYLON_TERMINAL_KEY"] = sessionKey;
-
-        var options = new PowerShellSessionOptions(
-            workingDir,
-            env,
-            StartupCommand: request.StartupCommand,
-            InitialCols: request.Cols is > 0 ? request.Cols.Value : 120,
-            InitialRows: request.Rows is > 0 ? request.Rows.Value : 30,
-            SessionKey: sessionKey);
-
-        var inner = _sessionFactory.Create(options);
-        var created = new ManagedDaemonSession(
-            sessionKey,
-            workingDir,
-            inner,
-            _replayBufferMaxChars,
-            onSessionExited: OnManagedSessionExited,
-            onAgentEnded: (dir, agent) => ReportAgentEnded(dir, agent, sessionKey),
-            initialCols: options.InitialCols,
-            initialRows: options.InitialRows);
-        created.NoteLaunchCommand(request.StartupCommand);
-
-        if (!_sessions.TryAdd(sessionKey, created))
-        {
-            created.Dispose();
-            if (_sessions.TryGetValue(sessionKey, out var winner))
+            if (replace && _sessions.TryRemove(sessionKey, out var replaced))
             {
-                CancelIdleTimer();
-                return (winner, true);
+                replaced.Dispose();
             }
-        }
 
-        CancelIdleTimer();
-        created.Start();
-        return (created, false);
+            if (_sessions.TryGetValue(sessionKey, out var existing))
+            {
+                if (!existing.IsDisposed && existing.IsRunning)
+                {
+                    CancelIdleTimer();
+                    return (existing, true);
+                }
+
+                // Existing session has truly exited or been disposed; remove before creating a replacement.
+                if (_sessions.TryRemove(new KeyValuePair<string, ManagedDaemonSession>(sessionKey, existing)))
+                {
+                    existing.Dispose();
+                }
+            }
+
+            var workingDir = !string.IsNullOrWhiteSpace(request.WorkingDirectory) && Directory.Exists(request.WorkingDirectory)
+                ? request.WorkingDirectory
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            var env = request.EnvironmentVariables is not null
+                ? new Dictionary<string, string>(request.EnvironmentVariables, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // Lets a process inside this terminal know which session it is (`pylon agent` refuses to message itself).
+            env["PYLON_TERMINAL_KEY"] = sessionKey;
+
+            var options = new PowerShellSessionOptions(
+                workingDir,
+                env,
+                StartupCommand: request.StartupCommand,
+                InitialCols: request.Cols is > 0 ? request.Cols.Value : 120,
+                InitialRows: request.Rows is > 0 ? request.Rows.Value : 30,
+                SessionKey: sessionKey);
+
+            var inner = _sessionFactory.Create(options);
+            var created = new ManagedDaemonSession(
+                sessionKey,
+                workingDir,
+                inner,
+                _replayBufferMaxChars,
+                onSessionExited: OnManagedSessionExited,
+                onAgentEnded: (dir, agent) => ReportAgentEnded(dir, agent, sessionKey),
+                initialCols: options.InitialCols,
+                initialRows: options.InitialRows);
+            created.NoteLaunchCommand(request.StartupCommand);
+
+            CancelIdleTimer();
+            try
+            {
+                created.Start();
+            }
+            catch
+            {
+                created.Dispose();
+                throw;
+            }
+
+            _sessions[sessionKey] = created;
+            return (created, false);
+        }
+        finally
+        {
+            keyGate.Release();
+        }
     }
 
     private void OnManagedSessionExited(string sessionKey, int exitCode)
@@ -1186,16 +1223,89 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
     private sealed class DaemonClientSubscriber
     {
+        private readonly Channel<DaemonServerMessage> _outbound = Channel.CreateUnbounded<DaemonServerMessage>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+        private volatile bool _ready;
+        private int _started;
+        private Task? _pumpTask;
+
         public Guid Id { get; } = Guid.NewGuid();
         public StreamWriter Writer { get; }
         public SemaphoreSlim WriteLock { get; }
         public int Cols { get; set; }
         public int Rows { get; set; }
+        public Action? OnDisconnected { get; set; }
 
         public DaemonClientSubscriber(StreamWriter writer, SemaphoreSlim writeLock)
         {
             Writer = writer;
             WriteLock = writeLock;
+        }
+
+        public void Enqueue(DaemonServerMessage message)
+        {
+            if (_outbound.Writer.TryWrite(message) && _ready)
+            {
+                EnsurePumpStarted();
+            }
+        }
+
+        public void Complete() => _outbound.Writer.TryComplete();
+
+        public void StartPump()
+        {
+            _ready = true;
+            if (_outbound.Reader.TryPeek(out _))
+            {
+                EnsurePumpStarted();
+            }
+        }
+
+        private void EnsurePumpStarted()
+        {
+            if (Interlocked.Exchange(ref _started, 1) != 0)
+            {
+                return;
+            }
+
+            _pumpTask = Task.Run(PumpAsync);
+        }
+
+        public async Task StopAsync()
+        {
+            Complete();
+            if (_pumpTask is { } task)
+            {
+                try
+                {
+                    await task.WaitAsync(TimeSpan.FromMilliseconds(300)).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Ignore timeout/pipe close during shutdown.
+                }
+            }
+        }
+
+        private async Task PumpAsync()
+        {
+            try
+            {
+                await foreach (var message in _outbound.Reader.ReadAllAsync().ConfigureAwait(false))
+                {
+                    if (!await TrySendAsync(message).ConfigureAwait(false))
+                    {
+                        Complete();
+                        OnDisconnected?.Invoke();
+                        return;
+                    }
+                }
+            }
+            catch
+            {
+                Complete();
+                OnDisconnected?.Invoke();
+            }
         }
 
         public async Task<bool> TrySendAsync(DaemonServerMessage message)
@@ -1269,7 +1379,10 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _session.Start();
         }
 
-        public (string Replay, int Cols, int Rows, bool IsRunning, string ShellDisplayName) AttachSubscriber(DaemonClientSubscriber subscriber, int cols = 0, int rows = 0)
+        public (string Replay, int Cols, int Rows, int EffectiveCols, int EffectiveRows, bool IsRunning, string ShellDisplayName) AttachSubscriber(
+            DaemonClientSubscriber subscriber,
+            int cols = 0,
+            int rows = 0)
         {
             lock (_bufferSync)
             {
@@ -1281,9 +1394,10 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
                 if (cols > 0) subscriber.Cols = cols;
                 if (rows > 0) subscriber.Rows = rows;
+                subscriber.OnDisconnected = () => DetachSubscriber(subscriber.Id);
                 _subscribers[subscriber.Id] = subscriber;
-                ApplyEffectiveSizeLocked();
-                return (replay, snapCols, snapRows, _session.IsRunning, _session.ShellDisplayName);
+                ApplyEffectiveSizeLocked(excludeFromResizedBroadcast: subscriber.Id);
+                return (replay, snapCols, snapRows, ScreenCols(_ptyCols), ScreenRows(_ptyRows), _session.IsRunning, _session.ShellDisplayName);
             }
         }
 
@@ -1297,10 +1411,23 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
         public void DetachSubscriber(Guid subscriberId)
         {
+            var shouldRedraw = false;
             lock (_bufferSync)
             {
-                _subscribers.TryRemove(subscriberId, out _);
-                ApplyEffectiveSizeLocked();
+                if (_subscribers.TryRemove(subscriberId, out var removed))
+                {
+                    removed.Complete();
+                }
+
+                var sizeChanged = ApplyEffectiveSizeLocked();
+                // When another client (e.g. GUI) detaches leaving TUI as the remaining client and the
+                // effective size did not change, ConPTY will not repaint on its own — nudge a clean redraw.
+                shouldRedraw = !sizeChanged && !_subscribers.IsEmpty && IsRunning;
+            }
+
+            if (shouldRedraw)
+            {
+                RequestRedraw();
             }
         }
 
@@ -1315,22 +1442,92 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             }
         }
 
-        private void ApplyEffectiveSizeLocked()
+        private bool ApplyEffectiveSizeLocked(Guid? excludeFromResizedBroadcast = null)
         {
             var sized = _subscribers.Values.Where(s => s.Cols > 0 && s.Rows > 0).ToList();
             if (sized.Count == 0)
             {
-                return;
+                return false;
             }
 
             // tmux-style multi-client mirroring: fit ConPTY to the smallest attached viewport
             // so neither WPF UI nor TUI clips or loses lines when both mirror the same session.
-            var minCols = sized.Min(s => s.Cols);
-            var minRows = sized.Min(s => s.Rows);
+            var minCols = ScreenCols(sized.Min(s => s.Cols));
+            var minRows = ScreenRows(sized.Min(s => s.Rows));
+            var changed = minCols != ScreenCols(_ptyCols) || minRows != ScreenRows(_ptyRows);
             _ptyCols = minCols;
             _ptyRows = minRows;
-            _screen.Resize(ScreenCols(minCols), ScreenRows(minRows));
+            _screen.Resize(minCols, minRows);
             _session.Resize(minCols, minRows);
+
+            if (changed)
+            {
+                var resizedMsg = new DaemonServerMessage("resized", SessionKey: SessionKey, Cols: minCols, Rows: minRows);
+                foreach (var sub in _subscribers.Values)
+                {
+                    if (excludeFromResizedBroadcast.HasValue && sub.Id == excludeFromResizedBroadcast.Value)
+                    {
+                        continue;
+                    }
+
+                    sub.Enqueue(resizedMsg);
+                }
+            }
+
+            return changed;
+        }
+
+        private int _redrawGeneration;
+
+        /// <summary>
+        /// Forces ConPTY and any full-screen TUI inside it to repaint cleanly at the current effective size
+        /// by briefly nudging the width by 1 column and restoring it.
+        /// </summary>
+        public void RequestRedraw()
+        {
+            if (_disposed || !IsRunning)
+            {
+                return;
+            }
+
+            var gen = Interlocked.Increment(ref _redrawGeneration);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    lock (_bufferSync)
+                    {
+                        if (_disposed || !IsRunning || _subscribers.IsEmpty || gen != Volatile.Read(ref _redrawGeneration))
+                        {
+                            return;
+                        }
+
+                        var cols = ScreenCols(_ptyCols);
+                        var rows = ScreenRows(_ptyRows);
+                        var nudgeCols = cols > 21 ? cols - 1 : cols + 1;
+                        _session.Resize(nudgeCols, rows);
+                    }
+
+                    await Task.Delay(40).ConfigureAwait(false);
+
+                    lock (_bufferSync)
+                    {
+                        if (_disposed || !IsRunning || gen != Volatile.Read(ref _redrawGeneration))
+                        {
+                            return;
+                        }
+
+                        var settledCols = ScreenCols(_ptyCols);
+                        var settledRows = ScreenRows(_ptyRows);
+                        _screen.Resize(settledCols, settledRows);
+                        _session.Resize(settledCols, settledRows);
+                    }
+                }
+                catch
+                {
+                    // Ignore shutdown/exit races during redraw nudge.
+                }
+            });
         }
 
         public Task SendInputAsync(string data)
@@ -1427,7 +1624,6 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 _onAgentEnded?.Invoke(WorkingDirectory, ended); // back at the shell prompt: the user quit the agent
             }
 
-            List<DaemonClientSubscriber> targets;
             lock (_bufferSync)
             {
                 Interlocked.Increment(ref _outputSeq);
@@ -1470,38 +1666,29 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     _replayBuffer.Remove(0, cut);
                 }
 
-                targets = _subscribers.Values.ToList();
-            }
-
-            if (targets.Count == 0)
-            {
-                return;
-            }
-
-            var msg = new DaemonServerMessage("output", SessionKey: SessionKey, Data: chunk);
-            foreach (var sub in targets)
-            {
-                _ = SendOrPruneAsync(sub, msg);
+                // Enqueue inside _bufferSync right after _screen.Feed(chunk) so every subscriber
+                // receives chunks in strict FIFO order aligned with AttachSubscriber's snapshot.
+                if (!_subscribers.IsEmpty)
+                {
+                    var msg = new DaemonServerMessage("output", SessionKey: SessionKey, Data: chunk);
+                    foreach (var sub in _subscribers.Values)
+                    {
+                        sub.Enqueue(msg);
+                    }
+                }
             }
         }
 
         private void OnExited(object? sender, int exitCode)
         {
             var msg = new DaemonServerMessage("exited", SessionKey: SessionKey, ExitCode: exitCode);
-            foreach (var sub in _subscribers.Values.ToList())
+            foreach (var sub in _subscribers.Values)
             {
-                _ = SendOrPruneAsync(sub, msg);
+                sub.Enqueue(msg);
+                sub.Complete();
             }
 
             _onSessionExited(SessionKey, exitCode);
-        }
-
-        private async Task SendOrPruneAsync(DaemonClientSubscriber sub, DaemonServerMessage msg)
-        {
-            if (!await sub.TrySendAsync(msg).ConfigureAwait(false))
-            {
-                _subscribers.TryRemove(sub.Id, out _);
-            }
         }
 
         public void Dispose()
@@ -1514,6 +1701,10 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _disposed = true;
             _session.OutputReceived -= OnOutputReceived;
             _session.Exited -= OnExited;
+            foreach (var sub in _subscribers.Values)
+            {
+                sub.Complete();
+            }
             _subscribers.Clear();
             _session.Dispose();
         }

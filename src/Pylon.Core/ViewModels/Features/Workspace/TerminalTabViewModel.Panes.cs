@@ -172,6 +172,22 @@ public sealed partial class TerminalTabViewModel
     }
 
     /// <summary>
+    /// Drops this root pane when another synced client (e.g. TUI) removed it from the shared layout,
+    /// promoting the next surviving pane without force-killing the remote session.
+    /// </summary>
+    internal TerminalTabViewModel? DetachRootForExternalRemoval()
+    {
+        if (IsSplitChild || PaneCount <= 1)
+        {
+            return null;
+        }
+
+        var nextRoot = HandOverToNextRoot();
+        DetachForShutdown();
+        return nextRoot;
+    }
+
+    /// <summary>
     /// This root pane leaves its tab: the next pane becomes the tab (taking the layout without this pane) and the
     /// tab strip swaps it in. This pane is left alone, as a tab of its own.
     /// </summary>
@@ -272,8 +288,7 @@ public sealed partial class TerminalTabViewModel
 
         _closed = true;
         PersistBotSession(force: true);
-        _session.OutputReceived -= OnSessionOutput;
-        _session.Exited -= OnSessionExited;
+        UnwireSessionEvents(_session);
         // Removing a split pane writes the updated layout to layouts.json so other synced clients drop it too.
         EndSessionOnClose(forceKill: true);
     }

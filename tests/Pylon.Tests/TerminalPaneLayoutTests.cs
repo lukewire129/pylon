@@ -148,7 +148,14 @@ public sealed class TerminalPaneLayoutTests
                 Store,
                 new ImmediateUiDispatcher(),
                 Tabs,
-                key => key.StartsWith("wt-resume:", StringComparison.OrdinalIgnoreCase) ? "wt:" + key["wt-resume:".Length..] : null,
+                key =>
+                {
+                    var splitIdx = key.IndexOf(":split", StringComparison.OrdinalIgnoreCase);
+                    var baseKey = splitIdx > 0 ? key[..splitIdx] : key;
+                    return baseKey.StartsWith("wt-resume:", StringComparison.OrdinalIgnoreCase)
+                        ? "wt:" + baseKey["wt-resume:".Length..]
+                        : null;
+                },
                 watchFile: false);
         }
 
@@ -160,6 +167,14 @@ public sealed class TerminalPaneLayoutTests
         public TerminalTabViewModel Open(string key)
         {
             var tab = NewTab(Sessions, key);
+            tab.PromoteChildToRootRequested += (oldRoot, nextRoot) =>
+            {
+                if (oldRoot is WorkspaceTabViewModel oldTab)
+                {
+                    var idx = Tabs.IndexOf(oldTab);
+                    if (idx >= 0) Tabs[idx] = nextRoot;
+                }
+            };
             Tabs.Add(tab);
             return tab;
         }
@@ -270,5 +285,32 @@ public sealed class TerminalPaneLayoutTests
         {
             File.Delete(store.FilePath);
         }
+    }
+
+    [Fact]
+    public void ClosingRootPaneInTui_PromotesSurvivingChildInGui_AndKeepsSyncing()
+    {
+        using var f = new SharedLayoutFixture();
+        var root = f.Open("wt-resume:w1");
+        root.SplitHorizontal();
+        var child = root.SplitPaneTerminal!;
+        var rootSession = f.Sessions.CreatedSessions.Single(s => s.Options.SessionKey == root.TabKey);
+        var childSession = f.Sessions.CreatedSessions.Single(s => s.Options.SessionKey == child.TabKey);
+
+        // TUI closes the original root pane and leaves only the split child in layouts.json.
+        f.Store.Update("wt:w1", _ => LayoutNode.Slot(child.TabKey));
+        Assert.True(f.Sync.ApplyShared(root));
+
+        var promoted = Assert.Single(f.Tabs.OfType<TerminalTabViewModel>());
+        Assert.Same(child, promoted);
+        Assert.False(promoted.IsSplitChild);
+        Assert.True(rootSession.IsDetached);
+        Assert.False(childSession.IsDisposed);
+
+        // Subsequent splits on the promoted pane continue syncing to the same workspace layout key.
+        promoted.SplitVertical();
+        var saved = f.Store.Load("wt:w1");
+        Assert.NotNull(saved);
+        Assert.Equal(2, saved!.Slots().Count());
     }
 }

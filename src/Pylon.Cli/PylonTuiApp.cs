@@ -113,8 +113,12 @@ internal static class PylonTuiApp
         public AgentSessionStatusTracker StatusTracker { get; } = new();
         public AgentType? ActiveAgent => Presence.ActiveAgent;
         public AgentSessionStatus SessionStatus => StatusTracker.Current;
-        private int _ptyCols;
-        private int _ptyRows;
+        private int _desiredCols;
+        private int _desiredRows;
+        private int _sentDesiredCols;
+        private int _sentDesiredRows;
+        private int _effectivePtyCols;
+        private int _effectivePtyRows;
 
         public bool HasStatusFooter(int paneHeight) =>
             paneHeight >= 5 && ActiveAgent.HasValue && SessionStatus.HasAny;
@@ -129,41 +133,71 @@ internal static class PylonTuiApp
             SessionKey = sessionKey;
             Session = session;
             Buffer = buffer;
-            _ptyCols = buffer.Cols;
-            _ptyRows = buffer.Rows;
+            _desiredCols = _sentDesiredCols = buffer.Cols;
+            _desiredRows = _sentDesiredRows = buffer.Rows;
         }
 
         /// <summary>
-        /// Resize only the local screen model. Used during a window-resize burst so the TUI can
-        /// relayout and repaint immediately without waiting on ConPTY/daemon IPC.
+        /// Resize the local screen model to track the TUI pane rect. When the daemon is actively constraining
+        /// ConPTY to a smaller peer client (e.g. GUI mirrored alongside TUI) and we already sent this desired
+        /// size, keep <see cref="Buffer"/> locked to the daemon's effective PTY size so wraps/cursors match ConPTY.
         /// </summary>
         public void ApplyLocalSize(int cols, int rows)
         {
             (cols, rows) = TuiPaneDimensions.Align(cols, rows);
+            _desiredCols = cols;
+            _desiredRows = rows;
+
+            if (_effectivePtyCols > 0 && _effectivePtyRows > 0 &&
+                _sentDesiredCols == cols && _sentDesiredRows == rows &&
+                (_effectivePtyCols < cols || _effectivePtyRows < rows))
+            {
+                Buffer.Resize(_effectivePtyCols, _effectivePtyRows);
+                return;
+            }
+
             Buffer.Resize(cols, rows);
         }
 
-        /// <summary>Send the current buffer size to ConPTY. Caller must keep buffer and PTY in lockstep after this.</summary>
-        public void FlushPtySize()
+        /// <summary>Align the local VT buffer with the effective ConPTY size reported by the daemon.</summary>
+        public void ApplyEffectivePtySize(int cols, int rows)
         {
-            if (Buffer.Cols == _ptyCols && Buffer.Rows == _ptyRows)
+            if (cols <= 0 || rows <= 0)
             {
                 return;
             }
 
-            _ptyCols = Buffer.Cols;
-            _ptyRows = Buffer.Rows;
-            Session.Resize(_ptyCols, _ptyRows);
+            (cols, rows) = TuiPaneDimensions.Align(cols, rows);
+            _effectivePtyCols = cols;
+            _effectivePtyRows = rows;
+            Buffer.Resize(cols, rows);
         }
 
-        /// <summary>Record the PTY size reported by an attach snapshot so the next flush can correct it.</summary>
-        public void NotePtySize(int cols, int rows)
+        /// <summary>Record the desired size already sent during attach so we do not resend a duplicate resize.</summary>
+        public void NoteSentDesiredSize(int cols, int rows)
         {
-            if (cols > 0) _ptyCols = cols;
-            if (rows > 0) _ptyRows = rows;
+            if (cols > 0 && rows > 0)
+            {
+                (cols, rows) = TuiPaneDimensions.Align(cols, rows);
+                _desiredCols = _sentDesiredCols = cols;
+                _desiredRows = _sentDesiredRows = rows;
+            }
         }
 
-        public bool PtySizeOutOfDate => Buffer.Cols != _ptyCols || Buffer.Rows != _ptyRows;
+        /// <summary>Send the current desired pane size to the daemon.</summary>
+        public void FlushPtySize()
+        {
+            if (_desiredCols == _sentDesiredCols && _desiredRows == _sentDesiredRows)
+            {
+                return;
+            }
+
+            _sentDesiredCols = _desiredCols;
+            _sentDesiredRows = _desiredRows;
+            Session.Resize(_sentDesiredCols, _sentDesiredRows);
+        }
+
+        public bool PtySizeOutOfDate => _desiredCols != _sentDesiredCols || _desiredRows != _sentDesiredRows;
     }
 
     private sealed class TuiTileNode
@@ -600,10 +634,12 @@ internal static class PylonTuiApp
                 return pane;
             }
 
-            // Hold output until Start() returns so the attach replay can be fed at the snapshot's
-            // dimensions. Feeding a differently sized buffer is what drifted wrap/cursor on reattach.
+            // Hold output until Start() returns so the attach replay is fed at the snapshot's dimensions
+            // and any live post-attach output (from ReadLoopAsync) is fed separately at the effective PTY size.
             var attachReady = false;
-            var heldOutput = new StringBuilder();
+            var sawInitialReplay = false;
+            string? initialReplay = null;
+            var heldLiveOutput = new StringBuilder();
 
             void ApplyPaneOutput(string chunk)
             {
@@ -643,7 +679,15 @@ internal static class PylonTuiApp
                 {
                     if (!attachReady)
                     {
-                        heldOutput.Append(chunk);
+                        if (!sawInitialReplay && session.WasReattached)
+                        {
+                            sawInitialReplay = true;
+                            initialReplay = chunk;
+                        }
+                        else
+                        {
+                            heldLiveOutput.Append(chunk);
+                        }
                         return;
                     }
                 }
@@ -651,33 +695,58 @@ internal static class PylonTuiApp
                 ApplyPaneOutput(chunk);
             };
 
+            session.EffectiveSizeChanged += (_, size) =>
+            {
+                lock (renderLock)
+                {
+                    pane.ApplyEffectivePtySize(size.Cols, size.Rows);
+                    dirty = true;
+                }
+            };
+
             session.Start();
 
-            string replay;
+            string? replay;
             lock (renderLock)
             {
                 var (snapCols, snapRows) = TuiPaneDimensions.SizeForSnapshot(cols, rows, session.SnapshotCols, session.SnapshotRows);
                 if (session.SnapshotCols > 0 && session.SnapshotRows > 0)
                 {
-                    pane.NotePtySize(session.SnapshotCols, session.SnapshotRows);
                     pane.Buffer.Resize(snapCols, snapRows);
                 }
 
-                replay = heldOutput.ToString();
-                heldOutput.Clear();
+                replay = initialReplay;
+                initialReplay = null;
             }
 
-            if (replay.Length > 0)
+            if (!string.IsNullOrEmpty(replay))
             {
                 ApplyPaneOutput(replay);
             }
 
             string leftover;
+            var sizeChangedOnAttach = false;
             lock (renderLock)
             {
-                leftover = heldOutput.ToString();
-                heldOutput.Clear();
-                pane.ApplyLocalSize(cols, rows);
+                leftover = heldLiveOutput.ToString();
+                heldLiveOutput.Clear();
+
+                pane.NoteSentDesiredSize(cols, rows);
+                if (session.EffectiveCols > 0 && session.EffectiveRows > 0)
+                {
+                    pane.ApplyEffectivePtySize(session.EffectiveCols, session.EffectiveRows);
+                    if (session.SnapshotCols > 0 && session.SnapshotRows > 0)
+                    {
+                        sizeChangedOnAttach =
+                            TuiPaneDimensions.ClampCols(session.EffectiveCols) != TuiPaneDimensions.ClampCols(session.SnapshotCols) ||
+                            TuiPaneDimensions.ClampRows(session.EffectiveRows) != TuiPaneDimensions.ClampRows(session.SnapshotRows);
+                    }
+                }
+                else
+                {
+                    pane.ApplyLocalSize(cols, rows);
+                }
+
                 attachReady = true;
                 dirty = true;
             }
@@ -688,6 +757,17 @@ internal static class PylonTuiApp
             }
 
             pane.FlushPtySize();
+            if (session.WasReattached && !sizeChangedOnAttach)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(80);
+                    if (session.IsRunning)
+                    {
+                        session.RequestRedraw();
+                    }
+                });
+            }
             if (!session.WasReattached)
             {
                 pane.Presence.OnLaunchCommand(startupCommand);
@@ -971,8 +1051,9 @@ internal static class PylonTuiApp
         // The workspace's saved layout, drawn: cards already on screen stay, new slots get a card (started with the
         // slot's launch command when its session does not exist yet), cards no longer in the layout let go.
         // Returns false when there was nothing to draw or the screen already matches.
-        bool ApplySavedLayout()
+        bool ApplySavedLayout(out bool retryLater)
         {
+            retryLater = false;
             var key = layoutKey;
             if (key is null) return false;
 
@@ -983,6 +1064,7 @@ internal static class PylonTuiApp
             }
             catch (IOException)
             {
+                retryLater = true;
                 return false;
             }
 
@@ -1462,21 +1544,43 @@ internal static class PylonTuiApp
                     .GroupBy(s => s.SessionKey, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
                 var activeByDir = daemonSessions
+                    .Where(s => s.IsRunning)
                     .GroupBy(s => NormalizePath(s.WorkingDirectory), StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                    .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
-                (string Key, DaemonSessionInfo? Session) ResolveSessionForDir(string normDir)
+                (string Key, DaemonSessionInfo? Session) ResolveSessionForDir(string normDir, string? worktreeId = null)
                 {
+                    // Worktrees share "wt-resume:<id>" with the desktop app; project roots share "pwsh:<dir>".
+                    if (!string.IsNullOrWhiteSpace(worktreeId))
+                    {
+                        var wtKey = TerminalSessionKey.ForWorktree(worktreeId);
+                        if (activeByKey.TryGetValue(wtKey, out var exactWt))
+                        {
+                            return (exactWt.SessionKey, exactWt);
+                        }
+                    }
+
                     var pwshKey = TerminalSessionKey.ForFolder(normDir);
                     if (activeByKey.TryGetValue(pwshKey, out var exact))
                     {
                         return (exact.SessionKey, exact);
                     }
-                    if (activeByDir.TryGetValue(normDir, out var byDir))
+
+                    if (activeByDir.TryGetValue(normDir, out var candidates) && candidates.Count > 0)
                     {
-                        return (byDir.SessionKey, byDir);
+                        var preferred = candidates
+                            .OrderBy(s => s.SessionKey.Contains(":split", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                            .ThenBy(s => s.SessionKey.StartsWith("card:", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                            .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
+                            .ThenBy(s => s.CreatedAt)
+                            .First();
+                        return (preferred.SessionKey, preferred);
                     }
-                    return (pwshKey, null);
+
+                    var canonicalKey = !string.IsNullOrWhiteSpace(worktreeId)
+                        ? TerminalSessionKey.ForWorktree(worktreeId)
+                        : pwshKey;
+                    return (canonicalKey, null);
                 }
 
                 var projects = persisted?.Projects ?? [];
@@ -1588,7 +1692,7 @@ internal static class PylonTuiApp
                         .OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase))
                     {
                         var wtPath = NormalizePath(string.IsNullOrWhiteSpace(wt.Path) ? p.RootPath : wt.Path);
-                        var (wtKey, wtDs) = ResolveSessionForDir(wtPath);
+                        var (wtKey, wtDs) = ResolveSessionForDir(wtPath, wt.Id);
                         var wtBoardKey = AgentActivityBoard.WorktreeKey(wt.Id);
                         var (wtGlyph, wtColor) = WorkspaceDot(statusByKey.GetValueOrDefault(wtBoardKey), liveAgents.ContainsKey(wtBoardKey));
                         // Worktrees: branch connector └ sits right before the dot, indented under the project name.
@@ -1632,7 +1736,7 @@ internal static class PylonTuiApp
                             : worktrees.FirstOrDefault(w => string.Equals(w.Id, item.WorktreeId, StringComparison.OrdinalIgnoreCase));
                         projectsById.TryGetValue(item.ProjectId, out var proj);
                         var dir = NormalizePath(!string.IsNullOrWhiteSpace(wt?.Path) ? wt!.Path : proj?.RootPath ?? string.Empty);
-                        var (key, _) = ResolveSessionForDir(dir);
+                        var (key, _) = ResolveSessionForDir(dir, wt?.Id);
                         var resume = wt is not null
                             ? AgentResume.For(wt, resumeContexts).Command
                             : proj is not null ? AgentResume.For(proj, resumeContexts).Command : null;
@@ -1695,7 +1799,10 @@ internal static class PylonTuiApp
             lock (renderLock)
             {
                 var existing = ComputeLayout(rootTile, wsX, wsY, wsW, wsH)
-                    .FirstOrDefault(r => string.Equals(r.Pane.SessionKey, entry.SessionKey, StringComparison.OrdinalIgnoreCase));
+                    .FirstOrDefault(r =>
+                        string.Equals(r.Pane.SessionKey, entry.SessionKey, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrWhiteSpace(entry.BoardKey) &&
+                         string.Equals(r.Pane.BoardKey, entry.BoardKey, StringComparison.OrdinalIgnoreCase)));
                 if (existing.Pane is not null)
                 {
                     focusedPane = existing.Pane;
@@ -1707,34 +1814,103 @@ internal static class PylonTuiApp
                 DetachAllPanes(rootTile);
                 rootTile = null;
                 focusedPane = null;
-            }
-
-            var pane = CreatePane(entry.Label.Trim(), entry.WorkingDirectory, entry.SessionKey, Math.Max(TuiPaneDimensions.MinCols, wsW), Math.Max(TuiPaneDimensions.MinRows, wsH - 1), startupCommand: entry.ResumeCommand, boardKey: entry.BoardKey);
-            lock (renderLock)
-            {
-                rootTile = TuiTileNode.Leaf(pane);
-                focusedPane = pane;
-                focus = FocusRegion.Terminal;
                 layoutKey = entry.BoardKey;
             }
 
-            // A layout saved for this workspace (cards opened beside it, here or elsewhere) comes back with it;
-            // without one, or one that no longer holds this session, the single card is the layout.
+            // Query live daemon sessions so we never spawn a duplicate session or overwrite a layout
+            // that the desktop app opened/split since our last periodic sidebar refresh.
+            IReadOnlyList<DaemonSessionInfo> liveSessions = Array.Empty<DaemonSessionInfo>();
+            try
+            {
+                liveSessions = PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 350).GetAwaiter().GetResult();
+            }
+            catch
+            {
+            }
+
+            var liveByKey = new HashSet<string>(
+                liveSessions.Where(s => s.IsRunning).Select(s => s.SessionKey),
+                StringComparer.OrdinalIgnoreCase);
+
+            // If a saved layout for this workspace exists and either holds this entry's session or holds
+            // live daemon sessions for this workspace, restore it directly without creating a throwaway
+            // full-width pane first or clobbering the shared layout.
             var restored = false;
             if (layoutKey is not null)
             {
                 try
                 {
-                    restored = layoutStore.Load(layoutKey) is { } saved
-                        && WorkspaceLayoutOps.FindSlot(saved, entry.SessionKey) is not null
-                        && ApplySavedLayout();
+                    if (layoutStore.Load(layoutKey) is { } saved)
+                    {
+                        var slotKeys = saved.Slots()
+                            .Select(s => s.SessionKey)
+                            .Where(k => !string.IsNullOrWhiteSpace(k))
+                            .ToList();
+                        var holdsEntry = WorkspaceLayoutOps.FindSlot(saved, entry.SessionKey) is not null;
+                        var holdsLiveSession = slotKeys.Any(k => liveByKey.Contains(k!));
+                        if (holdsEntry || holdsLiveSession)
+                        {
+                            restored = ApplySavedLayout(out _);
+                        }
+                    }
                 }
                 catch (IOException)
                 {
                 }
             }
 
-            if (!restored) SaveLayout();
+            if (restored)
+            {
+                lock (renderLock)
+                {
+                    focus = FocusRegion.Terminal;
+                    dirty = true;
+                }
+                return;
+            }
+
+            // Pick a live session already running in this workspace (e.g. just opened by GUI) before creating a new key.
+            var workspaceLive = liveSessions
+                .Where(s => s.IsRunning &&
+                            ((!string.IsNullOrWhiteSpace(entry.BoardKey) &&
+                              string.Equals(AgentActivityBoard.ResolveBoardKeyForDirectory(s.WorkingDirectory, knownProjects, knownWorktrees), entry.BoardKey, StringComparison.OrdinalIgnoreCase)) ||
+                             WorkspacePath.IsSame(s.WorkingDirectory, entry.WorkingDirectory)))
+                .OrderBy(s => string.Equals(s.SessionKey, entry.SessionKey, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(s => s.SessionKey.Contains(":split", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                .ThenBy(s => s.SessionKey.StartsWith("card:", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
+                .ThenBy(s => s.CreatedAt)
+                .ToList();
+
+            var primaryKey = workspaceLive.FirstOrDefault()?.SessionKey ?? entry.SessionKey;
+            var primaryDir = workspaceLive.FirstOrDefault()?.WorkingDirectory ?? entry.WorkingDirectory;
+            var pane = CreatePane(entry.Label.Trim(), primaryDir, primaryKey, Math.Max(TuiPaneDimensions.MinCols, wsW), Math.Max(TuiPaneDimensions.MinRows, wsH - 1), startupCommand: entry.ResumeCommand, boardKey: entry.BoardKey);
+            lock (renderLock)
+            {
+                rootTile = TuiTileNode.Leaf(pane);
+                focusedPane = pane;
+                focus = FocusRegion.Terminal;
+            }
+
+            // Mirror any other already-running sessions in the same workspace (up to 3) if no shared layout existed yet.
+            var others = workspaceLive.Skip(1).Take(3).ToList();
+            if (others.Count > 0)
+            {
+                var axis = SplitAxis.Vertical;
+                foreach (var other in others)
+                {
+                    SplitFocusedPane(axis, other);
+                    axis = axis == SplitAxis.Vertical ? SplitAxis.Horizontal : SplitAxis.Vertical;
+                }
+
+                lock (renderLock)
+                {
+                    focusedPane = pane;
+                    focus = FocusRegion.Terminal;
+                }
+            }
+
+            SaveLayout();
             dirty = true;
         }
 
@@ -1961,10 +2137,11 @@ internal static class PylonTuiApp
                     {
                         var isPaneFocused = focus == FocusRegion.Terminal && ReferenceEquals(pr.Pane, focusedPane);
                         var showFooter = pr.Pane.HasStatusFooter(pr.Height);
-                        var contentRows = pr.Pane.ContentRowsFor(pr.Height);
-                        pr.Pane.ApplyLocalSize(pr.Width, contentRows);
-                        var contentW = pr.Pane.Buffer.Cols;
-                        var contentH = pr.Pane.Buffer.Rows;
+                        var paneContentW = pr.Width;
+                        var paneContentH = pr.Pane.ContentRowsFor(pr.Height);
+                        pr.Pane.ApplyLocalSize(paneContentW, paneContentH);
+                        var renderW = paneContentW;
+                        var renderH = Math.Min(pr.Pane.Buffer.Rows, paneContentH);
                         var scrolledBack = pr.Pane.Buffer.ScrollOffset;
 
                         // Minimal title row: agent kind only (no ● dot, no full path).
@@ -1988,8 +2165,9 @@ internal static class PylonTuiApp
                         }
                         sb.Append("\x1b[0m");
 
-                        // Terminal content rows (borderless).
-                        for (var r = 0; r < contentH; r++)
+                        // Terminal content rows (borderless). Clipped to pane bounds and padded when ConPTY
+                        // is constrained to a smaller effective size by another attached client.
+                        for (var r = 0; r < renderH; r++)
                         {
                             sb.Append($"\x1b[{pr.Y + 2 + r};{pr.X + 1}H");
                             var selFrom = -1;
@@ -2000,10 +2178,16 @@ internal static class PylonTuiApp
                                 if (r >= sr && r <= er)
                                 {
                                     selFrom = r == sr ? sc : 0;
-                                    selTo = r == er ? ec : contentW - 1;
+                                    selTo = r == er ? ec : renderW - 1;
                                 }
                             }
-                            pr.Pane.Buffer.RenderRow(sb, r, contentW, selFrom, selTo);
+                            pr.Pane.Buffer.RenderRow(sb, r, renderW, selFrom, selTo);
+                        }
+
+                        for (var r = renderH; r < paneContentH; r++)
+                        {
+                            sb.Append($"\x1b[{pr.Y + 2 + r};{pr.X + 1}H");
+                            sb.Append(' ', renderW);
                         }
 
                         // Per-pane bottom status bar: right-aligned [Mode] · Model · Effort.
@@ -2019,14 +2203,15 @@ internal static class PylonTuiApp
                             var toastW = DisplayWidth(toastText);
                             if (pr.Width >= toastW + 2)
                             {
-                                var toastRow = pr.Y + 1 + contentH;
+                                var toastRow = pr.Y + 1 + paneContentH;
                                 sb.Append($"\x1b[{toastRow};{pr.X + 1 + (pr.Width - toastW) / 2}H{BgElevated}{FgPrimary}{toastText}\x1b[0m");
                             }
                         }
 
-                        if (isPaneFocused && scrolledBack == 0 && pr.Pane.Buffer.CursorVisible)
+                        if (isPaneFocused && scrolledBack == 0 && pr.Pane.Buffer.CursorVisible &&
+                            pr.Pane.Buffer.CursorRow < renderH && pr.Pane.Buffer.CursorCol < renderW)
                         {
-                            cursorRow = Math.Clamp(pr.Y + 2 + pr.Pane.Buffer.CursorRow, pr.Y + 2, pr.Y + 1 + contentH);
+                            cursorRow = Math.Clamp(pr.Y + 2 + pr.Pane.Buffer.CursorRow, pr.Y + 2, pr.Y + 1 + paneContentH);
                             cursorCol = Math.Clamp(pr.X + 1 + pr.Pane.Buffer.CursorCol, pr.X + 1, pr.X + pr.Width);
                         }
                     }
@@ -2140,7 +2325,7 @@ internal static class PylonTuiApp
             {
                 sb.Append(BgElevated).Append(FgAccent).Append("  Ctrl+B")
                   .Append(FgSecondary)
-                  .Append(PadOrTruncatePlain("  v 세로 · - 가로 · x 닫기 · ↑↓←→ 이동 · w 작업공간 · a 에이전트 · L 사이드바 · Q 종료 · Esc 취소", Math.Max(0, msgSpace - 8)));
+                  .Append(PadOrTruncatePlain("  v 세로 · - 가로 · x 닫기 · ↑↓←→ 이동 · w 작업공간 · a 에이전트 · L 사이드바 · r 다시그리기 · Q 종료 · Esc 취소", Math.Max(0, msgSpace - 8)));
             }
             else if (navSection is not null)
             {
@@ -2259,8 +2444,9 @@ internal static class PylonTuiApp
             stateWatcher = null;
         }
 
-        // Another screen changed the workspace's cards: draw the saved layout.
-        var layoutReloadPending = 0;
+        // Another screen changed the workspace's cards: draw the saved layout after a brief debounce
+        // so atomic file writes settle and rapid splits coalesce cleanly.
+        var layoutReloadDueTick = 0L;
         FileSystemWatcher? layoutWatcher = null;
         try
         {
@@ -2274,9 +2460,10 @@ internal static class PylonTuiApp
                     EnableRaisingEvents = true
                 };
                 // FileSystemWatcher raises on a thread-pool thread. Mutating panes/focus there races
-                // the input loop (garbled typing on pane switch); the loop drains this flag instead.
-                FileSystemEventHandler onLayoutChanged = (_, _) => Interlocked.Exchange(ref layoutReloadPending, 1);
-                RenamedEventHandler onLayoutRenamed = (_, _) => Interlocked.Exchange(ref layoutReloadPending, 1);
+                // the input loop (garbled typing on pane switch); the loop drains this timestamp instead.
+                void ScheduleLayoutReload() => Interlocked.Exchange(ref layoutReloadDueTick, Environment.TickCount64 + 120);
+                FileSystemEventHandler onLayoutChanged = (_, _) => ScheduleLayoutReload();
+                RenamedEventHandler onLayoutRenamed = (_, _) => ScheduleLayoutReload();
                 layoutWatcher.Changed += onLayoutChanged;
                 layoutWatcher.Created += onLayoutChanged;
                 layoutWatcher.Renamed += onLayoutRenamed;
@@ -2378,6 +2565,11 @@ internal static class PylonTuiApp
                 {
                     lastRefreshTick = Environment.TickCount64;
                     _ = Task.Run(ReloadEntriesAsync);
+                    // Fallback check in case FileSystemWatcher missed an atomic rename of layouts.json.
+                    if (layoutKey is not null && Interlocked.Read(ref layoutReloadDueTick) == 0)
+                    {
+                        Interlocked.Exchange(ref layoutReloadDueTick, Environment.TickCount64);
+                    }
                 }
 
                 if (toastUntil != 0 && Environment.TickCount64 >= toastUntil)
@@ -2388,9 +2580,21 @@ internal static class PylonTuiApp
                     dirty = true;
                 }
 
-                if (Interlocked.Exchange(ref layoutReloadPending, 0) != 0)
+                var dueTick = Interlocked.Read(ref layoutReloadDueTick);
+                if (dueTick != 0 && Environment.TickCount64 >= dueTick &&
+                    Interlocked.CompareExchange(ref layoutReloadDueTick, 0, dueTick) == dueTick)
                 {
-                    try { ApplySavedLayout(); } catch { }
+                    try
+                    {
+                        ApplySavedLayout(out var retryLater);
+                        if (retryLater)
+                        {
+                            Interlocked.Exchange(ref layoutReloadDueTick, Environment.TickCount64 + 150);
+                        }
+                    }
+                    catch
+                    {
+                    }
                 }
 
                 ApplyHostResize(force: false);
@@ -2877,6 +3081,14 @@ internal static class PylonTuiApp
                             continue;
                         }
 
+                        if (vk == Win32Console.VK_R || scan == Win32Console.SCAN_R || ch is 'r' or 'R' or 'ㄱ' or 'ㄲ')
+                        {
+                            screenPainter.Invalidate();
+                            focusedPane?.Session.RequestRedraw();
+                            dirty = true;
+                            continue;
+                        }
+
                         if (vk == Win32Console.VK_LEFT || scan == Win32Console.SCAN_LEFT)
                         {
                             MoveSpatialFocus("left");
@@ -2984,10 +3196,31 @@ internal static class PylonTuiApp
                             enhancedKeyboard = focusedPane.Buffer.UsesEnhancedKeyboard;
                         }
 
-                        var seq = TerminalKeys.FromKey(vk, ch, isCtrl,
-                            shift: (ke.dwControlKeyState & Win32Console.SHIFT_PRESSED) != 0,
-                            alt: (ke.dwControlKeyState & (Win32Console.LEFT_ALT_PRESSED | Win32Console.RIGHT_ALT_PRESSED)) != 0,
-                            agentActive: TerminalKeys.UsesEscEnter(focusedPane.ActiveAgent) || enhancedKeyboard);
+                        var agentActive = TerminalKeys.UsesEscEnter(focusedPane.ActiveAgent) || enhancedKeyboard;
+                        string seq;
+                        if (TryCollectVtKeySequence(inputRecords, i, count, agentActive, out var translatedVt, out var vtConsumed))
+                        {
+                            seq = translatedVt;
+                            i += vtConsumed - 1;
+                        }
+                        else
+                        {
+                            var effectiveVk = TerminalKeys.ResolveVirtualKey(vk, scan, ch);
+                            var isShift = (ke.dwControlKeyState & Win32Console.SHIFT_PRESSED) != 0;
+                            var isAlt = (ke.dwControlKeyState & (Win32Console.LEFT_ALT_PRESSED | Win32Console.RIGHT_ALT_PRESSED)) != 0;
+                            if (!isShift && !isCtrl && !isAlt &&
+                                (effectiveVk == Win32Console.VK_TAB || ch == '\t') &&
+                                Win32Console.IsShiftKeyPhysicallyDown())
+                            {
+                                isShift = true;
+                            }
+
+                            seq = TerminalKeys.FromKey(effectiveVk, ch, isCtrl,
+                                shift: isShift,
+                                alt: isAlt,
+                                agentActive: agentActive);
+                        }
+
                         if (!string.IsNullOrEmpty(seq))
                         {
                             var agentBefore = focusedPane.ActiveAgent;
@@ -3090,8 +3323,9 @@ internal static class PylonTuiApp
             }
 
             // Shift+Enter / Shift+Tab must stay on the TerminalKeys path, not become paste text.
-            if (shift && (ke.wVirtualKeyCode == Win32Console.VK_RETURN || ch == '\r' ||
-                          ke.wVirtualKeyCode == Win32Console.VK_TAB || ch == '\t'))
+            var effVk = TerminalKeys.ResolveVirtualKey(ke.wVirtualKeyCode, ke.wVirtualScanCode, ch);
+            if (shift && (effVk == Win32Console.VK_RETURN || ch == '\r' ||
+                          effVk == Win32Console.VK_TAB || ch == '\t'))
             {
                 break;
             }
@@ -3113,6 +3347,81 @@ internal static class PylonTuiApp
         }
 
         text = chars.ToString();
+        return true;
+    }
+
+    /// <summary>
+    /// Detects a VT/Kitty/modifyOtherKeys escape sequence delivered as raw character KEY_EVENTs
+    /// (e.g. CSI Z, CSI 9;2u, CSI 27;2;9~ from an outer terminal) and translates it atomically.
+    /// </summary>
+    private static bool TryCollectVtKeySequence(
+        Win32Console.INPUT_RECORD[] records,
+        int start,
+        int count,
+        bool agentActive,
+        out string translated,
+        out int consumed)
+    {
+        translated = string.Empty;
+        consumed = 0;
+
+        if (start >= count || records[start].EventType != Win32Console.KEY_EVENT ||
+            records[start].KeyEvent.bKeyDown == 0 || records[start].KeyEvent.UnicodeChar != '\x1b')
+        {
+            return false;
+        }
+
+        Span<char> seq = stackalloc char[24];
+        var len = 0;
+        var i = start;
+        var completed = false;
+        while (i < count && len < seq.Length)
+        {
+            var rec = records[i];
+            if (rec.EventType != Win32Console.KEY_EVENT)
+            {
+                break;
+            }
+
+            var ke = rec.KeyEvent;
+            if (ke.bKeyDown == 0 || IsModifierOnlyVirtualKey(ke.wVirtualKeyCode))
+            {
+                i++;
+                continue;
+            }
+
+            var ch = ke.UnicodeChar;
+            if (ch == '\0')
+            {
+                break;
+            }
+
+            seq[len++] = ch;
+            i++;
+
+            if (len == 2 && ch != '[')
+            {
+                return false;
+            }
+
+            if (len >= 3 && ch >= '@' && ch <= '~')
+            {
+                completed = true;
+                break;
+            }
+        }
+
+        if (!completed)
+        {
+            return false;
+        }
+
+        if (!TerminalKeys.TryTranslateVtKeySequence(seq[..len], agentActive, out translated))
+        {
+            return false;
+        }
+
+        consumed = i - start;
         return true;
     }
 
@@ -3219,7 +3528,6 @@ internal static class PylonTuiApp
         "auto" => FgEffortAuto,
         _ => FgEffortLow
     };
-
     private static bool IsModifierOnlyVirtualKey(ushort vk) => vk is
         0x10 or 0x11 or 0x12 or 0x14 or 0x15 or 0x17 or 0x18 or 0x19 or
         0x5B or 0x5C or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5;
@@ -3485,8 +3793,10 @@ internal static class PylonTuiApp
         // Hardware PS/2 Set-1 scan codes (100% invariant under Korean/English IME even when VK == VK_PROCESSKEY)
         public const ushort SCAN_ESC = 0x01;
         public const ushort SCAN_MINUS = 0x0C;
+        public const ushort SCAN_TAB = 0x0F;
         public const ushort SCAN_Q = 0x10;
         public const ushort SCAN_W = 0x11;
+        public const ushort SCAN_R = 0x13;
         public const ushort SCAN_A = 0x1E;
         public const ushort SCAN_L = 0x26;
         public const ushort SCAN_X = 0x2D;
@@ -3539,6 +3849,12 @@ internal static class PylonTuiApp
 
         [DllImport("kernel32.dll", EntryPoint = "ReadConsoleInputW", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool ReadConsoleInput(IntPtr hConsoleInput, [Out] INPUT_RECORD[] lpBuffer, uint nLength, out uint lpNumberOfEventsRead);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        public static bool IsShiftKeyPhysicallyDown() =>
+            OperatingSystem.IsWindows() && (GetAsyncKeyState(0x10) & 0x8000) != 0;
 
         public sealed class ConsoleModeScope : IDisposable
         {

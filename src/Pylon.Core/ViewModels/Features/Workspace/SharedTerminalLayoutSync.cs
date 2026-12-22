@@ -94,9 +94,34 @@ public sealed class SharedTerminalLayoutSync : IDisposable
             return false;
         }
 
-        if (saved is null || WorkspaceLayoutOps.FindSlot(saved, tab.TabKey) is null)
+        if (saved is null)
         {
             return false;
+        }
+
+        if (WorkspaceLayoutOps.FindSlot(saved, tab.TabKey) is null)
+        {
+            // Another client (e.g. TUI) closed this tab's root pane while keeping one of its split children:
+            // promote the surviving child to root and let it adopt the remaining layout cleanly.
+            var survivor = tab.AllPanes.FirstOrDefault(p =>
+                !ReferenceEquals(p, tab) && WorkspaceLayoutOps.FindSlot(saved, p.TabKey) is not null);
+            if (survivor is null)
+            {
+                return false;
+            }
+
+            TerminalTabViewModel? promoted;
+            _applying = true;
+            try
+            {
+                promoted = tab.DetachRootForExternalRemoval();
+            }
+            finally
+            {
+                _applying = false;
+            }
+
+            return promoted is not null && ApplyShared(promoted);
         }
 
         if (WorkspaceLayoutOps.Signature(saved) == WorkspaceLayoutOps.Signature(tab.CaptureLayout()))

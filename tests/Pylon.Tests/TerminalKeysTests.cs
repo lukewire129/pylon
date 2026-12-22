@@ -325,4 +325,59 @@ public sealed class TerminalKeysTests
         Assert.False(tab.UsesEnhancedKeyboard);
         Assert.False(tab.UsesEscEnterForShiftEnter);
     }
+
+    [Fact]
+    public void ResolveVirtualKey_RecoversSpecialKeysFromScanCode_UnderKoreanImeProcessKey()
+    {
+        const ushort vkProcessKey = 0xE5;
+        const ushort scanTab = 0x0F;
+        const ushort scanEnter = 0x1C;
+        const ushort scanEsc = 0x01;
+        const ushort scanUp = 0x48;
+
+        // Korean IME masking Shift+Tab as VK_PROCESSKEY with scan code 0x0F still becomes BackTab.
+        var tabVk = TerminalKeys.ResolveVirtualKey(vkProcessKey, scanTab, '\0');
+        Assert.Equal(0x09, tabVk);
+        Assert.Equal(TerminalKeys.BackTab, TerminalKeys.FromKey(tabVk, '\0', ctrl: false, shift: true, alt: false, agentActive: true, osBuild: 26100));
+
+        // Shift+Enter, Esc, and arrows under VK_PROCESSKEY are also recovered.
+        var enterVk = TerminalKeys.ResolveVirtualKey(vkProcessKey, scanEnter, '\0');
+        Assert.Equal(TerminalKeys.EscEnter, TerminalKeys.FromKey(enterVk, '\0', ctrl: false, shift: true, alt: false, agentActive: true, osBuild: 26100));
+        Assert.Equal("\x1b", TerminalKeys.FromKey(TerminalKeys.ResolveVirtualKey(vkProcessKey, scanEsc, '\0'), '\0', false, false, false, true, 26100));
+        Assert.Equal("\x1b[A", TerminalKeys.FromKey(TerminalKeys.ResolveVirtualKey(vkProcessKey, scanUp, '\0'), '\0', false, false, false, true, 26100));
+
+        // Committed Hangul characters must NOT be clobbered by scan code resolution.
+        var hangulVk = TerminalKeys.ResolveVirtualKey(vkProcessKey, scanTab, '한');
+        Assert.Equal(vkProcessKey, hangulVk);
+        Assert.Equal("한", TerminalKeys.FromKey(hangulVk, '한', false, false, false, true, 26100));
+    }
+
+    [Fact]
+    public void TryTranslateVtKeySequence_TranslatesBackTabAndShiftEnterFromKittyAndModifyOtherKeys()
+    {
+        // Plain VT BackTab
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[Z", agentActive: true, osBuild: 26100, out var backTab));
+        Assert.Equal(TerminalKeys.BackTab, backTab);
+
+        // Kitty keyboard Shift+Tab (press, repeat, and release swallowed)
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[9;2u", agentActive: true, osBuild: 26100, out var kittyTab));
+        Assert.Equal(TerminalKeys.BackTab, kittyTab);
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[9;2:1u", agentActive: true, osBuild: 26100, out var kittyTabPress));
+        Assert.Equal(TerminalKeys.BackTab, kittyTabPress);
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[9;2:3u", agentActive: true, osBuild: 26100, out var kittyTabRelease));
+        Assert.Equal(string.Empty, kittyTabRelease);
+
+        // xterm modifyOtherKeys Shift+Tab
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[27;2;9~", agentActive: true, osBuild: 26100, out var mokTab));
+        Assert.Equal(TerminalKeys.BackTab, mokTab);
+
+        // Kitty and modifyOtherKeys Shift+Enter
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[13;2u", agentActive: true, osBuild: 26100, out var kittyEnterAgent));
+        Assert.Equal(TerminalKeys.EscEnter, kittyEnterAgent);
+        Assert.True(TerminalKeys.TryTranslateVtKeySequence("\x1b[27;2;13~", agentActive: false, osBuild: 26100, out var mokEnterShell));
+        Assert.Equal(TerminalKeys.Win32ShiftEnter, mokEnterShell);
+
+        // Unrelated sequence is not claimed
+        Assert.False(TerminalKeys.TryTranslateVtKeySequence("\x1b[A", agentActive: true, osBuild: 26100, out _));
+    }
 }

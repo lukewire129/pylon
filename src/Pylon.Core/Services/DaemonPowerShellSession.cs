@@ -472,6 +472,8 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
 
     public event EventHandler<string>? OutputReceived;
     public event EventHandler<int>? Exited;
+    /// <summary>Raised when the daemon changes the effective ConPTY size shared across attached clients.</summary>
+    public event EventHandler<(int Cols, int Rows)>? EffectiveSizeChanged;
 
     public bool IsRunning => _fallbackSession is not null ? _fallbackSession.IsRunning : _isRunning;
     public bool HasActiveChildProcess => _fallbackSession?.HasActiveChildProcess ?? false;
@@ -482,6 +484,10 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
     public int SnapshotCols { get; private set; }
     /// <summary>PTY size the attach replay was laid out for. 0 when the daemon did not report one.</summary>
     public int SnapshotRows { get; private set; }
+    /// <summary>Current effective ConPTY size reported by the daemon (may be smaller than requested when mirrored).</summary>
+    public int EffectiveCols { get; private set; }
+    /// <summary>Current effective ConPTY size reported by the daemon (may be smaller than requested when mirrored).</summary>
+    public int EffectiveRows { get; private set; }
     public string SessionKey { get; }
     public string PipeName => _pipeName;
 
@@ -599,6 +605,8 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                     InitialActiveAgent = response.ActiveAgent;
                     SnapshotCols = response.Cols ?? 0;
                     SnapshotRows = response.Rows ?? 0;
+                    EffectiveCols = response.EffectiveCols is > 0 ? response.EffectiveCols.Value : SnapshotCols;
+                    EffectiveRows = response.EffectiveRows is > 0 ? response.EffectiveRows.Value : SnapshotRows;
                     if (!string.IsNullOrWhiteSpace(response.ShellDisplayName))
                     {
                         ShellDisplayName = response.ShellDisplayName;
@@ -721,6 +729,16 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
         }
 
         _ = SendDaemonMessageAsync(new DaemonClientMessage("resize", SessionKey: SessionKey, Cols: cols, Rows: rows));
+    }
+
+    public void RequestRedraw()
+    {
+        if (_fallbackSession is not null)
+        {
+            return;
+        }
+
+        _ = SendDaemonMessageAsync(new DaemonClientMessage("redraw", SessionKey: SessionKey));
     }
 
     public void Restart()
@@ -905,6 +923,15 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                         if (!string.IsNullOrEmpty(msg.Data))
                         {
                             OutputReceived?.Invoke(this, msg.Data);
+                        }
+                        break;
+
+                    case "resized":
+                        if (msg.Cols is > 0 && msg.Rows is > 0)
+                        {
+                            EffectiveCols = msg.Cols.Value;
+                            EffectiveRows = msg.Rows.Value;
+                            EffectiveSizeChanged?.Invoke(this, (msg.Cols.Value, msg.Rows.Value));
                         }
                         break;
 
