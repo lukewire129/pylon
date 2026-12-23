@@ -36,5 +36,12 @@ public class WorkspacePathTests
         Assert.True(TerminalSessionKey.TryGetWorktreeId("wt-resume:wt-1", out var id));
         Assert.Equal("wt-1", id);
         Assert.False(TerminalSessionKey.TryGetWorktreeId(@"pwsh:c:\repo", out _));
+        var auto = TerminalSessionKey.ForAutomation(@"C:\Repo", "daily-brief", "ab12cd34");
+        Assert.StartsWith(@"pwsh:c:\repo:auto:daily-brief:", auto);
+        Assert.True(TerminalSessionKey.IsAutomation(auto));
+        Assert.True(TerminalSessionKey.TryGetAutomationName(auto, out var autoName));
+        Assert.Equal("daily-brief", autoName);
+        Assert.Equal(@"pwsh:c:\repo", TerminalSessionKey.BaseKey(auto));
+        Assert.False(TerminalSessionKey.IsAutomation(@"pwsh:c:\repo"));
     }
 }

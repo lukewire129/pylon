@@ -8,8 +8,8 @@ namespace Pylon.Core.Automation;
 /// </summary>
 public interface IAutomationTerminal
 {
-    /// <summary>Null when the terminal was opened and the command started; otherwise why not, for the user.</summary>
-    Task<string?> StartAsync(ProjectModel project, string launchCommand, CancellationToken cancellationToken);
+    /// <summary>Null when a new terminal tab was opened and the command started; otherwise why not, for the user.</summary>
+    Task<string?> StartAsync(ProjectModel project, string automationName, string launchCommand, CancellationToken cancellationToken);
 }
 
 /// <summary>

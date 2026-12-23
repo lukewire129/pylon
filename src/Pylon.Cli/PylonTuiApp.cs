@@ -1989,6 +1989,7 @@ internal static class PylonTuiApp
                               string.Equals(AgentActivityBoard.ResolveBoardKeyForDirectory(s.WorkingDirectory, knownProjects, knownWorktrees), entry.BoardKey, StringComparison.OrdinalIgnoreCase)) ||
                              WorkspacePath.IsSame(s.WorkingDirectory, entry.WorkingDirectory)))
                 .OrderBy(s => string.Equals(s.SessionKey, entry.SessionKey, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(s => TerminalSessionKey.IsAutomation(s.SessionKey) ? 0 : 1)
                 .ThenBy(s => s.SessionKey.Contains(":split", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
                 .ThenBy(s => s.SessionKey.StartsWith("card:", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
                 .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
@@ -2005,8 +2006,11 @@ internal static class PylonTuiApp
                 focus = FocusRegion.Terminal;
             }
 
-            // Mirror any other already-running sessions in the same workspace (up to 3) if no shared layout existed yet.
-            var others = workspaceLive.Skip(1).Take(3).ToList();
+            // Mirror automation tabs first, then other already-running sessions (up to 3) if no shared layout existed yet.
+            var others = workspaceLive.Skip(1)
+                .OrderBy(s => TerminalSessionKey.IsAutomation(s.SessionKey) ? 0 : 1)
+                .Take(Math.Max(3, workspaceLive.Count(s => TerminalSessionKey.IsAutomation(s.SessionKey))))
+                .ToList();
             if (others.Count > 0)
             {
                 var axis = SplitAxis.Vertical;
@@ -2032,7 +2036,11 @@ internal static class PylonTuiApp
             GetWorkspaceBounds(out var wsX, out var wsY, out var wsW, out var wsH, out _, out _);
             var boardKey = AgentActivityBoard.ResolveBoardKeyForDirectory(session.WorkingDirectory, knownProjects, knownWorktrees);
             var folder = Path.GetFileName(session.WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            var title = string.IsNullOrWhiteSpace(folder) ? session.SessionKey : folder;
+            var title = TerminalSessionKey.TryGetAutomationName(session.SessionKey, out var automationName)
+                ? automationName
+                : string.IsNullOrWhiteSpace(session.PaneName)
+                    ? (string.IsNullOrWhiteSpace(folder) ? session.SessionKey : folder)
+                    : session.PaneName;
 
             lock (renderLock)
             {

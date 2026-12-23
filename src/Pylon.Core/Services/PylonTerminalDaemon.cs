@@ -310,29 +310,29 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         return JsonSerializer.Serialize(snapshot, PylonTerminalDaemonProtocol.JsonOptions);
     }
 
-    private async Task<string?> StartWorkspaceAutomationAsync(string workingDirectory, string displayName, string launchCommand, CancellationToken cancellationToken)
+    /// <summary>
+    /// Opens a new daemon session for this automation run. Existing folder terminals, attached or detached,
+    /// are left alone: the command starts only in the new session.
+    /// </summary>
+    public async Task<string?> StartWorkspaceAutomationAsync(
+        string workingDirectory,
+        string displayName,
+        string automationName,
+        string launchCommand,
+        CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(workingDirectory))
         {
             return $"작업공간 폴더가 없습니다: {workingDirectory}";
         }
 
-        var sessionKey = TerminalSessionKey.ForFolder(workingDirectory);
-        if (_sessions.TryGetValue(sessionKey, out var existing) && existing.ClientCount > 0)
-        {
-            return $"작업공간 '{displayName}'에 터미널이 이미 열려 있어 시작하지 않았습니다. 그 터미널을 닫아 두면 다음 일정에 시작합니다.";
-        }
-
-        var (session, reattached) = await GetOrCreateSessionAsync(
+        var sessionKey = TerminalSessionKey.ForAutomation(workingDirectory, automationName, Guid.NewGuid().ToString("N")[..8]);
+        var (session, _) = await GetOrCreateSessionAsync(
             sessionKey,
             new DaemonClientMessage("attach_or_create", SessionKey: sessionKey, WorkingDirectory: workingDirectory, StartupCommand: launchCommand),
             replace: false,
             cancellationToken).ConfigureAwait(false);
-        if (reattached && session.ClientCount == 0)
-        {
-            await session.SendInputAsync(launchCommand + "\r").ConfigureAwait(false);
-        }
-
+        session.SetPaneName(string.IsNullOrWhiteSpace(automationName) ? displayName : automationName);
         return null;
     }
 

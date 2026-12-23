@@ -1016,7 +1016,7 @@ public sealed class BotAutomationService
         Directory.CreateDirectory(Path.GetDirectoryName(promptFile)!);
         await File.WriteAllTextAsync(promptFile, AutomationTerminalLaunch.BuildPrompt(definition, bot.Name),
             new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
-        return await terminal.StartAsync(workspace, launch, cancellationToken).ConfigureAwait(false);
+        return await terminal.StartAsync(workspace, definition.Name, launch, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>The prompt file the workspace's agent is pointed at. Kept beside Pylon's records, outside every repository.</summary>

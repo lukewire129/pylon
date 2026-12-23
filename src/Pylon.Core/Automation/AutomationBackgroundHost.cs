@@ -216,13 +216,13 @@ internal sealed class ReadOnlyAppStateStore : IAppStateStore
 /// </summary>
 public sealed class DaemonAutomationTerminal : IAutomationTerminal
 {
-    private readonly Func<string, string, string, CancellationToken, Task<string?>> _start;
+    private readonly Func<string, string, string, string, CancellationToken, Task<string?>> _start;
 
-    public DaemonAutomationTerminal(Func<string, string, string, CancellationToken, Task<string?>> start)
+    public DaemonAutomationTerminal(Func<string, string, string, string, CancellationToken, Task<string?>> start)
     {
         _start = start;
     }
 
-    public Task<string?> StartAsync(ProjectModel project, string launchCommand, CancellationToken cancellationToken) =>
-        _start(project.RootPath, project.Name, launchCommand, cancellationToken);
+    public Task<string?> StartAsync(ProjectModel project, string automationName, string launchCommand, CancellationToken cancellationToken) =>
+        _start(project.RootPath, project.Name, automationName, launchCommand, cancellationToken);
 }

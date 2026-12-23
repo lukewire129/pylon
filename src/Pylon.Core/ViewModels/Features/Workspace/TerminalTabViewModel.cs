@@ -858,9 +858,11 @@ public sealed partial class TerminalTabViewModel : WorkspaceTabViewModel
 
         if (_bot is null)
         {
-            Title = string.IsNullOrWhiteSpace(WorktreeId)
-                ? "Terminal"
-                : $"Terminal · {ResolveTabBaseName(FocusedPane ?? this)}";
+            Title = TerminalSessionKey.IsAutomation(TabKey) && !string.IsNullOrWhiteSpace(Label)
+                ? Label
+                : string.IsNullOrWhiteSpace(WorktreeId)
+                    ? "Terminal"
+                    : $"Terminal · {ResolveTabBaseName(FocusedPane ?? this)}";
         }
 
         OnPropertyChanged(nameof(TabAgentType));

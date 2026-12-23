@@ -2081,6 +2081,7 @@ public sealed class PylonTerminalDaemonTests
         public bool WasDisposed { get; private set; }
         public string ShellDisplayName => "PowerShell 7";
         public ConcurrentQueue<(int Cols, int Rows)> ResizeHistory { get; } = new();
+        public ConcurrentQueue<string> Inputs { get; } = new();
 
         public FakeDaemonInnerSession(PowerShellSessionOptions options, int startDelayMs = 0)
         {
@@ -2101,6 +2102,7 @@ public sealed class PylonTerminalDaemonTests
 
         public Task SendInputAsync(string data)
         {
+            Inputs.Enqueue(data);
             OutputReceived?.Invoke(this, $"ECHO:{data}");
             return Task.CompletedTask;
         }
@@ -2166,6 +2168,90 @@ public sealed class PylonTerminalDaemonTests
             {
                 action();
             }
+        }
+    }
+
+    [Fact]
+    public async Task WorkspaceAutomation_OpensANewSession_EvenWhenTheFolderTerminalHasAClient()
+    {
+        var pipeName = UniquePipe("auto-busy");
+        var factory = new FakeDaemonInnerSessionFactory();
+        var folder = Directory.CreateTempSubdirectory("pylon-auto-busy-").FullName;
+        try
+        {
+            using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var run = server.RunAsync(cts.Token);
+            await WaitForDaemonReadyAsync(pipeName);
+
+            var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+            var folderKey = TerminalSessionKey.ForFolder(folder);
+            var user = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+                folder, new Dictionary<string, string>(), SessionKey: folderKey));
+            user.Start();
+
+            var error = await server.StartWorkspaceAutomationAsync(folder, "app", "daily-brief", "claude -p");
+            Assert.Null(error);
+
+            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            Assert.Equal(2, sessions.Count);
+            var automation = Assert.Single(sessions, s => TerminalSessionKey.IsAutomation(s.SessionKey));
+            Assert.True(TerminalSessionKey.TryGetAutomationName(automation.SessionKey, out var name));
+            Assert.Equal("daily-brief", name);
+            Assert.Equal("daily-brief", automation.PaneName);
+            Assert.Equal(folderKey, Assert.Single(sessions, s => s.SessionKey == folderKey).SessionKey);
+
+            var userInner = Assert.Single(factory.CreatedSessions, s => s.Options.SessionKey == folderKey);
+            Assert.DoesNotContain(userInner.Inputs, input => input.Contains("claude -p", StringComparison.Ordinal));
+            var autoInner = Assert.Single(factory.CreatedSessions, s => TerminalSessionKey.IsAutomation(s.Options.SessionKey));
+            Assert.Equal("claude -p", autoInner.Options.StartupCommand);
+
+            await PylonTerminalDaemonClient.StopDaemonAsync(pipeName);
+            await run;
+        }
+        finally
+        {
+            try { Directory.Delete(folder, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task WorkspaceAutomation_DoesNotTypeIntoADetachedFolderSession()
+    {
+        var pipeName = UniquePipe("auto-detached");
+        var factory = new FakeDaemonInnerSessionFactory();
+        var folder = Directory.CreateTempSubdirectory("pylon-auto-detached-").FullName;
+        try
+        {
+            using var server = new PylonTerminalDaemonServer(factory, pipeName, idleShutdownDelay: Timeout.InfiniteTimeSpan);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var run = server.RunAsync(cts.Token);
+            await WaitForDaemonReadyAsync(pipeName);
+
+            var daemonFactory = new DaemonPowerShellSessionFactory(pipeName, launchDaemon: () => false, fallbackFactory: null);
+            var folderKey = TerminalSessionKey.ForFolder(folder);
+            var user = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+                folder, new Dictionary<string, string>(), SessionKey: folderKey));
+            user.Start();
+            user.Detach();
+
+            Assert.Null(await server.StartWorkspaceAutomationAsync(folder, "app", "nightly", "codex exec"));
+
+            var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName);
+            Assert.Equal(2, sessions.Count);
+            Assert.Contains(sessions, s => s.SessionKey == folderKey);
+            Assert.Single(sessions, s => TerminalSessionKey.IsAutomation(s.SessionKey));
+
+            var userInner = Assert.Single(factory.CreatedSessions, s => s.Options.SessionKey == folderKey);
+            Assert.Empty(userInner.Inputs);
+            Assert.DoesNotContain("codex", userInner.Options.StartupCommand ?? string.Empty);
+
+            await PylonTerminalDaemonClient.StopDaemonAsync(pipeName);
+            await run;
+        }
+        finally
+        {
+            try { Directory.Delete(folder, recursive: true); } catch { }
         }
     }
 
