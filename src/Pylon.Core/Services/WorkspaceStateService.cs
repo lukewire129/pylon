@@ -2184,6 +2184,23 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         return updated;
     }
 
+    /// <summary>Reloads projects from disk so the background core sees newly pinned scratch pads without writing state.json.</summary>
+    public void ReloadProjectsFromStore()
+    {
+        if (_appStateStore?.Load() is not { } loaded)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            _projects.Clear();
+            _projects.AddRange(loaded.Projects ?? []);
+            _projectGroups.Clear();
+            _projectGroups.AddRange(loaded.ProjectGroups ?? []);
+        }
+    }
+
     public ProjectModel? ApplyAgentHookToProject(string projectId, AgentHookFacts facts)
     {
         ProjectModel current;

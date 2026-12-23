@@ -5,11 +5,24 @@ using Pylon.Core.Services;
 namespace Pylon.Core.Automation;
 
 /// <param name="InTerminal">Started in a workspace's terminal: Pylon did not wait for it, so there is no exit code to judge.</param>
-public sealed record AutomationRunResult(bool Started, int ExitCode, bool TimedOut, string Output, TimeSpan Duration, string? Error, bool InTerminal = false)
+/// <param name="Interrupted">Completion detection was lost (restart, sleep, cancelled wait). Never recorded as success.</param>
+/// <param name="Unknown">The run ended without a trustworthy completion signal.</param>
+public sealed record AutomationRunResult(
+    bool Started,
+    int ExitCode,
+    bool TimedOut,
+    string Output,
+    TimeSpan Duration,
+    string? Error,
+    bool InTerminal = false,
+    bool Interrupted = false,
+    bool Unknown = false)
 {
-    public bool Succeeded => Started && !TimedOut && ExitCode == 0;
+    public bool Succeeded => Started && !TimedOut && !Interrupted && !Unknown && ExitCode == 0;
 
-    public string ResultText => !Started ? $"시작하지 못함: {Error}"
+    public string ResultText => Interrupted ? "실행이 중단됨 (완료를 확인하지 못함)"
+        : Unknown ? "완료 여부를 알 수 없음"
+        : !Started ? $"시작하지 못함: {Error}"
         : InTerminal ? "작업공간 터미널에서 시작함"
         : TimedOut ? "시간 초과로 중단"
         : ExitCode == 0 ? "성공"
@@ -218,6 +231,7 @@ public sealed class AutomationRunner : IAutomationRunner
             }
 
             var timedOut = false;
+            var interrupted = false;
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(timeout);
             try
@@ -226,7 +240,8 @@ public sealed class AutomationRunner : IAutomationRunner
             }
             catch (OperationCanceledException)
             {
-                timedOut = true;
+                interrupted = cancellationToken.IsCancellationRequested;
+                timedOut = !interrupted;
                 try { process.Kill(entireProcessTree: true); } catch { /* already gone */ }
                 try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch { }
             }
@@ -239,7 +254,28 @@ public sealed class AutomationRunner : IAutomationRunner
             }
 
             watch.Stop();
-            return new AutomationRunResult(true, timedOut ? -1 : process.ExitCode, timedOut, output.Trim(), watch.Elapsed, null);
+            var exited = false;
+            var exitCode = -1;
+            try
+            {
+                exited = process.HasExited;
+                if (exited)
+                {
+                    exitCode = process.ExitCode;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                exited = false;
+            }
+
+            if (!timedOut && !interrupted && !exited)
+            {
+                return new AutomationRunResult(true, -1, false, output.Trim(), watch.Elapsed, null, Unknown: true);
+            }
+
+            return new AutomationRunResult(true, timedOut || interrupted ? -1 : exitCode, timedOut, output.Trim(), watch.Elapsed, null,
+                Interrupted: interrupted);
         }
     }
 

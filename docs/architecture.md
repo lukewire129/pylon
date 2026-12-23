@@ -52,7 +52,8 @@ flowchart LR
 - **프로토콜**: Named Pipe `pylon-pty-daemon` 위의 NDJSON(버전 1.1). 주요 명령은 `attach_or_create`(세션 키로 attach, 없으면 생성), `input`, `resize`, `detach`, `kill`과, attach 없이 쓰는 `read`, `send`, `list`, `ping`, `stop`입니다.
 - **재연결**: UI가 종료되면 detach만 하고 세션은 유지됩니다. 같은 세션 키로 다시 `attach_or_create`하면 `Reattached`와 함께 최근 출력(replay 버퍼)을 받습니다. 터미널 탭을 직접 닫으면 세션을 kill합니다. 다만 다른 화면(TUI 등)이 같은 세션을 보고 있으면 detach만 합니다.
 - **멀티 클라이언트**: GUI와 TUI가 같은 세션을 동시에 미러링하며, ConPTY는 attach된 화면 중 가장 작은 크기에 맞춥니다.
-- **자동 종료**: 세션이 하나도 없으면 30초 뒤, 세션은 있어도 attach한 클라이언트와 실행 중인 에이전트가 없으면 마지막 활동 설정 시간 뒤에 스스로 종료합니다.
+- **자동 종료**: 세션이 하나도 없으면 30초 뒤, 세션은 있어도 attach한 클라이언트와 실행 중인 에이전트가 없으면 마지막 활동 설정 시간 뒤에 스스로 종료합니다. 켜진 자동화가 있거나 로그인 상주가 켜져 있으면 코어는 유지됩니다.
+- **봇 자동화**: 스케줄 실행의 단일 소유자는 이 데몬입니다. GUI·TUI는 `automation_status`로 실행 여부와 승인 대기만 읽습니다.
 - **훅 버퍼**: 앱이 꺼진 동안 들어온 에이전트 훅은 데몬이 보관(`hook_enqueue`, 최대 500개)하고, 앱이 시작되면 `hook_drain`으로 가져갑니다.
 - **화면 파이프**: TUI는 `pylon card open`을 받기 위해 `PylonFrontendPipeServer`를 열고 `~/.pylon/frontends/`에 자신을 등록합니다.
 

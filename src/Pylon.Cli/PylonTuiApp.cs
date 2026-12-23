@@ -1,6 +1,7 @@
 using Pylon.Core.Terminal;
 using System.Runtime.InteropServices;
 using System.Text;
+using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
@@ -345,6 +346,8 @@ internal static class PylonTuiApp
         var agentRunCount = 0;
         var agentWaitCount = 0;
         var agentReviewCount = 0;
+        var automationRunningCount = 0;
+        var automationApprovalCount = 0;
         // Text selection by dragging inside a card: highlighted while dragging, copied on mouse-up, and the
         // highlight + "복사되었습니다." toast stay for a moment afterwards.
         PaneDrag? paneDrag = null;   // drag in progress
@@ -1627,6 +1630,9 @@ internal static class PylonTuiApp
             {
                 var persisted = stateStore.Load();
                 var daemonSessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 350);
+                var automationSnapshot = await PylonTerminalDaemonClient.GetAutomationStatusAsync(timeoutMs: 350);
+                var nextAutomationRunning = automationSnapshot?.RunningCount ?? 0;
+                var nextAutomationApprovals = automationSnapshot?.PendingApprovalCount ?? 0;
                 var activeByKey = daemonSessions
                     .GroupBy(s => s.SessionKey, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -1863,6 +1869,8 @@ internal static class PylonTuiApp
                     agentRunCount = nextRunCount;
                     agentWaitCount = nextWaitCount;
                     agentReviewCount = nextReviewCount;
+                    automationRunningCount = nextAutomationRunning;
+                    automationApprovalCount = nextAutomationApprovals;
                     if (entries.Count > 0)
                     {
                         if (selectedIndex < 0 || selectedIndex >= entries.Count || entries[selectedIndex].IsHeader)
@@ -2134,6 +2142,8 @@ internal static class PylonTuiApp
             int runCount;
             int waitCount;
             int reviewCount;
+            int automationRunning;
+            int automationApprovals;
             int singlePaneScrollOffset = 0;
 
             lock (renderLock)
@@ -2142,6 +2152,8 @@ internal static class PylonTuiApp
                 runCount = agentRunCount;
                 waitCount = agentWaitCount;
                 reviewCount = agentReviewCount;
+                automationRunning = automationRunningCount;
+                automationApprovals = automationApprovalCount;
                 breadcrumb = ActiveWorkspaceBreadcrumb();
 
                 var (topH, dividerRow, _, bottomH) = SidebarSplit(bodyHeight);
@@ -2463,6 +2475,13 @@ internal static class PylonTuiApp
             if (runCount > 0) statusParts.Add(($"{runCount} RUN", FgRun));
             if (waitCount > 0) statusParts.Add(($"{waitCount} WAIT", FgWait));
             if (reviewCount > 0) statusParts.Add(($"{reviewCount} REVIEW", FgReview));
+            foreach (var badge in AutomationAmbientStatus.Badges(new AutomationRuntimeSnapshot(
+                         0, DateTimeOffset.MinValue, automationRunning > 0 ? [new AutomationActiveRun("x", "x", "", "", DateTimeOffset.MinValue, null)] : [],
+                         automationApprovals > 0 ? Enumerable.Range(0, automationApprovals).Select(i => new AutomationApprovalRequest(i.ToString(), "", "", "", "", "", DateTimeOffset.MinValue)).ToList() : [],
+                         0, 0, 0, 0)))
+            {
+                statusParts.Add((badge.Text, badge.Kind == "auto" ? FgRun : FgWait));
+            }
 
             var statusPlainLen = 0;
             for (var i = 0; i < statusParts.Count; i++)

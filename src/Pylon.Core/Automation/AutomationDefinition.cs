@@ -34,7 +34,10 @@ public sealed record AutomationDefinition(
     TimeSpan Timeout,
     string Hash,
     string? Error,
-    string? Workspace = null)
+    string? Workspace = null,
+    AutomationMissedPolicy MissedPolicy = AutomationMissedPolicy.CatchUp,
+    string? CheckPath = null,
+    int? MaxRunsPerDay = null)
 {
     public bool IsValid => Error is null;
 
@@ -64,10 +67,14 @@ public sealed record AutomationDraft(
     AutomationPermission Permission,
     TimeSpan Timeout,
     string? Workspace,
-    string Prompt)
+    string Prompt,
+    AutomationMissedPolicy MissedPolicy = AutomationMissedPolicy.CatchUp,
+    string? CheckPath = null,
+    int? MaxRunsPerDay = null)
 {
     public static AutomationDraft From(AutomationDefinition definition) =>
-        new(definition.Name, definition.Schedule, definition.Permission, definition.Timeout, definition.Workspace, definition.Prompt);
+        new(definition.Name, definition.Schedule, definition.Permission, definition.Timeout, definition.Workspace, definition.Prompt,
+            definition.MissedPolicy, definition.CheckPath, definition.MaxRunsPerDay);
 }
 
 public static partial class AutomationFiles
@@ -139,6 +146,9 @@ public static partial class AutomationFiles
         var permission = AutomationPermission.Edit;
         var timeout = DefaultTimeout;
         string? workspace = null;
+        var missed = AutomationMissedPolicy.CatchUp;
+        string? checkPath = null;
+        int? maxRunsPerDay = null;
         var body = normalized;
 
         // Optional header: lines of "key: value" between two "---" lines.
@@ -219,9 +229,40 @@ public static partial class AutomationFiles
                         workspace = value;
                         break;
 
+                    case "missed":
+                        if (!AutomationMissedPolicyText.TryParse(value, out missed, out var missedError))
+                        {
+                            return Fail(missedError);
+                        }
+
+                        break;
+
+                    case "check":
+                        if (value.Length == 0)
+                        {
+                            break;
+                        }
+
+                        if (AutomationCheckRunner.ResolveCheckPath(botFolder, value) is null)
+                        {
+                            return Fail("check에는 봇 폴더 안의 상대 경로만 적습니다. (예: checks/should-run.ps1)");
+                        }
+
+                        checkPath = value.Trim();
+                        break;
+
+                    case "max-runs":
+                        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var maxRuns) || maxRuns < 1 || maxRuns > 100)
+                        {
+                            return Fail("max-runs는 1에서 100 사이의 정수입니다.");
+                        }
+
+                        maxRunsPerDay = maxRuns;
+                        break;
+
                     default:
                         // A misspelt "schedule" must not turn into "run never" without a word.
-                        return Fail($"머리말에 모르는 항목이 있습니다: {key} (schedule, permission, timeout, workspace만 됩니다)");
+                        return Fail($"머리말에 모르는 항목이 있습니다: {key} (schedule, permission, timeout, workspace, missed, check, max-runs만 됩니다)");
                 }
             }
 
@@ -233,7 +274,7 @@ public static partial class AutomationFiles
             return Fail("실행할 내용(프롬프트)이 비어 있습니다.");
         }
 
-        return new AutomationDefinition(botFolder, name, filePath, body, schedule, permission, timeout, hash, null, workspace);
+        return new AutomationDefinition(botFolder, name, filePath, body, schedule, permission, timeout, hash, null, workspace, missed, checkPath, maxRunsPerDay);
     }
 
     public static bool IsValidName(string? name) => name is not null && NameRegex().IsMatch(name);
@@ -253,6 +294,21 @@ public static partial class AutomationFiles
         if (!string.IsNullOrWhiteSpace(draft.Workspace))
         {
             text.Append("workspace: ").Append(draft.Workspace.Trim()).Append('\n');
+        }
+
+        if (draft.MissedPolicy != AutomationMissedPolicy.CatchUp)
+        {
+            text.Append("missed: ").Append(AutomationMissedPolicyText.ToText(draft.MissedPolicy)).Append('\n');
+        }
+
+        if (!string.IsNullOrWhiteSpace(draft.CheckPath))
+        {
+            text.Append("check: ").Append(draft.CheckPath.Trim()).Append('\n');
+        }
+
+        if (draft.MaxRunsPerDay is { } maxRuns)
+        {
+            text.Append("max-runs: ").Append(maxRuns.ToString(CultureInfo.InvariantCulture)).Append('\n');
         }
 
         return text.Append("---\n\n").Append(draft.Prompt.Replace("\r\n", "\n").Trim()).Append('\n').ToString();

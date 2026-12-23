@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using Pylon.Core.Automation;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
 using Pylon.Core.ViewModels.Shell;
@@ -27,10 +28,66 @@ public partial class SettingsDialogWindow : FluentWindow
         Closed += OnWindowClosed;
         Loaded += OnWindowLoaded;
         ShowCurrentVersion();
+        LoadBackgroundCoreSettings();
         if (_owner.KnownAvailableAppUpdate is { IsUpdateAvailable: true } known)
         {
             ShowAvailableUpdate(known);
         }
+    }
+
+    private bool _loadingBackgroundSettings;
+
+    private void LoadBackgroundCoreSettings()
+    {
+        _loadingBackgroundSettings = true;
+        try
+        {
+            var settings = new BackgroundCoreSettingsStore().Load();
+            SettingsAutoStartCheck.IsChecked = settings.AutoStartOnLogin;
+            SettingsDailyRunCapBox.Text = settings.DailyRunCap.ToString();
+            SettingsDailyTokenCapBox.Text = settings.DailyTokenCap.ToString();
+        }
+        finally
+        {
+            _loadingBackgroundSettings = false;
+        }
+    }
+
+    private void OnAutoStartChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loadingBackgroundSettings)
+        {
+            return;
+        }
+
+        var enabled = SettingsAutoStartCheck.IsChecked == true;
+        var store = new BackgroundCoreSettingsStore();
+        store.Save(store.Load() with { AutoStartOnLogin = enabled });
+        try
+        {
+            WindowsLoginAutoStart.SetEnabled(enabled);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "자동 시작", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+            SettingsAutoStartCheck.IsChecked = false;
+        }
+    }
+
+    private void OnDailyCapChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loadingBackgroundSettings)
+        {
+            return;
+        }
+
+        var store = new BackgroundCoreSettingsStore();
+        var current = store.Load();
+        var runs = int.TryParse(SettingsDailyRunCapBox.Text.Trim(), out var parsedRuns) ? parsedRuns : current.DailyRunCap;
+        var tokens = int.TryParse(SettingsDailyTokenCapBox.Text.Trim(), out var parsedTokens) ? parsedTokens : current.DailyTokenCap;
+        var saved = store.Save(current with { DailyRunCap = runs, DailyTokenCap = tokens });
+        SettingsDailyRunCapBox.Text = saved.DailyRunCap.ToString();
+        SettingsDailyTokenCapBox.Text = saved.DailyTokenCap.ToString();
     }
 
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)

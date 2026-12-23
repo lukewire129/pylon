@@ -16,7 +16,10 @@ public sealed record AutomationRecord(
     string? LastResult = null,
     string? LastRunFile = null,
     DateTimeOffset? DeferredUntil = null,
-    DateTimeOffset? SnoozedUntil = null);
+    DateTimeOffset? SnoozedUntil = null,
+    string? ActiveRunId = null,
+    DateTimeOffset? ActiveRunStartedAt = null,
+    DateTimeOffset? LastDueAt = null);
 
 /// <summary>
 /// The approvals and last runs of every automation. The file lives outside the bot folders on purpose: an agent
@@ -27,6 +30,7 @@ public sealed class AutomationStore
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _sync = new();
     private Dictionary<string, AutomationRecord>? _records;
+    private DateTime _loadedWriteTimeUtc;
 
     public string FilePath { get; }
 
@@ -43,6 +47,14 @@ public sealed class AutomationStore
         }
     }
 
+    public IReadOnlyDictionary<string, AutomationRecord> Snapshot()
+    {
+        lock (_sync)
+        {
+            return new Dictionary<string, AutomationRecord>(Load(), StringComparer.Ordinal);
+        }
+    }
+
     public AutomationRecord Update(string key, Func<AutomationRecord, AutomationRecord> change)
     {
         lock (_sync)
@@ -50,14 +62,17 @@ public sealed class AutomationStore
             var records = Load();
             var next = change(records.TryGetValue(key, out var current) ? current : new AutomationRecord());
             records[key] = next;
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(FilePath))!);
             AtomicFileWriter.WriteAllText(FilePath, JsonSerializer.Serialize(records, Json));
+            _loadedWriteTimeUtc = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
             return next;
         }
     }
 
     private Dictionary<string, AutomationRecord> Load()
     {
-        if (_records is not null)
+        var writeTime = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
+        if (_records is not null && writeTime == _loadedWriteTimeUtc)
         {
             return _records;
         }
@@ -68,12 +83,18 @@ public sealed class AutomationStore
             {
                 _records = JsonSerializer.Deserialize<Dictionary<string, AutomationRecord>>(File.ReadAllText(FilePath), Json);
             }
+            else
+            {
+                _records = null;
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             // An unreadable file means "nothing approved": every automation asks again rather than running unasked.
+            _records = null;
         }
 
+        _loadedWriteTimeUtc = writeTime;
         return _records ??= new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
     }
 }
@@ -102,16 +123,22 @@ public sealed record AutomationInfo(
 /// <summary>
 /// Runs the automations of the bots (pinned scratch pads). An automation is a file the bot or the user wrote in the
 /// bot's folder; it runs only after the user approved that exact file, and each run is one unattended agent run
-/// in the bot's folder. Hosted by the desktop app: nothing runs while Pylon is closed, a missed time is made up once.
+/// in the bot's folder. Scheduling is owned by the background core; GUI and TUI only read status and queue approvals.
 /// </summary>
 public sealed class BotAutomationService
 {
     private const int KeptRunFiles = 60;
+    internal static readonly TimeSpan MissedGrace = TimeSpan.FromMinutes(2);
 
     private readonly IWorkspaceStateService _state;
     private readonly AutomationStore _store;
     private readonly IAutomationRunner _runner;
     private readonly Func<DateTimeOffset> _now;
+    private readonly AutomationRuntimeStore _runtime;
+    private readonly AutomationApprovalQueue _approvals;
+    private readonly AutomationUsageLedger _usage;
+    private readonly AutomationRunLock _locks;
+    private readonly BackgroundCoreSettingsStore _settings;
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
     private readonly HashSet<string> _running = new(StringComparer.Ordinal);
     private readonly HashSet<string> _moving = new(StringComparer.Ordinal);
@@ -122,13 +149,31 @@ public sealed class BotAutomationService
         IWorkspaceStateService state,
         AutomationStore? store = null,
         IAutomationRunner? runner = null,
-        Func<DateTimeOffset>? now = null)
+        Func<DateTimeOffset>? now = null,
+        AutomationRuntimeStore? runtime = null,
+        AutomationApprovalQueue? approvals = null,
+        AutomationUsageLedger? usage = null,
+        AutomationRunLock? locks = null,
+        BackgroundCoreSettingsStore? settings = null)
     {
         _state = state;
         _store = store ?? new AutomationStore();
         _runner = runner ?? new AutomationRunner();
         _now = now ?? (() => DateTimeOffset.Now);
+        _runtime = runtime ?? new AutomationRuntimeStore(AutomationSidecarPaths.Runtime(_store.FilePath));
+        _approvals = approvals ?? new AutomationApprovalQueue(AutomationSidecarPaths.Approvals(_store.FilePath));
+        _usage = usage ?? new AutomationUsageLedger(AutomationSidecarPaths.Usage(_store.FilePath), _now);
+        _locks = locks ?? new AutomationRunLock(AutomationSidecarPaths.Locks(_store.FilePath));
+        _settings = settings ?? new BackgroundCoreSettingsStore(AutomationSidecarPaths.Settings(_store.FilePath));
     }
+
+    public AutomationStore Store => _store;
+    public AutomationRuntimeStore Runtime => _runtime;
+    public AutomationApprovalQueue Approvals => _approvals;
+    public AutomationUsageLedger Usage => _usage;
+    public BackgroundCoreSettingsStore Settings => _settings;
+    public AutomationRuntimeSnapshot ReadRuntime() => _runtime.Read();
+    public IReadOnlyList<AutomationApprovalRequest> PendingApprovals() => _approvals.List();
 
     /// <summary>
     /// Asks the user whether a new or changed automation may run (title, message). Set by the window; it is called
@@ -138,6 +183,9 @@ public sealed class BotAutomationService
 
     /// <summary>Raised after an approval or a run changed what <see cref="List"/> returns.</summary>
     public event Action? Changed;
+
+    /// <summary>Lets the GUI refresh after the background core wrote new status.</summary>
+    public void NotifyExternalChange() => Changed?.Invoke();
 
     /// <summary>
     /// Opens a workspace's terminal for an automation with a <c>workspace</c>. Set by the window; while it is null
@@ -431,7 +479,7 @@ public sealed class BotAutomationService
         bool running;
         lock (_running)
         {
-            running = _running.Contains(definition.Key);
+            running = _running.Contains(definition.Key) || _locks.IsHeld(LockKey(definition.Key));
         }
 
         var now = _now();
@@ -617,6 +665,8 @@ public sealed class BotAutomationService
             DeferredUntil = null,
             SnoozedUntil = null
         });
+        _approvals.Remove(definition.Key);
+        PublishRuntime();
         Changed?.Invoke();
     }
 
@@ -624,11 +674,44 @@ public sealed class BotAutomationService
     public void Disable(AutomationDefinition definition)
     {
         _store.Update(definition.Key, r => r with { ApprovedHash = null, DeclinedHash = definition.Hash });
+        _approvals.Remove(definition.Key);
+        PublishRuntime();
         Changed?.Invoke();
     }
 
     /// <summary>
-    /// One pass: asks about new or changed automations, then runs what is due, one at a time.
+    /// Marks leftover in-progress runs as interrupted. Called when the background core starts, before any new tick.
+    /// A lost completion signal is never recorded as success.
+    /// </summary>
+    public void RecoverInterruptedRuns()
+    {
+        var held = _locks.List().ToDictionary(item => item.Key, item => item, StringComparer.OrdinalIgnoreCase);
+        foreach (var bot in Bots())
+        {
+            foreach (var definition in AutomationFiles.Scan(bot.RootPath))
+            {
+                var record = _store.Get(definition.Key);
+                var lockName = Path.GetFileNameWithoutExtension(_locks.PathFor(definition.Key));
+                var hasLock = held.TryGetValue(lockName, out var heldLock);
+                if (!hasLock && record.ActiveRunId is null)
+                {
+                    continue;
+                }
+
+                var startedAt = hasLock && heldLock.StartedAt != DateTimeOffset.MinValue
+                    ? heldLock.StartedAt
+                    : record.ActiveRunStartedAt ?? _now();
+                RecordInterrupted(definition, startedAt, record.ActiveRunId ?? heldLock.RunId);
+                _locks.Release(definition.Key);
+            }
+        }
+
+        PublishRuntime();
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// One pass: queues or asks about new automations, then runs what is due, one at a time.
     /// Meant to be called on a timer; a pass that is still running makes the next call return at once.
     /// </summary>
     public async Task TickAsync(CancellationToken cancellationToken = default)
@@ -654,12 +737,21 @@ public sealed class BotAutomationService
                     var record = _store.Get(definition.Key);
                     if (record.ApprovedHash != definition.Hash)
                     {
-                        if (record.DeclinedHash == definition.Hash || ConfirmApproval is not { } confirm)
+                        if (record.DeclinedHash == definition.Hash)
                         {
+                            _approvals.Remove(definition.Key);
                             continue;
                         }
 
-                        var accepted = confirm("자동화 켜기", ApprovalMessage(bot, definition, changed: record.ApprovedHash is not null));
+                        var message = ApprovalMessage(bot, definition, changed: record.ApprovedHash is not null);
+                        if (ConfirmApproval is not { } confirm)
+                        {
+                            _approvals.Enqueue(new AutomationApprovalRequest(
+                                definition.Key, bot.RootPath, bot.Name, definition.Name, definition.Hash, message, _now()));
+                            continue;
+                        }
+
+                        var accepted = confirm("자동화 켜기", message);
 
                         // Re-verify the file and store after the modal prompt: it may have been moved,
                         // edited, or already approved while waiting for the user's answer.
@@ -671,6 +763,7 @@ public sealed class BotAutomationService
                         var latestRecord = _store.Get(definition.Key);
                         if (latestRecord.ApprovedHash == definition.Hash)
                         {
+                            _approvals.Remove(definition.Key);
                             continue;
                         }
 
@@ -685,6 +778,8 @@ public sealed class BotAutomationService
 
                         continue; // just switched on: its first run is at its next time, not now
                     }
+
+                    _approvals.Remove(definition.Key);
 
                     var now = _now();
                     var nextRun = NextRun(definition, record);
@@ -701,7 +796,13 @@ public sealed class BotAutomationService
 
                     if (nextRun is { } due && due <= now)
                     {
-                        await RunAsync(bot, definition, cancellationToken).ConfigureAwait(false);
+                        if (ShouldSkipMissed(definition, due, now))
+                        {
+                            RecordSkippedMiss(bot, definition, due);
+                            continue;
+                        }
+
+                        await RunAsync(bot, definition, cancellationToken, due).ConfigureAwait(false);
                     }
                 }
             }
@@ -713,12 +814,31 @@ public sealed class BotAutomationService
         finally
         {
             Interlocked.Exchange(ref _ticking, 0);
+            PublishRuntime();
         }
 
         if (deferredStateChanged)
         {
             Changed?.Invoke();
         }
+    }
+
+    /// <summary>True when any approved automation still needs the background core to stay alive.</summary>
+    public bool HasEnabledAutomations()
+    {
+        foreach (var bot in Bots())
+        {
+            foreach (var definition in AutomationFiles.Scan(bot.RootPath).Where(d => d.IsValid))
+            {
+                var record = _store.Get(definition.Key);
+                if (record.ApprovedHash == definition.Hash)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return _approvals.List().Count > 0 || _runtime.Read().RunningCount > 0;
     }
 
     /// <summary>
@@ -756,8 +876,8 @@ public sealed class BotAutomationService
             {prompt}
 
             {(definition.RunsInWorkspace
-                ? "켜면 정해진 때에 그 작업공간의 터미널을 열고 이 봇의 에이전트를 시작합니다. Pylon이 켜져 있을 때만 실행됩니다."
-                : "켜면 정해진 때에 이 봇을 혼자 실행합니다. Pylon이 켜져 있을 때만 실행됩니다.")}
+                ? "켜면 정해진 때에 그 작업공간의 터미널을 열고 이 봇의 에이전트를 시작합니다. 백그라운드 코어가 켜져 있으면 GUI를 닫아도 실행됩니다."
+                : "켜면 정해진 때에 이 봇을 혼자 실행합니다. 백그라운드 코어가 켜져 있으면 GUI를 닫아도 실행됩니다.")}
             """;
     }
 
@@ -769,20 +889,66 @@ public sealed class BotAutomationService
     {
         var definition = AutomationFiles.Scan(bot.RootPath)
             .FirstOrDefault(d => d.IsValid && string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
-        return definition is null ? null : await RunAsync(bot, definition, cancellationToken).ConfigureAwait(false);
+        return definition is null ? null : await RunAsync(bot, definition, cancellationToken, dueAt: null, manual: true).ConfigureAwait(false);
     }
 
-    private Task<AutomationRunResult> RunAsync(ProjectModel bot, AutomationDefinition definition, CancellationToken cancellationToken) =>
+    /// <summary>Applies a queued approval from the GUI or CLI. False when the file changed or the request is gone.</summary>
+    public bool ResolveApproval(string key, bool accepted)
+    {
+        var pending = _approvals.List().FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.Ordinal));
+        if (pending is null)
+        {
+            return false;
+        }
+
+        var definition = AutomationFiles.Scan(pending.BotFolder)
+            .FirstOrDefault(d => string.Equals(d.Name, pending.AutomationName, StringComparison.OrdinalIgnoreCase));
+        if (definition is null || !definition.IsValid || definition.Hash != pending.Hash)
+        {
+            _approvals.Remove(key);
+            return false;
+        }
+
+        if (accepted)
+        {
+            Approve(definition);
+        }
+        else
+        {
+            Disable(definition);
+        }
+
+        _approvals.Remove(key);
+        PublishRuntime();
+        return true;
+    }
+
+    private Task<AutomationRunResult> RunAsync(
+        ProjectModel bot,
+        AutomationDefinition definition,
+        CancellationToken cancellationToken,
+        DateTimeOffset? dueAt = null,
+        bool manual = false) =>
         definition.RunsInWorkspace
-            ? RunInWorkspaceAsync(bot, definition, cancellationToken)
-            : RunUnattendedAsync(bot, definition, cancellationToken);
+            ? RunInWorkspaceAsync(bot, definition, cancellationToken, dueAt, manual)
+            : RunUnattendedAsync(bot, definition, cancellationToken, dueAt, manual);
 
     /// <summary>
     /// Opens the workspace's terminal and starts the bot's agent there with the automation's text, then is done:
     /// what the agent does next is in that terminal, like an agent the user started by hand.
     /// </summary>
-    private async Task<AutomationRunResult> RunInWorkspaceAsync(ProjectModel bot, AutomationDefinition definition, CancellationToken cancellationToken)
+    private async Task<AutomationRunResult> RunInWorkspaceAsync(
+        ProjectModel bot,
+        AutomationDefinition definition,
+        CancellationToken cancellationToken,
+        DateTimeOffset? dueAt,
+        bool manual)
     {
+        if (!TryBeginRun(definition, dueAt, manual, out var runId, out var blocked))
+        {
+            return blocked!;
+        }
+
         var startedAt = _now();
         var agent = ScratchFolder.ReadInfo(bot.RootPath)?.Agent ?? "claude";
         string? error;
@@ -810,20 +976,14 @@ public sealed class BotAutomationService
                 result.ResultText,
                 Math.Max(0, (int)Math.Round(result.Duration.TotalSeconds)),
                 runFile));
-        _store.Update(definition.Key, r => r with
-        {
-            LastRunAt = startedAt,
-            LastResult = result.ResultText,
-            LastRunFile = runFile,
-            DeferredUntil = r.DeferredUntil > startedAt ? r.DeferredUntil : null,
-            SnoozedUntil = r.SnoozedUntil > startedAt ? r.SnoozedUntil : null
-        });
+        FinishRun(definition, startedAt, result, runFile, dueAt);
         if (!result.Started)
         {
             // The bot's dot shows that its automation could not start; a started one shows on the workspace's terminal.
             Report(bot, "failed", agent, "automation:" + definition.Name);
         }
 
+        EndRun(definition, runId);
         Changed?.Invoke();
         return result;
     }
@@ -866,30 +1026,60 @@ public sealed class BotAutomationService
         return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_store.FilePath))!, "automation-prompts", $"{bot}-{definition.Name}.md");
     }
 
-    private async Task<AutomationRunResult> RunUnattendedAsync(ProjectModel bot, AutomationDefinition definition, CancellationToken cancellationToken)
+    private async Task<AutomationRunResult> RunUnattendedAsync(
+        ProjectModel bot,
+        AutomationDefinition definition,
+        CancellationToken cancellationToken,
+        DateTimeOffset? dueAt,
+        bool manual)
     {
         await _oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
         var agent = ScratchFolder.ReadInfo(bot.RootPath)?.Agent ?? "claude";
         // Reported like a terminal of its own, so the bot's dot shows it working and then "not looked at yet",
         // and a chat the user has open in the same bot keeps its own status.
         var terminalKey = "automation:" + definition.Name;
+        string? runId = null;
         try
         {
+            if (!TryBeginRun(definition, dueAt, manual, out runId, out var blocked))
+            {
+                return blocked!;
+            }
+
             lock (_running)
             {
                 _running.Add(definition.Key);
             }
 
             Report(bot, "running", agent, terminalKey);
+            PublishRuntime();
             Changed?.Invoke();
 
             var startedAt = _now();
-            AutomationRunResult result;
+            AutomationRunResult result = new(false, -1, false, string.Empty, TimeSpan.Zero, "실행하지 못했습니다.");
             try
             {
-                result = await _runner.RunAsync(definition, agent, cancellationToken).ConfigureAwait(false);
+                if (!manual && !await PassDeterministicChecksAsync(definition, startedAt, cancellationToken).ConfigureAwait(false))
+                {
+                    result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero,
+                        _store.Get(definition.Key).LastResult ?? "실행 조건을 통과하지 못했습니다.");
+                    // PassDeterministicChecksAsync already recorded a skip/cap result when it returned false after writing history.
+                    if (_store.Get(definition.Key).LastRunAt == startedAt)
+                    {
+                        return result;
+                    }
+                }
+                else
+                {
+                    result = await _runner.RunAsync(definition, agent, cancellationToken).ConfigureAwait(false);
+                    _usage.Record(1, AutomationUsageLedger.EstimateTokens(definition.Prompt, result.Output));
+                }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException)
+            {
+                result = new AutomationRunResult(true, -1, false, string.Empty, TimeSpan.Zero, null, Interrupted: true);
+            }
+            catch (Exception ex)
             {
                 result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, ex.Message);
             }
@@ -904,15 +1094,8 @@ public sealed class BotAutomationService
                     result.ResultText,
                     Math.Max(0, (int)Math.Round(result.Duration.TotalSeconds)),
                     runFile));
-            _store.Update(definition.Key, r => r with
-        {
-            LastRunAt = startedAt,
-            LastResult = result.ResultText,
-            LastRunFile = runFile,
-            DeferredUntil = r.DeferredUntil > startedAt ? r.DeferredUntil : null,
-            SnoozedUntil = r.SnoozedUntil > startedAt ? r.SnoozedUntil : null
-        });
-            Report(bot, result.Succeeded ? "completed" : "failed", agent, terminalKey);
+            FinishRun(definition, startedAt, result, runFile, dueAt);
+            Report(bot, result.Succeeded ? "completed" : result.Interrupted || result.Unknown ? "failed" : "failed", agent, terminalKey);
             return result;
         }
         finally
@@ -922,10 +1105,181 @@ public sealed class BotAutomationService
                 _running.Remove(definition.Key);
             }
 
+            if (runId is not null)
+            {
+                EndRun(definition, runId);
+            }
+
             _oneAtATime.Release();
+            PublishRuntime();
             Changed?.Invoke();
         }
     }
+
+    private bool ShouldSkipMissed(AutomationDefinition definition, DateTimeOffset due, DateTimeOffset now) =>
+        definition.MissedPolicy == AutomationMissedPolicy.Skip && now - due > MissedGrace;
+
+    private void RecordSkippedMiss(ProjectModel bot, AutomationDefinition definition, DateTimeOffset due)
+    {
+        var result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "놓친 일정을 건너뛰었습니다.");
+        var startedAt = _now();
+        var runFile = TryWriteRunFile(definition, startedAt, result);
+        AutomationHistoryStore.Append(
+            definition.BotFolder,
+            definition.Name,
+            new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Failed, result.ResultText, 0, runFile));
+        FinishRun(definition, startedAt, result, runFile, due);
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Deterministic gates that run before an agent is woken: daily caps, per-automation max-runs, and an optional check script.
+    /// Returns false when the agent must not start. A skip still consumes the scheduled slot.
+    /// </summary>
+    private async Task<bool> PassDeterministicChecksAsync(AutomationDefinition definition, DateTimeOffset startedAt, CancellationToken cancellationToken)
+    {
+        var settings = _settings.Load();
+        var estimate = AutomationUsageLedger.EstimateTokens(definition.Prompt, null);
+        if (_usage.WouldExceed(settings, extraRuns: 1, extraTokens: estimate))
+        {
+            RecordGateSkip(definition, startedAt, "오늘 토큰·실행 상한에 도달해 에이전트를 깨우지 않았습니다.");
+            return false;
+        }
+
+        if (definition.MaxRunsPerDay is { } maxRuns)
+        {
+            var today = DateOnly.FromDateTime(startedAt.ToLocalTime().Date);
+            var ranToday = AutomationHistoryStore.Read(definition.BotFolder, definition.Name)
+                .Count(entry => DateOnly.FromDateTime(entry.StartedAt.ToLocalTime().Date) == today
+                                && entry.Outcome is AutomationRunOutcome.Succeeded or AutomationRunOutcome.Failed
+                                    or AutomationRunOutcome.StartedInTerminal or AutomationRunOutcome.Interrupted
+                                    or AutomationRunOutcome.Unknown);
+            if (ranToday >= maxRuns)
+            {
+                RecordGateSkip(definition, startedAt, $"오늘 실행 한도({maxRuns}회)에 도달했습니다.");
+                return false;
+            }
+        }
+
+        if (definition.CheckPath is { Length: > 0 } checkPath)
+        {
+            var (wake, detail) = await AutomationCheckRunner.RunAsync(definition.BotFolder, checkPath, cancellationToken).ConfigureAwait(false);
+            if (!wake)
+            {
+                RecordGateSkip(definition, startedAt, detail);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void RecordGateSkip(AutomationDefinition definition, DateTimeOffset startedAt, string reason)
+    {
+        var result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, reason);
+        var runFile = TryWriteRunFile(definition, startedAt, result);
+        AutomationHistoryStore.Append(
+            definition.BotFolder,
+            definition.Name,
+            new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Failed, result.ResultText, 0, runFile));
+        FinishRun(definition, startedAt, result, runFile, dueAt: startedAt);
+    }
+
+    private bool TryBeginRun(AutomationDefinition definition, DateTimeOffset? dueAt, bool manual, out string runId, out AutomationRunResult? blocked)
+    {
+        runId = Guid.NewGuid().ToString("N");
+        blocked = null;
+        var record = _store.Get(definition.Key);
+        if (!manual && dueAt is { } due && record.LastDueAt is { } lastDue && lastDue >= due)
+        {
+            blocked = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "이미 처리한 일정입니다.");
+            return false;
+        }
+
+        if (!manual && dueAt is { } dueAgain && record.LastRunAt is { } lastRun && lastRun >= dueAgain && record.LastDueAt is null)
+        {
+            // Existing records from before LastDueAt: last run after the due time means this slot already fired.
+            blocked = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "이미 처리한 일정입니다.");
+            return false;
+        }
+
+        if (!_locks.TryAcquire(definition.Key, runId, _now()))
+        {
+            blocked = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "이미 실행 중입니다.");
+            return false;
+        }
+
+        var started = _now();
+        var capturedRunId = runId;
+        _store.Update(definition.Key, r => r with { ActiveRunId = capturedRunId, ActiveRunStartedAt = started, LastDueAt = dueAt ?? r.LastDueAt });
+        return true;
+    }
+
+    private void EndRun(AutomationDefinition definition, string runId)
+    {
+        _store.Update(definition.Key, r => r.ActiveRunId == runId ? r with { ActiveRunId = null, ActiveRunStartedAt = null } : r);
+        _locks.Release(definition.Key);
+    }
+
+    private void FinishRun(AutomationDefinition definition, DateTimeOffset startedAt, AutomationRunResult result, string? runFile, DateTimeOffset? dueAt)
+    {
+        _store.Update(definition.Key, r => r with
+        {
+            LastRunAt = startedAt,
+            LastResult = result.ResultText,
+            LastRunFile = runFile,
+            LastDueAt = dueAt ?? r.LastDueAt,
+            DeferredUntil = r.DeferredUntil > startedAt ? r.DeferredUntil : null,
+            SnoozedUntil = r.SnoozedUntil > startedAt ? r.SnoozedUntil : null
+        });
+    }
+
+    private void RecordInterrupted(AutomationDefinition definition, DateTimeOffset startedAt, string? runId)
+    {
+        var result = new AutomationRunResult(true, -1, false, string.Empty, TimeSpan.Zero, null, Interrupted: true);
+        var runFile = TryWriteRunFile(definition, startedAt, result);
+        AutomationHistoryStore.Append(
+            definition.BotFolder,
+            definition.Name,
+            new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Interrupted, result.ResultText, 0, runFile));
+        _store.Update(definition.Key, r => r with
+        {
+            LastRunAt = startedAt,
+            LastResult = result.ResultText,
+            LastRunFile = runFile,
+            ActiveRunId = null,
+            ActiveRunStartedAt = null
+        });
+    }
+
+    private void PublishRuntime()
+    {
+        var settings = _settings.Load();
+        var (runs, tokens) = _usage.Today();
+        List<AutomationActiveRun> running;
+        lock (_running)
+        {
+            running = _running.Select(key =>
+            {
+                var record = _store.Get(key);
+                var parts = key.Split('|');
+                return new AutomationActiveRun(key, record.ActiveRunId ?? string.Empty, parts[0], parts.Length > 1 ? parts[1] : key,
+                    record.ActiveRunStartedAt ?? _now(), record.LastDueAt);
+            }).ToList();
+        }
+
+        _runtime.Write(new AutomationRuntimeSnapshot(
+            Environment.ProcessId,
+            _now(),
+            running,
+            _approvals.List(),
+            runs,
+            tokens,
+            settings.DailyRunCap,
+            settings.DailyTokenCap));
+    }
+
+    private static string LockKey(string key) => key;
 
     private void Report(ProjectModel bot, string evt, string agent, string terminalKey)
     {

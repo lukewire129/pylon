@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
+using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Scratch;
@@ -84,7 +85,11 @@ public sealed record DaemonClientMessage(
     bool? Submit = null,
     bool? Paste = null,
     // "attach_or_create": end a session already running under SessionKey and create a new one (terminal restart).
-    bool? Replace = null);
+    bool? Replace = null,
+    string? BotFolder = null,
+    string? Name = null,
+    string? Key = null,
+    bool? Accepted = null);
 
 public sealed record DaemonServerMessage(
     string Type,
@@ -113,7 +118,8 @@ public sealed record DaemonServerMessage(
     // "attached": effective PTY size after registering this subscriber (may differ from Cols/Rows when
     // the new subscriber changed the multi-client minimum size).
     int? EffectiveCols = null,
-    int? EffectiveRows = null);
+    int? EffectiveRows = null,
+    string? AutomationJson = null);
 
 /// <summary>
 /// Out-of-process ConPTY terminal daemon over Windows Named Pipes (NDJSON).
@@ -129,6 +135,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
     private readonly TimeSpan? _explicitOrphanIdleShutdownDelay;
     private readonly int _replayBufferMaxChars;
     private readonly JsonAppStateStore? _stateStore;
+    private readonly bool _keepAlive;
+    private readonly bool _hostAutomations;
+    private AutomationBackgroundHost? _automationHost;
     private readonly ConcurrentDictionary<string, ManagedDaemonSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionKeyLocks = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<string> _bufferedHooks = new();
@@ -150,13 +159,16 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         TimeSpan? idleShutdownDelay = null,
         int replayBufferMaxChars = PylonTerminalDaemonProtocol.DefaultReplayBufferChars,
         TimeSpan? orphanIdleShutdownDelay = null,
-        string? stateFilePath = null)
+        string? stateFilePath = null,
+        bool keepAlive = false,
+        bool? hostAutomations = null)
     {
         _sessionFactory = sessionFactory ?? new PowerShellSessionFactory();
         _pipeName = string.IsNullOrWhiteSpace(pipeName) ? PylonTerminalDaemonProtocol.DefaultPipeName : pipeName.Trim();
         _idleShutdownDelay = idleShutdownDelay ?? TimeSpan.FromSeconds(30);
         _explicitOrphanIdleShutdownDelay = orphanIdleShutdownDelay;
         _replayBufferMaxChars = Math.Clamp(replayBufferMaxChars, 4096, 2_097_152);
+        _keepAlive = keepAlive;
         if (!string.IsNullOrWhiteSpace(stateFilePath))
         {
             _stateStore = new JsonAppStateStore(stateFilePath);
@@ -165,6 +177,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         {
             _stateStore = new JsonAppStateStore();
         }
+
+        // Isolated test pipes stay terminal-only. The real daemon is the single owner of automation scheduling.
+        _hostAutomations = hostAutomations ?? string.Equals(_pipeName, PylonTerminalDaemonProtocol.DefaultPipeName, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -182,6 +197,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         _shutdownCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var token = _shutdownCts.Token;
 
+        StartAutomationHost();
         ResetIdleShutdownTimerIfEmpty();
 
         try
@@ -223,6 +239,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         finally
         {
             CancelIdleTimer();
+            StopAutomationHost();
             DisposeAllSessions();
             try
             {
@@ -259,8 +276,64 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         _disposed = true;
         RequestStop();
         CancelIdleTimer();
+        StopAutomationHost();
         DisposeAllSessions();
         _shutdownCts?.Dispose();
+    }
+
+    private bool ShouldKeepAlive() => _keepAlive || _automationHost?.ShouldStayResident == true;
+
+    private void StartAutomationHost()
+    {
+        if (!_hostAutomations)
+        {
+            return;
+        }
+
+        var statePath = _stateStore?.StateFilePath;
+        _automationHost = new AutomationBackgroundHost(statePath, keepAlive: _keepAlive);
+        _automationHost.Terminal = new DaemonAutomationTerminal(StartWorkspaceAutomationAsync);
+        _automationHost.TryStart();
+        CancelIdleTimer();
+    }
+
+    private void StopAutomationHost()
+    {
+        _automationHost?.Dispose();
+        _automationHost = null;
+    }
+
+    private string SerializeAutomationStatus()
+    {
+        var snapshot = _automationHost?.ReadSnapshot()
+            ?? new AutomationRuntimeStore().Read();
+        return JsonSerializer.Serialize(snapshot, PylonTerminalDaemonProtocol.JsonOptions);
+    }
+
+    private async Task<string?> StartWorkspaceAutomationAsync(string workingDirectory, string displayName, string launchCommand, CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(workingDirectory))
+        {
+            return $"작업공간 폴더가 없습니다: {workingDirectory}";
+        }
+
+        var sessionKey = TerminalSessionKey.ForFolder(workingDirectory);
+        if (_sessions.TryGetValue(sessionKey, out var existing) && existing.ClientCount > 0)
+        {
+            return $"작업공간 '{displayName}'에 터미널이 이미 열려 있어 시작하지 않았습니다. 그 터미널을 닫아 두면 다음 일정에 시작합니다.";
+        }
+
+        var (session, reattached) = await GetOrCreateSessionAsync(
+            sessionKey,
+            new DaemonClientMessage("attach_or_create", SessionKey: sessionKey, WorkingDirectory: workingDirectory, StartupCommand: launchCommand),
+            replace: false,
+            cancellationToken).ConfigureAwait(false);
+        if (reattached && session.ClientCount == 0)
+        {
+            await session.SendInputAsync(launchCommand + "\r").ConfigureAwait(false);
+        }
+
+        return null;
     }
 
     private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken serverToken)
@@ -331,6 +404,46 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                     await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("ok"), serverToken).ConfigureAwait(false);
                     RequestStop();
                     return;
+
+                case "automation_status":
+                    await WriteMessageAsync(
+                        writer,
+                        writeLock,
+                        new DaemonServerMessage("automation_status", AutomationJson: SerializeAutomationStatus()),
+                        serverToken).ConfigureAwait(false);
+                    return;
+
+                case "automation_run":
+                {
+                    AutomationRunResult? result = null;
+                    if (_automationHost is not null && !string.IsNullOrWhiteSpace(initial.BotFolder) && !string.IsNullOrWhiteSpace(initial.Name))
+                    {
+                        result = await _automationHost.RunNowAsync(initial.BotFolder, initial.Name, serverToken).ConfigureAwait(false);
+                    }
+
+                    await WriteMessageAsync(
+                        writer,
+                        writeLock,
+                        new DaemonServerMessage(
+                            result is null ? "error" : "ok",
+                            Error: result is null ? "자동화를 실행하지 못했습니다." : null,
+                            AutomationJson: result is null ? null : JsonSerializer.Serialize(result, PylonTerminalDaemonProtocol.JsonOptions)),
+                        serverToken).ConfigureAwait(false);
+                    return;
+                }
+
+                case "automation_resolve":
+                {
+                    var ok = _automationHost is not null
+                             && !string.IsNullOrWhiteSpace(initial.Key)
+                             && _automationHost.ResolveApproval(initial.Key, initial.Accepted == true);
+                    await WriteMessageAsync(
+                        writer,
+                        writeLock,
+                        new DaemonServerMessage(ok ? "ok" : "error", Error: ok ? null : "승인 요청을 처리하지 못했습니다."),
+                        serverToken).ConfigureAwait(false);
+                    return;
+                }
 
                 case "hook_enqueue":
                     if (!string.IsNullOrWhiteSpace(initial.Data))
@@ -770,7 +883,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _idleTimerCts?.Dispose();
             _idleTimerCts = null;
 
-            if (!_sessions.IsEmpty || _disposed)
+            if (!_sessions.IsEmpty || _disposed || ShouldKeepAlive())
             {
                 return;
             }
@@ -784,7 +897,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 try
                 {
                     await Task.Delay(delay, cts.Token).ConfigureAwait(false);
-                    if (!cts.Token.IsCancellationRequested && _sessions.IsEmpty)
+                    if (!cts.Token.IsCancellationRequested && _sessions.IsEmpty && !ShouldKeepAlive())
                     {
                         RequestStop();
                     }
