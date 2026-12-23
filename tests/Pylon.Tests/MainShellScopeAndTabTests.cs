@@ -57,7 +57,7 @@ public sealed class MainShellScopeAndTabTests
         // Clicking a worktree in All scope jumps straight to its work scope and opens its terminal
         var sampleWt = shell.Sidebar.ProjectGroups.SelectMany(g => g.Worktrees).First(w => !string.IsNullOrWhiteSpace(w.WorkId));
         shell.Sidebar.SelectWorktreeCommand.Execute(sampleWt);
-        await Task.Delay(50);
+        await WaitForActiveTerminalAsync(shell);
         Assert.Equal(sampleWt.WorkId, shell.SelectedScope?.WorkId);
         Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
     }
@@ -97,7 +97,7 @@ public sealed class MainShellScopeAndTabTests
 
         var work2 = state.GetWork(SampleWorkspaceSeed.Work2Id)!;
         shell.Inspector.SwitchToWorkCommand.Execute(work2);
-        await Task.Delay(50);
+        await WaitForActiveTerminalAsync(shell);
 
         Assert.Equal(SampleWorkspaceSeed.Work2Id, shell.SelectedScope?.WorkId);
         var activeTerm = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
@@ -112,7 +112,7 @@ public sealed class MainShellScopeAndTabTests
 
         var wt = state.GetWorktree("wt-payment-core")!;
         shell.Sidebar.SelectWorktreeCommand.Execute(wt);
-        await Task.Delay(50);
+        await WaitForActiveTerminalAsync(shell);
         var wtTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
         var wtSession = sessionFactory.CreatedSessions.Last();
 
@@ -156,7 +156,7 @@ public sealed class MainShellScopeAndTabTests
         // 3. Worktree click focuses its terminal (plain: nothing to resume); explicit PowerShell button opens another
         var wt = state.GetWorktree("wt-payment-core")!;
         shell.Sidebar.SelectWorktreeCommand.Execute(wt);
-        await Task.Delay(50);
+        await WaitForActiveTerminalAsync(shell);
         var resumedTab = Assert.IsType<TerminalTabViewModel>(shell.Workspace.ActiveTab);
         Assert.False(resumedTab.IsAgentTerminal);
         Assert.Equal(2, shell.Workspace.Tabs.Count);
@@ -1068,5 +1068,19 @@ public sealed class MainShellScopeAndTabTests
         }
 
         return null;
+    }
+
+    private static async Task WaitForActiveTerminalAsync(MainShellViewModel shell)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (shell.Workspace.ActiveTab is TerminalTabViewModel)
+            {
+                return;
+            }
+
+            await Task.Delay(20);
+        }
     }
 }
