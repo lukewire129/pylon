@@ -1879,7 +1879,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 GetDisabledQuotaAgentsForPersistence(),
                 _daemonOrphanIdleMinutes,
                 _agentOpenMode,
-                _webLinkOpenMode);
+                _webLinkOpenMode,
+                _terminalScrollSpeed);
 
             _workspaceState.PersistState(uiState);
         }

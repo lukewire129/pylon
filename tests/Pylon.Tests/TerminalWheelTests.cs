@@ -45,4 +45,55 @@ public sealed class TerminalWheelTests
         Assert.True(buffer.ScrollViewport(TerminalWheel.ScrollbackDelta(1)));
         Assert.Equal(TerminalWheel.LinesPerNotch, buffer.ScrollOffset);
     }
+
+    [Fact]
+    public void SpeedNormalization_ClampsAndDefaults()
+    {
+        Assert.Equal(TerminalWheel.DefaultSpeed, TerminalWheel.NormalizeSpeed(null));
+        Assert.Equal(TerminalWheel.MinSpeed, TerminalWheel.NormalizeSpeed(0));
+        Assert.Equal(TerminalWheel.MinSpeed, TerminalWheel.NormalizeSpeed(-5));
+        Assert.Equal(TerminalWheel.MaxSpeed, TerminalWheel.NormalizeSpeed(99));
+        Assert.Equal(4, TerminalWheel.NormalizeSpeed(4));
+    }
+
+    [Fact]
+    public void SpeedMultiplier_ScalesScrollbackArrowsAndMouseReports()
+    {
+        Assert.Equal(3, TerminalWheel.ScrollbackDelta(1, speed: 1));
+        Assert.Equal(12, TerminalWheel.ScrollbackDelta(1, speed: 4));
+        Assert.Equal(18, TerminalWheel.ScrollbackDelta(1, speed: 6));
+
+        Assert.Equal(string.Concat(Enumerable.Repeat("\x1b[A", 12)),
+            TerminalWheel.AlternateScreenArrows(up: true, notches: 1, applicationCursorKeys: false, speed: 4));
+
+        Assert.Equal(string.Concat(Enumerable.Repeat("\x1b[<64;3;4M", TerminalWheel.DefaultSpeed)),
+            TerminalWheel.MouseReports(up: true, col: 3, row: 4, notches: 1, sgr: true));
+        Assert.Equal("\x1b[<65;3;4M",
+            TerminalWheel.MouseReports(up: false, col: 3, row: 4, notches: 1, sgr: true, speed: 1));
+        Assert.Equal(string.Concat(Enumerable.Repeat("\x1b[<64;3;4M", 8)),
+            TerminalWheel.MouseReports(up: true, col: 3, row: 4, notches: 2, sgr: true, speed: 4));
+    }
+
+    [Fact]
+    public void SetCurrentSpeed_RaisesEventOnlyOnChange()
+    {
+        var previous = TerminalWheel.CurrentSpeed;
+        var seen = new List<int>();
+        void Handler(object? _, int speed) => seen.Add(speed);
+        TerminalWheel.SpeedChanged += Handler;
+        try
+        {
+            TerminalWheel.SetCurrentSpeed(2);
+            TerminalWheel.SetCurrentSpeed(2);
+            TerminalWheel.SetCurrentSpeed(4);
+            Assert.Equal(4, TerminalWheel.CurrentSpeed);
+            Assert.Contains(4, seen);
+            Assert.Equal(1, seen.Count(s => s == 4));
+        }
+        finally
+        {
+            TerminalWheel.SpeedChanged -= Handler;
+            TerminalWheel.SetCurrentSpeed(previous);
+        }
+    }
 }

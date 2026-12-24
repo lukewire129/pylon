@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Pylon.Adapters;
 using Pylon.Core.Domain;
+using Pylon.Core.Terminal;
 using Pylon.Core.ViewModels.Features.Workspace;
 using Microsoft.Web.WebView2.Core;
 
@@ -222,6 +223,8 @@ public partial class TerminalTabView : UserControl
             App.ThemeService.ThemeChanged -= OnThemeChanged;
         }
 
+        TerminalWheel.SpeedChanged -= OnTerminalScrollSpeedChanged;
+
         try
         {
             if (TerminalWebView.CoreWebView2 is not null)
@@ -283,7 +286,8 @@ public partial class TerminalTabView : UserControl
             // (xterm.js reflow, win32-input-mode Shift+Enter).
             var conptyBuild = Pylon.Core.Services.ConPtyApi.EffectiveBuild;
             var canClose = _boundVm?.CanCloseSelf == true ? 1 : 0;
-            TerminalWebView.CoreWebView2.Navigate($"https://{VirtualHostName}/terminal.html?theme={themeParam}&conptyBuild={conptyBuild}&canClose={canClose}");
+            var scrollSpeed = TerminalWheel.CurrentSpeed;
+            TerminalWebView.CoreWebView2.Navigate($"https://{VirtualHostName}/terminal.html?theme={themeParam}&conptyBuild={conptyBuild}&canClose={canClose}&scrollSpeed={scrollSpeed}");
             _isWebViewReady = true;
         }
         catch (Exception ex)
@@ -298,13 +302,33 @@ public partial class TerminalTabView : UserControl
 
     private void SubscribeTheme()
     {
-        if (App.ThemeService is null)
+        if (App.ThemeService is not null)
+        {
+            App.ThemeService.ThemeChanged -= OnThemeChanged;
+            App.ThemeService.ThemeChanged += OnThemeChanged;
+        }
+
+        TerminalWheel.SpeedChanged -= OnTerminalScrollSpeedChanged;
+        TerminalWheel.SpeedChanged += OnTerminalScrollSpeedChanged;
+    }
+
+    private void OnTerminalScrollSpeedChanged(object? sender, int speed)
+    {
+        if (_isDisposed)
         {
             return;
         }
 
-        App.ThemeService.ThemeChanged -= OnThemeChanged;
-        App.ThemeService.ThemeChanged += OnThemeChanged;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposed || !_isTerminalReady || TerminalWebView.CoreWebView2 is null)
+            {
+                return;
+            }
+
+            var payload = JsonSerializer.Serialize(new { type = "scrollSpeed", speed });
+            TerminalWebView.CoreWebView2.PostWebMessageAsJson(payload);
+        });
     }
 
     private void OnThemeChanged(object? sender, AppThemeMode mode)

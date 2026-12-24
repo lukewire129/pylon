@@ -348,6 +348,7 @@ internal static class PylonTuiApp
         var agentReviewCount = 0;
         var automationRunningCount = 0;
         var automationApprovalCount = 0;
+        var terminalScrollSpeed = TerminalWheel.NormalizeSpeed(stateStore.Load()?.Ui?.TerminalScrollSpeed);
         // Text selection by dragging inside a card: highlighted while dragging, copied on mouse-up, and the
         // highlight + "복사되었습니다." toast stay for a moment afterwards.
         PaneDrag? paneDrag = null;   // drag in progress
@@ -538,14 +539,13 @@ internal static class PylonTuiApp
                     var headerRows = IsMultiPaneLocked() ? 1 : 0;
                     var col = Math.Clamp(mouseX - pr.X + 1, 1, buf.Cols);
                     var row = Math.Clamp(mouseY - pr.Y - headerRows + 1, 1, buf.Rows);
-                    var one = TerminalWheel.MouseReport(up, col, row, buf.MouseSgrEncoding);
-                    forward = string.Concat(Enumerable.Repeat(one, count));
+                    forward = TerminalWheel.MouseReports(up, col, row, count, buf.MouseSgrEncoding, terminalScrollSpeed);
                 }
                 else if (buf.IsAlternateScreen)
                 {
-                    forward = TerminalWheel.AlternateScreenArrows(up, count, buf.AppCursorKeys);
+                    forward = TerminalWheel.AlternateScreenArrows(up, count, buf.AppCursorKeys, terminalScrollSpeed);
                 }
-                else if (buf.ScrollViewport(TerminalWheel.ScrollbackDelta(up ? count : -count)))
+                else if (buf.ScrollViewport(TerminalWheel.ScrollbackDelta(up ? count : -count, terminalScrollSpeed)))
                 {
                     dirty = true;
                 }
@@ -1860,6 +1860,7 @@ internal static class PylonTuiApp
                     }
                 }
 
+                var nextScrollSpeed = TerminalWheel.NormalizeSpeed(persisted?.Ui?.TerminalScrollSpeed);
                 lock (renderLock)
                 {
                     entries = next;
@@ -1868,6 +1869,7 @@ internal static class PylonTuiApp
                     agentReviewCount = nextReviewCount;
                     automationRunningCount = nextAutomationRunning;
                     automationApprovalCount = nextAutomationApprovals;
+                    terminalScrollSpeed = nextScrollSpeed;
                     if (entries.Count > 0)
                     {
                         if (selectedIndex < 0 || selectedIndex >= entries.Count || entries[selectedIndex].IsHeader)

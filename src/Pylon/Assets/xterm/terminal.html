@@ -168,6 +168,15 @@
       const parsedConptyBuild = parseInt(queryParams.get('conptyBuild') || '', 10);
       // Build of the ConPTY in use (the bundled OpenConsole counts as current Windows 11), not of the OS.
       const conptyBuildNumber = Number.isFinite(parsedConptyBuild) && parsedConptyBuild > 0 ? parsedConptyBuild : 22621;
+      function normalizeScrollSpeed(raw) {
+        const parsed = parseInt(String(raw ?? ''), 10);
+        if (!Number.isFinite(parsed)) {
+          return 3;
+        }
+        return Math.max(1, Math.min(6, parsed));
+      }
+      let wheelScrollSpeed = normalizeScrollSpeed(queryParams.get('scrollSpeed'));
+      let wheelLinesPerNotch = wheelScrollSpeed * 3;
       document.documentElement.setAttribute('data-theme', initialMode);
 
       const term = new window.Terminal({
@@ -177,8 +186,8 @@
         fontSize: 13,
         lineHeight: 1.2,
         scrollback: 5000,
-        // xterm moves 50px per notch at sensitivity 1. 2 roughly doubles that, toward TerminalWheel.LinesPerNotch.
-        scrollSensitivity: 2,
+        // Matches TerminalWheel: speed 1..6 maps to scrollSensitivity 1..6 (~3..18 lines per notch).
+        scrollSensitivity: wheelScrollSpeed,
         convertEol: false,
         allowTransparency: false,
         windowsPty: {
@@ -271,9 +280,17 @@
       }
 
       // Alternate-screen apps without mouse tracking only get one arrow per notch from xterm.
-      // Match the TUI: TerminalWheel.LinesPerNotch arrows, including application-cursor mode.
-      const wheelLinesPerNotch = 6;
+      // Mouse-tracking apps also only get one report per DOM wheel event from xterm.
+      // Match the TUI: wheelScrollSpeed scales scrollback, alternate-screen arrows, and discrete mouse-wheel reports.
       let wheelNotchCarry = 0;
+      let pendingMouseWheelRepeat = 1;
+      let pendingMouseWheelAt = 0;
+
+      function applyScrollSpeed(speed) {
+        wheelScrollSpeed = normalizeScrollSpeed(speed);
+        wheelLinesPerNotch = wheelScrollSpeed * 3;
+        term.options.scrollSensitivity = wheelScrollSpeed;
+      }
 
       function consumeWheelNotches(ev) {
         let notches;
@@ -294,12 +311,23 @@
 
       term.attachCustomWheelEventHandler(function (ev) {
         if (ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || ev.deltaY === 0) {
+          pendingMouseWheelRepeat = 1;
           return true;
         }
 
         const mouseMode = term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none';
         if (mouseMode) {
           wheelNotchCarry = 0;
+          // Discrete wheel notches fire once per click (deltaY ~100px or DOM_DELTA_LINE); repeat the
+          // mouse report xterm encodes so fullscreen agents (Claude Code, Codex, agy) scale with speed.
+          // Sub-50px precision trackpad events are already scaled by xterm's scrollSensitivity.
+          const isDiscreteNotch = ev.deltaMode !== 0 || Math.abs(ev.deltaY) >= 50;
+          if (isDiscreteNotch && wheelScrollSpeed > 1) {
+            pendingMouseWheelRepeat = wheelScrollSpeed;
+            pendingMouseWheelAt = Date.now();
+          } else {
+            pendingMouseWheelRepeat = 1;
+          }
           return true;
         }
 
@@ -307,6 +335,7 @@
         const alternate = Boolean(buf && buf.type === 'alternate');
         if (!alternate) {
           wheelNotchCarry = 0;
+          pendingMouseWheelRepeat = 1;
           return true;
         }
 
@@ -561,6 +590,8 @@
 
       // A Shift/Ctrl/Alt release in win32-input-mode form (CSI Vk;Sc;Uc;0;Cs;Rc _ with Vk 16/17/18).
       const MODIFIER_RELEASE = /^\x1b\[(?:16|17|18);\d+;\d+;0;\d+;\d+_$/;
+      // A plain mouse-wheel report emitted by xterm (SGR / SGR-pixels: CSI <64|65;x;yM, or X10: CSI M `|a xy).
+      const PLAIN_MOUSE_WHEEL_REPORT = /^(?:\x1b\[<(?:64|65);\d+;\d+M|\x1b\[M[\x60\x61][\s\S]{2})$/;
 
       term.onData(function (data) {
         // The press of Ctrl (for Ctrl+B) already went out; its release must too, or ConPTY keeps Ctrl held.
@@ -570,6 +601,12 @@
         if (suppressDuplicateCompositionText && Date.now() < suppressDuplicateCompositionUntil && data === suppressDuplicateCompositionText) {
           suppressDuplicateCompositionText = '';
           suppressDuplicateCompositionUntil = 0;
+          return;
+        }
+        if (pendingMouseWheelRepeat > 1 && Date.now() - pendingMouseWheelAt < 120 && PLAIN_MOUSE_WHEEL_REPORT.test(data)) {
+          const repeat = pendingMouseWheelRepeat;
+          pendingMouseWheelRepeat = 1;
+          postToHost({ type: 'input', data: data.repeat(repeat) });
           return;
         }
         postToHost({ type: 'input', data });
@@ -1096,6 +1133,11 @@
             return;
           }
 
+          if (msg.type === 'scrollSpeed') {
+            applyScrollSpeed(msg.speed);
+            return;
+          }
+
           if (msg.type === 'fit') {
             if (msg.debounced) {
               scheduleFit();
@@ -1135,6 +1177,7 @@
 
       window.PylonTerminal = {
         applyTheme,
+        applyScrollSpeed,
         fit: function () { fitAndNotify(false); },
         focus: function () { term.focus(); },
         getBufferText: function () {

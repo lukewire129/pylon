@@ -563,6 +563,34 @@
                             </DockPanel>
                         </Border>
 
+                        <!-- Section 4.5: Terminal wheel scroll speed -->
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,10">
+                            <DockPanel>
+                                <ComboBox DockPanel.Dock="Right"
+                                          Width="170"
+                                          VerticalAlignment="Center"
+                                          ItemsSource="{Binding TerminalScrollSpeedOptions}"
+                                          SelectedItem="{Binding SelectedTerminalScrollSpeedOption, Mode=TwoWay}"
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.AutomationId="SettingsTerminalScrollSpeedComboBox" />
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="터미널 휠 스크롤 속도"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="GUI·TUI 터미널의 기록 스크롤, 대체 화면 및 마우스 추적 에이전트 화면의 휠 이동 배율입니다. 변경 즉시 적용됩니다."
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,3,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <!-- Section 5: Background core login auto-start and token cap -->
                         <Border Background="{DynamicResource AppCanvasBrush}"
                                 BorderBrush="{DynamicResource AppBorderBrush}"

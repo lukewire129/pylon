@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.Input;
 using Pylon.Core.Domain;
 using Pylon.Core.Services;
+using Pylon.Core.Terminal;
 using Pylon.Core.ViewModels.Features.Workspace;
 
 namespace Pylon.Core.ViewModels.Shell;
@@ -10,9 +11,15 @@ public sealed record DaemonOrphanIdleOption(int? Minutes, string Label)
     public override string ToString() => Label;
 }
 
+public sealed record TerminalScrollSpeedOption(int Speed, string Label)
+{
+    public override string ToString() => Label;
+}
+
 public sealed partial class MainShellViewModel
 {
     private int? _daemonOrphanIdleMinutes;
+    private int _terminalScrollSpeed = TerminalWheel.DefaultSpeed;
 
     public static IReadOnlyList<DaemonOrphanIdleOption> DaemonOrphanIdleOptions { get; } =
     [
@@ -23,6 +30,32 @@ public sealed partial class MainShellViewModel
         new(1440, "24시간"),
         new(4320, "72시간")
     ];
+
+    public static IReadOnlyList<TerminalScrollSpeedOption> TerminalScrollSpeedOptions { get; } =
+    [
+        new(1, "1배 (느림 · 3줄)"),
+        new(2, "2배 (보통 · 6줄)"),
+        new(3, "3배 (빠름 · 9줄, 기본)"),
+        new(4, "4배 (매우 빠름 · 12줄)"),
+        new(6, "6배 (초고속 · 18줄)")
+    ];
+
+    public int TerminalScrollSpeed => _terminalScrollSpeed;
+
+    public TerminalScrollSpeedOption SelectedTerminalScrollSpeedOption
+    {
+        get => TerminalScrollSpeedOptions.FirstOrDefault(o => o.Speed == _terminalScrollSpeed)
+            ?? TerminalScrollSpeedOptions.First(o => o.Speed == TerminalWheel.DefaultSpeed);
+        set
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            SetTerminalScrollSpeed(value.Speed);
+        }
+    }
 
     public int? DaemonOrphanIdleMinutes => _daemonOrphanIdleMinutes;
 
@@ -48,6 +81,23 @@ public sealed partial class MainShellViewModel
     private void InitDaemonSettings()
     {
         _daemonOrphanIdleMinutes = NormalizeDaemonOrphanIdleMinutes(_workspaceState.InitialUiState?.DaemonOrphanIdleMinutes);
+        _terminalScrollSpeed = TerminalWheel.NormalizeSpeed(_workspaceState.InitialUiState?.TerminalScrollSpeed);
+        TerminalWheel.SetCurrentSpeed(_terminalScrollSpeed);
+    }
+
+    public void SetTerminalScrollSpeed(int speed)
+    {
+        var normalized = TerminalWheel.NormalizeSpeed(speed);
+        if (_terminalScrollSpeed == normalized)
+        {
+            return;
+        }
+
+        _terminalScrollSpeed = normalized;
+        TerminalWheel.SetCurrentSpeed(normalized);
+        OnPropertyChanged(nameof(TerminalScrollSpeed));
+        OnPropertyChanged(nameof(SelectedTerminalScrollSpeedOption));
+        PersistAppState(force: true);
     }
 
     public void SetDaemonOrphanIdleMinutes(int? minutes)
