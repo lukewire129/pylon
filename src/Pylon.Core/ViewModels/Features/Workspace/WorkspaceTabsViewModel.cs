@@ -1243,6 +1243,43 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Opens a new terminal tab for one automation run. Never reuses the folder's own terminal,
+    /// even when that terminal is already open.
+    /// </summary>
+    public TerminalTabViewModel OpenAutomationTerminal(
+        string workingDirectory,
+        string automationName,
+        string startupCommand,
+        string? projectId = null)
+    {
+        var normalized = WorkspacePath.Normalize(workingDirectory);
+        var key = TerminalSessionKey.ForAutomation(normalized, automationName, Guid.NewGuid().ToString("N")[..8]);
+        var env = CreateTerminalHookEnvironment();
+        env["PYLON_API_URL"] = string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl) ? "http://127.0.0.1:0" : _localApiInfo.BaseUrl;
+        env["PYLON_WORKDIR"] = normalized;
+
+        var tab = new TerminalTabViewModel(
+            key,
+            automationName,
+            normalized,
+            _sessionFactory,
+            _dispatcher,
+            env,
+            bot: null,
+            label: automationName,
+            overrideLaunchCommand: startupCommand);
+
+        tab.ProjectId = projectId ?? ActiveProjectId;
+        tab.SplitPaneChanged += (_, _) => TabsChanged?.Invoke(this, EventArgs.Empty);
+        WireTerminalNavigation(tab);
+
+        Tabs.Add(tab);
+        ActiveTab = tab;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return tab;
+    }
+
+    /// <summary>
     /// The open terminal tab whose session runs in <paramref name="directory"/> (one with an agent first),
     /// so a workspace keeps one terminal however it was opened (sidebar click, resume, "open terminal").
     /// </summary>
@@ -1350,11 +1387,15 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     /// Opens a tab on a terminal session that already runs in the daemon (e.g. started from the TUI),
     /// attaching to it as it is: no startup command, so its agent isn't launched a second time.
     /// </summary>
-    public TerminalTabViewModel AttachToDaemonSession(string sessionKey, string workingDirectory, string label, string? projectId, string? worktreeId)
+    public TerminalTabViewModel AttachToDaemonSession(string sessionKey, string workingDirectory, string label, string? projectId, string? worktreeId, bool focus = true)
     {
         if (FindTab<TerminalTabViewModel>(sessionKey) is { } existing)
         {
-            FocusExistingOrRestoreVisible(existing);
+            if (focus)
+            {
+                FocusExistingOrRestoreVisible(existing);
+            }
+
             return existing;
         }
 
@@ -1380,7 +1421,11 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         WireTerminalNavigation(tab);
 
         Tabs.Add(tab);
-        ActiveTab = tab;
+        if (focus)
+        {
+            ActiveTab = tab;
+        }
+
         TabsChanged?.Invoke(this, EventArgs.Empty);
         return tab;
     }

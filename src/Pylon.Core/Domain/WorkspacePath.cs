@@ -69,12 +69,63 @@ public static class TerminalSessionKey
 {
     private const string FolderPrefix = "pwsh:";
     private const string WorktreePrefix = "wt-resume:";
+    private const string AutomationMarker = ":auto:";
 
     /// <summary>A plain terminal opened in a folder.</summary>
     public static string ForFolder(string directory) => FolderPrefix + WorkspacePath.Normalize(directory).ToLowerInvariant();
 
     /// <summary>A worktree's own terminal (resumes its agent).</summary>
     public static string ForWorktree(string worktreeId) => WorktreePrefix + worktreeId;
+
+    /// <summary>
+    /// A dedicated terminal for one automation run in a workspace. Distinct from the folder's own
+    /// <see cref="ForFolder"/> session so an open user terminal is never reused or typed into.
+    /// </summary>
+    public static string ForAutomation(string directory, string automationName, string runId) =>
+        $"{ForFolder(directory)}{AutomationMarker}{SanitizeAutomationName(automationName)}:{SanitizeAutomationName(runId)}";
+
+    public static bool IsAutomation(string? key) =>
+        !string.IsNullOrWhiteSpace(key) && key.Contains(AutomationMarker, StringComparison.OrdinalIgnoreCase);
+
+    public static bool TryGetAutomationName(string? key, out string automationName)
+    {
+        automationName = string.Empty;
+        if (!IsAutomation(key))
+        {
+            return false;
+        }
+
+        var marker = key!.IndexOf(AutomationMarker, StringComparison.OrdinalIgnoreCase);
+        var rest = key[(marker + AutomationMarker.Length)..];
+        var split = rest.IndexOf(':');
+        automationName = split < 0 ? rest : rest[..split];
+        return automationName.Length > 0;
+    }
+
+    /// <summary>The folder or worktree key an automation session belongs to.</summary>
+    public static string BaseKey(string key)
+    {
+        var auto = key.IndexOf(AutomationMarker, StringComparison.OrdinalIgnoreCase);
+        if (auto > 0)
+        {
+            key = key[..auto];
+        }
+
+        var split = key.IndexOf(":split", StringComparison.OrdinalIgnoreCase);
+        return split > 0 ? key[..split] : key;
+    }
+
+    private static string SanitizeAutomationName(string value)
+    {
+        var trimmed = (value ?? string.Empty).Trim().ToLowerInvariant();
+        if (trimmed.Length == 0)
+        {
+            return "run";
+        }
+
+        var chars = trimmed.Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '-').ToArray();
+        return new string(chars);
+    }
 
     public static bool TryGetWorktreeId(string? key, out string worktreeId)
     {

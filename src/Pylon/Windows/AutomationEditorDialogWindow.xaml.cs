@@ -209,6 +209,12 @@ public partial class AutomationEditorDialogWindow : Window
             return true;
         }
 
+        var selectedMissed = MissedPolicyCombo.SelectedIndex == 1 ? AutomationMissedPolicy.Skip : AutomationMissedPolicy.CatchUp;
+        if (selectedMissed != info.Definition.MissedPolicy)
+        {
+            return true;
+        }
+
         var currentScheduleText = BuildCurrentScheduleText();
         return !string.Equals(currentScheduleText, draft.Schedule.ToText(), StringComparison.OrdinalIgnoreCase);
     }
@@ -271,6 +277,7 @@ public partial class AutomationEditorDialogWindow : Window
         PermissionCombo.SelectedIndex = 1;
         TimeoutTextBox.Text = ((int)AutomationFiles.DefaultTimeout.TotalMinutes).ToString(CultureInfo.InvariantCulture);
         SwitchOnCheck.IsChecked = true;
+        MissedPolicyCombo.SelectedIndex = 0;
         ScheduleKindCombo.SelectedIndex = 2; // 매일
         TimeTextBox.Text = "09:00";
         IntervalTextBox.Text = "30";
@@ -323,6 +330,7 @@ public partial class AutomationEditorDialogWindow : Window
         PermissionCombo.SelectedIndex = (int)draft.Permission;
         TimeoutTextBox.Text = ((int)draft.Timeout.TotalMinutes).ToString(CultureInfo.InvariantCulture);
         SwitchOnCheck.IsChecked = info.IsApproved;
+        MissedPolicyCombo.SelectedIndex = draft.MissedPolicy == AutomationMissedPolicy.Skip ? 1 : 0;
         PopulateWorkspaces(draft.Workspace);
         LoadSchedule(draft.Schedule);
         UpdateSchedulePanels();
@@ -780,7 +788,9 @@ public partial class AutomationEditorDialogWindow : Window
             return null;
         }
 
-        var draft = new AutomationDraft(NameTextBox.Text.Trim(), schedule, permission, timeout, workspace, PromptTextBox.Text);
+        var missed = MissedPolicyCombo.SelectedIndex == 1 ? AutomationMissedPolicy.Skip : AutomationMissedPolicy.CatchUp;
+        var draft = new AutomationDraft(NameTextBox.Text.Trim(), schedule, permission, timeout, workspace, PromptTextBox.Text, missed,
+            _selectedInfo?.Definition.CheckPath, _selectedInfo?.Definition.MaxRunsPerDay);
         var (saved, error) = _automations.Save(_bot, draft, _previousName, SwitchOnCheck.IsChecked == true);
         if (error is not null || saved is null)
         {

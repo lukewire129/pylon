@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Pylon.Cli;
+using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Core.Services;
 using Velopack;
@@ -143,6 +144,9 @@ switch (command)
     case "daemon":
         return await HandleDaemonCommandAsync(args.Skip(1).ToArray());
 
+    case "automation":
+        return await HandleAutomationCommandAsync(args.Skip(1).ToArray());
+
     case "doctor":
         return await RunDoctorAsync(args.Skip(1).ToArray());
 
@@ -160,9 +164,130 @@ switch (command)
         return 1;
 }
 
+static async Task<int> HandleAutomationCommandAsync(string[] subArgs)
+{
+    var sub = subArgs.Length == 0 ? "status" : subArgs[0].Trim().ToLowerInvariant();
+    var runtime = new AutomationRuntimeStore();
+    var approvals = new AutomationApprovalQueue();
+    switch (sub)
+    {
+        case "status":
+        {
+            var snapshot = await PylonTerminalDaemonClient.GetAutomationStatusAsync() ?? runtime.Read();
+            var ping = await PylonTerminalDaemonClient.PingAsync();
+            Console.WriteLine(ping is null ? "Background core : STOPPED" : $"Background core : RUNNING (pid {ping.Pid})");
+            Console.WriteLine($"Running         : {snapshot.RunningCount}");
+            Console.WriteLine($"Pending approve : {snapshot.PendingApprovalCount}");
+            Console.WriteLine($"Today usage     : {snapshot.DailyRunsUsed}/{snapshot.DailyRunCap} runs, {snapshot.DailyTokensUsed}/{snapshot.DailyTokenCap} tokens");
+            foreach (var badge in AutomationAmbientStatus.Badges(snapshot))
+            {
+                Console.WriteLine($"  {badge.Text}");
+            }
+
+            return ping is null ? 1 : 0;
+        }
+
+        case "list":
+        {
+            var state = new JsonAppStateStore().Load();
+            var store = new AutomationStore();
+            if (state?.Projects is null)
+            {
+                Console.WriteLine("No workspaces.");
+                return 0;
+            }
+
+            foreach (var project in state.Projects.Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase)))
+            {
+                foreach (var definition in AutomationFiles.Scan(project.RootPath))
+                {
+                    var record = store.Get(definition.Key);
+                    var on = definition.IsValid && record.ApprovedHash == definition.Hash ? "on" : "off";
+                    Console.WriteLine($"{project.Name}\t{definition.Name}\t{on}\t{definition.Schedule.Describe()}\t{record.LastResult ?? "-"}");
+                }
+            }
+
+            return 0;
+        }
+
+        case "logs":
+        {
+            if (subArgs.Length < 3)
+            {
+                Console.Error.WriteLine("Usage: pylon automation logs <bot-folder> <name>");
+                return 1;
+            }
+
+            foreach (var entry in AutomationHistoryStore.Read(subArgs[1], subArgs[2]).Take(20))
+            {
+                Console.WriteLine($"{entry.LocalTimeText}\t{entry.OutcomeBadgeText}\t{entry.ResultText}");
+            }
+
+            return 0;
+        }
+
+        case "approvals":
+        {
+            var pending = approvals.List();
+            if (pending.Count == 0)
+            {
+                Console.WriteLine("No pending automation approvals.");
+                return 0;
+            }
+
+            foreach (var item in pending)
+            {
+                Console.WriteLine($"{item.Key}");
+                Console.WriteLine(item.Message);
+                Console.WriteLine();
+            }
+
+            return 0;
+        }
+
+        case "approve":
+        case "decline":
+        {
+            if (subArgs.Length < 2)
+            {
+                Console.Error.WriteLine($"Usage: pylon automation {sub} <key>");
+                return 1;
+            }
+
+            var accepted = sub == "approve";
+            if (await PylonTerminalDaemonClient.ResolveAutomationApprovalAsync(subArgs[1], accepted))
+            {
+                Console.WriteLine(accepted ? "Approved." : "Declined.");
+                return 0;
+            }
+
+            var serviceState = new WorkspaceStateService(new GitService(), appStateStore: new JsonAppStateStore());
+            var service = new BotAutomationService(serviceState);
+            if (!service.ResolveApproval(subArgs[1], accepted))
+            {
+                Console.Error.WriteLine("Approval request was not found or the automation file changed.");
+                return 1;
+            }
+
+            Console.WriteLine(accepted ? "Approved." : "Declined.");
+            return 0;
+        }
+
+        default:
+            Console.Error.WriteLine("Usage: pylon automation [status|list|logs|approvals|approve|decline]");
+            return 1;
+    }
+}
+
 static async Task<int> HandleDaemonCommandAsync(string[] subArgs)
 {
-    var sub = subArgs.Length == 0 ? "start" : subArgs[0].Trim().ToLowerInvariant();
+    var keepAlive = subArgs.Any(a => string.Equals(a.Trim().TrimStart('-'), "keep-alive", StringComparison.OrdinalIgnoreCase));
+    var sub = subArgs.Length == 0 ? "start" : subArgs[0].Trim().ToLowerInvariant().TrimStart('-');
+    if (sub is "keep-alive")
+    {
+        sub = "start";
+    }
+
     switch (sub)
     {
         case "start":
@@ -174,7 +299,7 @@ static async Task<int> HandleDaemonCommandAsync(string[] subArgs)
                 cts.Cancel();
             };
 
-            using var server = new PylonTerminalDaemonServer();
+            using var server = new PylonTerminalDaemonServer(keepAlive: keepAlive);
             var started = await server.RunAsync(cts.Token);
             if (!started)
             {
@@ -1243,6 +1368,7 @@ static void PrintUsage()
     Console.WriteLine("  pylon doctor --clean [--yes]               Also delete old backups, stale logs and orphaned context snapshots");
     Console.WriteLine("  pylon --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");
     Console.WriteLine("  pylon --daemon attach [index|query]        Mirror a running Pylon terminal session");
+    Console.WriteLine("  pylon automation [status|list|logs|approvals|approve|decline]  Background automation status and approvals");
     Console.WriteLine("  pylon --help                               Show this help message");
 }
 

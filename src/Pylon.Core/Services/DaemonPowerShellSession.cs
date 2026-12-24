@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text.Json;
+using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 
 namespace Pylon.Core.Services;
@@ -67,6 +68,108 @@ public static class PylonTerminalDaemonClient
         }
 
         return resp.Sessions;
+    }
+
+    public static async Task<AutomationRuntimeSnapshot?> GetAutomationStatusAsync(
+        string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 800,
+        CancellationToken cancellationToken = default)
+    {
+        var resp = await SendOneShotAsync(pipeName, new DaemonClientMessage("automation_status"), timeoutMs, cancellationToken)
+            .ConfigureAwait(false);
+        if (resp is null || string.IsNullOrWhiteSpace(resp.AutomationJson))
+        {
+            return new AutomationRuntimeStore().Read();
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<AutomationRuntimeSnapshot>(resp.AutomationJson, PylonTerminalDaemonProtocol.JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return new AutomationRuntimeStore().Read();
+        }
+    }
+
+    public static async Task<bool> ResolveAutomationApprovalAsync(
+        string key,
+        bool accepted,
+        string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 2000,
+        CancellationToken cancellationToken = default)
+    {
+        var resp = await SendOneShotAsync(
+            pipeName,
+            new DaemonClientMessage("automation_resolve", Key: key, Accepted: accepted),
+            timeoutMs,
+            cancellationToken).ConfigureAwait(false);
+        return resp is not null && string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static async Task<bool> EnsureDaemonRunningAsync(
+        bool keepAlive = false,
+        string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,
+        CancellationToken cancellationToken = default)
+    {
+        if (await PingAsync(pipeName, timeoutMs: 250, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return true;
+        }
+
+        if (!TryLaunchDaemonProcess(keepAlive))
+        {
+            return false;
+        }
+
+        var deadline = Environment.TickCount64 + 4000;
+        while (Environment.TickCount64 < deadline && !cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+            if (await PingAsync(pipeName, timeoutMs: 250, cancellationToken).ConfigureAwait(false) is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool TryLaunchDaemonProcess(bool keepAlive = false)
+    {
+        try
+        {
+            var currentExe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(currentExe) || !File.Exists(currentExe))
+            {
+                return false;
+            }
+
+            var dir = Path.GetDirectoryName(currentExe);
+            var daemonExe = currentExe;
+            if (!string.Equals(Path.GetFileName(currentExe), "pylon.exe", StringComparison.OrdinalIgnoreCase) && dir is not null)
+            {
+                var sibling = Path.Combine(dir, "pylon.exe");
+                if (File.Exists(sibling))
+                {
+                    daemonExe = sibling;
+                }
+            }
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = daemonExe,
+                Arguments = keepAlive ? "--daemon --keep-alive" : "--daemon",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            return Process.Start(psi) is not null;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static async Task<bool> StopDaemonAsync(

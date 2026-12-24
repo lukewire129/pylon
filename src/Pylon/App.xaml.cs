@@ -94,14 +94,26 @@ public partial class App : Application
         var isDaemonMode = e.Args.Any(a =>
             string.Equals(a, "--daemon", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(a, "daemon", StringComparison.OrdinalIgnoreCase));
+        var isBackgroundMode = e.Args.Any(a =>
+            string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a, "background", StringComparison.OrdinalIgnoreCase));
+        var keepAlive = isBackgroundMode || e.Args.Any(a =>
+            string.Equals(a, "--keep-alive", StringComparison.OrdinalIgnoreCase));
 
         if (isDaemonMode)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var pipeName = ParseCliOption(e.Args, "--pipe") ?? PylonTerminalDaemonProtocol.DefaultPipeName;
-            using var daemon = new PylonTerminalDaemonServer(pipeName: pipeName);
+            using var daemon = new PylonTerminalDaemonServer(pipeName: pipeName, keepAlive: keepAlive);
             await daemon.RunAsync();
             Shutdown(0);
+            return;
+        }
+
+        if (isBackgroundMode)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            await RunBackgroundCoreAsync(keepAlive: true);
             return;
         }
 
@@ -174,26 +186,35 @@ public partial class App : Application
                 var automations = _host.Services.GetRequiredService<BotAutomationService>();
                 Automations = automations;
                 var stop = _automationCts.Token;
-                _ = Task.Run(async () =>
+                if (disableDaemon)
                 {
-                    try
+                    // Isolated runs have no daemon, so this process is the scheduler.
+                    _ = Task.Run(async () =>
                     {
-                        // Twice a minute is fine for schedules given to the minute; the first look waits for startup to settle.
-                        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
-                        while (await timer.WaitForNextTickAsync(stop))
+                        try
                         {
-                            await automations.TickAsync(stop);
+                            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+                            while (await timer.WaitForNextTickAsync(stop))
+                            {
+                                await automations.TickAsync(stop);
+                            }
                         }
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // App is closing.
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.Error.WriteLine($"Automation loop stopped: {ex.Message}");
-                    }
-                });
+                        catch (OperationCanceledException)
+                        {
+                            // App is closing.
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine($"Automation loop stopped: {ex.Message}");
+                        }
+                    });
+                }
+                else
+                {
+                    // The daemon owns scheduling. The GUI only starts the core and reads its queue.
+                    _ = Task.Run(() => EnsureBackgroundCoreAsync(stop), stop);
+                    _ = Task.Run(() => PollAutomationCoreAsync(automations, stop), stop);
+                }
             }
 
             try
@@ -511,6 +532,95 @@ public partial class App : Application
         return null;
     }
 #endif
+
+    private async Task RunBackgroundCoreAsync(bool keepAlive)
+    {
+        using var tray = new BackgroundCoreTray();
+        tray.Show();
+        await PylonTerminalDaemonClient.EnsureDaemonRunningAsync(keepAlive);
+        var exit = new TaskCompletionSource();
+        Exit += (_, _) =>
+        {
+            tray.Dispose();
+            exit.TrySetResult();
+        };
+        tray.Closed += (_, _) =>
+        {
+            tray.Dispose();
+            Shutdown();
+        };
+        await exit.Task;
+    }
+
+    private static async Task EnsureBackgroundCoreAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await PylonTerminalDaemonClient.EnsureDaemonRunningAsync(cancellationToken: cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // App is closing.
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Background core start failed: {ex.Message}");
+        }
+    }
+
+    private async Task PollAutomationCoreAsync(BotAutomationService automations, CancellationToken cancellationToken)
+    {
+        var prompting = 0;
+        var lastStamp = ReadAutomationFileStamp(automations);
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                var currentStamp = ReadAutomationFileStamp(automations);
+                if (currentStamp != lastStamp)
+                {
+                    lastStamp = currentStamp;
+                    automations.NotifyExternalChange();
+                }
+
+                if (automations.ConfirmApproval is not { } confirm || Interlocked.CompareExchange(ref prompting, 1, 0) != 0)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    foreach (var pending in automations.PendingApprovals())
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var accepted = confirm("자동화 켜기", pending.Message);
+                        if (!await PylonTerminalDaemonClient.ResolveAutomationApprovalAsync(pending.Key, accepted, cancellationToken: cancellationToken))
+                        {
+                            automations.ResolveApproval(pending.Key, accepted);
+                        }
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref prompting, 0);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // App is closing.
+        }
+    }
+
+    private static (long Store, long Runtime, long Approvals) ReadAutomationFileStamp(BotAutomationService automations)
+    {
+        static long WriteTicks(string path) => System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path).Ticks : 0L;
+        return (
+            WriteTicks(automations.Store.FilePath),
+            WriteTicks(automations.Runtime.FilePath),
+            WriteTicks(automations.Approvals.FilePath));
+    }
 
     private static string? ParseCliOption(string[] args, string optionName)
     {

@@ -146,4 +146,37 @@ public sealed class WorkspaceTerminalReuseTests
             root.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void Automation_opens_a_new_tab_beside_the_folders_open_terminal()
+    {
+        var dir = Directory.CreateTempSubdirectory("pylon-auto-tab-");
+        try
+        {
+            var gitService = new GitService();
+            var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create("C:\\nonexistent-demo-path"));
+            var sessions = new FakePowerShellSessionFactory();
+            var dispatcher = new ImmediateUiDispatcher();
+            var api = new FakeLocalApiInfo();
+            var workspace = new WorkspaceTabsViewModel(sessions, dispatcher, new MarkdownRenderService(), api);
+            var project = state.GetAllProjects().First(p => p.IsRealPath);
+
+            var open = workspace.OpenOrFocusPowerShell(dir.FullName, "shell", projectId: project.Id);
+            var automation = workspace.OpenAutomationTerminal(dir.FullName, "daily-brief", "claude -p", project.Id);
+
+            Assert.NotSame(open, automation);
+            Assert.Equal(2, workspace.Tabs.OfType<TerminalTabViewModel>().Count());
+            Assert.True(TerminalSessionKey.IsAutomation(automation.TabKey));
+            Assert.True(TerminalSessionKey.TryGetAutomationName(automation.TabKey, out var name));
+            Assert.Equal("daily-brief", name);
+            Assert.Equal("daily-brief", automation.Label);
+            Assert.Equal("daily-brief", automation.Title);
+            Assert.Equal(project.Id, automation.ProjectId);
+            Assert.Equal("claude -p", automation.AgentLaunchCommand);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
 }

@@ -554,13 +554,53 @@
                                                FontSize="{StaticResource FontSizeBody}"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock Text="화면이 닫혀 연결된 클라이언트가 없는 유휴 세션을 자동 종료할 시간입니다. 빈 데몬은 항상 30초 뒤 종료됩니다."
+                                    <TextBlock Text="화면이 닫혀 연결된 클라이언트가 없는 유휴 세션을 자동 종료할 시간입니다. 켜진 자동화가 있으면 백그라운드 코어는 유지됩니다."
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                TextWrapping="Wrap"
                                                Margin="0,3,0,0" />
                                 </StackPanel>
                             </DockPanel>
+                        </Border>
+
+                        <!-- Section 5: Background core login auto-start and token cap -->
+                        <Border Background="{DynamicResource AppCanvasBrush}"
+                                BorderBrush="{DynamicResource AppBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,10">
+                            <StackPanel>
+                                <CheckBox x:Name="SettingsAutoStartCheck"
+                                          Content="Windows 로그인 시 백그라운드 코어 자동 시작"
+                                          Checked="OnAutoStartChanged"
+                                          Unchecked="OnAutoStartChanged"
+                                          AutomationProperties.AutomationId="SettingsAutoStartCheck" />
+                                <TextBlock Text="기본은 꺼짐입니다. 켜면 GUI를 열지 않아도 고정된 낙서장 자동화가 트레이에 상주하며 실행됩니다."
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,3,0,10" />
+                                <DockPanel>
+                                    <TextBox x:Name="SettingsDailyRunCapBox"
+                                             DockPanel.Dock="Right"
+                                             Width="80"
+                                             LostFocus="OnDailyCapChanged"
+                                             AutomationProperties.AutomationId="SettingsDailyRunCapBox" />
+                                    <TextBlock Text="하루 자동화 실행 상한"
+                                               VerticalAlignment="Center"
+                                               FontSize="{StaticResource FontSizeBody}" />
+                                </DockPanel>
+                                <DockPanel Margin="0,8,0,0">
+                                    <TextBox x:Name="SettingsDailyTokenCapBox"
+                                             DockPanel.Dock="Right"
+                                             Width="80"
+                                             LostFocus="OnDailyCapChanged"
+                                             AutomationProperties.AutomationId="SettingsDailyTokenCapBox" />
+                                    <TextBlock Text="하루 토큰 사용 상한"
+                                               VerticalAlignment="Center"
+                                               FontSize="{StaticResource FontSizeBody}" />
+                                </DockPanel>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>

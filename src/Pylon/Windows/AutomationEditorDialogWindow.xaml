@@ -398,6 +398,14 @@
                                         </StackPanel>
                                     </Grid>
 
+                                    <TextBlock Text="놓친 일정" Style="{StaticResource FormLabelTextStyle}" />
+                                    <ComboBox x:Name="MissedPolicyCombo"
+                                              Margin="0,0,0,12"
+                                              AutomationProperties.Name="놓친 일정 처리">
+                                        <ComboBoxItem Content="깨어난 뒤 한 번 따라잡기" />
+                                        <ComboBoxItem Content="놓친 일정은 건너뛰기" />
+                                    </ComboBox>
+
                                     <CheckBox x:Name="SwitchOnCheck"
                                               Content="저장하고 켜기"
                                               IsChecked="True"

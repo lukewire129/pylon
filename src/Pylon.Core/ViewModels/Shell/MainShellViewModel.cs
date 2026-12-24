@@ -2136,6 +2136,28 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 Workspace.SwitchProjectScope(projectId, worktreeId);
             }
 
+            if (Workspace.UsesTerminalDaemon)
+            {
+                var pipeNameExisting = Workspace.TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+                var existingSessions = await PylonTerminalDaemonClient.ListSessionsAsync(pipeName: pipeNameExisting, timeoutMs: 600);
+                _dispatcher.Invoke(() =>
+                {
+                    if (request != _workspaceTerminalRequest)
+                    {
+                        return;
+                    }
+
+                    AttachAutomationSessions(
+                        existingSessions.Where(s => s.IsRunning && WorkspacePath.IsSame(s.WorkingDirectory, path)).ToList(),
+                        path,
+                        projectId,
+                        worktreeId,
+                        focus: false);
+                    Workspace.FocusTerminal(open);
+                });
+                return;
+            }
+
             Workspace.FocusTerminal(open);
             return;
         }
@@ -2151,19 +2173,45 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                     return;
                 }
 
-                var live = sessions
+                var liveInFolder = sessions
                     .Where(s => s.IsRunning && WorkspacePath.IsSame(s.WorkingDirectory, path))
+                    .ToList();
+                var liveNormal = liveInFolder
+                    .Where(s => !TerminalSessionKey.IsAutomation(s.SessionKey))
                     .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
                     .FirstOrDefault();
-                if (live is not null && Workspace.FindTerminalForDirectory(path) is null)
+                if (liveNormal is not null && Workspace.FindTerminalForDirectory(path) is null)
                 {
                     if (!string.IsNullOrWhiteSpace(projectId))
                     {
                         Workspace.SwitchProjectScope(projectId, worktreeId);
                     }
 
-                    Workspace.AttachToDaemonSession(live.SessionKey, live.WorkingDirectory, label, projectId, worktreeId);
+                    Workspace.AttachToDaemonSession(liveNormal.SessionKey, liveNormal.WorkingDirectory, label, projectId, worktreeId, focus: true);
+                    AttachAutomationSessions(liveInFolder, path, projectId, worktreeId, focus: false);
                     StatusMessage = $"실행 중인 터미널에 연결: {label}";
+                    return;
+                }
+
+                var hasLiveAutomation = liveInFolder.Any(s => TerminalSessionKey.IsAutomation(s.SessionKey));
+                if (hasLiveAutomation)
+                {
+                    if (!string.IsNullOrWhiteSpace(projectId))
+                    {
+                        Workspace.SwitchProjectScope(projectId, worktreeId);
+                    }
+
+                    AttachAutomationSessions(liveInFolder, path, projectId, worktreeId, focus: true);
+                    var firstAuto = liveInFolder.First(s => TerminalSessionKey.IsAutomation(s.SessionKey));
+                    var tabLabel = TerminalSessionKey.TryGetAutomationName(firstAuto.SessionKey, out var automationName)
+                        ? automationName
+                        : label;
+                    StatusMessage = $"실행 중인 터미널에 연결: {tabLabel}";
+                    return;
+                }
+
+                if (Workspace.FindTerminalForDirectory(path) is not null)
+                {
                     return;
                 }
 
@@ -2173,6 +2221,46 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         }
 
         openNew();
+    }
+
+    /// <summary>Attaches automation sessions that belong to this folder but are not open as tabs yet.</summary>
+    private void AttachAutomationSessions(
+        IReadOnlyList<DaemonSessionInfo> sessions,
+        string path,
+        string? projectId,
+        string? worktreeId,
+        bool focus = true)
+    {
+        foreach (var session in sessions.Where(s => s.IsRunning && TerminalSessionKey.IsAutomation(s.SessionKey)))
+        {
+            if (Workspace.FindTerminalByKey(session.SessionKey) is not null)
+            {
+                continue;
+            }
+
+            var title = TerminalSessionKey.TryGetAutomationName(session.SessionKey, out var name)
+                ? name
+                : session.PaneName ?? session.DisplayName ?? Path.GetFileName(path);
+            Workspace.AttachToDaemonSession(session.SessionKey, session.WorkingDirectory, title, projectId, worktreeId, focus);
+        }
+    }
+
+    /// <summary>When the current workspace is on screen, pick up automation tabs the background core just opened.</summary>
+    private void AttachVisibleAutomationSessions(IReadOnlyList<DaemonSessionInfo> sessions)
+    {
+        var path = (Workspace.ActiveTab as TerminalTabViewModel)?.InitialWorkingDirectory
+            ?? _workspaceState.GetProject(Workspace.ActiveProjectId ?? string.Empty)?.RootPath;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        AttachAutomationSessions(
+            sessions.Where(s => WorkspacePath.IsSame(s.WorkingDirectory, path)).ToList(),
+            path,
+            Workspace.ActiveProjectId,
+            Workspace.ActiveTab?.AreaWorktreeId,
+            focus: false);
     }
 
     private void OnWorktreeClicked(object? sender, WorktreeModel worktree)
@@ -3760,6 +3848,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                     _dispatcher.Invoke(() =>
                     {
                         Sidebar.SyncDaemonAgents(map);
+                        AttachVisibleAutomationSessions(sessions);
 
                         if (ping is not null)
                         {
@@ -4247,10 +4336,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             return null;
         }
 
-        // A promoted split child ("wt-resume:<id>:split", "pwsh:<dir>:split2", "pwsh:<dir>:split:1")
-        // still belongs to the same workspace's shared layout.
-        var splitIdx = tabKey.IndexOf(":split", StringComparison.OrdinalIgnoreCase);
-        var baseKey = splitIdx > 0 ? tabKey[..splitIdx] : tabKey;
+        // A promoted split child or an automation run still belongs to the same workspace.
+        var baseKey = TerminalSessionKey.BaseKey(tabKey);
 
         if (TerminalSessionKey.TryGetWorktreeId(baseKey, out var worktreeId))
         {

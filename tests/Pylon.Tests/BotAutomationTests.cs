@@ -529,11 +529,14 @@ public sealed class BotAutomationTests : IDisposable
         public List<(ProjectModel Project, string Command)> Started { get; } = [];
         public string? Answer { get; set; }
 
-        public Task<string?> StartAsync(ProjectModel project, string launchCommand, CancellationToken cancellationToken)
+        public Task<string?> StartAsync(ProjectModel project, string automationName, string launchCommand, CancellationToken cancellationToken)
         {
             Started.Add((project, launchCommand));
+            Names.Add(automationName);
             return Task.FromResult(Answer);
         }
+
+        public List<string> Names { get; } = [];
     }
 
     [Fact]
@@ -576,12 +579,14 @@ public sealed class BotAutomationTests : IDisposable
         Assert.Empty(terminal.Started);
         Assert.StartsWith("시작하지 못함: 등록된 작업공간이 아닙니다", Assert.Single(f.Service.List(f.Bot.RootPath)).LastResult);
 
-        // A terminal that is already open in the workspace: the window says no, and the run records it.
+        // A workspace automation still starts even when the window already has a terminal there:
+        // the opener is asked to start a new tab, and a refusal is recorded as the run result.
         var folder = Directory.CreateDirectory(Path.Combine(_root, "busy")).FullName;
         await f.State.RegisterLocalProjectAsync(folder, activeWorkId: null, DefaultProjectGroupIds.Uncategorized);
         f.Service.Save(f.Bot, Draft("busy", folder), null, switchOn: true);
-        terminal.Answer = "터미널이 이미 열려 있음";
+        terminal.Answer = "새 탭을 열지 못함";
         Assert.False((await f.Service.RunNowAsync(f.Bot, "busy"))!.Started);
+        Assert.Equal("busy", terminal.Names.Last());
     }
 
     [Theory]
