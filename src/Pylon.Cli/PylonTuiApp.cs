@@ -535,17 +535,14 @@ internal static class PylonTuiApp
                     var headerRows = IsMultiPaneLocked() ? 1 : 0;
                     var col = Math.Clamp(mouseX - pr.X + 1, 1, buf.Cols);
                     var row = Math.Clamp(mouseY - pr.Y - headerRows + 1, 1, buf.Rows);
-                    var button = up ? 64 : 65;
-                    var one = buf.MouseSgrEncoding
-                        ? $"\x1b[<{button};{col};{row}M"
-                        : $"\x1b[M{(char)(32 + button)}{(char)(32 + Math.Min(col, 223))}{(char)(32 + Math.Min(row, 223))}";
+                    var one = TerminalWheel.MouseReport(up, col, row, buf.MouseSgrEncoding);
                     forward = string.Concat(Enumerable.Repeat(one, count));
                 }
                 else if (buf.IsAlternateScreen)
                 {
-                    forward = string.Concat(Enumerable.Repeat(up ? "\x1b[A" : "\x1b[B", count * 3));
+                    forward = TerminalWheel.AlternateScreenArrows(up, count, buf.AppCursorKeys);
                 }
-                else if (buf.ScrollViewport((up ? 3 : -3) * count))
+                else if (buf.ScrollViewport(TerminalWheel.ScrollbackDelta(up ? count : -count)))
                 {
                     dirty = true;
                 }
@@ -2823,9 +2820,12 @@ internal static class PylonTuiApp
                                     wheelRects = ComputeLayout(rootTile, wsX, wsY, wsW, wsH);
                                 }
 
+                                var wheelHeaderRows = wheelRects.Count > 1 ? 1 : 0;
                                 var target = wheelRects.FirstOrDefault(r =>
+                                    r.Pane is not null &&
                                     m.dwMousePosition.X >= r.X && m.dwMousePosition.X < r.X + r.Width &&
-                                    m.dwMousePosition.Y >= r.Y + 1 && m.dwMousePosition.Y < r.Y + 1 + r.Pane.Buffer.Rows);
+                                    m.dwMousePosition.Y >= r.Y + wheelHeaderRows &&
+                                    m.dwMousePosition.Y < r.Y + wheelHeaderRows + r.Pane.Buffer.Rows);
                                 if (target.Pane is not null && delta != 0)
                                 {
                                     var notches = Math.Max(1, Math.Abs(delta) / 120) * (delta > 0 ? 1 : -1);

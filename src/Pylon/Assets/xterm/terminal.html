@@ -177,6 +177,8 @@
         fontSize: 13,
         lineHeight: 1.2,
         scrollback: 5000,
+        // xterm moves 50px per notch at sensitivity 1. 2 roughly doubles that, toward TerminalWheel.LinesPerNotch.
+        scrollSensitivity: 2,
         convertEol: false,
         allowTransparency: false,
         windowsPty: {
@@ -267,6 +269,62 @@
           window.chrome.webview.postMessage(payload);
         }
       }
+
+      // Alternate-screen apps without mouse tracking only get one arrow per notch from xterm.
+      // Match the TUI: TerminalWheel.LinesPerNotch arrows, including application-cursor mode.
+      const wheelLinesPerNotch = 6;
+      let wheelNotchCarry = 0;
+
+      function consumeWheelNotches(ev) {
+        let notches;
+        if (ev.deltaMode === 1) {
+          notches = ev.deltaY;
+        } else if (ev.deltaMode === 2) {
+          notches = ev.deltaY * 3;
+        } else {
+          notches = ev.deltaY / 100;
+        }
+        wheelNotchCarry += notches;
+        const whole = wheelNotchCarry > 0
+          ? Math.floor(wheelNotchCarry + 1e-6)
+          : Math.ceil(wheelNotchCarry - 1e-6);
+        wheelNotchCarry -= whole;
+        return whole;
+      }
+
+      term.attachCustomWheelEventHandler(function (ev) {
+        if (ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || ev.deltaY === 0) {
+          return true;
+        }
+
+        const mouseMode = term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none';
+        if (mouseMode) {
+          wheelNotchCarry = 0;
+          return true;
+        }
+
+        const buf = term.buffer && term.buffer.active;
+        const alternate = Boolean(buf && buf.type === 'alternate');
+        if (!alternate) {
+          wheelNotchCarry = 0;
+          return true;
+        }
+
+        const downNotches = consumeWheelNotches(ev);
+        if (typeof ev.preventDefault === 'function') {
+          ev.preventDefault();
+        }
+        if (downNotches === 0) {
+          return false;
+        }
+
+        const up = downNotches < 0;
+        const count = Math.min(10, Math.abs(downNotches)) * wheelLinesPerNotch;
+        const appCursor = Boolean(term.modes && term.modes.applicationCursorKeysMode);
+        const one = appCursor ? (up ? '\x1bOA' : '\x1bOB') : (up ? '\x1b[A' : '\x1b[B');
+        postToHost({ type: 'input', data: one.repeat(count) });
+        return false;
+      });
 
       function applyTheme(mode) {
         const normalized = mode === 'light' ? 'light' : 'dark';
