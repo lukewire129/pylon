@@ -293,19 +293,20 @@
       }
 
       term.attachCustomWheelEventHandler(function (ev) {
-        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+        if (ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || ev.deltaY === 0) {
           return true;
         }
 
         const mouseMode = term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none';
         if (mouseMode) {
+          wheelNotchCarry = 0;
           return true;
         }
 
         const buf = term.buffer && term.buffer.active;
         const alternate = Boolean(buf && buf.type === 'alternate');
-        const hasScrollback = Boolean(buf && buf.baseY > 0);
-        if (!alternate && hasScrollback) {
+        if (!alternate) {
+          wheelNotchCarry = 0;
           return true;
         }
 
