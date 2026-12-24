@@ -66,8 +66,8 @@ public sealed class SidebarAgentActivityGroup
     }
 }
 
-/// <summary>One automation shown in the sub-tree under a pinned scratch pad.</summary>
-public sealed record SidebarAutomationItem(ProjectModel Bot, AutomationInfo Info)
+/// <summary>One automation shown in the sidebar's standalone 자동화 section.</summary>
+public sealed record SidebarAutomationItem(AutomationInfo Info)
 {
     public string Name => Info.Definition.Name;
     public string Key => Info.Definition.Key;
@@ -89,18 +89,11 @@ public sealed record SidebarAutomationItem(ProjectModel Bot, AutomationInfo Info
             ? "failed"
             : "on";
 
-    public string TooltipText => $"{Info.Definition.Name} · {Info.StatusText}\n클릭: 실행 이력 보기 · 우클릭: 메뉴";
+    public string TooltipText => $"{Info.Definition.Name} · {Info.Definition.PlaceText}\n{Info.StatusText}\n클릭: 실행 이력 보기 · 우클릭: 메뉴";
 }
 
 /// <summary>One row of the sidebar's 낙서장 section.</summary>
-public sealed record ScratchPadItem(
-    ProjectModel Project,
-    bool IsPinned,
-    IReadOnlyList<SidebarAutomationItem>? Automations = null)
-{
-    public IReadOnlyList<SidebarAutomationItem> AutomationItems { get; } = Automations ?? [];
-    public bool HasAutomations => AutomationItems.Count > 0;
-}
+public sealed record ScratchPadItem(ProjectModel Project, bool IsPinned);
 
 public sealed partial class ProjectGroupNodeViewModel : ObservableObject
 {
@@ -190,6 +183,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     public ObservableCollection<BotModel> Bots { get; } = [];
     public ObservableCollection<SidebarProjectGroup> ProjectGroups { get; } = [];
     public ObservableCollection<ScratchPadItem> ScratchPads { get; } = [];
+    public ObservableCollection<SidebarAutomationItem> Automations { get; } = [];
     public ObservableCollection<ProjectGroupNodeViewModel> GroupedProjects { get; } = [];
     public ObservableCollection<ProjectGroupModel> AvailableProjectGroups { get; } = [];
     public ObservableCollection<WorkOpenProjectSummary> OpenWorkProjects { get; } = [];
@@ -248,6 +242,9 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private bool _isScratchExpanded = true;
 
     [ObservableProperty]
+    private bool _isAutomationsExpanded = true;
+
+    [ObservableProperty]
     private bool _isWorkspaceExpanded = true;
 
     [ObservableProperty]
@@ -255,6 +252,9 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _hasNoScratchPads = true;
+
+    [ObservableProperty]
+    private bool _hasNoAutomations = true;
 
     public bool ShowAllScopeEmptyProjectsHint => IsAllScope && HasNoProjectGroups;
 
@@ -399,6 +399,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     public event EventHandler<WorktreeModel>? WorktreeClicked;
     public event EventHandler<WorktreeModel>? WorktreeCreated;
     public event EventHandler<SidebarAutomationItem>? AutomationClicked;
+    public event EventHandler? NewAutomationRequested;
 
     /// <summary>"워크트리 정리..." from the worktree's context menu.</summary>
     public event EventHandler<WorktreeModel>? WorktreeCleanupRequested;
@@ -427,6 +428,12 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
 
     [RelayCommand]
     private void ToggleScratchExpanded() => IsScratchExpanded = !IsScratchExpanded;
+
+    [RelayCommand]
+    private void ToggleAutomationsExpanded() => IsAutomationsExpanded = !IsAutomationsExpanded;
+
+    [RelayCommand]
+    private void NewAutomation() => NewAutomationRequested?.Invoke(this, EventArgs.Empty);
 
     [RelayCommand]
     private void ToggleWorkspaceExpanded() => IsWorkspaceExpanded = !IsWorkspaceExpanded;
@@ -600,8 +607,9 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
             ProjectGroups.Add(item);
         }
 
-        // Scratch pads have their own section; pinned first, then newest (folder names are timestamps).
+        // Scratch pads and standalone automations each have their own sidebar section.
         RebuildScratchPadsCore();
+        RebuildAutomationsCore();
 
         GroupedProjects.Clear();
         var hierarchy = _workspaceState.GetSidebarProjectHierarchy(workId)
@@ -983,11 +991,20 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
                SelectedProjectToAttachToWork is not null;
     }
 
+    public void RefreshAutomations()
+    {
+        lock (_refreshSync)
+        {
+            RebuildAutomationsCore();
+        }
+    }
+
     public void RefreshScratchAutomations()
     {
         lock (_refreshSync)
         {
             RebuildScratchPadsCore();
+            RebuildAutomationsCore();
         }
     }
 
@@ -996,7 +1013,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         ScratchPads.Clear();
         foreach (var pad in _workspaceState.GetAllProjects()
                      .Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
-                     .Select(BuildScratchPadItem)
+                     .Select(p => new ScratchPadItem(p, ScratchFolder.IsPinned(p.RootPath)))
                      .OrderByDescending(i => i.IsPinned)
                      .ThenByDescending(i => Path.GetFileName(i.Project.RootPath), StringComparer.Ordinal))
         {
@@ -1006,27 +1023,25 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         HasNoScratchPads = ScratchPads.Count == 0;
     }
 
-    private ScratchPadItem BuildScratchPadItem(ProjectModel project)
+    private void RebuildAutomationsCore()
     {
-        var isPinned = ScratchFolder.IsPinned(project.RootPath);
-        if (!isPinned || _automationService is null)
+        Automations.Clear();
+        if (_automationService is not null)
         {
-            return new ScratchPadItem(project, isPinned);
+            try
+            {
+                foreach (var info in _automationService.ListAll())
+                {
+                    Automations.Add(new SidebarAutomationItem(info));
+                }
+            }
+            catch
+            {
+                // Sidebar must stay usable even if the automations folder cannot be scanned.
+            }
         }
 
-        IReadOnlyList<SidebarAutomationItem> automations;
-        try
-        {
-            automations = _automationService.List(project.RootPath)
-                .Select(info => new SidebarAutomationItem(project, info))
-                .ToList();
-        }
-        catch
-        {
-            automations = [];
-        }
-
-        return new ScratchPadItem(project, isPinned, automations);
+        HasNoAutomations = Automations.Count == 0;
     }
 
     [RelayCommand]
@@ -1083,7 +1098,7 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
 
         SelectedBotId = null;
-        SelectedProjectId = item.Bot.Id;
+        SelectedProjectId = null;
         SelectedWorktreeId = null;
         SelectedAutomationKey = item.Key;
         AutomationClicked?.Invoke(this, item);

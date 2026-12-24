@@ -80,28 +80,24 @@ public sealed class BackgroundAutomationTests : IDisposable
     [Fact]
     public async Task UnapprovedAutomation_IsQueued_WhenNobodyCanConfirm()
     {
-        var (_, bot, service, runner, _) = await CreateAsync(confirm: false);
-        Directory.CreateDirectory(Path.Combine(bot.RootPath, "automations"));
-        File.WriteAllText(Path.Combine(bot.RootPath, "automations", "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
+        var (_, _, service, runner, _) = await CreateAsync(confirm: false);
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
 
         await service.TickAsync();
 
-        Assert.Empty(runner.Calls == 0 ? Array.Empty<int>() : [runner.Calls]);
         Assert.Equal(0, runner.Calls);
         var pending = Assert.Single(service.PendingApprovals());
         Assert.Equal("daily", pending.AutomationName);
-        Assert.True(service.ResolveApproval(pending.Key, accepted: true));
+        Assert.True(service.ResolveApproval("daily", accepted: true));
         Assert.Empty(service.PendingApprovals());
-        Assert.True(Assert.Single(service.List(bot.RootPath)).IsApproved);
+        Assert.True(Assert.Single(service.ListAll()).IsApproved);
     }
 
     [Fact]
     public async Task DuplicateTick_DoesNotRunTheSameDueSlotTwice()
     {
         var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
-        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch"));
-        ScratchFolder.Pin(folder, "비서");
-        var bot = await ScratchWorkspace.RegisterAsync(state, folder);
         var storeFile = Path.Combine(_root, "home", "automations.json");
         var runner = new FakeRunner { Hold = new TaskCompletionSource() };
         var now = Local(2026, 12, 15, 8, 0);
@@ -109,8 +105,8 @@ public sealed class BackgroundAutomationTests : IDisposable
         {
             ConfirmApproval = (_, _) => true
         };
-        Directory.CreateDirectory(Path.Combine(bot.RootPath, "automations"));
-        File.WriteAllText(Path.Combine(bot.RootPath, "automations", "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
         await service.TickAsync();
 
         now = Local(2026, 12, 15, 9, 1);
@@ -127,11 +123,11 @@ public sealed class BackgroundAutomationTests : IDisposable
     [Fact]
     public async Task Restart_RecordsInterrupted_NeverSuccess()
     {
-        var (_, bot, service, _, storeFile) = await CreateAsync();
-        Directory.CreateDirectory(Path.Combine(bot.RootPath, "automations"));
-        File.WriteAllText(Path.Combine(bot.RootPath, "automations", "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
+        var (_, _, service, _, storeFile) = await CreateAsync();
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
         await service.TickAsync();
-        var definition = Assert.Single(AutomationFiles.Scan(bot.RootPath));
+        var definition = Assert.Single(AutomationFiles.ScanStandalone(service.AutomationsRoot));
         var locks = new AutomationRunLock(AutomationSidecarPaths.Locks(storeFile));
         Assert.True(locks.TryAcquire(definition.Key, "run-1", Local(2026, 12, 15, 9, 0)));
         new AutomationStore(storeFile).Update(definition.Key, r => r with
@@ -142,7 +138,7 @@ public sealed class BackgroundAutomationTests : IDisposable
 
         service.RecoverInterruptedRuns();
 
-        var history = Assert.Single(service.ReadHistory(bot.RootPath, "daily"));
+        var history = Assert.Single(service.ReadHistory("daily"));
         Assert.Equal(AutomationRunOutcome.Interrupted, history.Outcome);
         Assert.NotEqual(AutomationRunOutcome.Succeeded, history.Outcome);
         Assert.Contains("중단", history.ResultText);
@@ -153,9 +149,6 @@ public sealed class BackgroundAutomationTests : IDisposable
     public async Task MissedSkipPolicy_DoesNotCatchUpAfterWake()
     {
         var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
-        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch"));
-        ScratchFolder.Pin(folder, "비서");
-        var bot = await ScratchWorkspace.RegisterAsync(state, folder);
         var storeFile = Path.Combine(_root, "home", "automations.json");
         var runner = new FakeRunner();
         var now = Local(2026, 12, 15, 8, 0);
@@ -163,24 +156,21 @@ public sealed class BackgroundAutomationTests : IDisposable
         {
             ConfirmApproval = (_, _) => true
         };
-        Directory.CreateDirectory(Path.Combine(bot.RootPath, "automations"));
-        File.WriteAllText(Path.Combine(bot.RootPath, "automations", "daily.md"), "---\nschedule: daily 09:00\nmissed: skip\n---\n정리");
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\nmissed: skip\n---\n정리");
         await service.TickAsync();
 
         now = Local(2026, 12, 15, 12, 0);
         await service.TickAsync();
 
         Assert.Equal(0, runner.Calls);
-        Assert.Contains("건너뛰", Assert.Single(service.List(bot.RootPath)).LastResult);
+        Assert.Contains("건너뛰", Assert.Single(service.ListAll()).LastResult);
     }
 
     [Fact]
     public async Task TokenCap_BlocksWakingTheAgent()
     {
         var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
-        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch"));
-        ScratchFolder.Pin(folder, "비서");
-        var bot = await ScratchWorkspace.RegisterAsync(state, folder);
         var storeFile = Path.Combine(_root, "home", "automations.json");
         var runner = new FakeRunner();
         var now = Local(2026, 12, 15, 9, 1);
@@ -194,18 +184,15 @@ public sealed class BackgroundAutomationTests : IDisposable
         {
             ConfirmApproval = (_, _) => true
         };
-        Directory.CreateDirectory(Path.Combine(bot.RootPath, "automations"));
-        File.WriteAllText(Path.Combine(bot.RootPath, "automations", "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
-        service.Approve(Assert.Single(AutomationFiles.Scan(bot.RootPath)));
-        // Enabled at 09:01, so the next due time is tomorrow; run the due path through RunNow? Cap applies to scheduled runs.
-        // Force a due scheduled run by enabling yesterday.
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
         now = Local(2026, 12, 14, 8, 0);
-        service.Approve(Assert.Single(AutomationFiles.Scan(bot.RootPath)));
+        service.Approve(Assert.Single(AutomationFiles.ScanStandalone(service.AutomationsRoot)));
         now = Local(2026, 12, 15, 9, 1);
         await service.TickAsync();
 
         Assert.Equal(0, runner.Calls);
-        Assert.Contains("상한", Assert.Single(service.List(bot.RootPath)).LastResult);
+        Assert.Contains("상한", Assert.Single(service.ListAll()).LastResult);
     }
 
     [Fact]
@@ -254,13 +241,13 @@ public sealed class BackgroundAutomationTests : IDisposable
         {
             ConfirmApproval = (_, _) => true
         };
-        Directory.CreateDirectory(Path.Combine(bot.RootPath, "automations"));
+        Directory.CreateDirectory(service.AutomationsRoot);
         Directory.CreateDirectory(Path.Combine(bot.RootPath, "checks"));
         var checkScript = Path.Combine(bot.RootPath, "checks", "gate.ps1");
         File.WriteAllText(checkScript, "exit 1\n");
         File.WriteAllText(
-            Path.Combine(bot.RootPath, "automations", "poll.md"),
-            "---\nschedule: every 10m\nmax-runs: 1\ncheck: checks/gate.ps1\n---\n점검");
+            Path.Combine(service.AutomationsRoot, "poll.md"),
+            $"---\nschedule: every 10m\nmax-runs: 1\nbot: {bot.RootPath}\ncheck: checks/gate.ps1\n---\n점검");
         await service.TickAsync();
 
         // Two check skips must not exhaust max-runs: 1 and must not leave the bot stuck in "running".
@@ -270,7 +257,7 @@ public sealed class BackgroundAutomationTests : IDisposable
         await service.TickAsync();
 
         Assert.Equal(0, runner.Calls);
-        var historyAfterSkips = service.ReadHistory(bot.RootPath, "poll");
+        var historyAfterSkips = service.ReadHistory("poll");
         Assert.Equal(2, historyAfterSkips.Count);
         Assert.All(historyAfterSkips, entry => Assert.Equal(AutomationRunOutcome.Skipped, entry.Outcome));
         Assert.NotEqual(WorktreeRunStatus.Running, state.GetProject(bot.Id)?.RunStatus);
@@ -303,9 +290,6 @@ public sealed class BackgroundAutomationTests : IDisposable
     public async Task WorkspaceAutomation_RespectsDailyCap_AndReleasesLockOnCancellation()
     {
         var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
-        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch"));
-        ScratchFolder.Pin(folder, "비서");
-        var bot = await ScratchWorkspace.RegisterAsync(state, folder);
         var wsDir = Directory.CreateDirectory(Path.Combine(_root, "workspace")).FullName;
         await state.RegisterLocalProjectAsync(wsDir, activeWorkId: null, DefaultProjectGroupIds.Uncategorized);
 
@@ -322,11 +306,11 @@ public sealed class BackgroundAutomationTests : IDisposable
             ConfirmApproval = (_, _) => true,
             Terminal = terminal
         };
-        Directory.CreateDirectory(Path.Combine(bot.RootPath, "automations"));
+        Directory.CreateDirectory(service.AutomationsRoot);
         File.WriteAllText(
-            Path.Combine(bot.RootPath, "automations", "ws.md"),
+            Path.Combine(service.AutomationsRoot, "ws.md"),
             $"---\nschedule: daily 09:00\nworkspace: {wsDir}\n---\n점검");
-        var definition = Assert.Single(AutomationFiles.Scan(bot.RootPath));
+        var definition = Assert.Single(AutomationFiles.ScanStandalone(service.AutomationsRoot));
         service.Approve(definition);
 
         // Exhaust daily cap on 12/15 and verify scheduled workspace run is skipped and lock is released.
@@ -339,7 +323,7 @@ public sealed class BackgroundAutomationTests : IDisposable
 
         // Verify cancellation during workspace launch still releases the lock and records Interrupted.
         terminal.Cancel = true;
-        var manualResult = await service.RunNowAsync(bot, "ws");
+        var manualResult = await service.RunNowAsync("ws");
         Assert.NotNull(manualResult);
         Assert.True(manualResult!.Interrupted);
         Assert.False(locks.IsHeld(definition.Key));

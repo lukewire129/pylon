@@ -8,21 +8,21 @@ using Pylon.Core.Services;
 namespace Pylon.Core.ViewModels.Features.Workspace;
 
 /// <summary>
-/// Workspace card displaying a bot automation's execution history in 4-week (28-day) slices.
+/// Workspace card displaying an automation's execution history in 4-week (28-day) slices.
 /// Clicking a day shows its runs; clicking a run opens its markdown output log.
 /// </summary>
 public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewModel
 {
+    public const string ScopeProjectId = "__automations__";
+
     private readonly BotAutomationService _automations;
     private readonly IUiDispatcher _dispatcher;
     private readonly Func<DateOnly> _todayProvider;
-    private readonly Action<ProjectModel, AutomationInfo?>? _openEditor;
+    private readonly Action<AutomationInfo?>? _openEditor;
     private readonly Action<string>? _openLogFile;
     private readonly Action<string>? _openFolder;
-    private readonly Action<ProjectModel, string>? _onMigrated;
     private bool _disposed;
 
-    public ProjectModel Bot { get; private set; }
     public string AutomationName { get; }
 
     public ObservableCollection<AutomationHistoryDayCell> Days { get; } = [];
@@ -62,9 +62,6 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
     private bool _canDefer;
 
     [ObservableProperty]
-    private bool _canMigrate;
-
-    [ObservableProperty]
     private string _deferButtonText = "미루기…";
 
     [ObservableProperty]
@@ -96,8 +93,8 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
 
     public const string AreaScopePrefix = "automation:";
 
-    public static string KeyFor(string botFolder, string automationName) =>
-        $"automation-history:{WorkspacePath.Normalize(botFolder).ToLowerInvariant()}|{automationName.ToLowerInvariant()}";
+    public static string KeyFor(string storageRoot, string automationName) =>
+        $"automation-history:{WorkspacePath.Normalize(storageRoot).ToLowerInvariant()}|{automationName.ToLowerInvariant()}";
 
     public static string AreaScopeFor(string automationName) =>
         $"{AreaScopePrefix}{automationName.Trim().ToLowerInvariant()}";
@@ -107,22 +104,19 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
         areaScope.StartsWith(AreaScopePrefix, StringComparison.OrdinalIgnoreCase);
 
     public AutomationHistoryTabViewModel(
-        ProjectModel bot,
         string automationName,
         BotAutomationService automations,
         IUiDispatcher dispatcher,
-        Action<ProjectModel, AutomationInfo?>? openEditor = null,
+        Action<AutomationInfo?>? openEditor = null,
         Action<string>? openLogFile = null,
         Action<string>? openFolder = null,
-        Func<DateOnly>? todayProvider = null,
-        Action<ProjectModel, string>? onMigrated = null)
+        Func<DateOnly>? todayProvider = null)
         : base(
-            KeyFor(bot.RootPath, automationName),
+            KeyFor(automations.AutomationsRoot, automationName),
             WorkspaceTabKind.AutomationHistory,
             $"자동화 · {automationName}",
-            $"{bot.Name} · 4주 실행 이력")
+            "4주 실행 이력")
     {
-        Bot = bot;
         AutomationName = automationName;
         _automations = automations;
         _dispatcher = dispatcher;
@@ -130,7 +124,6 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
         _openLogFile = openLogFile;
         _openFolder = openFolder;
         _todayProvider = todayProvider ?? (() => DateOnly.FromDateTime(DateTime.Now));
-        _onMigrated = onMigrated;
 
         _automations.Changed += OnAutomationsChanged;
         Refresh();
@@ -152,18 +145,6 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
         });
     }
 
-    public void UpdateBot(ProjectModel updatedBot)
-    {
-        if (updatedBot is null)
-        {
-            return;
-        }
-
-        Bot = updatedBot;
-        Subtitle = $"{updatedBot.Name} · 4주 실행 이력";
-        OnPropertyChanged(nameof(Bot));
-    }
-
     public override void OnClosed()
     {
         if (_disposed)
@@ -179,11 +160,12 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
     [RelayCommand]
     public void Refresh()
     {
-        var current = _automations.Get(Bot.RootPath, AutomationName);
+        var current = _automations.Get(AutomationName);
         Info = current;
 
         if (current is null)
         {
+            Subtitle = "삭제됨 · 4주 실행 이력";
             ScheduleText = "삭제됨";
             PlaceText = string.Empty;
             PermissionText = string.Empty;
@@ -194,12 +176,12 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
             CanRunNow = false;
             IsDeferred = false;
             CanDefer = false;
-            CanMigrate = false;
             DeferButtonText = "미루기…";
             ErrorMessage = StatusText;
         }
         else if (!current.Definition.IsValid)
         {
+            Subtitle = "오류 · 4주 실행 이력";
             ScheduleText = "오류";
             PlaceText = string.Empty;
             PermissionText = string.Empty;
@@ -210,14 +192,14 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
             CanRunNow = false;
             IsDeferred = false;
             CanDefer = false;
-            CanMigrate = true;
             DeferButtonText = "미루기…";
             ErrorMessage = current.Definition.Error;
         }
         else
         {
+            Subtitle = $"{current.Definition.PlaceText} · {current.Definition.ResolveAgent()}";
             ScheduleText = current.Definition.Schedule.Describe();
-            PlaceText = current.Definition.PlaceText;
+            PlaceText = $"{current.Definition.PlaceText} · {current.Definition.ResolveAgent()}";
             PermissionText = current.Definition.PermissionText;
             StatusText = current.StatusText;
             IsRunning = current.IsRunning;
@@ -225,7 +207,6 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
             CanRunNow = !current.IsRunning;
             IsDeferred = current.IsDeferred;
             CanDefer = current.IsApproved && !current.IsRunning && current.Definition.Schedule.Kind != AutomationScheduleKind.Manual;
-            CanMigrate = !current.IsRunning;
             DeferButtonText = current.IsDeferred ? "미뤄짐…" : "미루기…";
             ErrorMessage = null;
             StatusDotKey = current.IsRunning ? "running"
@@ -238,7 +219,7 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
                     : "on";
         }
 
-        var entries = _automations.ReadHistory(Bot.RootPath, AutomationName);
+        var entries = _automations.ReadHistory(AutomationName);
         var today = _todayProvider();
         var page = AutomationHistoryStore.BuildFourWeekPage(entries, today, PageOffset);
 
@@ -341,23 +322,21 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
             return;
         }
 
-        _ = Task.Run(() => _automations.RunNowAsync(Bot, AutomationName));
+        _ = Task.Run(() => _automations.RunNowAsync(AutomationName));
     }
 
     [RelayCommand]
     private void EditAutomation()
     {
-        _openEditor?.Invoke(Bot, Info);
+        _openEditor?.Invoke(Info);
     }
 
     [RelayCommand]
     private void OpenRunsFolder()
     {
-        var folder = AutomationHistoryStore.RunsFolder(Bot.RootPath, AutomationName);
+        var folder = AutomationHistoryStore.StandaloneRunsFolder(_automations.AutomationsRoot, AutomationName);
         _openFolder?.Invoke(folder);
     }
-
-    public IReadOnlyList<ProjectModel> GetMigrationTargets() => _automations.OtherBots(Bot);
 
     public DateTimeOffset? DeferToday() => Info is { Definition.IsValid: true } info ? _automations.DeferToday(info.Definition) : null;
     public DateTimeOffset? DeferDays(int days) => Info is { Definition.IsValid: true } info ? _automations.DeferDays(info.Definition, days) : null;
@@ -372,22 +351,5 @@ public sealed partial class AutomationHistoryTabViewModel : WorkspaceTabViewMode
         {
             _automations.ClearDeferral(info.Definition);
         }
-    }
-
-    public string? MigrateTo(ProjectModel targetBot)
-    {
-        if (Info is not { } info)
-        {
-            return "이관할 자동화를 찾을 수 없습니다.";
-        }
-
-        var (moved, error) = _automations.Move(Bot, info.Definition, targetBot);
-        if (error is not null || moved is null)
-        {
-            return error ?? "자동화를 이관하지 못했습니다.";
-        }
-
-        _onMigrated?.Invoke(targetBot, moved.Name);
-        return null;
     }
 }

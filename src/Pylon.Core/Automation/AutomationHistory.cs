@@ -153,29 +153,46 @@ public static partial class AutomationHistoryStore
     [GeneratedRegex(@"^-\s*걸린 시간:\s*(\d+)초")]
     private static partial Regex DurationLineRegex();
 
-    public static string RunsFolder(string botFolder, string automationName) =>
+    public static string StandaloneRunsFolder(string automationsRoot, string automationName) =>
+        Path.Combine(automationsRoot, AutomationFiles.RunsFolderName, automationName);
+
+    public static string LegacyRunsFolder(string botFolder, string automationName) =>
         Path.Combine(botFolder, ScratchFolder.MemoryDirectoryName, AutomationFiles.FolderName, automationName);
 
-    public static string HistoryFilePath(string botFolder, string automationName) =>
-        Path.Combine(RunsFolder(botFolder, automationName), HistoryFileName);
+    public static string RunsFolder(string storageRoot, string automationName) =>
+        ScratchFolder.IsScratch(storageRoot)
+            ? LegacyRunsFolder(storageRoot, automationName)
+            : StandaloneRunsFolder(storageRoot, automationName);
 
-    /// <summary>Moves an automation's run history and markdown logs from one bot folder to another, remapping paths.</summary>
-    public static void MoveHistory(string sourceBotFolder, string targetBotFolder, string automationName)
+    public static string HistoryFilePath(string storageRoot, string automationName) =>
+        Path.Combine(RunsFolder(storageRoot, automationName), HistoryFileName);
+
+    /// <summary>Moves an automation's run history and markdown logs from one folder to another, remapping paths.</summary>
+    public static void MoveHistory(string sourceRoot, string targetRoot, string automationName, string? targetAutomationName = null)
     {
-        var sourceFolder = RunsFolder(sourceBotFolder, automationName);
-        if (!Directory.Exists(sourceFolder))
+        var sourceFolder = RunsFolder(sourceRoot, automationName);
+        var targetFolder = RunsFolder(targetRoot, targetAutomationName ?? automationName);
+        MoveRunsDirectory(sourceFolder, targetFolder);
+    }
+
+    /// <summary>Moves a legacy bot automation's run history into the standalone automations runs folder.</summary>
+    public static void MoveLegacyHistoryToStandalone(string legacyBotFolder, string legacyName, string automationsRoot, string targetName) =>
+        MoveRunsDirectory(LegacyRunsFolder(legacyBotFolder, legacyName), StandaloneRunsFolder(automationsRoot, targetName));
+
+    public static void MoveRunsDirectory(string sourceFolder, string targetFolder)
+    {
+        if (!Directory.Exists(sourceFolder) || string.Equals(Path.GetFullPath(sourceFolder), Path.GetFullPath(targetFolder), StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        var targetFolder = RunsFolder(targetBotFolder, automationName);
         try
         {
             lock (FileSync)
             {
-                var sourceEntries = Read(sourceBotFolder, automationName);
+                var sourceEntries = ReadFolder(sourceFolder);
                 var existingTargetEntries = Directory.Exists(targetFolder)
-                    ? Read(targetBotFolder, automationName)
+                    ? ReadFolder(targetFolder)
                     : [];
 
                 Directory.CreateDirectory(targetFolder);
@@ -267,9 +284,11 @@ public static partial class AutomationHistoryStore
     /// Reads recorded runs (newest first), merging <c>history.jsonl</c> with any legacy <c>yyyyMMdd-HHmmss.md</c>
     /// run logs that were written before <c>history.jsonl</c> existed.
     /// </summary>
-    public static IReadOnlyList<AutomationRunHistoryEntry> Read(string botFolder, string automationName)
+    public static IReadOnlyList<AutomationRunHistoryEntry> Read(string storageRoot, string automationName) =>
+        ReadFolder(RunsFolder(storageRoot, automationName));
+
+    public static IReadOnlyList<AutomationRunHistoryEntry> ReadFolder(string folder)
     {
-        var folder = RunsFolder(botFolder, automationName);
         var entries = new List<AutomationRunHistoryEntry>();
         var recordedSeconds = new HashSet<long>();
 

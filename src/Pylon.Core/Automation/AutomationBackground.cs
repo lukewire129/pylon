@@ -667,6 +667,7 @@ public static class AutomationSidecarPaths
     public static string Usage(string storeFile) => Path.Combine(DirectoryOf(storeFile), "automation-usage.json");
     public static string Locks(string storeFile) => Path.Combine(DirectoryOf(storeFile), "automation-locks");
     public static string Settings(string storeFile) => Path.Combine(DirectoryOf(storeFile), "background.json");
+    public static string AutomationsFolder(string storeFile) => Path.Combine(DirectoryOf(storeFile), AutomationFiles.FolderName);
 }
 
 /// <summary>Formats a missed-policy header value.</summary>

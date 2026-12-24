@@ -141,7 +141,7 @@ OS 수준의 파일 읽기·명령 실행 격리는 아니므로, Pylon 본체 �
 | 문서 | 내용 |
 | --- | --- |
 | [에이전트 훅](docs/agent-hooks.md) | `pylon install`, 세션 추적, 크로스-에이전트 컨텍스트 |
-| [봇 자동화](docs/bot-automation.md) | 고정한 낙서(봇)를 정해진 때에 혼자 실행하기 |
+| [자동화](docs/bot-automation.md) | 독립·비서봇·작업공간 자동화 예약 실행 및 `pylon scratch` CLI |
 | [데이터 · 워크트리 폴더 구조](docs/data-layout.md) | `~/.pylon/` 레이아웃, 작업 폴더명 규칙 |
 
 **플러그인**

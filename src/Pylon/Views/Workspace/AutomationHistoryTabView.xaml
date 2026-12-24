@@ -168,13 +168,6 @@
                                IsEnabled="{Binding CanDefer}"
                                Click="OnDeferClick"
                                Margin="0,0,6,0" />
-                    <ui:Button Content="이관…"
-                               Appearance="Secondary"
-                               Padding="10,4"
-                               FontSize="{StaticResource FontSizeCaption}"
-                               IsEnabled="{Binding CanMigrate}"
-                               Click="OnMigrateClick"
-                               Margin="0,0,6,0" />
                     <ui:Button Content="편집…"
                                Icon="{ui:SymbolIcon Edit20}"
                                Appearance="Secondary"

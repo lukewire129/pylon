@@ -1,5 +1,7 @@
 using System.Text;
 using Pylon.Core.Automation;
+using Pylon.Core.Domain;
+using Pylon.Core.Services;
 
 namespace Pylon.Core.Scratch;
 
@@ -11,7 +13,7 @@ public static class ScratchContext
     private const int SoulMemoryChars = 1100;
     private const int AutomationSummaryChars = 420;
 
-    public static string? BuildSessionStartContext(string folder, bool isResume)
+    public static string? BuildSessionStartContext(string folder, bool isResume, string? automationsRoot = null)
     {
         if (isResume)
         {
@@ -25,23 +27,30 @@ public static class ScratchContext
         var perPart = SoulMemoryChars / 2;
         AppendSection(sb, "SOUL", soul, perPart);
         AppendSection(sb, "MEMORY", memory, perPart);
-        AppendSection(sb, "자동화", BuildAutomationSummary(folder), AutomationSummaryChars);
+        AppendSection(sb, "자동화", BuildAutomationSummary(folder, automationsRoot), AutomationSummaryChars);
 
         var result = sb.ToString().Trim();
         return result.Length <= MaxChars ? result : result[..MaxChars].TrimEnd();
     }
 
-    private static string BuildAutomationSummary(string folder)
+    private static string BuildAutomationSummary(string folder, string? automationsRoot)
     {
         if (!ScratchFolder.IsPinned(folder))
         {
             return string.Empty;
         }
 
-        var automations = AutomationFiles.Scan(folder);
+        var root = string.IsNullOrWhiteSpace(automationsRoot)
+            ? PylonPaths.DefaultAutomationsDirectory
+            : automationsRoot;
+        var standalone = AutomationFiles.ScanStandalone(root)
+            .Where(a => !string.IsNullOrWhiteSpace(a.BotFolder) && WorkspacePath.IsSame(a.BotFolder, folder))
+            .ToList();
+        var legacy = AutomationFiles.Scan(folder);
+        var automations = standalone.Concat(legacy).ToList();
         if (automations.Count == 0)
         {
-            return "등록된 자동화 없음 (요청 시 `automations/<이름>.md` 작성)";
+            return $"연결된 자동화 없음 (요청 시 `{root}`에 `<이름>.md` 작성)";
         }
 
         var lines = automations.Select(a => a.IsValid

@@ -9,12 +9,13 @@ namespace Pylon.Core.ViewModels.Shell;
 
 public sealed partial class MainShellViewModel : IAutomationTerminal
 {
-    /// <summary>Opens the two-pane automation manager popup for a bot (optionally pre-selecting one automation). Set by the window.</summary>
-    public Action<ProjectModel, AutomationInfo?>? OpenAutomationEditor { get; set; }
+    /// <summary>Opens the two-pane automation manager popup (optionally pre-selecting one automation). Set by the window.</summary>
+    public Action<AutomationInfo?>? OpenAutomationEditor { get; set; }
 
     private void InitAutomations()
     {
         Sidebar.AutomationClicked += OnAutomationClicked;
+        Sidebar.NewAutomationRequested += OnNewAutomationRequested;
         Workspace.TabClosed += OnAutomationAreaTabClosed;
         if (_automationService is not null)
         {
@@ -25,11 +26,17 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
     private void DisposeAutomations()
     {
         Sidebar.AutomationClicked -= OnAutomationClicked;
+        Sidebar.NewAutomationRequested -= OnNewAutomationRequested;
         Workspace.TabClosed -= OnAutomationAreaTabClosed;
         if (_automationService is not null)
         {
             _automationService.Changed -= OnAutomationsChanged;
         }
+    }
+
+    private void OnNewAutomationRequested(object? sender, EventArgs e)
+    {
+        OpenAutomationEditor?.Invoke(null);
     }
 
     private void OnAutomationAreaTabClosed(object? sender, WorkspaceTabViewModel tab)
@@ -46,7 +53,6 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
             Workspace.SplitTabs.Count == 0)
         {
             Sidebar.SelectedAutomationKey = null;
-            Workspace.SwitchProjectScope(tab.ProjectId);
         }
     }
 
@@ -61,7 +67,7 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
         {
             if (!_isShuttingDown)
             {
-                Sidebar.RefreshScratchAutomations();
+                Sidebar.RefreshAutomations();
             }
         });
     }
@@ -77,58 +83,29 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
 
         ++_workspaceSelectRequest;
         Sidebar.SelectedBotId = null;
-        Sidebar.SelectedProjectId = item.Bot.Id;
+        Sidebar.SelectedProjectId = null;
         Sidebar.SelectedWorktreeId = null;
         Sidebar.SelectedAutomationKey = item.Key;
-        Workspace.SwitchProjectScope(item.Bot.Id, automationArea);
-        LastViewStore.Write(item.Bot.Id, null, "app");
-        _ = Inspector.LoadProjectAsync(item.Bot);
+        Workspace.SwitchProjectScope(AutomationHistoryTabViewModel.ScopeProjectId, automationArea);
 
-        var oldCardKey = $"automation-history-card:{AutomationHistoryTabViewModel.KeyFor(item.Bot.RootPath, item.Name)}";
         Workspace.OpenOrFocusAutomationHistory(
-            item.Bot.RootPath,
+            _automationService.AutomationsRoot,
             item.Name,
-            item.Bot.Id,
-            item.Bot.Name,
+            AutomationHistoryTabViewModel.ScopeProjectId,
+            "자동화",
             () => new AutomationHistoryTabViewModel(
-                item.Bot,
                 item.Name,
                 _automationService,
                 _dispatcher,
-                openEditor: (bot, info) => OpenAutomationEditor?.Invoke(bot, info),
-                openLogFile: path => _ = OpenAutomationRunLogAsync(item.Bot, path),
-                openFolder: OpenAutomationRunsFolder,
-                onMigrated: (targetBot, movedName) => OnAutomationMigrated(oldCardKey, item.Bot.Id, automationArea, targetBot, movedName)),
+                openEditor: info => OpenAutomationEditor?.Invoke(info),
+                openLogFile: path => _ = OpenAutomationRunLogAsync(path),
+                openFolder: OpenAutomationRunsFolder),
             areaScope: automationArea);
 
-        StatusMessage = $"자동화 실행 이력: {item.Bot.Name} · {item.Name}";
+        StatusMessage = $"자동화 실행 이력: {item.Name}";
     }
 
-    private void OnAutomationMigrated(string oldCardKey, string oldBotId, string oldAreaScope, ProjectModel targetBot, string automationName)
-    {
-        _dispatcher.Invoke(() =>
-        {
-            var oldAreaTabs = Workspace.Tabs
-                .Where(t =>
-                    string.Equals(t.TabKey, oldCardKey, StringComparison.OrdinalIgnoreCase) ||
-                    (string.Equals(t.ProjectId, oldBotId, StringComparison.OrdinalIgnoreCase) &&
-                     string.Equals(t.AreaWorktreeId, oldAreaScope, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-            foreach (var oldTab in oldAreaTabs)
-            {
-                Workspace.CloseTab(oldTab);
-            }
-
-            Sidebar.RefreshScratchAutomations();
-            if (_automationService?.Get(targetBot.RootPath, automationName) is { } movedInfo)
-            {
-                OnAutomationClicked(this, new SidebarAutomationItem(targetBot, movedInfo));
-                StatusMessage = $"자동화 '{automationName}'을(를) '{targetBot.Name}' 낙서장으로 이관했습니다.";
-            }
-        });
-    }
-
-    private async Task OpenAutomationRunLogAsync(ProjectModel bot, string filePath)
+    private async Task OpenAutomationRunLogAsync(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
@@ -138,7 +115,8 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
 
         try
         {
-            var relative = Path.GetRelativePath(bot.RootPath, filePath).Replace('\\', '/');
+            var baseRoot = _automationService?.AutomationsRoot ?? PylonPaths.DefaultAutomationsDirectory;
+            var relative = Path.GetRelativePath(baseRoot, filePath).Replace('\\', '/');
             var node = new FileTreeNode
             {
                 Name = Path.GetFileName(filePath),
@@ -152,7 +130,7 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
             var readResult = await _fileSystem.ReadFileAsync(node);
             _dispatcher.Invoke(() =>
             {
-                Workspace.OpenOrFocusDocument(node, readResult.Content, bot.Id, bot.Name, isForcedReadOnly: true, readOnlyReason: "자동화 실행 기록");
+                Workspace.OpenOrFocusDocument(node, readResult.Content, AutomationHistoryTabViewModel.ScopeProjectId, "자동화", isForcedReadOnly: true, readOnlyReason: "자동화 실행 기록");
                 StatusMessage = $"자동화 실행 로그 열기: {node.Name}";
             });
         }
@@ -181,7 +159,7 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
     }
 
     /// <summary>
-    /// A bot automation with a workspace: opens a new terminal tab in that workspace and starts the agent there.
+    /// An automation with a workspace: opens a new terminal tab in that workspace and starts the agent there.
     /// An already open user terminal is left alone.
     /// </summary>
     async Task<string?> IAutomationTerminal.StartAsync(ProjectModel project, string automationName, string launchCommand, CancellationToken cancellationToken)

@@ -61,6 +61,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" MinHeight="140" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" MinHeight="120" />
@@ -137,7 +138,7 @@
                                     <Button Command="{Binding DataContext.SelectProjectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding Project}"
                                             ContextMenuOpening="OnScratchPadContextMenuOpening"
-                                            ToolTip="클릭: 열기 · 우클릭: 고정/이름 변경/자동화/백업"
+                                            ToolTip="클릭: 열기 · 우클릭: 고정/이름 변경/백업"
                                             AutomationProperties.Name="{Binding Project.Name}">
                                         <Button.Style>
                                             <Style TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">
@@ -197,71 +198,6 @@
                                                      VerticalAlignment="Center" />
                                         </Grid>
                                     </Button>
-
-                                    <!-- Automations Sub-Tree for Pinned Scratch Pads -->
-                                    <ItemsControl ItemsSource="{Binding AutomationItems}"
-                                                  Visibility="{Binding HasAutomations, Converter={StaticResource BoolToVisibility}}"
-                                                  Margin="14,2,0,2">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border BorderBrush="{DynamicResource AppBorderBrush}"
-                                                        BorderThickness="1,0,0,0"
-                                                        Padding="8,0,0,2">
-                                                    <Button Padding="6,4"
-                                                            MinHeight="24"
-                                                            Command="{Binding DataContext.SelectAutomationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                            CommandParameter="{Binding}"
-                                                            ContextMenuOpening="OnScratchAutomationContextMenuOpening"
-                                                            ToolTip="{Binding TooltipText}"
-                                                            AutomationProperties.Name="{Binding Name}">
-                                                        <Button.ContextMenu>
-                                                            <ContextMenu />
-                                                        </Button.ContextMenu>
-                                                        <Button.Style>
-                                                            <Style TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Value="True">
-                                                                        <DataTrigger.Binding>
-                                                                            <MultiBinding Converter="{StaticResource StringEquals}">
-                                                                                <Binding Path="Key" />
-                                                                                <Binding Path="DataContext.SelectedAutomationKey" RelativeSource="{RelativeSource AncestorType=UserControl}" />
-                                                                            </MultiBinding>
-                                                                        </DataTrigger.Binding>
-                                                                        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Button.Style>
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <Ellipse Grid.Column="0"
-                                                                     Style="{StaticResource SidebarAutomationDotStyle}"
-                                                                     Tag="{Binding StatusDotKey}"
-                                                                     Margin="0,0,6,0"
-                                                                     VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="1"
-                                                                       Text="{Binding Name}"
-                                                                       FontFamily="{DynamicResource MonoFontFamily}"
-                                                                       FontSize="{StaticResource FontSizeCaption}"
-                                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="2"
-                                                                       Text="{Binding ScheduleText}"
-                                                                       FontSize="11"
-                                                                       Foreground="{DynamicResource TextMutedBrush}"
-                                                                       Margin="6,0,0,0"
-                                                                       VerticalAlignment="Center" />
-                                                        </Grid>
-                                                    </Button>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
                                 </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -270,8 +206,131 @@
             </StackPanel>
         </StackPanel>
 
+        <!-- 자동화: standalone scheduled jobs (independent of scratch pads / bots) -->
+        <StackPanel Grid.Row="2">
+            <Border Padding="8,6,8,2"
+                    BorderBrush="{DynamicResource AppBorderBrush}"
+                    BorderThickness="0,1,0,0">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource SidebarIconButtonStyle}"
+                            ToolTip="새 자동화 추가"
+                            MinWidth="28"
+                            MinHeight="28"
+                            VerticalAlignment="Center"
+                            Command="{Binding NewAutomationCommand}"
+                            AutomationProperties.Name="새 자동화">
+                        <ui:SymbolIcon Symbol="Add20" FontSize="16" />
+                    </Button>
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource SidebarIconButtonStyle}"
+                            ToolTip="자동화 폴더 열기"
+                            MinWidth="28"
+                            MinHeight="28"
+                            Margin="0,0,2,0"
+                            VerticalAlignment="Center"
+                            Click="OnOpenAutomationsFolderClick"
+                            AutomationProperties.Name="자동화 폴더 열기">
+                        <ui:SymbolIcon Symbol="FolderOpen20" FontSize="15" />
+                    </Button>
+                    <Button Style="{StaticResource SidebarItemButtonStyle}"
+                            Padding="4,4"
+                            MinHeight="28"
+                            Command="{Binding ToggleAutomationsExpandedCommand}"
+                            ToolTip="클릭: 접기/펼치기"
+                            AutomationProperties.Name="자동화 접기/펼치기">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:SymbolIcon Symbol="{Binding IsAutomationsExpanded, Converter={StaticResource BoolToChevron}}"
+                                           FontSize="13"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="0,0,8,0" />
+                            <ui:SymbolIcon Symbol="History20"
+                                           FontSize="15"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Margin="0,0,8,0" />
+                            <TextBlock Text="자동화"
+                                       Style="{StaticResource SectionHeaderTextStyle}" />
+                        </StackPanel>
+                    </Button>
+                </DockPanel>
+            </Border>
+
+            <StackPanel Visibility="{Binding IsAutomationsExpanded, Converter={StaticResource BoolToVisibility}}"
+                        Margin="8,0,8,6">
+                <TextBlock Text="자동화가 없습니다. + 로 새 자동화를 추가하세요."
+                           Visibility="{Binding HasNoAutomations, Converter={StaticResource BoolToVisibility}}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           Margin="8,2,8,4" />
+                <ScrollViewer MaxHeight="220"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer.Resources>
+                        <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBarStyle}" />
+                    </ScrollViewer.Resources>
+                    <ItemsControl ItemsSource="{Binding Automations}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Padding="8,5"
+                                        MinHeight="26"
+                                        Margin="0,0,0,2"
+                                        Command="{Binding DataContext.SelectAutomationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        ContextMenuOpening="OnAutomationContextMenuOpening"
+                                        ToolTip="{Binding TooltipText}"
+                                        AutomationProperties.Name="{Binding Name}">
+                                    <Button.ContextMenu>
+                                        <ContextMenu />
+                                    </Button.ContextMenu>
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SidebarItemButtonStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Value="True">
+                                                    <DataTrigger.Binding>
+                                                        <MultiBinding Converter="{StaticResource StringEquals}">
+                                                            <Binding Path="Key" />
+                                                            <Binding Path="DataContext.SelectedAutomationKey" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                                        </MultiBinding>
+                                                    </DataTrigger.Binding>
+                                                    <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Ellipse Grid.Column="0"
+                                                 Style="{StaticResource SidebarAutomationDotStyle}"
+                                                 Tag="{Binding StatusDotKey}"
+                                                 Margin="0,0,8,0"
+                                                 VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Name}"
+                                                   FontSize="{StaticResource FontSizeBody}"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding ScheduleText}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   Margin="6,0,0,0"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+        </StackPanel>
+
         <!-- Projects Section Header -->
-        <Border Grid.Row="2"
+        <Border Grid.Row="3"
                 Padding="8,6,8,2"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,1,0,0">
@@ -309,7 +368,7 @@
         </Border>
 
         <!-- Project Groups -> Projects -> Conditional Worktree Tree -->
-        <Grid Grid.Row="3"
+        <Grid Grid.Row="4"
               Visibility="{Binding IsWorkspaceExpanded, Converter={StaticResource BoolToVisibility}}">
             <ScrollViewer VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
@@ -694,7 +753,7 @@
 
         <!-- Resizable Divider Between Workspaces and Global Agent Activity -->
         <GridSplitter x:Name="WorkspaceActivitySplitter"
-                      Grid.Row="4"
+                      Grid.Row="5"
                       Height="5"
                       HorizontalAlignment="Stretch"
                       VerticalAlignment="Center"
@@ -702,7 +761,7 @@
                       ShowsPreview="True" />
 
         <!-- Bottom Panel: Global Agent Activity Across All Workspaces -->
-        <Border Grid.Row="5"
+        <Border Grid.Row="6"
                 BorderBrush="{DynamicResource AppBorderBrush}"
                 BorderThickness="0,1,0,0"
                 Background="{DynamicResource AppSurfaceBrush}">

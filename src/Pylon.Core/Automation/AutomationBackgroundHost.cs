@@ -86,7 +86,8 @@ public sealed class AutomationBackgroundHost : IDisposable
 
         OwnsScheduler = true;
         EnsureService();
-        _service!.RecoverInterruptedRuns();
+        _service!.MigrateLegacyBotAutomations();
+        _service.RecoverInterruptedRuns();
         _loop ??= Task.Run(() => LoopAsync(_cts.Token));
         return true;
     }
@@ -101,12 +102,11 @@ public sealed class AutomationBackgroundHost : IDisposable
         };
     }
 
-    public async Task<AutomationRunResult?> RunNowAsync(string botFolder, string name, CancellationToken cancellationToken = default)
+    public async Task<AutomationRunResult?> RunNowAsync(string name, CancellationToken cancellationToken = default)
     {
         EnsureService();
         RefreshState();
-        var bot = _service!.Bots().FirstOrDefault(b => WorkspacePath.IsSame(b.RootPath, botFolder));
-        return bot is null ? null : await _service.RunNowAsync(bot, name, cancellationToken).ConfigureAwait(false);
+        return await _service!.RunNowAsync(name, cancellationToken).ConfigureAwait(false);
     }
 
     public bool ResolveApproval(string key, bool accepted)

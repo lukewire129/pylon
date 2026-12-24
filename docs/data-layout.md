@@ -3,7 +3,8 @@
 ```text
 C:\Users\<사용자>\.pylon\
 ├── state.json                       # 앱 상태
-├── automations.json                 # 자동화 승인·마지막 실행 (봇 폴더 밖)
+├── automations\                     # 독립 자동화 정의(.md), 실행 이력(.runs\), 독립 메모리(.memory\)
+├── automations.json                 # 자동화 승인·마지막 실행 기록
 ├── automation-runtime.json          # 백그라운드 코어가 쓰는 실행·승인 대기 상태
 ├── automation-approvals.json        # 사용자 승인을 기다리는 자동화
 ├── automation-usage.json            # 하루 실행·토큰 사용량

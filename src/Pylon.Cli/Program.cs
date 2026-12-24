@@ -4,6 +4,7 @@ using System.Text;
 using Pylon.Cli;
 using Pylon.Core.Automation;
 using Pylon.Core.Domain;
+using Pylon.Core.Scratch;
 using Pylon.Core.Services;
 using Velopack;
 
@@ -147,6 +148,9 @@ switch (command)
     case "automation":
         return await HandleAutomationCommandAsync(args.Skip(1).ToArray());
 
+    case "scratch":
+        return await HandleScratchCommandAsync(args.Skip(1).ToArray());
+
     case "doctor":
         return await RunDoctorAsync(args.Skip(1).ToArray());
 
@@ -167,8 +171,17 @@ switch (command)
 static async Task<int> HandleAutomationCommandAsync(string[] subArgs)
 {
     var sub = subArgs.Length == 0 ? "status" : subArgs[0].Trim().ToLowerInvariant();
+    var rest = subArgs.Skip(1).ToList();
     var runtime = new AutomationRuntimeStore();
     var approvals = new AutomationApprovalQueue();
+
+    static BotAutomationService CreateAutomationService()
+    {
+        var stateStore = new JsonAppStateStore();
+        var serviceState = new WorkspaceStateService(new GitService(), appStateStore: stateStore);
+        return new BotAutomationService(serviceState);
+    }
+
     switch (sub)
     {
         case "status":
@@ -189,22 +202,42 @@ static async Task<int> HandleAutomationCommandAsync(string[] subArgs)
 
         case "list":
         {
-            var state = new JsonAppStateStore().Load();
-            var store = new AutomationStore();
-            if (state?.Projects is null)
+            var json = TakeFlag(rest, "--json");
+            var service = CreateAutomationService();
+            var scratchRoot = ScratchFolder.ResolveRoot(new JsonAppStateStore().Load()?.Ui?.ScratchRootPath);
+            service.MigrateLegacyBotAutomations(ScratchFolder.Scan(scratchRoot));
+            var items = service.ListAll();
+
+            if (json)
             {
-                Console.WriteLine("No workspaces.");
+                var payload = items.Select(i => new
+                {
+                    name = i.Definition.Name,
+                    valid = i.Definition.IsValid,
+                    approved = i.IsApproved,
+                    running = i.IsRunning,
+                    schedule = i.Definition.Schedule.ToText(),
+                    agent = i.Definition.ResolveAgent(),
+                    place = i.Definition.PlaceText,
+                    workspace = i.Definition.Workspace,
+                    botFolder = i.Definition.BotFolder,
+                    lastResult = i.LastResult,
+                    nextRunAt = i.NextRunAt
+                });
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(payload, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
                 return 0;
             }
 
-            foreach (var project in state.Projects.Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase)))
+            if (items.Count == 0)
             {
-                foreach (var definition in AutomationFiles.Scan(project.RootPath))
-                {
-                    var record = store.Get(definition.Key);
-                    var on = definition.IsValid && record.ApprovedHash == definition.Hash ? "on" : "off";
-                    Console.WriteLine($"{project.Name}\t{definition.Name}\t{on}\t{definition.Schedule.Describe()}\t{record.LastResult ?? "-"}");
-                }
+                Console.WriteLine("No automations.");
+                return 0;
+            }
+
+            foreach (var item in items)
+            {
+                var on = !item.Definition.IsValid ? "err" : item.IsApproved ? "on" : "off";
+                Console.WriteLine($"{item.Definition.Name}\t{on}\t{item.Definition.Schedule.Describe()}\t{item.Definition.ResolveAgent()}\t{item.Definition.PlaceText}\t{item.LastResult ?? "-"}");
             }
 
             return 0;
@@ -212,18 +245,83 @@ static async Task<int> HandleAutomationCommandAsync(string[] subArgs)
 
         case "logs":
         {
-            if (subArgs.Length < 3)
+            if (rest.Count < 1)
             {
-                Console.Error.WriteLine("Usage: pylon automation logs <bot-folder> <name>");
+                Console.Error.WriteLine("Usage: pylon automation logs <name>");
                 return 1;
             }
 
-            foreach (var entry in AutomationHistoryStore.Read(subArgs[1], subArgs[2]).Take(20))
+            var name = rest.Count >= 2 ? rest[1] : rest[0];
+            var service = CreateAutomationService();
+            var entries = service.ReadHistory(name).Take(20).ToList();
+            if (entries.Count == 0)
+            {
+                Console.WriteLine($"No logs for '{name}'.");
+                return 0;
+            }
+
+            foreach (var entry in entries)
             {
                 Console.WriteLine($"{entry.LocalTimeText}\t{entry.OutcomeBadgeText}\t{entry.ResultText}");
             }
 
             return 0;
+        }
+
+        case "run":
+        {
+            if (rest.Count < 1)
+            {
+                Console.Error.WriteLine("Usage: pylon automation run <name>");
+                return 1;
+            }
+
+            var name = string.Join(' ', rest).Trim();
+            var result = await PylonTerminalDaemonClient.RunAutomationNowAsync(name);
+            if (result is null)
+            {
+                var service = CreateAutomationService();
+                result = await service.RunNowAsync(name);
+            }
+
+            if (result is null)
+            {
+                Console.Error.WriteLine($"Automation not found or invalid: '{name}'");
+                return 1;
+            }
+
+            Console.WriteLine(result.ResultText);
+            if (!string.IsNullOrWhiteSpace(result.Output))
+            {
+                Console.WriteLine(result.Output);
+            }
+
+            return result.Succeeded || result.InTerminal ? 0 : 1;
+        }
+
+        case "migrate":
+        {
+            var service = CreateAutomationService();
+            var scratchRoot = ScratchFolder.ResolveRoot(new JsonAppStateStore().Load()?.Ui?.ScratchRootPath);
+            var migrated = service.MigrateLegacyBotAutomations(ScratchFolder.Scan(scratchRoot));
+            if (migrated.MigratedCount == 0 && migrated.Errors.Count == 0)
+            {
+                Console.WriteLine("No legacy bot automations to migrate.");
+                return 0;
+            }
+
+            foreach (var item in migrated.Items)
+            {
+                var status = item.PreservedApproval ? "approved preserved" : "unapproved";
+                Console.WriteLine($"[MIGRATED] {item.SourceBotName}/{item.OldName} -> {item.NewName} ({status})");
+            }
+
+            foreach (var err in migrated.Errors)
+            {
+                Console.Error.WriteLine($"[ERR] {err}");
+            }
+
+            return migrated.Errors.Count == 0 ? 0 : 1;
         }
 
         case "approvals":
@@ -248,22 +346,22 @@ static async Task<int> HandleAutomationCommandAsync(string[] subArgs)
         case "approve":
         case "decline":
         {
-            if (subArgs.Length < 2)
+            if (rest.Count < 1)
             {
-                Console.Error.WriteLine($"Usage: pylon automation {sub} <key>");
+                Console.Error.WriteLine($"Usage: pylon automation {sub} <key-or-name>");
                 return 1;
             }
 
+            var targetKeyOrName = string.Join(' ', rest).Trim();
             var accepted = sub == "approve";
-            if (await PylonTerminalDaemonClient.ResolveAutomationApprovalAsync(subArgs[1], accepted))
+            if (await PylonTerminalDaemonClient.ResolveAutomationApprovalAsync(targetKeyOrName, accepted))
             {
                 Console.WriteLine(accepted ? "Approved." : "Declined.");
                 return 0;
             }
 
-            var serviceState = new WorkspaceStateService(new GitService(), appStateStore: new JsonAppStateStore());
-            var service = new BotAutomationService(serviceState);
-            if (!service.ResolveApproval(subArgs[1], accepted))
+            var service = CreateAutomationService();
+            if (!service.ResolveApproval(targetKeyOrName, accepted))
             {
                 Console.Error.WriteLine("Approval request was not found or the automation file changed.");
                 return 1;
@@ -274,7 +372,324 @@ static async Task<int> HandleAutomationCommandAsync(string[] subArgs)
         }
 
         default:
-            Console.Error.WriteLine("Usage: pylon automation [status|list|logs|approvals|approve|decline]");
+            Console.Error.WriteLine("Usage: pylon automation [status|list|logs|run|approvals|approve|decline|migrate]");
+            return 1;
+    }
+}
+
+static void PrintScratchUsage()
+{
+    Console.WriteLine("Manage Pylon scratch pads and pinned assistant bots");
+    Console.WriteLine();
+    Console.WriteLine("Usage: pylon scratch <COMMAND>");
+    Console.WriteLine();
+    Console.WriteLine("Commands:");
+    Console.WriteLine("  list [--pinned] [--json]                                         List scratch pads and pinned assistant bots");
+    Console.WriteLine("  new [name] [--pin] [--agent claude|agy|grok] [--soul <file>] [--json]");
+    Console.WriteLine("                                                                   Create a scratch pad (giving a name pins it as a bot)");
+    Console.WriteLine("  pin <target> <name> [--json]                                     Pin a scratch pad as an assistant bot");
+    Console.WriteLine("  unpin <target> [--json]                                          Unpin an assistant bot back to a throwaway pad");
+    Console.WriteLine("  remove <target> [--force] [--yes] [--json]                       Remove a scratch pad folder (--force required if pinned)");
+}
+
+static async Task<int> HandleScratchCommandAsync(string[] subArgs)
+{
+    if (subArgs.Length == 0 || subArgs[0].Trim().ToLowerInvariant() is "-h" or "--help" or "help")
+    {
+        PrintScratchUsage();
+        return 0;
+    }
+
+    var sub = subArgs[0].Trim().ToLowerInvariant();
+    var rest = subArgs.Skip(1).ToList();
+    if (TakeFlag(rest, "--help") || TakeFlag(rest, "-h"))
+    {
+        PrintScratchUsage();
+        return 0;
+    }
+
+    var stateStore = new JsonAppStateStore();
+    var persisted = stateStore.Load();
+    var scratchRoot = ScratchFolder.ResolveRoot(persisted?.Ui?.ScratchRootPath);
+    var workspaces = (persisted?.Projects ?? [])
+        .Where(p => p.IsRealPath && !string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
+        .Select(p => new ScratchWorkspaceEntry(p.Name, p.RootPath))
+        .ToList();
+
+    async Task SyncStateAfterMutationAsync()
+    {
+        var response = await AgentReviewNotifier.SendRequestToFrontendsAsync(
+            new AgentHookEventRequest(AgentReviewRules.RefreshScratchEvent),
+            includeApp: true);
+        if (response is { Matched: true })
+        {
+            return;
+        }
+
+        try
+        {
+            var state = new WorkspaceStateService(new GitService(), appStateStore: stateStore);
+            await ScratchWorkspace.SyncAsync(state, scratchRoot);
+        }
+        catch
+        {
+            // Disk (.memory/bot.json) is the source of truth; state.json sync is best-effort.
+        }
+    }
+
+    switch (sub)
+    {
+        case "list":
+        {
+            var pinnedOnly = TakeFlag(rest, "--pinned");
+            var json = TakeFlag(rest, "--json");
+            if (rest.Count > 0)
+            {
+                Console.Error.WriteLine("Usage: pylon scratch list [--pinned] [--json]");
+                return 1;
+            }
+
+            var items = ScratchManager.List(scratchRoot, pinnedOnly);
+            if (json)
+            {
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(items, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            if (items.Count == 0)
+            {
+                Console.WriteLine(pinnedOnly ? "No pinned assistant bots." : "No scratch pads.");
+                return 0;
+            }
+
+            foreach (var item in items)
+            {
+                var kind = item.Pinned ? "BOT " : "TEMP";
+                Console.WriteLine($"{kind}\t{item.Name}\t{item.Agent}\t{item.FolderName}\t{item.Path}");
+            }
+
+            return 0;
+        }
+
+        case "new":
+        {
+            var pinFlag = TakeFlag(rest, "--pin");
+            var agentRaw = TakeOption(rest, "--agent");
+            var soulFile = TakeOption(rest, "--soul");
+            var nameOpt = TakeOption(rest, "--name");
+            var json = TakeFlag(rest, "--json");
+
+            string? agent = null;
+            if (agentRaw is not null)
+            {
+                agent = ScratchManager.NormalizeAgent(agentRaw);
+                if (agent is null)
+                {
+                    Console.Error.WriteLine($"Unsupported scratch agent '{agentRaw}'. Supported: claude, agy, grok.");
+                    return 1;
+                }
+            }
+            else
+            {
+                agent = ScratchManager.NormalizeAgent(persisted?.Ui?.DefaultAgent) ?? "claude";
+            }
+
+            var pinName = nameOpt ?? (rest.Count > 0 ? string.Join(' ', rest).Trim() : null);
+            if (pinFlag && string.IsNullOrWhiteSpace(pinName))
+            {
+                Console.Error.WriteLine("Usage: pylon scratch new <name> [--agent claude|agy|grok] [--soul <file>] [--json]");
+                Console.Error.WriteLine("--pin requires a bot name.");
+                return 1;
+            }
+
+            string? soulContent = null;
+            if (!string.IsNullOrWhiteSpace(soulFile))
+            {
+                var fullSoul = Path.GetFullPath(soulFile);
+                if (!File.Exists(fullSoul))
+                {
+                    Console.Error.WriteLine($"SOUL file not found: {fullSoul}");
+                    return 1;
+                }
+
+                soulContent = File.ReadAllText(fullSoul);
+            }
+
+            var created = ScratchManager.Create(scratchRoot, pinName, agent, soulContent, workspaces);
+            await SyncStateAfterMutationAsync();
+
+            if (json)
+            {
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(created, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            }
+            else
+            {
+                var label = created.Pinned ? $"Created assistant bot '{created.Name}'" : $"Created scratch pad '{created.Name}'";
+                Console.WriteLine($"{label} ({created.Agent})");
+                Console.WriteLine(created.Path);
+            }
+
+            return 0;
+        }
+
+        case "pin":
+        {
+            var json = TakeFlag(rest, "--json");
+            if (rest.Count < 2)
+            {
+                Console.Error.WriteLine("Usage: pylon scratch pin <target> <name> [--json]");
+                return 1;
+            }
+
+            var target = rest[0];
+            var newName = string.Join(' ', rest.Skip(1)).Trim();
+            if (string.IsNullOrWhiteSpace(newName))
+            {
+                Console.Error.WriteLine("Bot name cannot be empty.");
+                return 1;
+            }
+
+            var resolved = ScratchManager.Resolve(scratchRoot, target);
+            if (!resolved.Succeeded || resolved.Match is null)
+            {
+                Console.Error.WriteLine(resolved.Error);
+                return 1;
+            }
+
+            var updated = ScratchManager.Pin(scratchRoot, resolved.Match.Path, newName, workspaces);
+            await SyncStateAfterMutationAsync();
+
+            if (json)
+            {
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(updated, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            }
+            else
+            {
+                Console.WriteLine($"Pinned '{updated.Name}' ({updated.Path})");
+            }
+
+            return 0;
+        }
+
+        case "unpin":
+        {
+            var json = TakeFlag(rest, "--json");
+            if (rest.Count < 1)
+            {
+                Console.Error.WriteLine("Usage: pylon scratch unpin <target> [--json]");
+                return 1;
+            }
+
+            var target = string.Join(' ', rest).Trim();
+            var resolved = ScratchManager.Resolve(scratchRoot, target);
+            if (!resolved.Succeeded || resolved.Match is null)
+            {
+                Console.Error.WriteLine(resolved.Error);
+                return 1;
+            }
+
+            var updated = ScratchManager.Unpin(scratchRoot, resolved.Match.Path, workspaces);
+            await SyncStateAfterMutationAsync();
+
+            if (json)
+            {
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(updated, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            }
+            else
+            {
+                Console.WriteLine($"Unpinned '{resolved.Match.Name}' -> {updated.FolderName}");
+            }
+
+            return 0;
+        }
+
+        case "remove":
+        case "rm":
+        {
+            var force = TakeFlag(rest, "--force");
+            var assumeYes = TakeFlag(rest, "--yes") || TakeFlag(rest, "-y");
+            var json = TakeFlag(rest, "--json");
+            if (rest.Count < 1)
+            {
+                Console.Error.WriteLine("Usage: pylon scratch remove <target> [--force] [--yes] [--json]");
+                return 1;
+            }
+
+            var target = string.Join(' ', rest).Trim();
+            var resolved = ScratchManager.Resolve(scratchRoot, target);
+            if (!resolved.Succeeded || resolved.Match is null)
+            {
+                Console.Error.WriteLine(resolved.Error);
+                foreach (var dup in resolved.AmbiguousMatches)
+                {
+                    Console.Error.WriteLine($"  - {dup.Name} ({dup.FolderName}) {dup.Path}");
+                }
+
+                return 1;
+            }
+
+            var item = resolved.Match;
+            if (item.Pinned && !force)
+            {
+                Console.Error.WriteLine($"고정된 비서봇 '{item.Name}'은(는) 먼저 'pylon scratch unpin'하거나 --force 옵션을 지정해야 삭제할 수 있습니다.");
+                return 1;
+            }
+
+            if (!assumeYes)
+            {
+                if (Console.IsInputRedirected)
+                {
+                    Console.Error.WriteLine("비대화형 환경에서는 --yes 옵션이 필요합니다.");
+                    return 1;
+                }
+
+                Console.Write($"'{item.Name}' 낙서를 폴더째 삭제할까요? ({item.Path}) (y/N) ");
+                if (!string.Equals(Console.ReadLine()?.Trim(), "y", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine("삭제하지 않았습니다.");
+                    return 0;
+                }
+            }
+
+            // Kill any daemon terminal sessions still open inside this folder so directory deletion succeeds cleanly.
+            try
+            {
+                var sessions = await PylonTerminalDaemonClient.ListSessionsAsync(timeoutMs: 600);
+                foreach (var session in sessions.Where(s => s.IsRunning && WorkspacePath.IsSameOrUnder(s.WorkingDirectory, item.Path)))
+                {
+                    await PylonTerminalDaemonClient.KillSessionAsync(session.SessionKey, timeoutMs: 800);
+                }
+            }
+            catch
+            {
+                // Best-effort daemon session cleanup.
+            }
+
+            var (removed, error) = ScratchManager.Remove(scratchRoot, item.Path, force, workspaces);
+            if (!removed)
+            {
+                Console.Error.WriteLine(error ?? "낙서를 삭제하지 못했습니다.");
+                return 1;
+            }
+
+            await SyncStateAfterMutationAsync();
+
+            if (json)
+            {
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { removed = true, item.Name, item.FolderName, item.Path },
+                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            }
+            else
+            {
+                Console.WriteLine($"Removed '{item.Name}' ({item.Path})");
+            }
+
+            return 0;
+        }
+
+        default:
+            Console.Error.WriteLine($"Unknown scratch subcommand: '{subArgs[0]}'");
+            PrintScratchUsage();
             return 1;
     }
 }
@@ -1368,7 +1783,8 @@ static void PrintUsage()
     Console.WriteLine("  pylon doctor --clean [--yes]               Also delete old backups, stale logs and orphaned context snapshots");
     Console.WriteLine("  pylon --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");
     Console.WriteLine("  pylon --daemon attach [index|query]        Mirror a running Pylon terminal session");
-    Console.WriteLine("  pylon automation [status|list|logs|approvals|approve|decline]  Background automation status and approvals");
+    Console.WriteLine("  pylon scratch [list|new|pin|unpin|remove]  Manage scratch pads and pinned assistant bots");
+    Console.WriteLine("  pylon automation [status|list|logs|run|approvals|approve|decline|migrate]  Manage background automations");
     Console.WriteLine("  pylon --help                               Show this help message");
 }
 

@@ -62,7 +62,31 @@ public sealed class AutomationRunner : IAutomationRunner
                 $"{normalized} 명령을 찾을 수 없습니다. 해당 에이전트 CLI가 설치되어 있고 PATH에 있는지 확인하세요."));
         }
 
-        return RunProcessAsync(command.FileName, [.. command.LeadingArgs, .. args], definition.BotFolder,
+        var workDir = definition.ExecutionDirectory;
+        if (definition.IsStandalone)
+        {
+            try
+            {
+                Directory.CreateDirectory(workDir);
+                var memoryFile = Path.Combine(workDir, "MEMORY.md");
+                if (!File.Exists(memoryFile))
+                {
+                    File.WriteAllText(memoryFile, "# MEMORY\n\n한 줄에 하나, 날짜를 붙여 적는다.\n", new UTF8Encoding(false));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Task.FromResult(new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero,
+                    $"자동화 작업 폴더를 만들지 못했습니다: {ex.Message}"));
+            }
+        }
+        else if (!Directory.Exists(workDir))
+        {
+            return Task.FromResult(new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero,
+                $"실행 폴더를 찾을 수 없습니다: {workDir}"));
+        }
+
+        return RunProcessAsync(command.FileName, [.. command.LeadingArgs, .. args], workDir,
             BuildPrompt(definition), definition.Timeout, cancellationToken);
     }
 
@@ -147,16 +171,25 @@ public sealed class AutomationRunner : IAutomationRunner
         }
     }
 
-    /// <summary>What the bot is told: that nobody is watching, then the automation's own text.</summary>
+    /// <summary>What the agent is told: that nobody is watching, then the automation's own text.</summary>
     public static string BuildPrompt(AutomationDefinition definition) =>
-        $"""
-        [Pylon 자동화: {definition.Name}] 정해진 때에 혼자 실행된 것이다. 사용자는 지금 보고 있지 않으니 되묻지 말고 끝까지 한다.
-        평소처럼 `.memory/SOUL.md`와 `.memory/MEMORY.md`를 먼저 읽고, 남길 것은 `.memory/MEMORY.md`에 적는다.
-        마지막에는 사용자가 나중에 읽을 결과를 짧게 정리해서 답한다.
+        definition.UsesBot
+            ? $"""
+              [Pylon 자동화: {definition.Name}] 정해진 때에 혼자 실행된 것이다. 사용자는 지금 보고 있지 않으니 되묻지 말고 끝까지 한다.
+              평소처럼 `.memory/SOUL.md`와 `.memory/MEMORY.md`를 먼저 읽고, 남길 것은 `.memory/MEMORY.md`에 적는다.
+              마지막에는 사용자가 나중에 읽을 결과를 짧게 정리해서 답한다.
 
-        ---
-        {definition.Prompt}
-        """;
+              ---
+              {definition.Prompt}
+              """
+            : $"""
+              [Pylon 자동화: {definition.Name}] 정해진 때에 혼자 실행된 것이다. 사용자는 지금 보고 있지 않으니 되묻지 말고 끝까지 한다.
+              이 폴더의 `MEMORY.md`를 먼저 읽고, 다음 실행에도 남길 사실은 `MEMORY.md`에 한 줄씩 날짜를 붙여 적는다.
+              마지막에는 사용자가 나중에 읽을 결과를 짧게 정리해서 답한다.
+
+              ---
+              {definition.Prompt}
+              """;
 
     // Native .exe installs are started directly; npm .cmd shims need cmd.exe in front.
     private static (string FileName, IReadOnlyList<string> LeadingArgs)? ResolveAgentCommand(string normalizedAgent)

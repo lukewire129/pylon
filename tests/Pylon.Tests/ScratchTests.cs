@@ -800,4 +800,78 @@ public sealed class ScratchTests : IDisposable
 
         shell.Shutdown();
     }
+
+    [Fact]
+    public void ScratchManager_CreateListPinUnpinRemove_WorksEndToEnd()
+    {
+        var t0 = new DateTimeOffset(2026, 12, 24, 9, 0, 0, TimeSpan.Zero);
+        var tempPad = ScratchManager.Create(ScratchRoot, pinName: null, agent: "claude", now: t0);
+        var bot = ScratchManager.Create(ScratchRoot, pinName: "일정비서", agent: "agy", soulContent: "# SOUL\n일정 담당", now: t0.AddMinutes(1));
+
+        Assert.False(tempPad.Pinned);
+        Assert.True(bot.Pinned);
+        Assert.Equal("일정비서", bot.Name);
+        Assert.Equal("agy", bot.Agent);
+        Assert.Equal("# SOUL\n일정 담당", File.ReadAllText(ScratchFolder.MemoryPath(bot.Path, ScratchFolder.SoulFileName)));
+
+        // Sibling harness mentions pinned bot.
+        Assert.Contains("- 일정비서:", File.ReadAllText(Path.Combine(tempPad.Path, "CLAUDE.md")));
+
+        var all = ScratchManager.List(ScratchRoot);
+        Assert.Equal(2, all.Count);
+        Assert.Equal("일정비서", all[0].Name); // pinned first
+
+        var pinnedOnly = ScratchManager.List(ScratchRoot, pinnedOnly: true);
+        Assert.Single(pinnedOnly);
+        Assert.Equal("일정비서", pinnedOnly[0].Name);
+
+        // Pin temp pad, then unpin it.
+        var pinnedTemp = ScratchManager.Pin(ScratchRoot, tempPad.Path, "메모봇");
+        Assert.True(pinnedTemp.Pinned);
+        Assert.Equal("메모봇", ScratchManager.Resolve(ScratchRoot, "메모봇").Match!.Name);
+
+        var unpinned = ScratchManager.Unpin(ScratchRoot, tempPad.Path);
+        Assert.False(unpinned.Pinned);
+
+        // Removing pinned bot without --force is refused.
+        var (refused, refuseErr) = ScratchManager.Remove(ScratchRoot, bot.Path, force: false);
+        Assert.False(refused);
+        Assert.NotNull(refuseErr);
+        Assert.True(Directory.Exists(bot.Path));
+
+        // Removing pinned bot with --force succeeds, and removing unpinned pad succeeds without --force.
+        var (removedTemp, tempErr) = ScratchManager.Remove(ScratchRoot, tempPad.Path, force: false);
+        Assert.True(removedTemp, tempErr);
+        Assert.False(Directory.Exists(tempPad.Path));
+
+        var (removedBot, botErr) = ScratchManager.Remove(ScratchRoot, bot.Path, force: true);
+        Assert.True(removedBot, botErr);
+        Assert.False(Directory.Exists(bot.Path));
+        Assert.Empty(ScratchManager.List(ScratchRoot));
+    }
+
+    [Fact]
+    public void ScratchManager_Resolve_DetectsAmbiguousNames_AndRemoveRefusesOutsideRoot()
+    {
+        var t0 = new DateTimeOffset(2026, 12, 24, 9, 0, 0, TimeSpan.Zero);
+        var a = ScratchManager.Create(ScratchRoot, pinName: "비서", now: t0);
+        var b = ScratchManager.Create(ScratchRoot, pinName: "비서", now: t0.AddMinutes(1));
+
+        var ambiguous = ScratchManager.Resolve(ScratchRoot, "비서");
+        Assert.False(ambiguous.Succeeded);
+        Assert.Equal(2, ambiguous.AmbiguousMatches.Count);
+
+        // Folder name resolves uniquely even when display names collide.
+        var byFolder = ScratchManager.Resolve(ScratchRoot, a.FolderName);
+        Assert.True(byFolder.Succeeded);
+        Assert.Equal(a.Path, byFolder.Match!.Path);
+
+        // Folder outside ScratchRoot is refused even if it has .memory/bot.json.
+        var outside = ScratchFolder.Create(Path.Combine(_root, "other-root"), now: t0);
+        var (removed, err) = ScratchManager.Remove(ScratchRoot, outside, force: true);
+        Assert.False(removed);
+        Assert.NotNull(err);
+        Assert.True(Directory.Exists(outside));
+        Assert.NotEqual(a.Path, b.Path);
+    }
 }

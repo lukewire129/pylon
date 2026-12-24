@@ -203,6 +203,21 @@ public sealed partial class MainShellViewModel
         }
     }
 
+    /// <summary>Called via the hook pipe when the CLI mutates scratch pads on disk while the desktop app is open.</summary>
+    public AgentHookEventResponse RefreshScratchFromExternal()
+    {
+        try
+        {
+            var message = RefreshScratchAsync().GetAwaiter().GetResult();
+            _dispatcher.Invoke(() => Sidebar.RefreshScratchAutomations());
+            return new AgentHookEventResponse(true, null, WorktreeRunStatus.Idle, Message: message);
+        }
+        catch (Exception ex)
+        {
+            return new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: ex.Message);
+        }
+    }
+
     public Task<string> ImportScratchFromZipAsync(string zipPath)
         => ImportScratchCoreAsync(() => ScratchArchive.ImportFromZip(zipPath, ScratchRootDisplay));
 

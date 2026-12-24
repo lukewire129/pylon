@@ -641,10 +641,9 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                 docContainer.UpdateProjectName(updatedProject.Name);
                 foreach (var pane in docContainer.EnumeratePanes())
                 {
-                    if (pane.Document is AutomationHistoryTabViewModel history &&
-                        string.Equals(history.Bot.Id, updatedProject.Id, StringComparison.OrdinalIgnoreCase))
+                    if (pane.Document is AutomationHistoryTabViewModel history)
                     {
-                        history.UpdateBot(updatedProject);
+                        history.Refresh();
                         pane.Subtitle = history.Subtitle;
                     }
                     else if (pane.Document is AgentChatTabViewModel chat &&

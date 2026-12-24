@@ -416,9 +416,9 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 case "automation_run":
                 {
                     AutomationRunResult? result = null;
-                    if (_automationHost is not null && !string.IsNullOrWhiteSpace(initial.BotFolder) && !string.IsNullOrWhiteSpace(initial.Name))
+                    if (_automationHost is not null && !string.IsNullOrWhiteSpace(initial.Name))
                     {
-                        result = await _automationHost.RunNowAsync(initial.BotFolder, initial.Name, serverToken).ConfigureAwait(false);
+                        result = await _automationHost.RunNowAsync(initial.Name, serverToken).ConfigureAwait(false);
                     }
 
                     await WriteMessageAsync(

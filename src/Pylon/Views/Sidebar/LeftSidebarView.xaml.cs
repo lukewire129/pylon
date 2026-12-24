@@ -82,8 +82,8 @@ public partial class LeftSidebarView : UserControl
     /// </summary>
     private void ApplySectionRows(LeftSidebarViewModel vm)
     {
-        var workspaceRow = SidebarLayoutGrid.RowDefinitions[3];
-        var agentRow = SidebarLayoutGrid.RowDefinitions[5];
+        var workspaceRow = SidebarLayoutGrid.RowDefinitions[4];
+        var agentRow = SidebarLayoutGrid.RowDefinitions[6];
         var bothOpen = vm.IsWorkspaceExpanded && vm.IsAgentActivityExpanded;
 
         if (_bothSectionsWereOpen && !bothOpen)
@@ -318,7 +318,6 @@ public partial class LeftSidebarView : UserControl
             var unpinItem = new MenuItem { Header = "고정 해제" };
             unpinItem.Click += (_, _) => sidebar.RequestScratchPinChange(project, null);
             menu.Items.Add(unpinItem);
-            AddAutomationItems(menu, project, Window.GetWindow(this));
         }
         else
         {
@@ -442,31 +441,29 @@ public partial class LeftSidebarView : UserControl
         menu.IsOpen = true;
     }
 
-    // A pinned pad is a bot: flat "자동화…" menu item opens the two-pane automation manager popup.
-    private static void AddAutomationItems(ContextMenu menu, ProjectModel bot, Window? owner)
+    private void OnOpenAutomationsFolderClick(object sender, RoutedEventArgs e)
     {
         if (App.Automations is not { } automations)
         {
             return;
         }
 
-        var count = 0;
         try
         {
-            count = automations.List(bot.RootPath).Count;
+            var folder = Directory.CreateDirectory(automations.AutomationsRoot).FullName;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe")
+            {
+                UseShellExecute = false,
+                ArgumentList = { folder }
+            });
         }
         catch
         {
-            return; // the menu must open even when the folder cannot be read
+            // Ignore shell open failures.
         }
-
-        menu.Items.Add(new Separator());
-        var openAutomations = new MenuItem { Header = count == 0 ? "자동화…" : $"자동화 ({count})…" };
-        openAutomations.Click += (_, _) => AutomationEditorDialogWindow.Show(owner, automations, bot);
-        menu.Items.Add(openAutomations);
     }
 
-    private void OnScratchAutomationContextMenuOpening(object sender, ContextMenuEventArgs e)
+    private void OnAutomationContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
         if (sender is not Button btn ||
             btn.ContextMenu is not { } menu ||
@@ -487,7 +484,7 @@ public partial class LeftSidebarView : UserControl
         if (item.Info.Definition.IsValid)
         {
             var runNow = new MenuItem { Header = "지금 실행", IsEnabled = !item.Info.IsRunning };
-            runNow.Click += (_, _) => _ = Task.Run(() => automations.RunNowAsync(item.Bot, item.Name));
+            runNow.Click += (_, _) => _ = Task.Run(() => automations.RunNowAsync(item.Name));
             menu.Items.Add(runNow);
 
             if (item.Info.IsApproved && !item.Info.IsRunning && item.Info.Definition.Schedule.Kind != AutomationScheduleKind.Manual)
@@ -517,8 +514,27 @@ public partial class LeftSidebarView : UserControl
 
         menu.Items.Add(new Separator());
         var manage = new MenuItem { Header = "자동화 편집…" };
-        manage.Click += (_, _) => AutomationEditorDialogWindow.Show(owner, automations, item.Bot, item.Info);
+        manage.Click += (_, _) => AutomationEditorDialogWindow.Show(owner, automations, item.Info);
         menu.Items.Add(manage);
+
+        var delete = new MenuItem { Header = "삭제…" };
+        delete.Click += (_, _) =>
+        {
+            if (owner is not null &&
+                MessageBox.Show(
+                    owner,
+                    $"자동화 '{item.Name}'을(를) 지울까요? 지난 실행 기록은 남습니다.",
+                    "자동화 삭제",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question,
+                    MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            automations.Delete(item.Info.Definition);
+        };
+        menu.Items.Add(delete);
     }
 
     private void OnProjectButtonContextMenuOpening(object sender, ContextMenuEventArgs e)

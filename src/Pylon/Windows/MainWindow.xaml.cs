@@ -167,7 +167,7 @@ public partial class MainWindow : FluentWindow
                     System.Windows.MessageBoxButton.YesNo,
                     System.Windows.MessageBoxImage.Question,
                     System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes);
-            _viewModel.OpenAutomationEditor = (bot, info) => AutomationEditorDialogWindow.Show(this, automations, bot, info);
+            _viewModel.OpenAutomationEditor = info => AutomationEditorDialogWindow.Show(this, automations, info);
         }
 
         _viewModel.NotifyWorkspaceCleanup = (title, message) =>

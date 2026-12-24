@@ -51,18 +51,34 @@ public static class AutomationTerminalLaunch
         };
     }
 
-    /// <summary>What the agent in the workspace reads first: who sent it, then the automation's own text.</summary>
-    public static string BuildPrompt(AutomationDefinition definition, string botName) =>
-        $"""
-        # Pylon 자동화: {definition.Name}
+    /// <summary>What the agent in the workspace reads first: context, then the automation's own text.</summary>
+    public static string BuildPrompt(AutomationDefinition definition, string? botName = null)
+    {
+        if (!string.IsNullOrWhiteSpace(botName) && !string.IsNullOrWhiteSpace(definition.BotFolder))
+        {
+            return $"""
+                # Pylon 자동화: {definition.Name}
 
-        봇 '{botName}'의 자동화가 정해진 때에 이 작업공간의 터미널에서 너를 시작했다. 사용자는 지금 보고 있지 않을 수 있으니
-        꼭 필요한 것이 아니면 되묻지 말고 끝까지 한다. 마지막에는 사용자가 나중에 읽을 결과를 짧게 정리해서 답한다.
+                봇 '{botName}'의 자동화가 정해진 때에 이 작업공간의 터미널에서 너를 시작했다. 사용자는 지금 보고 있지 않을 수 있으니
+                꼭 필요한 것이 아니면 되묻지 말고 끝까지 한다. 마지막에는 사용자가 나중에 읽을 결과를 짧게 정리해서 답한다.
 
-        봇이 기억하는 것이 필요하면 `{Path.Combine(definition.BotFolder, Scratch.ScratchFolder.MemoryDirectoryName, "MEMORY.md")}`를 읽는다. (고치지 않는다)
+                봇이 기억하는 것이 필요하면 `{Path.Combine(definition.BotFolder, Scratch.ScratchFolder.MemoryDirectoryName, "MEMORY.md")}`를 읽는다. (고치지 않는다)
 
-        ---
+                ---
 
-        {definition.Prompt}
-        """;
+                {definition.Prompt}
+                """;
+        }
+
+        return $"""
+            # Pylon 자동화: {definition.Name}
+
+            Pylon 자동화가 정해진 때에 이 작업공간의 터미널에서 너를 시작했다. 사용자는 지금 보고 있지 않을 수 있으니
+            꼭 필요한 것이 아니면 되묻지 말고 끝까지 한다. 마지막에는 사용자가 나중에 읽을 결과를 짧게 정리해서 답한다.
+
+            ---
+
+            {definition.Prompt}
+            """;
+    }
 }

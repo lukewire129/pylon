@@ -107,6 +107,32 @@ public static class PylonTerminalDaemonClient
         return resp is not null && string.Equals(resp.Type, "ok", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static async Task<AutomationRunResult?> RunAutomationNowAsync(
+        string name,
+        string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,
+        int timeoutMs = 120_000,
+        CancellationToken cancellationToken = default)
+    {
+        var resp = await SendOneShotAsync(
+            pipeName,
+            new DaemonClientMessage("automation_run", Name: name),
+            timeoutMs,
+            cancellationToken).ConfigureAwait(false);
+        if (resp is null || string.IsNullOrWhiteSpace(resp.AutomationJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<AutomationRunResult>(resp.AutomationJson, PylonTerminalDaemonProtocol.JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     public static async Task<bool> EnsureDaemonRunningAsync(
         bool keepAlive = false,
         string pipeName = PylonTerminalDaemonProtocol.DefaultPipeName,

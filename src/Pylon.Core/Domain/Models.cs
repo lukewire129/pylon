@@ -142,6 +142,9 @@ public static class AgentReviewRules
     /// <summary>An agent asks the running app for another card (`pylon card open`): beside its own card, or in a new worktree (desktop app only).</summary>
     public const string OpenCardEvent = "open_card";
 
+    /// <summary>Event sent by the CLI when scratch pads changed on disk so running GUIs reload them cleanly.</summary>
+    public const string RefreshScratchEvent = "refresh_scratch";
+
     /// <summary>
     /// A screen's answer to <see cref="OpenCardEvent"/> when the asking card is not one it shows. The CLI then asks
     /// the next screen (desktop app, TUI) instead of reporting an error.

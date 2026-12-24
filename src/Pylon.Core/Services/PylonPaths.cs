@@ -17,6 +17,7 @@ public static partial class PylonPaths
     public static string DefaultWorksDirectory => Path.Combine(UserRootDirectory, "works");
     public static string DefaultContextsDirectory => Path.Combine(UserRootDirectory, "contexts");
     public static string DefaultScratchDirectory => Path.Combine(UserRootDirectory, "scratch");
+    public static string DefaultAutomationsDirectory => Path.Combine(UserRootDirectory, "automations");
     public static string RuntimeInfoFilePath => Path.Combine(UserRootDirectory, "runtime.json");
 
     private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)

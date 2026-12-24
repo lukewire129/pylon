@@ -5,17 +5,30 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using Pylon.Core.Automation;
 using Pylon.Core.Domain;
+using Pylon.Core.Scratch;
 using Pylon.Core.Services;
 
 namespace Pylon.Windows;
 
 /// <summary>
-/// Two-pane automation manager and editor for one bot: left side lists the bot's automations,
+/// Two-pane automation manager and editor: left side lists all standalone Pylon automations,
 /// right side creates a new automation or edits/controls the selected one.
 /// </summary>
 public partial class AutomationEditorDialogWindow : Window
 {
-    private sealed record WorkspaceChoice(string? Path, string Label)
+    private enum TargetKind
+    {
+        Standalone,
+        Bot,
+        Workspace
+    }
+
+    private sealed record TargetChoice(TargetKind Kind, string? Path, string Label, string? DefaultAgent = null)
+    {
+        public override string ToString() => Label;
+    }
+
+    private sealed record AgentChoice(string Key, string Label)
     {
         public override string ToString() => Label;
     }
@@ -23,15 +36,21 @@ public partial class AutomationEditorDialogWindow : Window
     private sealed record AutomationListRow(AutomationInfo Info)
     {
         public string Name => Info.Definition.Name;
-        public string Subtitle => Info.StatusText;
+        public string Subtitle => $"{Info.Definition.PlaceText} · {Info.StatusText}";
         public string StatusDotKey => !Info.Definition.IsValid ? "error"
             : Info.IsRunning ? "running"
             : Info.IsApproved ? "on"
             : "off";
     }
 
+    private static readonly IReadOnlyList<AgentChoice> AgentChoices =
+    [
+        new("claude", "Claude Code"),
+        new("codex", "Codex"),
+        new("agy", "Antigravity")
+    ];
+
     private readonly BotAutomationService _automations;
-    private readonly ProjectModel _bot;
     private readonly CheckBox[] _dayChecks;
     private static readonly DayOfWeek[] DayOrder =
         [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
@@ -39,17 +58,17 @@ public partial class AutomationEditorDialogWindow : Window
     private AutomationInfo? _selectedInfo;
     private string? _previousName;
     private bool _suppressSelectionChange;
+    private bool _suppressTargetAgentSync;
     private bool _anyChange;
 
-    private AutomationEditorDialogWindow(Window owner, BotAutomationService automations, ProjectModel bot, AutomationInfo? existing)
+    private AutomationEditorDialogWindow(Window owner, BotAutomationService automations, AutomationInfo? existing)
     {
         InitializeComponent();
         Owner = owner;
         OwnedWindowPositioner.MatchOwnerBounds(this, owner);
         _automations = automations;
-        _bot = bot;
         _dayChecks = [MonCheck, TueCheck, WedCheck, ThuCheck, FriCheck, SatCheck, SunCheck];
-        BotText.Text = $"봇 '{bot.Name}'";
+        AgentCombo.ItemsSource = AgentChoices;
 
         RefreshList(selectName: existing?.Definition.Name, preserveCreateMode: existing is null);
         if (existing is null)
@@ -70,14 +89,14 @@ public partial class AutomationEditorDialogWindow : Window
     }
 
     /// <summary>Shows the automation manager popup. True when any automation was saved or changed.</summary>
-    public static bool Show(Window? owner, BotAutomationService automations, ProjectModel bot, AutomationInfo? existing = null)
+    public static bool Show(Window? owner, BotAutomationService automations, AutomationInfo? existing = null)
     {
         if (owner is null)
         {
             return false;
         }
 
-        var dialog = new AutomationEditorDialogWindow(owner, automations, bot, existing);
+        var dialog = new AutomationEditorDialogWindow(owner, automations, existing);
         dialog.ShowDialog();
         return dialog._anyChange;
     }
@@ -108,7 +127,7 @@ public partial class AutomationEditorDialogWindow : Window
         IReadOnlyList<AutomationInfo> items;
         try
         {
-            items = _automations.List(_bot.RootPath);
+            items = _automations.ListAll();
         }
         catch
         {
@@ -186,11 +205,16 @@ public partial class AutomationEditorDialogWindow : Window
             return true;
         }
 
-        var selectedWorkspace = (WorkspaceCombo.SelectedItem as WorkspaceChoice)?.Path;
-        var sameWorkspace = (selectedWorkspace is null && draft.Workspace is null) ||
-                            (selectedWorkspace is not null && draft.Workspace is not null &&
-                             WorkspacePath.IsSame(selectedWorkspace, draft.Workspace));
-        if (!sameWorkspace)
+        var selectedTarget = TargetCombo.SelectedItem as TargetChoice;
+        var selectedWorkspace = selectedTarget?.Kind == TargetKind.Workspace ? selectedTarget.Path : null;
+        var selectedBot = selectedTarget?.Kind == TargetKind.Bot ? selectedTarget.Path : null;
+        if (!SameOptionalPath(selectedWorkspace, draft.Workspace) || !SameOptionalPath(selectedBot, draft.BotFolder))
+        {
+            return true;
+        }
+
+        var selectedAgent = (AgentCombo.SelectedItem as AgentChoice)?.Key ?? "claude";
+        if (!string.Equals(selectedAgent, info.Definition.ResolveAgent(), StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
@@ -219,6 +243,10 @@ public partial class AutomationEditorDialogWindow : Window
         return !string.Equals(currentScheduleText, draft.Schedule.ToText(), StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool SameOptionalPath(string? left, string? right) =>
+        (left is null && right is null) ||
+        (left is not null && right is not null && WorkspacePath.IsSame(left, right));
+
     private string? BuildCurrentScheduleText()
     {
         var time = TimeTextBox.Text.Trim();
@@ -235,19 +263,64 @@ public partial class AutomationEditorDialogWindow : Window
         };
     }
 
-    private void PopulateWorkspaces(string? selectedWorkspacePath)
+    private void PopulateTargets(string? selectedWorkspacePath, string? selectedBotPath)
     {
-        var choices = new List<WorkspaceChoice> { new(null, "봇 폴더 (기본) — 화면 없이 혼자 실행") };
-        choices.AddRange(_automations.Workspaces().Select(p => new WorkspaceChoice(p.RootPath, $"{p.Name} — {p.RootPath}")));
-        if (selectedWorkspacePath is { } path && !choices.Any(c => c.Path is not null && WorkspacePath.IsSame(c.Path, path)))
+        var choices = new List<TargetChoice>
         {
-            choices.Add(new WorkspaceChoice(path, $"{path} (등록되지 않은 작업공간)"));
+            new(TargetKind.Standalone, null, "독립 실행 (기본) — 화면 없이 혼자 실행")
+        };
+
+        foreach (var bot in _automations.Bots())
+        {
+            var botAgent = AutomationFiles.NormalizeAgentKey(ScratchFolder.ReadInfo(bot.RootPath)?.Agent) ?? "claude";
+            choices.Add(new TargetChoice(TargetKind.Bot, bot.RootPath, $"[비서봇] {bot.Name} — SOUL·MEMORY 컨텍스트", botAgent));
         }
 
-        WorkspaceCombo.ItemsSource = choices;
-        WorkspaceCombo.SelectedItem = selectedWorkspacePath is { } selected
-            ? choices.First(c => c.Path is not null && WorkspacePath.IsSame(c.Path, selected))
-            : choices[0];
+        foreach (var ws in _automations.Workspaces())
+        {
+            choices.Add(new TargetChoice(TargetKind.Workspace, ws.RootPath, $"[작업공간] {ws.Name} — {ws.RootPath}"));
+        }
+
+        if (selectedBotPath is { } botPath &&
+            !choices.Any(c => c.Kind == TargetKind.Bot && c.Path is not null && WorkspacePath.IsSame(c.Path, botPath)))
+        {
+            choices.Add(new TargetChoice(TargetKind.Bot, botPath, $"[비서봇] {ScratchFolder.DisplayName(botPath)} ({botPath})"));
+        }
+
+        if (selectedWorkspacePath is { } wsPath &&
+            !choices.Any(c => c.Kind == TargetKind.Workspace && c.Path is not null && WorkspacePath.IsSame(c.Path, wsPath)))
+        {
+            choices.Add(new TargetChoice(TargetKind.Workspace, wsPath, $"[작업공간] {wsPath} (등록되지 않은 작업공간)"));
+        }
+
+        _suppressTargetAgentSync = true;
+        try
+        {
+            TargetCombo.ItemsSource = choices;
+            if (selectedWorkspacePath is { } sw)
+            {
+                TargetCombo.SelectedItem = choices.First(c => c.Kind == TargetKind.Workspace && c.Path is not null && WorkspacePath.IsSame(c.Path, sw));
+            }
+            else if (selectedBotPath is { } sb)
+            {
+                TargetCombo.SelectedItem = choices.First(c => c.Kind == TargetKind.Bot && c.Path is not null && WorkspacePath.IsSame(c.Path, sb));
+            }
+            else
+            {
+                TargetCombo.SelectedItem = choices[0];
+            }
+        }
+        finally
+        {
+            _suppressTargetAgentSync = false;
+        }
+    }
+
+    private void SelectAgent(string? agentKey)
+    {
+        var normalized = AutomationFiles.NormalizeAgentKey(agentKey) ?? "claude";
+        AgentCombo.SelectedItem = AgentChoices.FirstOrDefault(a => string.Equals(a.Key, normalized, StringComparison.OrdinalIgnoreCase))
+            ?? AgentChoices[0];
     }
 
     private void EnterCreateMode(bool focusName)
@@ -287,9 +360,10 @@ public partial class AutomationEditorDialogWindow : Window
             check.IsChecked = false;
         }
 
-        PopulateWorkspaces(null);
+        PopulateTargets(null, null);
+        SelectAgent("claude");
         UpdateSchedulePanels();
-        UpdateWorkspaceHint();
+        UpdateTargetHint();
         ClearMessages();
 
         if (focusName)
@@ -331,10 +405,11 @@ public partial class AutomationEditorDialogWindow : Window
         TimeoutTextBox.Text = ((int)draft.Timeout.TotalMinutes).ToString(CultureInfo.InvariantCulture);
         SwitchOnCheck.IsChecked = info.IsApproved;
         MissedPolicyCombo.SelectedIndex = draft.MissedPolicy == AutomationMissedPolicy.Skip ? 1 : 0;
-        PopulateWorkspaces(draft.Workspace);
+        PopulateTargets(draft.Workspace, draft.BotFolder);
+        SelectAgent(info.Definition.ResolveAgent());
         LoadSchedule(draft.Schedule);
         UpdateSchedulePanels();
-        UpdateWorkspaceHint();
+        UpdateTargetHint();
     }
 
     private void UpdateExistingActions(AutomationInfo info)
@@ -350,7 +425,6 @@ public partial class AutomationEditorDialogWindow : Window
         RunNowButton.Content = info.IsRunning ? "실행 중…" : "지금 실행";
         DeferButton.IsEnabled = info.IsApproved && !info.IsRunning && info.Definition.Schedule.Kind != AutomationScheduleKind.Manual;
         DeferButton.Content = info.IsDeferred ? "미뤄짐…" : "미루기…";
-        MigrateButton.IsEnabled = !info.IsRunning;
         ToggleApprovedButton.Content = info.IsApproved ? "끄기" : "켜기…";
     }
 
@@ -379,7 +453,7 @@ public partial class AutomationEditorDialogWindow : Window
         ClearMessages();
         ShowFeedback($"'{info.Definition.Name}' 실행을 시작했습니다.");
         _anyChange = true;
-        _ = Task.Run(() => _automations.RunNowAsync(_bot, info.Definition.Name));
+        _ = Task.Run(() => _automations.RunNowAsync(info.Definition.Name));
     }
 
     private void OnDeferClick(object sender, RoutedEventArgs e)
@@ -461,98 +535,6 @@ public partial class AutomationEditorDialogWindow : Window
         menu.IsOpen = true;
     }
 
-    private void OnMigrateClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement anchor || _selectedInfo is not { IsRunning: false } info)
-        {
-            return;
-        }
-
-        var targets = _automations.OtherBots(_bot);
-        var menu = new ContextMenu
-        {
-            PlacementTarget = anchor,
-            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
-        };
-
-        if (targets.Count == 0)
-        {
-            menu.Items.Add(new MenuItem { Header = "이관할 다른 고정 낙서장이 없습니다", IsEnabled = false });
-        }
-        else
-        {
-            foreach (var target in targets)
-            {
-                var dest = target;
-                var item = new MenuItem { Header = $"'{dest.Name}'(으)로 이관…" };
-                item.Click += (_, _) =>
-                {
-                    var definitionToMove = info.Definition;
-                    if (HasUnsavedFormEdits())
-                    {
-                        var saveChoice = System.Windows.MessageBox.Show(
-                            this,
-                            $"저장하지 않은 변경 사항이 있습니다.\n\n변경 사항을 먼저 저장한 뒤 '{dest.Name}' 낙서장으로 이관할까요?\n('아니오'를 누르면 저장된 기존 설정 그대로 이관합니다.)",
-                            "자동화 이관",
-                            MessageBoxButton.YesNoCancel,
-                            MessageBoxImage.Question,
-                            MessageBoxResult.Yes);
-                        if (saveChoice == MessageBoxResult.Cancel)
-                        {
-                            return;
-                        }
-
-                        if (saveChoice == MessageBoxResult.Yes)
-                        {
-                            var savedBeforeMove = TrySaveCurrentForm(showSuccessFeedback: false);
-                            if (savedBeforeMove is null)
-                            {
-                                return;
-                            }
-
-                            definitionToMove = savedBeforeMove;
-                        }
-                    }
-                    else if (System.Windows.MessageBox.Show(
-                                 this,
-                                 $"자동화 '{definitionToMove.Name}'과(와) 실행 이력을 '{dest.Name}' 낙서장으로 이관할까요?",
-                                 "자동화 이관",
-                                 MessageBoxButton.YesNo,
-                                 MessageBoxImage.Question,
-                                 MessageBoxResult.No) != MessageBoxResult.Yes)
-                    {
-                        return;
-                    }
-
-                    ClearMessages();
-                    var (_, error) = _automations.Move(_bot, definitionToMove, dest);
-                    if (error is not null)
-                    {
-                        ShowError(error);
-                        return;
-                    }
-
-                    _anyChange = true;
-                    var remaining = _automations.List(_bot.RootPath);
-                    if (remaining.Count > 0)
-                    {
-                        RefreshList(selectName: remaining[0].Definition.Name, preserveCreateMode: false);
-                    }
-                    else
-                    {
-                        RefreshList(selectName: null, preserveCreateMode: true);
-                        EnterCreateMode(focusName: false);
-                    }
-
-                    ShowFeedback($"'{definitionToMove.Name}' 자동화를 '{dest.Name}' 낙서장으로 이관했습니다. (설정·승인·실행 이력 유지)");
-                };
-                menu.Items.Add(item);
-            }
-        }
-
-        menu.IsOpen = true;
-    }
-
     private void OnToggleApprovedClick(object sender, RoutedEventArgs e)
     {
         if (_selectedInfo is not { Definition.IsValid: true } info)
@@ -568,7 +550,7 @@ public partial class AutomationEditorDialogWindow : Window
             ShowFeedback($"'{info.Definition.Name}' 자동화를 껐습니다.");
             _anyChange = true;
         }
-        else if (_automations.RequestApproval(_bot, info.Definition))
+        else if (_automations.RequestApproval(info.Definition))
         {
             SwitchOnCheck.IsChecked = true;
             ShowFeedback($"'{info.Definition.Name}' 자동화를 켰습니다.");
@@ -612,7 +594,7 @@ public partial class AutomationEditorDialogWindow : Window
     {
         try
         {
-            OpenWithShell(Directory.CreateDirectory(AutomationFiles.FolderOf(_bot.RootPath)).FullName);
+            OpenWithShell(Directory.CreateDirectory(_automations.AutomationsRoot).FullName);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -731,21 +713,33 @@ public partial class AutomationEditorDialogWindow : Window
         DaysPanel.Visibility = kind == 5 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void OnWorkspaceChanged(object sender, SelectionChangedEventArgs e) => UpdateWorkspaceHint();
-
-    private void UpdateWorkspaceHint()
+    private void OnTargetChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (WorkspaceHintText is null || TimeoutPanel is null)
+        if (!_suppressTargetAgentSync &&
+            TargetCombo.SelectedItem is TargetChoice { Kind: TargetKind.Bot, DefaultAgent: { Length: > 0 } botAgent })
+        {
+            SelectAgent(botAgent);
+        }
+
+        UpdateTargetHint();
+    }
+
+    private void UpdateTargetHint()
+    {
+        if (TargetHintText is null || TimeoutPanel is null)
         {
             return;
         }
 
-        var inWorkspace = (WorkspaceCombo.SelectedItem as WorkspaceChoice)?.Path is not null;
-        WorkspaceHintText.Text = inWorkspace
-            ? "때가 되면 그 작업공간의 터미널을 열고 이 봇의 에이전트(Claude/Codex)를 시작하는 데까지만 합니다. 결과는 그 터미널에서 봅니다. 그 작업공간에 터미널이 이미 열려 있으면 그 회차는 건너뜁니다."
-            : "봇 폴더에서 화면 없이 혼자 실행하고, 결과를 봇의 기록에 남깁니다.";
+        var target = TargetCombo.SelectedItem as TargetChoice;
+        TargetHintText.Text = target?.Kind switch
+        {
+            TargetKind.Workspace => "때가 되면 그 작업공간의 새 터미널을 열고 에이전트(Claude/Codex)를 시작하는 데까지만 합니다. 결과는 그 터미널에서 봅니다.",
+            TargetKind.Bot => "선택한 비서봇의 SOUL.md·MEMORY.md 컨텍스트로 화면 없이 혼자 실행하고 결과를 기록합니다.",
+            _ => "자동화 전용 폴더에서 화면 없이 혼자 실행하고 MEMORY.md와 실행 이력에 기록을 남깁니다."
+        };
         // A terminal run is not waited for, so it has no time limit to set.
-        TimeoutPanel.Visibility = inWorkspace ? Visibility.Collapsed : Visibility.Visible;
+        TimeoutPanel.Visibility = target?.Kind == TargetKind.Workspace ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
@@ -761,7 +755,11 @@ public partial class AutomationEditorDialogWindow : Window
             return null;
         }
 
-        var workspace = (WorkspaceCombo.SelectedItem as WorkspaceChoice)?.Path;
+        var target = TargetCombo.SelectedItem as TargetChoice;
+        var workspace = target?.Kind == TargetKind.Workspace ? target.Path : null;
+        var botFolder = target?.Kind == TargetKind.Bot ? target.Path : null;
+        var agent = (AgentCombo.SelectedItem as AgentChoice)?.Key ?? "claude";
+
         var timeout = AutomationFiles.DefaultTimeout;
         if (workspace is null)
         {
@@ -789,9 +787,19 @@ public partial class AutomationEditorDialogWindow : Window
         }
 
         var missed = MissedPolicyCombo.SelectedIndex == 1 ? AutomationMissedPolicy.Skip : AutomationMissedPolicy.CatchUp;
-        var draft = new AutomationDraft(NameTextBox.Text.Trim(), schedule, permission, timeout, workspace, PromptTextBox.Text, missed,
-            _selectedInfo?.Definition.CheckPath, _selectedInfo?.Definition.MaxRunsPerDay);
-        var (saved, error) = _automations.Save(_bot, draft, _previousName, SwitchOnCheck.IsChecked == true);
+        var draft = new AutomationDraft(
+            NameTextBox.Text.Trim(),
+            schedule,
+            permission,
+            timeout,
+            workspace,
+            PromptTextBox.Text,
+            missed,
+            _selectedInfo?.Definition.CheckPath,
+            _selectedInfo?.Definition.MaxRunsPerDay,
+            botFolder,
+            agent);
+        var (saved, error) = _automations.Save(draft, _previousName, SwitchOnCheck.IsChecked == true);
         if (error is not null || saved is null)
         {
             ShowError(error ?? "자동화를 저장하지 못했습니다.");

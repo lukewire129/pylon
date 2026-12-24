@@ -57,7 +57,7 @@ public static class ScratchFolder
         IReadOnlyList<ScratchWorkspaceEntry>? otherScratchPads = null)
     {
         Directory.CreateDirectory(Path.Combine(folder, MemoryDirectoryName));
-        var instructions = ScratchTemplates.BuildAgentInstructions(workspaces, otherScratchPads);
+        var instructions = ScratchTemplates.BuildAgentInstructions(workspaces, otherScratchPads, currentBotFolder: folder);
         var utf8 = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         File.WriteAllText(Path.Combine(folder, ClaudeInstructionsFileName), instructions, utf8);
         File.WriteAllText(Path.Combine(folder, AgentsInstructionsFileName), instructions, utf8);

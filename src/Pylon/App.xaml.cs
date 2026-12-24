@@ -185,6 +185,17 @@ public partial class App : Application
             {
                 var automations = _host.Services.GetRequiredService<BotAutomationService>();
                 Automations = automations;
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        automations.MigrateLegacyBotAutomations();
+                    }
+                    catch
+                    {
+                        // Best-effort startup migration.
+                    }
+                });
                 var stop = _automationCts.Token;
                 if (disableDaemon)
                 {
@@ -291,6 +302,7 @@ public partial class App : Application
             }
             var hookPipe = _host.Services.GetRequiredService<PylonHookPipeService>();
             hookPipe.CardOpener = shell.OpenCardFromAgent;
+            hookPipe.ScratchRefresher = shell.RefreshScratchFromExternal;
             hookPipe.SessionTelemetryObserved = shell.ApplyHookSessionTelemetry;
             if (!disableDaemon)
             {
