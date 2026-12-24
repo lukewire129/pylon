@@ -12,7 +12,8 @@ public enum AutomationRunOutcome
     Failed,
     StartedInTerminal,
     Interrupted,
-    Unknown
+    Unknown,
+    Skipped
 }
 
 public enum AutomationDayStatus
@@ -43,6 +44,7 @@ public sealed record AutomationRunHistoryEntry(
         AutomationRunOutcome.StartedInTerminal => "terminal",
         AutomationRunOutcome.Interrupted => "interrupted",
         AutomationRunOutcome.Unknown => "unknown",
+        AutomationRunOutcome.Skipped => "skipped",
         _ => "failed"
     };
 
@@ -52,12 +54,15 @@ public sealed record AutomationRunHistoryEntry(
         AutomationRunOutcome.StartedInTerminal => "터미널 시작",
         AutomationRunOutcome.Interrupted => "중단됨",
         AutomationRunOutcome.Unknown => "알 수 없음",
+        AutomationRunOutcome.Skipped => "건너뜀",
         _ => "실패"
     };
 
     public string DurationText => Outcome == AutomationRunOutcome.StartedInTerminal
         ? "터미널 시작"
-        : $"{Math.Max(1, DurationSeconds)}초";
+        : Outcome == AutomationRunOutcome.Skipped
+            ? "건너뜀"
+            : $"{Math.Max(1, DurationSeconds)}초";
 
     public bool HasRunFile => !string.IsNullOrWhiteSpace(RunFilePath) && File.Exists(RunFilePath);
 }
@@ -225,7 +230,8 @@ public static partial class AutomationHistoryStore
     }
 
     public static AutomationRunOutcome ClassifyOutcome(AutomationRunResult result) =>
-        result.Interrupted ? AutomationRunOutcome.Interrupted
+        result.Skipped ? AutomationRunOutcome.Skipped
+        : result.Interrupted ? AutomationRunOutcome.Interrupted
         : result.Unknown ? AutomationRunOutcome.Unknown
         : !result.Started ? AutomationRunOutcome.Failed
         : result.InTerminal ? AutomationRunOutcome.StartedInTerminal
@@ -395,7 +401,7 @@ public static partial class AutomationHistoryStore
             {
                 status = AutomationDayStatus.Future;
             }
-            else if (dayRuns.Count == 0)
+            else if (dayRuns.Count == 0 || (daySucceeded == 0 && dayFailed == 0))
             {
                 status = AutomationDayStatus.None;
             }
@@ -411,7 +417,7 @@ public static partial class AutomationHistoryStore
             {
                 status = AutomationDayStatus.Partial;
             }
-            else if (dayRuns.All(r => r.Outcome == AutomationRunOutcome.StartedInTerminal))
+            else if (dayRuns.Where(r => r.Outcome != AutomationRunOutcome.Skipped).All(r => r.Outcome == AutomationRunOutcome.StartedInTerminal))
             {
                 status = AutomationDayStatus.StartedInTerminal;
             }
@@ -483,15 +489,18 @@ public static partial class AutomationHistoryStore
 
         var outcome = resultText.Contains("터미널에서 시작", StringComparison.Ordinal)
             ? AutomationRunOutcome.StartedInTerminal
-            : resultText.Contains("중단", StringComparison.Ordinal)
-                ? AutomationRunOutcome.Interrupted
-                : resultText.Contains("알 수 없음", StringComparison.Ordinal)
-                    ? AutomationRunOutcome.Unknown
-                    : resultText.Contains("실패", StringComparison.Ordinal) ||
-                      resultText.Contains("시작하지 못함", StringComparison.Ordinal) ||
-                      resultText.Contains("시간 초과", StringComparison.Ordinal)
-                        ? AutomationRunOutcome.Failed
-                        : AutomationRunOutcome.Succeeded;
+            : resultText.Contains("건너뛰", StringComparison.Ordinal) ||
+              resultText.Contains("건너뜀", StringComparison.Ordinal)
+                ? AutomationRunOutcome.Skipped
+                : resultText.Contains("중단", StringComparison.Ordinal)
+                    ? AutomationRunOutcome.Interrupted
+                    : resultText.Contains("알 수 없음", StringComparison.Ordinal)
+                        ? AutomationRunOutcome.Unknown
+                        : resultText.Contains("실패", StringComparison.Ordinal) ||
+                          resultText.Contains("시작하지 못함", StringComparison.Ordinal) ||
+                          resultText.Contains("시간 초과", StringComparison.Ordinal)
+                            ? AutomationRunOutcome.Failed
+                            : AutomationRunOutcome.Succeeded;
 
         return (outcome, resultText, duration);
     }

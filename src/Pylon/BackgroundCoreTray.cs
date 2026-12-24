@@ -19,6 +19,7 @@ internal sealed class BackgroundCoreTray : Window, IDisposable
     private readonly ContextMenu _menu;
     private HwndSource? _source;
     private bool _disposed;
+    private bool _isClosed;
 
     public BackgroundCoreTray()
     {
@@ -37,7 +38,11 @@ internal sealed class BackgroundCoreTray : Window, IDisposable
         _menu.Items.Add(MakeItem("자동화 상태", () => _ = ShowStatusAsync()));
         _menu.Items.Add(MakeItem("백그라운드 코어 종료", () => _ = QuitAsync()));
         Loaded += OnLoaded;
-        Closed += (_, _) => RemoveIcon();
+        Closed += (_, _) =>
+        {
+            _isClosed = true;
+            RemoveIcon();
+        };
     }
 
     private static MenuItem MakeItem(string header, Action action)
@@ -59,6 +64,7 @@ internal sealed class BackgroundCoreTray : Window, IDisposable
     {
         if (msg == WmTray && lParam.ToInt32() is 0x202 or 0x205)
         {
+            SetForegroundWindow(hwnd);
             _menu.IsOpen = true;
             handled = true;
         }
@@ -140,7 +146,10 @@ internal sealed class BackgroundCoreTray : Window, IDisposable
 
         _disposed = true;
         RemoveIcon();
-        Close();
+        if (!_isClosed)
+        {
+            Close();
+        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -161,4 +170,7 @@ internal sealed class BackgroundCoreTray : Window, IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr LoadIcon(IntPtr hInstance, IntPtr lpIconName);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 }

@@ -2176,24 +2176,36 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                 var liveInFolder = sessions
                     .Where(s => s.IsRunning && WorkspacePath.IsSame(s.WorkingDirectory, path))
                     .ToList();
-                AttachAutomationSessions(liveInFolder, path, projectId, worktreeId);
-
-                var live = liveInFolder
+                var liveNormal = liveInFolder
                     .Where(s => !TerminalSessionKey.IsAutomation(s.SessionKey))
                     .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent))
-                    .FirstOrDefault()
-                    ?? liveInFolder.OrderByDescending(s => !string.IsNullOrWhiteSpace(s.ActiveAgent)).FirstOrDefault();
-                if (live is not null && Workspace.FindTerminalForDirectory(path) is null)
+                    .FirstOrDefault();
+                if (liveNormal is not null && Workspace.FindTerminalForDirectory(path) is null)
                 {
                     if (!string.IsNullOrWhiteSpace(projectId))
                     {
                         Workspace.SwitchProjectScope(projectId, worktreeId);
                     }
 
-                    var tabLabel = TerminalSessionKey.TryGetAutomationName(live.SessionKey, out var automationName)
+                    Workspace.AttachToDaemonSession(liveNormal.SessionKey, liveNormal.WorkingDirectory, label, projectId, worktreeId, focus: true);
+                    AttachAutomationSessions(liveInFolder, path, projectId, worktreeId, focus: false);
+                    StatusMessage = $"실행 중인 터미널에 연결: {label}";
+                    return;
+                }
+
+                var hasLiveAutomation = liveInFolder.Any(s => TerminalSessionKey.IsAutomation(s.SessionKey));
+                if (hasLiveAutomation)
+                {
+                    if (!string.IsNullOrWhiteSpace(projectId))
+                    {
+                        Workspace.SwitchProjectScope(projectId, worktreeId);
+                    }
+
+                    AttachAutomationSessions(liveInFolder, path, projectId, worktreeId, focus: true);
+                    var firstAuto = liveInFolder.First(s => TerminalSessionKey.IsAutomation(s.SessionKey));
+                    var tabLabel = TerminalSessionKey.TryGetAutomationName(firstAuto.SessionKey, out var automationName)
                         ? automationName
                         : label;
-                    Workspace.AttachToDaemonSession(live.SessionKey, live.WorkingDirectory, tabLabel, projectId, worktreeId);
                     StatusMessage = $"실행 중인 터미널에 연결: {tabLabel}";
                     return;
                 }
@@ -3855,8 +3867,6 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
                             DaemonPid = 0;
                             DaemonSessionCount = 0;
                         }
-
-                        AttachVisibleAutomationSessions(sessions);
 
                         if (IsDaemonPopupOpen)
                         {

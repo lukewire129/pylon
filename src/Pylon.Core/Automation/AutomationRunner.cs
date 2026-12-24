@@ -7,6 +7,7 @@ namespace Pylon.Core.Automation;
 /// <param name="InTerminal">Started in a workspace's terminal: Pylon did not wait for it, so there is no exit code to judge.</param>
 /// <param name="Interrupted">Completion detection was lost (restart, sleep, cancelled wait). Never recorded as success.</param>
 /// <param name="Unknown">The run ended without a trustworthy completion signal.</param>
+/// <param name="Skipped">Skipped intentionally by a deterministic gate (missed: skip, check script, or daily cap).</param>
 public sealed record AutomationRunResult(
     bool Started,
     int ExitCode,
@@ -16,11 +17,13 @@ public sealed record AutomationRunResult(
     string? Error,
     bool InTerminal = false,
     bool Interrupted = false,
-    bool Unknown = false)
+    bool Unknown = false,
+    bool Skipped = false)
 {
-    public bool Succeeded => Started && !TimedOut && !Interrupted && !Unknown && ExitCode == 0;
+    public bool Succeeded => Started && !TimedOut && !Interrupted && !Unknown && !Skipped && ExitCode == 0;
 
-    public string ResultText => Interrupted ? "실행이 중단됨 (완료를 확인하지 못함)"
+    public string ResultText => Skipped ? (string.IsNullOrWhiteSpace(Error) ? "건너뜀" : Error)
+        : Interrupted ? "실행이 중단됨 (완료를 확인하지 못함)"
         : Unknown ? "완료 여부를 알 수 없음"
         : !Started ? $"시작하지 못함: {Error}"
         : InTerminal ? "작업공간 터미널에서 시작함"

@@ -61,8 +61,6 @@ public partial class SettingsDialogWindow : FluentWindow
         }
 
         var enabled = SettingsAutoStartCheck.IsChecked == true;
-        var store = new BackgroundCoreSettingsStore();
-        store.Save(store.Load() with { AutoStartOnLogin = enabled });
         try
         {
             WindowsLoginAutoStart.SetEnabled(enabled);
@@ -70,8 +68,21 @@ public partial class SettingsDialogWindow : FluentWindow
         catch (Exception ex)
         {
             System.Windows.MessageBox.Show(this, ex.Message, "자동 시작", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
-            SettingsAutoStartCheck.IsChecked = false;
+            _loadingBackgroundSettings = true;
+            try
+            {
+                SettingsAutoStartCheck.IsChecked = !enabled;
+            }
+            finally
+            {
+                _loadingBackgroundSettings = false;
+            }
+
+            return;
         }
+
+        var store = new BackgroundCoreSettingsStore();
+        store.Save(store.Load() with { AutoStartOnLogin = enabled });
     }
 
     private void OnDailyCapChanged(object sender, RoutedEventArgs e)

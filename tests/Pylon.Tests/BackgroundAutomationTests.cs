@@ -240,6 +240,111 @@ public sealed class BackgroundAutomationTests : IDisposable
         await Task.Delay(50);
     }
 
+    [Fact]
+    public async Task GateSkip_IsRecordedAsSkipped_DoesNotConsumeMaxRuns_AndDoesNotStickRunning()
+    {
+        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch"));
+        ScratchFolder.Pin(folder, "비서");
+        var bot = await ScratchWorkspace.RegisterAsync(state, folder);
+        var storeFile = Path.Combine(_root, "home", "automations.json");
+        var runner = new FakeRunner();
+        var now = Local(2026, 12, 15, 8, 0);
+        var service = new BotAutomationService(state, new AutomationStore(storeFile), runner, () => now)
+        {
+            ConfirmApproval = (_, _) => true
+        };
+        Directory.CreateDirectory(Path.Combine(bot.RootPath, "automations"));
+        Directory.CreateDirectory(Path.Combine(bot.RootPath, "checks"));
+        var checkScript = Path.Combine(bot.RootPath, "checks", "gate.ps1");
+        File.WriteAllText(checkScript, "exit 1\n");
+        File.WriteAllText(
+            Path.Combine(bot.RootPath, "automations", "poll.md"),
+            "---\nschedule: every 10m\nmax-runs: 1\ncheck: checks/gate.ps1\n---\n점검");
+        await service.TickAsync();
+
+        // Two check skips must not exhaust max-runs: 1 and must not leave the bot stuck in "running".
+        now = Local(2026, 12, 15, 8, 11);
+        await service.TickAsync();
+        now = Local(2026, 12, 15, 8, 22);
+        await service.TickAsync();
+
+        Assert.Equal(0, runner.Calls);
+        var historyAfterSkips = service.ReadHistory(bot.RootPath, "poll");
+        Assert.Equal(2, historyAfterSkips.Count);
+        Assert.All(historyAfterSkips, entry => Assert.Equal(AutomationRunOutcome.Skipped, entry.Outcome));
+        Assert.NotEqual(WorktreeRunStatus.Running, state.GetProject(bot.Id)?.RunStatus);
+
+        // Once the check passes, the agent is allowed to wake.
+        File.WriteAllText(checkScript, "exit 0\n");
+        now = Local(2026, 12, 15, 8, 33);
+        await service.TickAsync();
+        Assert.Equal(1, runner.Calls);
+    }
+
+    private sealed class CancellingTerminal : IAutomationTerminal
+    {
+        public int Calls;
+        public bool Cancel { get; set; }
+
+        public Task<string?> StartAsync(ProjectModel project, string automationName, string launchCommand, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Calls);
+            if (Cancel)
+            {
+                throw new OperationCanceledException();
+            }
+
+            return Task.FromResult<string?>(null);
+        }
+    }
+
+    [Fact]
+    public async Task WorkspaceAutomation_RespectsDailyCap_AndReleasesLockOnCancellation()
+    {
+        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch"));
+        ScratchFolder.Pin(folder, "비서");
+        var bot = await ScratchWorkspace.RegisterAsync(state, folder);
+        var wsDir = Directory.CreateDirectory(Path.Combine(_root, "workspace")).FullName;
+        await state.RegisterLocalProjectAsync(wsDir, activeWorkId: null, DefaultProjectGroupIds.Uncategorized);
+
+        var storeFile = Path.Combine(_root, "home", "automations.json");
+        var now = Local(2026, 12, 14, 8, 0);
+        new BackgroundCoreSettingsStore(AutomationSidecarPaths.Settings(storeFile))
+            .Save(new BackgroundCoreSettings(DailyRunCap: 1, DailyTokenCap: 100_000));
+        var usage = new AutomationUsageLedger(AutomationSidecarPaths.Usage(storeFile), () => now);
+        var terminal = new CancellingTerminal();
+        var service = new BotAutomationService(state, new AutomationStore(storeFile), new FakeRunner(), () => now,
+            usage: usage,
+            settings: new BackgroundCoreSettingsStore(AutomationSidecarPaths.Settings(storeFile)))
+        {
+            ConfirmApproval = (_, _) => true,
+            Terminal = terminal
+        };
+        Directory.CreateDirectory(Path.Combine(bot.RootPath, "automations"));
+        File.WriteAllText(
+            Path.Combine(bot.RootPath, "automations", "ws.md"),
+            $"---\nschedule: daily 09:00\nworkspace: {wsDir}\n---\n점검");
+        var definition = Assert.Single(AutomationFiles.Scan(bot.RootPath));
+        service.Approve(definition);
+
+        // Exhaust daily cap on 12/15 and verify scheduled workspace run is skipped and lock is released.
+        now = Local(2026, 12, 15, 9, 1);
+        usage.Record(1, 10);
+        await service.TickAsync();
+        Assert.Equal(0, terminal.Calls);
+        var locks = new AutomationRunLock(AutomationSidecarPaths.Locks(storeFile));
+        Assert.False(locks.IsHeld(definition.Key));
+
+        // Verify cancellation during workspace launch still releases the lock and records Interrupted.
+        terminal.Cancel = true;
+        var manualResult = await service.RunNowAsync(bot, "ws");
+        Assert.NotNull(manualResult);
+        Assert.True(manualResult!.Interrupted);
+        Assert.False(locks.IsHeld(definition.Key));
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);

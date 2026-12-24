@@ -949,43 +949,67 @@ public sealed class BotAutomationService
             return blocked!;
         }
 
-        var startedAt = _now();
-        var agent = ScratchFolder.ReadInfo(bot.RootPath)?.Agent ?? "claude";
-        string? error;
         try
         {
-            error = await StartInWorkspaceAsync(bot, definition, agent, cancellationToken).ConfigureAwait(false);
+            var startedAt = _now();
+            if (!manual)
+            {
+                var skip = await CheckDeterministicGatesAsync(definition, startedAt, dueAt, cancellationToken).ConfigureAwait(false);
+                if (skip is not null)
+                {
+                    return skip;
+                }
+            }
+
+            var agent = ScratchFolder.ReadInfo(bot.RootPath)?.Agent ?? "claude";
+            AutomationRunResult result;
+            try
+            {
+                var error = await StartInWorkspaceAsync(bot, definition, agent, cancellationToken).ConfigureAwait(false);
+                result = error is null
+                    ? new AutomationRunResult(true, 0, false,
+                        $"작업공간 터미널에서 {agent}을(를) 시작했습니다. 진행과 결과는 그 터미널에서 확인하세요.", TimeSpan.Zero, null, InTerminal: true)
+                    : new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, error);
+            }
+            catch (OperationCanceledException)
+            {
+                result = new AutomationRunResult(true, -1, false, string.Empty, TimeSpan.Zero, null, Interrupted: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, ex.Message);
+            }
+
+            if (result.Started && !result.Interrupted)
+            {
+                _usage.Record(1, AutomationUsageLedger.EstimateTokens(definition.Prompt, null));
+            }
+
+            var runFile = TryWriteRunFile(definition, startedAt, result);
+            AutomationHistoryStore.Append(
+                definition.BotFolder,
+                definition.Name,
+                new AutomationRunHistoryEntry(
+                    startedAt,
+                    AutomationHistoryStore.ClassifyOutcome(result),
+                    result.ResultText,
+                    Math.Max(0, (int)Math.Round(result.Duration.TotalSeconds)),
+                    runFile));
+            FinishRun(definition, startedAt, result, runFile, dueAt);
+            if (!result.Started || result.Interrupted)
+            {
+                // The bot's dot shows that its automation could not start; a started one shows on the workspace's terminal.
+                Report(bot, "failed", agent, "automation:" + definition.Name);
+            }
+
+            return result;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        finally
         {
-            error = ex.Message;
+            EndRun(definition, runId);
+            PublishRuntime();
+            Changed?.Invoke();
         }
-
-        var result = error is null
-            ? new AutomationRunResult(true, 0, false,
-                $"작업공간 터미널에서 {agent}을(를) 시작했습니다. 진행과 결과는 그 터미널에서 확인하세요.", TimeSpan.Zero, null, InTerminal: true)
-            : new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, error);
-
-        var runFile = TryWriteRunFile(definition, startedAt, result);
-        AutomationHistoryStore.Append(
-            definition.BotFolder,
-            definition.Name,
-            new AutomationRunHistoryEntry(
-                startedAt,
-                AutomationHistoryStore.ClassifyOutcome(result),
-                result.ResultText,
-                Math.Max(0, (int)Math.Round(result.Duration.TotalSeconds)),
-                runFile));
-        FinishRun(definition, startedAt, result, runFile, dueAt);
-        if (!result.Started)
-        {
-            // The bot's dot shows that its automation could not start; a started one shows on the workspace's terminal.
-            Report(bot, "failed", agent, "automation:" + definition.Name);
-        }
-
-        EndRun(definition, runId);
-        Changed?.Invoke();
-        return result;
     }
 
     /// <summary>Null when the agent was started in the workspace's terminal; otherwise why not.</summary>
@@ -1046,6 +1070,32 @@ public sealed class BotAutomationService
                 return blocked!;
             }
 
+            var startedAt = _now();
+            if (!manual)
+            {
+                AutomationRunResult? gateSkip;
+                try
+                {
+                    gateSkip = await CheckDeterministicGatesAsync(definition, startedAt, dueAt, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    var interrupted = new AutomationRunResult(true, -1, false, string.Empty, TimeSpan.Zero, null, Interrupted: true);
+                    var interruptedFile = TryWriteRunFile(definition, startedAt, interrupted);
+                    AutomationHistoryStore.Append(
+                        definition.BotFolder,
+                        definition.Name,
+                        new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Interrupted, interrupted.ResultText, 0, interruptedFile));
+                    FinishRun(definition, startedAt, interrupted, interruptedFile, dueAt);
+                    return interrupted;
+                }
+
+                if (gateSkip is not null)
+                {
+                    return gateSkip;
+                }
+            }
+
             lock (_running)
             {
                 _running.Add(definition.Key);
@@ -1055,25 +1105,11 @@ public sealed class BotAutomationService
             PublishRuntime();
             Changed?.Invoke();
 
-            var startedAt = _now();
-            AutomationRunResult result = new(false, -1, false, string.Empty, TimeSpan.Zero, "실행하지 못했습니다.");
+            AutomationRunResult result;
             try
             {
-                if (!manual && !await PassDeterministicChecksAsync(definition, startedAt, cancellationToken).ConfigureAwait(false))
-                {
-                    result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero,
-                        _store.Get(definition.Key).LastResult ?? "실행 조건을 통과하지 못했습니다.");
-                    // PassDeterministicChecksAsync already recorded a skip/cap result when it returned false after writing history.
-                    if (_store.Get(definition.Key).LastRunAt == startedAt)
-                    {
-                        return result;
-                    }
-                }
-                else
-                {
-                    result = await _runner.RunAsync(definition, agent, cancellationToken).ConfigureAwait(false);
-                    _usage.Record(1, AutomationUsageLedger.EstimateTokens(definition.Prompt, result.Output));
-                }
+                result = await _runner.RunAsync(definition, agent, cancellationToken).ConfigureAwait(false);
+                _usage.Record(1, AutomationUsageLedger.EstimateTokens(definition.Prompt, result.Output));
             }
             catch (OperationCanceledException)
             {
@@ -1095,7 +1131,7 @@ public sealed class BotAutomationService
                     Math.Max(0, (int)Math.Round(result.Duration.TotalSeconds)),
                     runFile));
             FinishRun(definition, startedAt, result, runFile, dueAt);
-            Report(bot, result.Succeeded ? "completed" : result.Interrupted || result.Unknown ? "failed" : "failed", agent, terminalKey);
+            Report(bot, result.Succeeded ? "completed" : "failed", agent, terminalKey);
             return result;
         }
         finally
@@ -1121,29 +1157,32 @@ public sealed class BotAutomationService
 
     private void RecordSkippedMiss(ProjectModel bot, AutomationDefinition definition, DateTimeOffset due)
     {
-        var result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "놓친 일정을 건너뛰었습니다.");
+        var result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "놓친 일정을 건너뛰었습니다.", Skipped: true);
         var startedAt = _now();
         var runFile = TryWriteRunFile(definition, startedAt, result);
         AutomationHistoryStore.Append(
             definition.BotFolder,
             definition.Name,
-            new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Failed, result.ResultText, 0, runFile));
+            new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Skipped, result.ResultText, 0, runFile));
         FinishRun(definition, startedAt, result, runFile, due);
         Changed?.Invoke();
     }
 
     /// <summary>
     /// Deterministic gates that run before an agent is woken: daily caps, per-automation max-runs, and an optional check script.
-    /// Returns false when the agent must not start. A skip still consumes the scheduled slot.
+    /// Returns a skipped result when the agent must not start; null when the agent may proceed.
     /// </summary>
-    private async Task<bool> PassDeterministicChecksAsync(AutomationDefinition definition, DateTimeOffset startedAt, CancellationToken cancellationToken)
+    private async Task<AutomationRunResult?> CheckDeterministicGatesAsync(
+        AutomationDefinition definition,
+        DateTimeOffset startedAt,
+        DateTimeOffset? dueAt,
+        CancellationToken cancellationToken)
     {
         var settings = _settings.Load();
         var estimate = AutomationUsageLedger.EstimateTokens(definition.Prompt, null);
         if (_usage.WouldExceed(settings, extraRuns: 1, extraTokens: estimate))
         {
-            RecordGateSkip(definition, startedAt, "오늘 토큰·실행 상한에 도달해 에이전트를 깨우지 않았습니다.");
-            return false;
+            return RecordGateSkip(definition, startedAt, dueAt, "오늘 토큰·실행 상한에 도달해 에이전트를 깨우지 않았습니다.");
         }
 
         if (definition.MaxRunsPerDay is { } maxRuns)
@@ -1156,8 +1195,7 @@ public sealed class BotAutomationService
                                     or AutomationRunOutcome.Unknown);
             if (ranToday >= maxRuns)
             {
-                RecordGateSkip(definition, startedAt, $"오늘 실행 한도({maxRuns}회)에 도달했습니다.");
-                return false;
+                return RecordGateSkip(definition, startedAt, dueAt, $"오늘 실행 한도({maxRuns}회)에 도달했습니다.");
             }
         }
 
@@ -1166,23 +1204,23 @@ public sealed class BotAutomationService
             var (wake, detail) = await AutomationCheckRunner.RunAsync(definition.BotFolder, checkPath, cancellationToken).ConfigureAwait(false);
             if (!wake)
             {
-                RecordGateSkip(definition, startedAt, detail);
-                return false;
+                return RecordGateSkip(definition, startedAt, dueAt, detail);
             }
         }
 
-        return true;
+        return null;
     }
 
-    private void RecordGateSkip(AutomationDefinition definition, DateTimeOffset startedAt, string reason)
+    private AutomationRunResult RecordGateSkip(AutomationDefinition definition, DateTimeOffset startedAt, DateTimeOffset? dueAt, string reason)
     {
-        var result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, reason);
+        var result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, reason, Skipped: true);
         var runFile = TryWriteRunFile(definition, startedAt, result);
         AutomationHistoryStore.Append(
             definition.BotFolder,
             definition.Name,
-            new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Failed, result.ResultText, 0, runFile));
-        FinishRun(definition, startedAt, result, runFile, dueAt: startedAt);
+            new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Skipped, result.ResultText, 0, runFile));
+        FinishRun(definition, startedAt, result, runFile, dueAt: dueAt ?? startedAt);
+        return result;
     }
 
     private bool TryBeginRun(AutomationDefinition definition, DateTimeOffset? dueAt, bool manual, out string runId, out AutomationRunResult? blocked)

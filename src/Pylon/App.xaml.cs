@@ -535,12 +535,15 @@ public partial class App : Application
 
     private async Task RunBackgroundCoreAsync(bool keepAlive)
     {
-        var tray = new BackgroundCoreTray();
+        using var tray = new BackgroundCoreTray();
         tray.Show();
-        tray.Hide();
         await PylonTerminalDaemonClient.EnsureDaemonRunningAsync(keepAlive);
         var exit = new TaskCompletionSource();
-        Exit += (_, _) => exit.TrySetResult();
+        Exit += (_, _) =>
+        {
+            tray.Dispose();
+            exit.TrySetResult();
+        };
         tray.Closed += (_, _) =>
         {
             tray.Dispose();
@@ -568,12 +571,19 @@ public partial class App : Application
     private async Task PollAutomationCoreAsync(BotAutomationService automations, CancellationToken cancellationToken)
     {
         var prompting = 0;
+        var lastStamp = ReadAutomationFileStamp(automations);
         try
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                automations.NotifyExternalChange();
+                var currentStamp = ReadAutomationFileStamp(automations);
+                if (currentStamp != lastStamp)
+                {
+                    lastStamp = currentStamp;
+                    automations.NotifyExternalChange();
+                }
+
                 if (automations.ConfirmApproval is not { } confirm || Interlocked.CompareExchange(ref prompting, 1, 0) != 0)
                 {
                     continue;
@@ -601,6 +611,15 @@ public partial class App : Application
         {
             // App is closing.
         }
+    }
+
+    private static (long Store, long Runtime, long Approvals) ReadAutomationFileStamp(BotAutomationService automations)
+    {
+        static long WriteTicks(string path) => System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path).Ticks : 0L;
+        return (
+            WriteTicks(automations.Store.FilePath),
+            WriteTicks(automations.Runtime.FilePath),
+            WriteTicks(automations.Approvals.FilePath));
     }
 
     private static string? ParseCliOption(string[] args, string optionName)

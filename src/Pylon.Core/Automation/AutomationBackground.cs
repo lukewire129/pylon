@@ -582,7 +582,13 @@ public static class AutomationCheckRunner
         return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? full : null;
     }
 
-    public static async Task<(bool WakeAgent, string Detail)> RunAsync(string botFolder, string checkPath, CancellationToken cancellationToken)
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
+    public static async Task<(bool WakeAgent, string Detail)> RunAsync(
+        string botFolder,
+        string checkPath,
+        CancellationToken cancellationToken,
+        TimeSpan? timeout = null)
     {
         if (ResolveCheckPath(botFolder, checkPath) is not { } full || !File.Exists(full))
         {
@@ -612,9 +618,28 @@ public static class AutomationCheckRunner
                 return (false, "체크 스크립트를 시작하지 못했습니다.");
             }
 
-            var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            var effectiveTimeout = timeout is { } t && t > TimeSpan.Zero ? t : DefaultTimeout;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(effectiveTimeout);
+
+            var stdout = process.StandardOutput.ReadToEndAsync(limit.Token);
+            var stderr = process.StandardError.ReadToEndAsync(limit.Token);
+            try
+            {
+                await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { /* already gone */ }
+                try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch { }
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+
+                return (false, "체크 스크립트가 시간 초과로 중단되었습니다.");
+            }
+
             var output = ((await stdout.ConfigureAwait(false)) + "\n" + (await stderr.ConfigureAwait(false))).Trim();
             return process.ExitCode == 0
                 ? (true, output.Length > 0 ? output : "체크 통과")
