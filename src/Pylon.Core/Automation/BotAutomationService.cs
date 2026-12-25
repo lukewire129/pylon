@@ -1009,7 +1009,10 @@ public sealed class BotAutomationService
                 }
             }
 
-            await _dailyMemoryCleanup.TickAsync(cancellationToken).ConfigureAwait(false);
+            if (await _dailyMemoryCleanup.TickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                deferredStateChanged = true;
+            }
         }
         catch (OperationCanceledException)
         {

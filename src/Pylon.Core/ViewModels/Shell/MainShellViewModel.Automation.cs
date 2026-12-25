@@ -67,7 +67,7 @@ public sealed partial class MainShellViewModel : IAutomationTerminal
         {
             if (!_isShuttingDown)
             {
-                Sidebar.RefreshAutomations();
+                Sidebar.RefreshScratchAutomations();
                 Inspector.RefreshDailyMemoryCleanupStatus();
             }
         });

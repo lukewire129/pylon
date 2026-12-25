@@ -93,7 +93,12 @@ public sealed record SidebarAutomationItem(AutomationInfo Info)
 }
 
 /// <summary>One row of the sidebar's 낙서장 section.</summary>
-public sealed record ScratchPadItem(ProjectModel Project, bool IsPinned);
+public sealed record ScratchPadItem(ProjectModel Project, bool IsPinned, int PendingCleanupNotesCount = 0)
+{
+    public bool HasPendingCleanupNotes => IsPinned && PendingCleanupNotesCount > 0;
+    public string PendingCleanupNotesBadgeText => PendingCleanupNotesCount > 9 ? "9+" : PendingCleanupNotesCount.ToString(CultureInfo.InvariantCulture);
+    public string PendingCleanupNotesTooltip => $"확인할 기억 메모 {PendingCleanupNotesCount}건";
+}
 
 public sealed partial class ProjectGroupNodeViewModel : ObservableObject
 {
@@ -1022,7 +1027,12 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         ScratchPads.Clear();
         foreach (var pad in _workspaceState.GetAllProjects()
                      .Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
-                     .Select(p => new ScratchPadItem(p, ScratchFolder.IsPinned(p.RootPath)))
+                     .Select(p =>
+                     {
+                         var pinned = ScratchFolder.IsPinned(p.RootPath);
+                         var pendingNotes = pinned ? DailyMemoryCleanupNotes.CountPending(p.RootPath) : 0;
+                         return new ScratchPadItem(p, pinned, pendingNotes);
+                     })
                      .OrderByDescending(i => i.IsPinned)
                      .ThenByDescending(i => Path.GetFileName(i.Project.RootPath), StringComparer.Ordinal))
         {

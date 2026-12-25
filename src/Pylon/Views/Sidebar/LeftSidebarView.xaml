@@ -175,6 +175,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <ui:SymbolIcon Grid.Column="0"
                                                            Symbol="Pin16"
@@ -189,7 +190,27 @@
                                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                                        TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
-                                            <Ellipse Grid.Column="2"
+                                            <Border Grid.Column="2"
+                                                    Visibility="{Binding HasPendingCleanupNotes, Converter={StaticResource BoolToVisibility}}"
+                                                    Background="{DynamicResource AccentSubtleBrush}"
+                                                    BorderBrush="{DynamicResource AccentPrimaryBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="8"
+                                                    Padding="5,0"
+                                                    MinWidth="16"
+                                                    Height="16"
+                                                    Margin="6,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    ToolTip="{Binding PendingCleanupNotesTooltip}"
+                                                    AutomationProperties.Name="{Binding PendingCleanupNotesTooltip}">
+                                                <TextBlock Text="{Binding PendingCleanupNotesBadgeText}"
+                                                           FontSize="10"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource AccentPrimaryBrush}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                            <Ellipse Grid.Column="3"
                                                      Style="{StaticResource AgentStatusDotStyle}"
                                                      Tag="{Binding Project.StatusColorKey}"
                                                      Visibility="{Binding Project.ShowAgentStatusIndicator, Converter={StaticResource BoolToVisibility}}"

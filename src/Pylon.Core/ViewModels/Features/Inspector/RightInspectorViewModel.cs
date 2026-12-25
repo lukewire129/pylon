@@ -239,6 +239,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowBotInspector))]
     [NotifyPropertyChangedFor(nameof(ShowFilesAndGit))]
     [NotifyPropertyChangedFor(nameof(ShowDailyMemoryCleanupStatus))]
+    [NotifyPropertyChangedFor(nameof(ShowPendingCleanupNotes))]
     [NotifyPropertyChangedFor(nameof(AllScopeDetailTabLabel))]
     private InspectorTargetKind _targetKind = InspectorTargetKind.None;
 
@@ -255,8 +256,18 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowDailyMemoryCleanupStatus))]
     private string _dailyMemoryCleanupStatusText = string.Empty;
 
+    public ObservableCollection<CleanupNoteItem> PendingCleanupNotes { get; } = [];
+
     public bool ShowDailyMemoryCleanupStatus =>
         IsProjectTarget && !string.IsNullOrWhiteSpace(DailyMemoryCleanupStatusText);
+
+    public bool ShowPendingCleanupNotes =>
+        IsProjectTarget && PendingCleanupNotes.Count > 0;
+
+    public string PendingCleanupNotesHeader =>
+        $"확인할 기억 메모 {PendingCleanupNotes.Count}건";
+
+    public bool HasMultiplePendingCleanupNotes => PendingCleanupNotes.Count > 1;
 
     public bool IsActiveTargetRealPath => _activeTargetIsRealPath;
 
@@ -656,6 +667,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public event EventHandler<(BotModel Bot, WorktreeModel Worktree)>? BotWorktreeLaunchRequested;
     public event EventHandler<string>? WorktreeCleanupRequested;
     public event EventHandler<(string Path, string Label)>? PowerShellOpenRequested;
+    public event EventHandler<(string FolderPath, IReadOnlyList<CleanupNoteItem> Notes)>? CleanupNoteReplyRequested;
+    public event EventHandler<string>? CleanupNotesChanged;
     public event EventHandler<string>? StatusNotice;
 
     /// <summary>Yes/No confirmation (title, message) before executing an executable file such as .exe.</summary>
@@ -1363,7 +1376,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
         CancelPendingOperations(waitTimeoutMs: 0);
         ClearWorktreeMetadata();
-        DailyMemoryCleanupStatusText = string.Empty;
+        ClearDailyMemoryCleanupState();
         TargetKind = InspectorTargetKind.Bot;
         ActiveBotId = bot.Id;
         IsEditingBotSettings = false;
@@ -1386,7 +1399,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             && string.IsNullOrWhiteSpace(ErrorMessage);
 
         ClearBotMetadata();
-        DailyMemoryCleanupStatusText = string.Empty;
+        ClearDailyMemoryCleanupState();
         TargetKind = InspectorTargetKind.Worktree;
         if (IsAllScope)
         {
@@ -1520,7 +1533,63 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             return;
         }
 
-        DailyMemoryCleanupStatusText = string.Empty;
+        ClearDailyMemoryCleanupState();
+    }
+
+    [RelayCommand]
+    private void ReplyToCleanupNote(CleanupNoteItem? note)
+    {
+        if (!IsProjectTarget || string.IsNullOrWhiteSpace(ActiveTargetPath) || note is null)
+        {
+            return;
+        }
+
+        CleanupNoteReplyRequested?.Invoke(this, (ActiveTargetPath, [note]));
+    }
+
+    [RelayCommand]
+    private void ReplyToAllCleanupNotes()
+    {
+        if (!IsProjectTarget || string.IsNullOrWhiteSpace(ActiveTargetPath) || PendingCleanupNotes.Count == 0)
+        {
+            return;
+        }
+
+        CleanupNoteReplyRequested?.Invoke(this, (ActiveTargetPath, PendingCleanupNotes.ToList()));
+    }
+
+    [RelayCommand]
+    private void DismissCleanupNote(CleanupNoteItem? note)
+    {
+        if (!IsProjectTarget || string.IsNullOrWhiteSpace(ActiveTargetPath) || note is null)
+        {
+            return;
+        }
+
+        var folder = ActiveTargetPath;
+        if (DailyMemoryCleanupNotes.Dismiss(folder, note.Id))
+        {
+            RefreshDailyMemoryCleanupStatus(folder);
+            CleanupNotesChanged?.Invoke(this, folder);
+            StatusNotice?.Invoke(this, "기억 정리 메모를 확인 처리했습니다.");
+        }
+    }
+
+    [RelayCommand]
+    private void DismissAllCleanupNotes()
+    {
+        if (!IsProjectTarget || string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            return;
+        }
+
+        var folder = ActiveTargetPath;
+        if (DailyMemoryCleanupNotes.DismissAll(folder))
+        {
+            RefreshDailyMemoryCleanupStatus(folder);
+            CleanupNotesChanged?.Invoke(this, folder);
+            StatusNotice?.Invoke(this, "미확인 기억 정리 메모를 모두 비웠습니다.");
+        }
     }
 
     public void RefreshActiveWorktreeMetadata()
@@ -2399,6 +2468,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             ActiveTargetPath,
             _activeTargetIsRealPath,
             bypassCache: true);
+
+        RefreshDailyMemoryCleanupStatus();
     }
 
     /// <summary>
@@ -2447,6 +2518,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             _activeTargetIsRealPath,
             bypassCache: true,
             quiet: true);
+
+        RefreshDailyMemoryCleanupStatus();
 
         if (!IsAllScope && !string.IsNullOrWhiteSpace(_activeScopeWorkId))
         {
@@ -2713,9 +2786,11 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     {
         if (!ScratchFolder.IsScratch(folder) || !ScratchFolder.IsPinned(folder))
         {
-            DailyMemoryCleanupStatusText = string.Empty;
+            ClearDailyMemoryCleanupState();
             return;
         }
+
+        ApplyPendingCleanupNotes(DailyMemoryCleanupNotes.Read(folder));
 
         var info = ScratchFolder.ReadInfo(folder);
         if (info is not { DailyMemoryCleanup: true })
@@ -2733,6 +2808,41 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         {
             DailyMemoryCleanupStatusText = DailyMemoryCleanup.FormatLastStatus(null, DateTimeOffset.Now);
         }
+    }
+
+    private void ClearDailyMemoryCleanupState()
+    {
+        DailyMemoryCleanupStatusText = string.Empty;
+        ApplyPendingCleanupNotes([]);
+    }
+
+    private void ApplyPendingCleanupNotes(IReadOnlyList<CleanupNoteItem> notes)
+    {
+        var unchanged = PendingCleanupNotes.Count == notes.Count;
+        if (unchanged)
+        {
+            for (var i = 0; i < notes.Count; i++)
+            {
+                if (PendingCleanupNotes[i] != notes[i])
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+
+        if (!unchanged)
+        {
+            PendingCleanupNotes.Clear();
+            foreach (var note in notes)
+            {
+                PendingCleanupNotes.Add(note);
+            }
+        }
+
+        OnPropertyChanged(nameof(ShowPendingCleanupNotes));
+        OnPropertyChanged(nameof(PendingCleanupNotesHeader));
+        OnPropertyChanged(nameof(HasMultiplePendingCleanupNotes));
     }
 
     private void ApplyRemoteHostKind(GitRemoteHostKind hostKind)
@@ -2833,7 +2943,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveTargetName = emptyTitle;
         ActiveTargetBranch = string.Empty;
         ActiveTargetPath = string.Empty;
-        DailyMemoryCleanupStatusText = string.Empty;
+        ClearDailyMemoryCleanupState();
         ApplyChangedFiles([]);
         FileTree.Clear();
         HasNoFiles = true;

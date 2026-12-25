@@ -246,6 +246,20 @@
   .mchip .mx { background: transparent; color: var(--muted); border: 0; padding: 0 2px; font-size: 13px; line-height: 1; cursor: pointer; }
   .mchip .mx:hover { color: var(--text); }
 
+  .cleanup-reply { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 10px;
+                   background: var(--surface2); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); font-size: 12px; }
+  .cleanup-reply.hidden { display: none; }
+  .cleanup-reply-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .cleanup-reply-title { font-weight: 600; color: var(--accent); font-size: 11.5px; }
+  .cleanup-reply-close { background: transparent; border: 0; color: var(--muted); cursor: pointer; font-size: 12px; padding: 0 4px; border-radius: 4px; }
+  .cleanup-reply-close:hover { color: var(--text); background: var(--surface); }
+  .cleanup-reply-items { display: flex; flex-direction: column; gap: 3px; }
+  .cleanup-reply-item { display: flex; align-items: baseline; gap: 6px; color: var(--text); line-height: 1.4; }
+  .cleanup-reply-tag { flex: none; font-size: 10.5px; font-weight: 600; padding: 0 6px; border-radius: 999px;
+                       border: 1px solid var(--border); color: var(--muted); }
+  .cleanup-reply-tag.q { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .cleanup-reply-hint { font-size: 11px; color: var(--muted); }
+
   .composer { position: relative; }
   .slashmenu { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); max-height: 340px; overflow-y: auto; z-index: 6;
                background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px;
@@ -356,6 +370,7 @@
     <div class="col">
     <div id="status" class="hidden"><span class="dot"></span><span id="statusText">응답 대기 중…</span></div>
     <div class="composer-wrap">
+      <div id="cleanupReplyBanner" class="cleanup-reply hidden"></div>
       <div id="mentionChips" class="mchips hidden"></div>
       <div class="composer">
         <div id="slashMenu" class="slashmenu hidden" role="listbox"></div>
@@ -511,6 +526,43 @@
     return out + mdBlocks(text.slice(last));
   }
 
+  var defaultInputPlaceholder = input.getAttribute('placeholder') || '';
+  function renderCleanupReplyBanner(m) {
+    var banner = $('cleanupReplyBanner');
+    if (!banner) return;
+    banner.innerHTML = '';
+    var items = (m && m.active && Array.isArray(m.items)) ? m.items : [];
+    if (!items.length) {
+      banner.classList.add('hidden');
+      input.setAttribute('placeholder', defaultInputPlaceholder);
+      return;
+    }
+    var head = el('div', 'cleanup-reply-head');
+    head.appendChild(el('span', 'cleanup-reply-title', items.length === 1 ? '기억 정리 메모에 답장' : '기억 정리 메모 ' + items.length + '건에 답장'));
+    var closeBtn = el('button', 'cleanup-reply-close', '×');
+    closeBtn.type = 'button';
+    closeBtn.title = '답장 컨텍스트 닫기';
+    closeBtn.addEventListener('click', function () {
+      renderCleanupReplyBanner(null);
+      post({ type: 'clearCleanupReply' });
+    });
+    head.appendChild(closeBtn);
+    banner.appendChild(head);
+
+    var list = el('div', 'cleanup-reply-items');
+    items.forEach(function (it) {
+      var row = el('div', 'cleanup-reply-item');
+      row.appendChild(el('span', 'cleanup-reply-tag' + (it.isQuestion ? ' q' : ''), it.tag || '메모'));
+      row.appendChild(el('span', null, it.text || ''));
+      list.appendChild(row);
+    });
+    banner.appendChild(list);
+    banner.appendChild(el('div', 'cleanup-reply-hint', '한 줄로 답장하면 MEMORY.md에 반영하고 해당 메모를 정리합니다.'));
+    banner.classList.remove('hidden');
+    input.setAttribute('placeholder', '한 줄로 답장하세요 (Enter 전송 · MEMORY.md 반영 및 메모 정리)');
+    input.focus();
+  }
+
   function reset() {
     msgs.innerHTML = '<div class="empty" id="empty">무엇을 도와드릴까요?</div>';
     $('queue').innerHTML = '';
@@ -521,6 +573,7 @@
     blocks = {}; tools = {}; perms = {}; guests = {}; lastRow = null;
     hasUnreadBelow = false;
     setBusy(false);
+    renderCleanupReplyBanner(null);
     updateScrollBottom();
   }
 
@@ -747,6 +800,7 @@
   var handlers = {
     keyCapture: function (m) { hostKeys = !!m.active; },
     reset: reset,
+    cleanupReplyContext: function (m) { renderCleanupReplyBanner(m); },
     init: function (m) {
       if (Array.isArray(m.installedAgents)) installedAgents = m.installedAgents;
       applyAgent(m);

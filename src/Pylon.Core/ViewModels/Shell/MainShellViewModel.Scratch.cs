@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
+using Pylon.Core.ViewModels.Features.Workspace;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Pylon.Core.ViewModels.Shell;
@@ -73,6 +74,8 @@ public sealed partial class MainShellViewModel
         Sidebar.ScratchExportPadRequested += (_, args) => _ = ExportScratchPadAsync(args.Project, args.ZipPath);
         Sidebar.ScratchRefreshRequested += (_, _) => _ = RefreshScratchAsync();
         Sidebar.ScratchOpenRootFolderRequested += (_, _) => OpenScratchRootFolder();
+        Inspector.CleanupNoteReplyRequested += (_, args) => _ = OpenCleanupNoteReplyAsync(args.FolderPath, args.Notes);
+        Inspector.CleanupNotesChanged += (_, _) => Sidebar.RefreshScratchAutomations();
     }
 
     public void SetDefaultAgent(string? agentKey)
@@ -456,6 +459,47 @@ public sealed partial class MainShellViewModel
 
     private DailyMemoryCleanupStore DailyCleanupStore() =>
         _automationService?.DailyMemoryCleanup.Store ?? DailyMemoryCleanup.OpenStore();
+
+    /// <summary>
+    /// Opens the pinned bot's chat session and attaches the selected cleanup note(s) as pending reply context.
+    /// Never sends any prompt automatically; waits for the user's explicit reply.
+    /// </summary>
+    public async Task<bool> OpenCleanupNoteReplyAsync(string folderPath, IReadOnlyList<CleanupNoteItem> notes)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath) || notes is null || notes.Count == 0)
+        {
+            return false;
+        }
+
+        if (!ScratchFolder.IsScratch(folderPath) || !ScratchFolder.IsPinned(folderPath))
+        {
+            Inspector.RefreshDailyMemoryCleanupStatus();
+            return false;
+        }
+
+        var project = _workspaceState.GetAllProjects()
+            .FirstOrDefault(p => WorkspacePath.IsSame(p.RootPath, folderPath));
+        if (project is null)
+        {
+            return false;
+        }
+
+        Sidebar.SelectedBotId = null;
+        Sidebar.SelectedProjectId = project.Id;
+        Sidebar.SelectedWorktreeId = null;
+
+        await OpenWorkspaceChatAsync(project.RootPath, project.Name, project.Id, worktreeId: null);
+
+        if (Workspace.FindAgentChatForDirectory(project.RootPath)?.Document is AgentChatTabViewModel chat)
+        {
+            chat.SetPendingCleanupReply(new CleanupNoteReplyContext(project.RootPath, notes.ToList()));
+            StatusMessage = $"기억 정리 메모 답장 준비: {project.Name} (한 줄로 답해 주세요)";
+            return true;
+        }
+
+        StatusMessage = $"열려 있는 터미널에서 기억 정리 메모를 확인해 답장해 주세요: {project.Name}";
+        return false;
+    }
 
     /// <summary>Renames an already-pinned scratch pad, preserving its pinned state and automations.</summary>
     public bool RenameScratchPad(ProjectModel project, string name)

@@ -416,6 +416,10 @@ public partial class AgentChatTabView : UserControl
                     PostChatTransfer(_boundVm is null ? null : Shell()?.HandoffChat(_boundVm, handoffTarget));
                     break;
 
+                case "clearCleanupReply":
+                    _boundVm?.ClearPendingCleanupReply();
+                    break;
+
                 case "loadSession":
                     var sessionId = root.TryGetProperty("id", out var sid) ? sid.GetString() : null;
                     if (!string.IsNullOrEmpty(sessionId) && _boundVm is not null && !_boundVm.LoadPreviousSession(sessionId))
