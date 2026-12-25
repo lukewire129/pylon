@@ -52,28 +52,49 @@ public static partial class DailyMemoryCleanupNotes
     [GeneratedRegex(@"\s+", RegexOptions.Compiled)]
     private static partial Regex MultiWhitespaceRegex();
 
-    public static IReadOnlyList<CleanupNoteItem> Read(string? folder)
+    [GeneratedRegex(@"<\s*/\s*cleanup-notes\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex ClosingTagRegex();
+
+    /// <summary>
+    /// Reads pending notes from <c>.memory/cleanup-notes.md</c>.
+    /// Returns <see langword="true"/> with an empty list when the file does not exist,
+    /// and <see langword="false"/> when reading fails (for example, due to a transient Windows file lock).
+    /// </summary>
+    public static bool TryRead(string? folder, out IReadOnlyList<CleanupNoteItem> items)
     {
+        items = [];
         if (string.IsNullOrWhiteSpace(folder))
         {
-            return [];
+            return true;
         }
 
         var path = DailyMemoryCleanup.NotesPath(folder);
         if (!File.Exists(path))
         {
-            return [];
+            return true;
         }
 
         try
         {
-            return Parse(File.ReadAllText(path, Encoding.UTF8));
+            items = Parse(File.ReadAllText(path, Encoding.UTF8));
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            return true;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return [];
+            return false;
         }
     }
+
+    public static IReadOnlyList<CleanupNoteItem> Read(string? folder) =>
+        TryRead(folder, out var items) ? items : [];
 
     public static int CountPending(string? folder)
     {
@@ -83,7 +104,7 @@ public static partial class DailyMemoryCleanupNotes
         }
 
         var path = DailyMemoryCleanup.NotesPath(folder);
-        return File.Exists(path) ? Read(folder).Count : 0;
+        return File.Exists(path) && TryRead(folder, out var items) ? items.Count : 0;
     }
 
     public static IReadOnlyList<CleanupNoteItem> Parse(string? content)
@@ -223,6 +244,29 @@ public static partial class DailyMemoryCleanupNotes
         AtomicFileWriter.WriteAllText(path, Format(items));
     }
 
+    public static bool TryWrite(string folder, IReadOnlyList<CleanupNoteItem> items)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return false;
+        }
+
+        if (items.Count == 0)
+        {
+            return !File.Exists(DailyMemoryCleanup.NotesPath(folder)) || DeleteFile(folder);
+        }
+
+        try
+        {
+            Write(folder, items);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public static bool Dismiss(string folder, string noteId)
     {
         if (string.IsNullOrWhiteSpace(folder) || string.IsNullOrWhiteSpace(noteId))
@@ -230,7 +274,12 @@ public static partial class DailyMemoryCleanupNotes
             return false;
         }
 
-        var existing = Read(folder);
+        // Never delete or rewrite the file if a transient lock prevented reading it.
+        if (!TryRead(folder, out var existing))
+        {
+            return false;
+        }
+
         if (existing.Count == 0)
         {
             DeleteFile(folder);
@@ -243,8 +292,7 @@ public static partial class DailyMemoryCleanupNotes
             return false;
         }
 
-        Write(folder, remaining);
-        return true;
+        return TryWrite(folder, remaining);
     }
 
     public static bool DismissAll(string folder) => DeleteFile(folder);
@@ -276,13 +324,14 @@ public static partial class DailyMemoryCleanupNotes
     /// <summary>
     /// Enforces cleanup-notes guardrails right after a daily cleanup run:
     /// removes empty/checked-only files, deduplicates against prior notes, and caps new items to <paramref name="maxNewItems"/>.
+    /// Skips normalization when <paramref name="beforeRun"/> is <see langword="null"/> (pre-run read failed) so existing notes are never truncated.
     /// </summary>
     public static void NormalizeAfterRun(
         string folder,
-        IReadOnlyList<CleanupNoteItem> beforeRun,
+        IReadOnlyList<CleanupNoteItem>? beforeRun,
         int maxNewItems = MaxNotesPerRun)
     {
-        if (string.IsNullOrWhiteSpace(folder))
+        if (string.IsNullOrWhiteSpace(folder) || beforeRun is null)
         {
             return;
         }
@@ -337,7 +386,7 @@ public static partial class DailyMemoryCleanupNotes
         var normalizedCanonical = canonical.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n');
         if (!string.Equals(normalizedRaw, normalizedCanonical, StringComparison.Ordinal))
         {
-            Write(folder, kept);
+            TryWrite(folder, kept);
         }
     }
 
@@ -352,7 +401,7 @@ public static partial class DailyMemoryCleanupNotes
         sb.AppendLine("<cleanup-notes>");
         foreach (var note in notes)
         {
-            var safeText = note.Text.Replace("</cleanup-notes>", "[/cleanup-notes]", StringComparison.OrdinalIgnoreCase);
+            var safeText = ClosingTagRegex().Replace(note.Text, "[/cleanup-notes]");
             sb.Append("- [").Append(note.TagLabel).Append("] ").AppendLine(safeText);
         }
 

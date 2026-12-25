@@ -221,7 +221,7 @@ public sealed class DailyMemoryCleanupScheduler
             }
 
             Directory.CreateDirectory(Path.Combine(bot.Folder, DailyMemoryCleanup.DailyFolderName));
-            var beforeNotes = DailyMemoryCleanupNotes.Read(bot.Folder);
+            var beforeNotes = DailyMemoryCleanupNotes.TryRead(bot.Folder, out var existingNotes) ? existingNotes : null;
             var definition = BuildDefinition(bot.Folder, info, prompt);
             AutomationRunResult result;
             try

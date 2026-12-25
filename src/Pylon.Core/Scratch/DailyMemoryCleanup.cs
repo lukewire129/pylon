@@ -237,9 +237,15 @@ public static class DailyMemoryCleanup
 
         return parts.Length == 2
                && string.Equals(parts[0], ScratchFolder.MemoryDirectoryName, StringComparison.OrdinalIgnoreCase)
-               && (string.Equals(parts[1], ScratchFolder.BotFileName, StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(parts[1], NotesFileName, StringComparison.OrdinalIgnoreCase));
+               && IsIgnoredMemoryFile(parts[1]);
     }
+
+    private static bool IsIgnoredMemoryFile(string fileName) =>
+        string.Equals(fileName, ScratchFolder.BotFileName, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(fileName, NotesFileName, StringComparison.OrdinalIgnoreCase)
+        || (fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+            && (fileName.StartsWith(NotesFileName + ".", StringComparison.OrdinalIgnoreCase)
+                || fileName.StartsWith(ScratchFolder.BotFileName + ".", StringComparison.OrdinalIgnoreCase)));
 
     private static bool HasSessionActivitySince(string? projectId, string? stateFilePath, DateTimeOffset since)
     {

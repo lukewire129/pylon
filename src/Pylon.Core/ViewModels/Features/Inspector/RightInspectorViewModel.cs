@@ -1573,6 +1573,10 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             CleanupNotesChanged?.Invoke(this, folder);
             StatusNotice?.Invoke(this, "기억 정리 메모를 확인 처리했습니다.");
         }
+        else if (File.Exists(DailyMemoryCleanup.NotesPath(folder)))
+        {
+            StatusNotice?.Invoke(this, "기억 정리 메모 파일이 사용 중이라 지금 확인 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+        }
     }
 
     [RelayCommand]
@@ -1589,6 +1593,10 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             RefreshDailyMemoryCleanupStatus(folder);
             CleanupNotesChanged?.Invoke(this, folder);
             StatusNotice?.Invoke(this, "미확인 기억 정리 메모를 모두 비웠습니다.");
+        }
+        else if (File.Exists(DailyMemoryCleanup.NotesPath(folder)))
+        {
+            StatusNotice?.Invoke(this, "기억 정리 메모 파일이 사용 중이라 지금 비우지 못했습니다. 잠시 후 다시 시도해 주세요.");
         }
     }
 

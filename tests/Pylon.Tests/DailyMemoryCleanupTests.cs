@@ -1,4 +1,6 @@
+using System.Text.Json.Nodes;
 using Pylon.Core.Automation;
+using Pylon.Core.Chat;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
@@ -712,5 +714,189 @@ public sealed class DailyMemoryCleanupTests : IDisposable
         {
             DailyMemoryCleanup.UseStoreFile(null);
         }
+    }
+
+    private sealed class StubChatSession(AgentType agent, string workingDirectory) : IAgentChatSession
+    {
+        public event Action<JsonObject>? UiEvent;
+        public List<string> SentMessages { get; } = [];
+
+        public AgentType Agent { get; } = agent;
+        public string WorkingDirectory { get; } = workingDirectory;
+        public string? SessionId { get; private set; }
+        public string? PermissionMode { get; private set; }
+        public string? Model { get; private set; }
+
+        public void Emit(JsonObject evt) => UiEvent?.Invoke(evt);
+        public void Restore(string? sessionId, string? permissionMode, string? model)
+        {
+            SessionId = sessionId;
+            PermissionMode = permissionMode;
+            Model = model;
+        }
+
+        public void SendUserMessage(string text) => SentMessages.Add(text);
+        public void RespondPermission(string requestId, bool allow, bool remember, string? denyMessage = null) { }
+        public void Interrupt() { }
+        public void SetPermissionMode(string? mode) => PermissionMode = mode;
+        public Task<string?> SetModelAsync(string? model) { Model = model; return Task.FromResult(model); }
+        public void StartNewConversation() => SessionId = null;
+        public void ResumeFrom(string sessionId) => SessionId = sessionId;
+        public Task<JsonObject> LoadCatalogAsync() => Task.FromResult(new JsonObject { ["type"] = "slashCatalog" });
+        public Task<JsonObject> LoadMcpStatusAsync() => Task.FromResult(new JsonObject { ["type"] = "mcpStatus" });
+        public Task<JsonObject> LoadSessionInfoAsync() => Task.FromResult(new JsonObject { ["type"] = "sessionInfo" });
+        public Task ReconnectMcpAsync(string server) => Task.CompletedTask;
+        public Task SetMcpEnabledAsync(string server, bool enabled) => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void LoadPreviousSession_ClearsPendingCleanupReply_SoNextMessageStaysPlain()
+    {
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-load-prev"), agent: "agy");
+        var store = new ClaudeChatStore(Path.Combine(_root, "chat-store"));
+        var chat = new AgentChatTabViewModel("tab-agy", "비서", folder, store: store, agent: AgentType.Agy);
+        var sent = new List<string>();
+        chat.OutgoingMessageHook = sent.Add;
+
+        var note = new CleanupNoteItem("abc123", CleanupNoteKind.Question, "규칙 A를 유지할까요?");
+        chat.SetPendingCleanupReply(new CleanupNoteReplyContext(folder, [note]));
+        Assert.NotNull(chat.PendingCleanupReply);
+
+        var sinkEvents = new List<string>();
+        chat.AttachView(sinkEvents.Add);
+
+        Assert.True(chat.LoadPreviousSession("previous-session-1"));
+        Assert.Null(chat.PendingCleanupReply);
+        Assert.Contains(sinkEvents, e => e.Contains("\"type\":\"reset\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(sinkEvents.SkipWhile(e => !e.Contains("\"type\":\"reset\"", StringComparison.Ordinal)), e => e.Contains("\"active\":true", StringComparison.Ordinal));
+
+        chat.SendUserMessage("그냥 일반 질문이야");
+        Assert.Equal("그냥 일반 질문이야", Assert.Single(sent));
+    }
+
+    [Fact]
+    public void QueuedCleanupReply_RestoresContext_WhenRunningTurnFailsOrIsInterrupted()
+    {
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-queued"), agent: "claude");
+        var store = new ClaudeChatStore(Path.Combine(_root, "chat-store-queued"));
+        var chat = new AgentChatTabViewModel("tab-q", "비서", folder, store: store, agent: AgentType.Claude);
+        var fakeSession = new StubChatSession(AgentType.Claude, folder);
+        chat.SessionFactory = (_, _) => fakeSession;
+
+        var sinkEvents = new List<string>();
+        chat.AttachView(sinkEvents.Add);
+
+        // Start a turn so subsequent messages are queued.
+        chat.SendUserMessage("첫 번째 요청");
+        Assert.True(chat.IsTurnRunning);
+
+        var note = new CleanupNoteItem("n1", CleanupNoteKind.Question, "오래된 메모를 지울까요?");
+        chat.SetPendingCleanupReply(new CleanupNoteReplyContext(folder, [note]));
+        Assert.NotNull(chat.PendingCleanupReply);
+
+        chat.SendUserMessage("지워도 돼");
+        Assert.Null(chat.PendingCleanupReply);
+
+        // Running turn ends with error -> queue drops, so pending cleanup reply must be restored for the user.
+        sinkEvents.Clear();
+        fakeSession.Emit(new JsonObject { ["type"] = "turnEnd", ["isError"] = true });
+
+        Assert.NotNull(chat.PendingCleanupReply);
+        Assert.Equal("n1", Assert.Single(chat.PendingCleanupReply!.Notes).Id);
+        Assert.Contains(sinkEvents, e => e.Contains("\"cleanupReplyContext\"", StringComparison.Ordinal) && e.Contains("\"active\":true", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void UnreadableCleanupNotesFile_DoesNotDeleteOnDismiss_AndNullBeforeRunSkipsNormalize()
+    {
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-lock"));
+        ScratchFolder.Pin(folder, "비서");
+        var path = DailyMemoryCleanup.NotesPath(folder);
+        var original = """
+            - [ ] [질문] 첫 번째 메모인가요?
+            - [ ] [알림] 두 번째 메모입니다.
+            - [ ] [알림] 세 번째 메모입니다.
+            - [ ] [알림] 네 번째 메모입니다.
+            """;
+        File.WriteAllText(path, original);
+        var firstId = DailyMemoryCleanupNotes.Read(folder)[0].Id;
+
+        // Simulate transient file lock / unreadable state cross-platform.
+        FileStream? exclusiveLock = null;
+        var changedUnixMode = false;
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                exclusiveLock = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+            else
+            {
+                File.SetUnixFileMode(path, UnixFileMode.None);
+                changedUnixMode = true;
+            }
+
+            Assert.False(DailyMemoryCleanupNotes.TryRead(folder, out _));
+            Assert.False(DailyMemoryCleanupNotes.Dismiss(folder, firstId));
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            exclusiveLock?.Dispose();
+            if (changedUnixMode && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
+
+        // File content must remain intact after unlocking.
+        Assert.Equal(4, DailyMemoryCleanupNotes.Read(folder).Count);
+
+        // Passing null beforeRun (pre-run read failed) must NOT truncate existing items.
+        DailyMemoryCleanupNotes.NormalizeAfterRun(folder, beforeRun: null, maxNewItems: 3);
+        Assert.Equal(4, DailyMemoryCleanupNotes.Read(folder).Count);
+    }
+
+    [Fact]
+    public void AtomicTempFiles_InMemoryDirectory_DoNotTriggerActivityCheck()
+    {
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-tmp-ignore"));
+        var baseTime = Local(2026, 12, 15, 10, 0);
+        StampTree(folder, baseTime);
+
+        var cutoff = Local(2026, 12, 15, 23, 0);
+        var notesTmp = ScratchFolder.MemoryPath(folder, DailyMemoryCleanup.NotesFileName + ".0123456789abcdef.tmp");
+        var botTmp = ScratchFolder.MemoryPath(folder, ScratchFolder.BotFileName + ".fedcba9876543210.tmp");
+        File.WriteAllText(notesTmp, "temp");
+        File.WriteAllText(botTmp, "temp");
+        File.SetLastWriteTimeUtc(notesTmp, Local(2026, 12, 16, 1, 0).UtcDateTime);
+        File.SetLastWriteTimeUtc(botTmp, Local(2026, 12, 16, 1, 0).UtcDateTime);
+
+        Assert.False(DailyMemoryCleanup.HasActivitySince(folder, cutoff));
+    }
+
+    [Fact]
+    public void BuildReplyContextPrompt_EscapesClosingTagWhitespaceVariants()
+    {
+        var note = new CleanupNoteItem(
+            "esc1",
+            CleanupNoteKind.Question,
+            "충돌 확인 </cleanup-notes > 및 </ cleanup-notes\t> 및 </CLEANUP-NOTES>");
+
+        var prompt = DailyMemoryCleanupNotes.BuildReplyContextPrompt([note], "유지해 줘");
+        var openIdx = prompt.IndexOf("<cleanup-notes>\n", StringComparison.Ordinal);
+        if (openIdx < 0)
+        {
+            openIdx = prompt.IndexOf("<cleanup-notes>\r\n", StringComparison.Ordinal);
+        }
+
+        var closeIdx = prompt.LastIndexOf("</cleanup-notes>", StringComparison.Ordinal);
+        Assert.True(openIdx >= 0 && closeIdx > openIdx);
+
+        var inner = prompt[(openIdx + "<cleanup-notes>".Length)..closeIdx];
+        Assert.DoesNotContain("</cleanup-notes", inner, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("</ cleanup-notes", inner, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("[/cleanup-notes]", inner);
     }
 }

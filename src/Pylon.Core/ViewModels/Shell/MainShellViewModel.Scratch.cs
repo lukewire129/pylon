@@ -497,8 +497,17 @@ public sealed partial class MainShellViewModel
             return true;
         }
 
-        StatusMessage = $"열려 있는 터미널에서 기억 정리 메모를 확인해 답장해 주세요: {project.Name}";
+        StatusMessage = FormatTerminalCleanupReplyNotice(project.Name, notes);
         return false;
+    }
+
+    private static string FormatTerminalCleanupReplyNotice(string botName, IReadOnlyList<CleanupNoteItem> notes)
+    {
+        var first = notes[0];
+        var preview = first.Text.Length > 72 ? first.Text[..72].TrimEnd() + "…" : first.Text;
+        return notes.Count == 1
+            ? $"열려 있는 터미널에서 답장해 주세요 ({botName}) · [{first.TagLabel}] {preview}"
+            : $"열려 있는 터미널에서 메모 {notes.Count}건을 확인해 답장해 주세요 ({botName}) · [{first.TagLabel}] {preview} 외 {notes.Count - 1}건";
     }
 
     /// <summary>Renames an already-pinned scratch pad, preserving its pinned state and automations.</summary>
