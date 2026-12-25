@@ -14,6 +14,7 @@ public static class DailyMemoryCleanup
     public const string DefaultTime = "23:00";
     public const string DailyFolderName = "daily";
     public const string BuiltInRunName = "daily-memory-cleanup";
+    public const string NotesFileName = "cleanup-notes.md";
 
     private static readonly HashSet<string> IgnoredRootFiles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -57,14 +58,22 @@ public static class DailyMemoryCleanup
     public static string DailyNotePath(string folder, DateTimeOffset day) =>
         Path.Combine(folder, DailyFolderName, day.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".md");
 
+    public static string NotesPath(string folder) =>
+        ScratchFolder.MemoryPath(folder, NotesFileName);
+
     public static string BuildPrompt(DateTimeOffset now)
     {
         var date = now.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         return $"""
-            오늘({date})의 기억 정리다. 사용자는 보고 있지 않으니 되묻지 말고 아래 두 가지만 한다.
+            오늘({date})의 기억 정리다. 사용자는 보고 있지 않으니 되묻지 말고 아래 규칙대로 정리한다.
 
             1. 봇 폴더의 `daily/{date}.md`에 오늘 핵심 작업·결정·트러블슈팅을 5줄 이내로 요약한다. 폴더가 없으면 만든다.
             2. `.memory/MEMORY.md`를 업데이트한다. 앞으로도 유효한 설계 결정·함정·규칙만 남기고, 이미 끝난 임시 작업과 중복은 지워 100줄 이내로 유지한다.
+            3. 확인이 필요한 항목만 `.memory/cleanup-notes.md`에 남긴다.
+               - 이전 결정과 새 메모가 충돌하거나 오래된 규칙을 지워도 될지 애매할 때는 임의로 삭제하거나 추측해 확정하지 말고, 선택지를 담은 짧은 질문(`- [ ] [질문] ...`)으로 남긴다.
+               - 사용자가 꼭 알아야 할 주의사항·미결 사항이 있으면 짧은 알림(`- [ ] [알림] ...`)으로 남긴다.
+               - 이번 정리에서 새로 추가하는 항목은 최대 3개 이내, 각 1~2문장으로 적고 이미 남아 있는 미확인 항목과 같은 내용이면 중복 추가하지 않는다.
+               - 애매한 항목이나 알릴 사항이 전혀 없으면 `.memory/cleanup-notes.md`를 만들거나 수정하지 않는다.
 
             `.memory/bot.json`과 이 폴더 밖의 파일은 고치지 않는다. 끝나면 짧게 한 줄로 답한다.
             """;
@@ -228,8 +237,15 @@ public static class DailyMemoryCleanup
 
         return parts.Length == 2
                && string.Equals(parts[0], ScratchFolder.MemoryDirectoryName, StringComparison.OrdinalIgnoreCase)
-               && string.Equals(parts[1], ScratchFolder.BotFileName, StringComparison.OrdinalIgnoreCase);
+               && IsIgnoredMemoryFile(parts[1]);
     }
+
+    private static bool IsIgnoredMemoryFile(string fileName) =>
+        string.Equals(fileName, ScratchFolder.BotFileName, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(fileName, NotesFileName, StringComparison.OrdinalIgnoreCase)
+        || (fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+            && (fileName.StartsWith(NotesFileName + ".", StringComparison.OrdinalIgnoreCase)
+                || fileName.StartsWith(ScratchFolder.BotFileName + ".", StringComparison.OrdinalIgnoreCase)));
 
     private static bool HasSessionActivitySince(string? projectId, string? stateFilePath, DateTimeOffset since)
     {

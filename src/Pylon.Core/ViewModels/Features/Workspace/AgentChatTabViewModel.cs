@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Pylon.Core.Chat;
 using Pylon.Core.Domain;
+using Pylon.Core.Scratch;
 
 namespace Pylon.Core.ViewModels.Features.Workspace;
 
@@ -31,6 +32,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     private Action? _cancelActiveGuest;
     private readonly List<ChatGuestExchange> _pendingGuestExchanges = new();
     private readonly Queue<QueuedUserMessage> _queuedMessages = new();
+    private CleanupNoteReplyContext? _pendingCleanupReply;
     private string? _sessionId;
     private string? _permissionMode;
     private string? _model;
@@ -159,7 +161,40 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         get { lock (_gate) { return _guestRunning; } }
     }
 
-    private sealed record QueuedUserMessage(string Id, string ShownText, string PromptText);
+    public CleanupNoteReplyContext? PendingCleanupReply
+    {
+        get { lock (_gate) { return _pendingCleanupReply; } }
+    }
+
+    /// <summary>
+    /// Attaches a daily-memory cleanup note context to this chat composer without sending any prompt automatically.
+    /// When the user explicitly submits their next reply, the note context is included and then cleared.
+    /// </summary>
+    public void SetPendingCleanupReply(CleanupNoteReplyContext? context)
+    {
+        var normalized = context is { Notes.Count: > 0 } ? context : null;
+        Action<string>[] sinks;
+        string payload;
+        lock (_gate)
+        {
+            _pendingCleanupReply = normalized;
+            sinks = _sinks.ToArray();
+            payload = BuildCleanupReplyContextEvent(normalized).ToJsonString();
+        }
+
+        foreach (var sink in sinks)
+        {
+            sink(payload);
+        }
+    }
+
+    public void ClearPendingCleanupReply() => SetPendingCleanupReply(null);
+
+    private sealed record QueuedUserMessage(
+        string Id,
+        string ShownText,
+        string PromptText,
+        CleanupNoteReplyContext? CleanupReply = null);
 
     public void SendUserMessage(string text) => SendUserMessage(text, displayText: null);
 
@@ -175,21 +210,41 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         var shown = string.IsNullOrWhiteSpace(displayText) ? trimmed : displayText.Trim();
         QueuedUserMessage? enqueued = null;
         Action<string>[]? queueSinks = null;
+        string? clearCleanupJson = null;
         string? outgoing = null;
         lock (_gate)
         {
+            var promptToSend = trimmed;
+            CleanupNoteReplyContext? consumedCleanupReply = null;
+            if (_pendingCleanupReply is { Notes.Count: > 0 } cleanupReply)
+            {
+                promptToSend = DailyMemoryCleanupNotes.BuildReplyContextPrompt(cleanupReply.Notes, trimmed);
+                consumedCleanupReply = cleanupReply;
+                _pendingCleanupReply = null;
+                clearCleanupJson = BuildCleanupReplyContextEvent(null).ToJsonString();
+                queueSinks = _sinks.ToArray();
+            }
+
             if (_turnRunning)
             {
                 // 진행 중인 턴이 끝나기 전에 CLI로 바로 흘려보내면 Claude가 현재 턴에 흡수해 순서가 뒤집힌다.
                 // 턴이 끝날 때까지 뷰모델 대기열에 보관해 두었다가 차례로 한 건씩 보낸다.
-                enqueued = new QueuedUserMessage(Guid.NewGuid().ToString("N")[..8], shown, trimmed);
+                enqueued = new QueuedUserMessage(Guid.NewGuid().ToString("N")[..8], shown, promptToSend, consumedCleanupReply);
                 _queuedMessages.Enqueue(enqueued);
-                queueSinks = _sinks.ToArray();
+                queueSinks ??= _sinks.ToArray();
             }
             else
             {
                 _turnRunning = true;
-                outgoing = PrepareOutgoingPromptLocked(trimmed);
+                outgoing = PrepareOutgoingPromptLocked(promptToSend);
+            }
+        }
+
+        if (clearCleanupJson is not null && queueSinks is not null)
+        {
+            foreach (var sink in queueSinks)
+            {
+                sink(clearCleanupJson);
             }
         }
 
@@ -205,6 +260,58 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         }
 
         DispatchTurn(shown, outgoing!);
+    }
+
+    private bool ClearQueueLocked(out string? restoredCleanupJson)
+    {
+        restoredCleanupJson = null;
+        if (_queuedMessages.Count == 0)
+        {
+            return false;
+        }
+
+        if (_pendingCleanupReply is null)
+        {
+            foreach (var queued in _queuedMessages)
+            {
+                if (queued.CleanupReply is { Notes.Count: > 0 } reply)
+                {
+                    _pendingCleanupReply = reply;
+                    restoredCleanupJson = BuildCleanupReplyContextEvent(reply).ToJsonString();
+                    break;
+                }
+            }
+        }
+
+        _queuedMessages.Clear();
+        return true;
+    }
+
+    private static JsonObject BuildCleanupReplyContextEvent(CleanupNoteReplyContext? context)
+    {
+        var evt = new JsonObject
+        {
+            ["type"] = "cleanupReplyContext",
+            ["active"] = context is { Notes.Count: > 0 }
+        };
+        if (context is { Notes.Count: > 0 })
+        {
+            var items = new JsonArray();
+            foreach (var note in context.Notes)
+            {
+                items.Add(new JsonObject
+                {
+                    ["id"] = note.Id,
+                    ["tag"] = note.TagLabel,
+                    ["isQuestion"] = note.IsQuestion,
+                    ["text"] = note.Text
+                });
+            }
+
+            evt["items"] = items;
+        }
+
+        return evt;
     }
 
     private string PrepareOutgoingPromptLocked(string promptText)
@@ -315,6 +422,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             _guestRunning = false;
             _queuedMessages.Clear();
             _pendingGuestExchanges.Clear();
+            _pendingCleanupReply = null;
             _runTranslator = new ChatRunStateTranslator(Agent, TabKey, null);
 
             if (!string.IsNullOrWhiteSpace(handoffPath))
@@ -700,12 +808,12 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     {
         Action? cancelGuest;
         bool clearedQueue;
+        string? restoredCleanupJson;
         Action<string>[] sinks;
         lock (_gate)
         {
             cancelGuest = _guestRunning ? _cancelActiveGuest : null;
-            clearedQueue = _queuedMessages.Count > 0;
-            _queuedMessages.Clear();
+            clearedQueue = ClearQueueLocked(out restoredCleanupJson);
             sinks = clearedQueue ? _sinks.ToArray() : [];
         }
 
@@ -714,6 +822,10 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             foreach (var sink in sinks)
             {
                 sink("""{"type":"queueClear"}""");
+                if (restoredCleanupJson is not null)
+                {
+                    sink(restoredCleanupJson);
+                }
             }
         }
 
@@ -832,6 +944,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             cancelGuest = _guestRunning ? _cancelActiveGuest : null;
             _queuedMessages.Clear();
             _pendingGuestExchanges.Clear();
+            _pendingCleanupReply = null;
         }
 
         cancelGuest?.Invoke();
@@ -898,6 +1011,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
                     _sessionId = sessionId;
                     _turnRunning = false;
                     _queuedMessages.Clear();
+                    _pendingCleanupReply = null;
                     _runTranslator.SetSessionId(sessionId);
                     endedFacts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
                 }
@@ -927,6 +1041,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             _sessionId = sessionId;
             _turnRunning = false;
             _queuedMessages.Clear();
+            _pendingCleanupReply = null;
             _runTranslator.SetSessionId(sessionId);
             facts = _runTranslator.OnSessionEnded(DateTimeOffset.UtcNow);
         }
@@ -956,6 +1071,11 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             foreach (var queued in _queuedMessages)
             {
                 replay.Add(BuildQueueAddEvent(queued).ToJsonString());
+            }
+
+            if (_pendingCleanupReply is { Notes.Count: > 0 } pendingReply)
+            {
+                replay.Add(BuildCleanupReplyContextEvent(pendingReply).ToJsonString());
             }
 
             return replay;
@@ -1021,6 +1141,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
         var usageChanged = false;
         var clearBusyOnProcessEnd = false;
         var clearQueueOnSink = false;
+        string? restoredCleanupJson = null;
         QueuedUserMessage? nextQueued = null;
         string? nextOutgoing = null;
         AgentHookFacts? runFacts;
@@ -1048,31 +1169,19 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
                 else
                 {
                     _turnRunning = false;
-                    if (_queuedMessages.Count > 0)
-                    {
-                        _queuedMessages.Clear();
-                        clearQueueOnSink = true;
-                    }
+                    clearQueueOnSink = ClearQueueLocked(out restoredCleanupJson);
                 }
             }
             else if (type is "exited" or "error")
             {
                 _turnRunning = false;
-                if (_queuedMessages.Count > 0)
-                {
-                    _queuedMessages.Clear();
-                    clearQueueOnSink = true;
-                }
+                clearQueueOnSink = ClearQueueLocked(out restoredCleanupJson);
             }
             else if (type == "processEnd" && !isTurnExitProcessEnd)
             {
                 clearBusyOnProcessEnd = _turnRunning;
                 _turnRunning = false;
-                if (_queuedMessages.Count > 0)
-                {
-                    _queuedMessages.Clear();
-                    clearQueueOnSink = true;
-                }
+                clearQueueOnSink = ClearQueueLocked(out restoredCleanupJson);
             }
             else if (type == "session" && evt["sessionId"]?.GetValue<string>() is { Length: > 0 } sid)
             {
@@ -1101,6 +1210,10 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             if (clearQueueOnSink)
             {
                 sink("""{"type":"queueClear"}""");
+                if (restoredCleanupJson is not null)
+                {
+                    sink(restoredCleanupJson);
+                }
             }
         }
 
@@ -1142,6 +1255,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
     {
         Action<string>[] sinks;
         List<string> jsons;
+        string? pendingCleanupJson;
         lock (_gate)
         {
             _log = events;
@@ -1149,6 +1263,9 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             RebuildPendingGuestExchanges();
             sinks = _sinks.ToArray();
             jsons = _log.Select(e => e.ToJsonString()).ToList();
+            pendingCleanupJson = _pendingCleanupReply is { Notes.Count: > 0 } pendingReply
+                ? BuildCleanupReplyContextEvent(pendingReply).ToJsonString()
+                : null;
         }
 
         UsageChanged?.Invoke(this, EventArgs.Empty);
@@ -1162,6 +1279,10 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             }
 
             sink("""{"type":"busy","value":false}""");
+            if (pendingCleanupJson is not null)
+            {
+                sink(pendingCleanupJson);
+            }
         }
 
         SaveNow();

@@ -2697,6 +2697,12 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             {
                 _ = Inspector.RefreshAfterAgentHookAsync(args.TargetPath);
             }
+
+            if (!string.IsNullOrWhiteSpace(args.TargetPath) && ScratchFolder.IsScratch(args.TargetPath))
+            {
+                Sidebar.RefreshScratchAutomations();
+                Inspector.RefreshDailyMemoryCleanupStatus();
+            }
         });
     }
 

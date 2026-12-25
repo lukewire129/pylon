@@ -83,14 +83,18 @@ public sealed class DailyMemoryCleanupScheduler
 
     public void Forget(string folder) => _store.Remove(folder);
 
-    public async Task TickAsync(CancellationToken cancellationToken = default)
+    public async Task<bool> TickAsync(CancellationToken cancellationToken = default)
     {
+        var changed = false;
         var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var bot in ListPinnedBots())
         {
             live.Add(WorkspacePath.Normalize(bot.Folder));
             cancellationToken.ThrowIfCancellationRequested();
-            await TickBotAsync(bot, cancellationToken).ConfigureAwait(false);
+            if (await TickBotAsync(bot, cancellationToken).ConfigureAwait(false))
+            {
+                changed = true;
+            }
         }
 
         foreach (var folder in _store.Snapshot().Keys)
@@ -98,34 +102,39 @@ public sealed class DailyMemoryCleanupScheduler
             if (!live.Contains(folder))
             {
                 _store.Remove(folder);
+                changed = true;
             }
         }
+
+        return changed;
     }
 
-    private async Task TickBotAsync(PinnedBot bot, CancellationToken cancellationToken)
+    private async Task<bool> TickBotAsync(PinnedBot bot, CancellationToken cancellationToken)
     {
         var info = ScratchFolder.ReadInfo(bot.Folder);
         if (info is not { Pinned: true, DailyMemoryCleanup: true })
         {
-            return;
+            return false;
         }
 
+        var changed = false;
         var record = _store.Get(bot.Folder);
         if (record.EnabledAt is null)
         {
             // Switching on must not catch up a slot that already passed; count from the moment we first see it on.
             record = _store.Update(bot.Folder, r => r with { EnabledAt = _now() });
+            changed = true;
         }
 
         var now = _now();
         if (SucceededToday(record, now))
         {
-            return;
+            return changed;
         }
 
         if (!AutomationSchedule.TryParse("daily " + DailyMemoryCleanup.NormalizeTime(info.DailyMemoryCleanupAt), out var schedule, out _))
         {
-            return;
+            return changed;
         }
 
         var due = NextDue(record, schedule, now);
@@ -140,17 +149,23 @@ public sealed class DailyMemoryCleanupScheduler
         if (lastMissed is { } skipped)
         {
             RecordSlot(bot.Folder, skipped, record.LastRunAt, record.LastCompletedAt, "놓친 일정을 건너뛰었습니다.");
+            changed = true;
         }
 
         if (due is not { } dueAt || dueAt > now)
         {
-            return;
+            return changed;
         }
 
-        await RunAsync(bot, info, dueAt, cancellationToken).ConfigureAwait(false);
+        if (await RunAsync(bot, info, dueAt, cancellationToken).ConfigureAwait(false))
+        {
+            changed = true;
+        }
+
+        return changed;
     }
 
-    private async Task RunAsync(PinnedBot bot, ScratchBotInfo info, DateTimeOffset dueAt, CancellationToken cancellationToken)
+    private async Task<bool> RunAsync(PinnedBot bot, ScratchBotInfo info, DateTimeOffset dueAt, CancellationToken cancellationToken)
     {
         await _oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
         var lockKey = DailyMemoryCleanup.LockKey(bot.Folder);
@@ -161,17 +176,17 @@ public sealed class DailyMemoryCleanupScheduler
             var latest = _store.Get(bot.Folder);
             if (latest.LastDueAt is { } lastDue && lastDue >= dueAt)
             {
-                return;
+                return false;
             }
 
             if (SucceededToday(latest, _now()))
             {
-                return;
+                return false;
             }
 
             if (!_locks.TryAcquire(lockKey, runId, _now()))
             {
-                return;
+                return false;
             }
 
             acquired = true;
@@ -186,14 +201,14 @@ public sealed class DailyMemoryCleanupScheduler
             if (!ScratchFolder.IsPinned(bot.Folder) || !ScratchFolder.IsDailyMemoryCleanupEnabled(bot.Folder))
             {
                 RecordSlot(bot.Folder, dueAt, latest.LastRunAt, latest.LastCompletedAt, "고정이 해제되어 건너뛰었습니다.");
-                return;
+                return true;
             }
 
             var cutoff = DailyMemoryCleanup.ActivityCutoff(startedAt, latest.LastCompletedAt, latest.LastRunAt);
             if (!DailyMemoryCleanup.HasActivitySince(bot.Folder, cutoff, bot.ProjectId, _stateFilePath))
             {
                 RecordSlot(bot.Folder, dueAt, latest.LastRunAt, latest.LastCompletedAt, "변경이 없어 건너뛰었습니다.");
-                return;
+                return true;
             }
 
             var prompt = DailyMemoryCleanup.BuildPrompt(startedAt);
@@ -202,10 +217,11 @@ public sealed class DailyMemoryCleanupScheduler
             if (_usage.WouldExceed(settings, extraRuns: 1, extraTokens: estimate))
             {
                 RecordSlot(bot.Folder, dueAt, latest.LastRunAt, latest.LastCompletedAt, "오늘 토큰·실행 상한에 도달해 에이전트를 깨우지 않았습니다.");
-                return;
+                return true;
             }
 
             Directory.CreateDirectory(Path.Combine(bot.Folder, DailyMemoryCleanup.DailyFolderName));
+            var beforeNotes = DailyMemoryCleanupNotes.TryRead(bot.Folder, out var existingNotes) ? existingNotes : null;
             var definition = BuildDefinition(bot.Folder, info, prompt);
             AutomationRunResult result;
             try
@@ -225,6 +241,9 @@ public sealed class DailyMemoryCleanupScheduler
                 result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, ex.Message);
             }
 
+            // Finalize cleanup-notes.md before persisting LastCompletedAt so the GUI poll sees the normalized file.
+            DailyMemoryCleanupNotes.NormalizeAfterRun(bot.Folder, beforeNotes);
+
             var completedAt = _now();
             _store.Update(bot.Folder, r => r with
             {
@@ -236,6 +255,7 @@ public sealed class DailyMemoryCleanupScheduler
                 ActiveRunId = null,
                 ActiveRunStartedAt = null
             });
+            return true;
         }
         finally
         {

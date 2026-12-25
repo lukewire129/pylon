@@ -436,12 +436,12 @@ public static class ScratchArchive
 
     private static void DisableImportedDailyCleanup(string folder)
     {
-        if (ScratchFolder.ReadInfo(folder) is not { DailyMemoryCleanup: true } info)
+        if (ScratchFolder.ReadInfo(folder) is { DailyMemoryCleanup: true } info)
         {
-            return;
+            ScratchFolder.WriteInfo(folder, info with { DailyMemoryCleanup = false });
         }
 
-        ScratchFolder.WriteInfo(folder, info with { DailyMemoryCleanup = false });
+        DailyMemoryCleanupNotes.DeleteFile(folder);
     }
 
     private static void CopyDirectory(string sourceDir, string destinationDir)
