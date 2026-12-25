@@ -129,12 +129,17 @@ public sealed class DailyMemoryCleanupScheduler
         }
 
         var due = NextDue(record, schedule, now);
-        // Advance every missed slot in one tick so a long offline stretch does not eat today's grace window.
+        DateTimeOffset? lastMissed = null;
+        // Walk missed slots in memory, then persist only the latest one so a long offline stretch writes once.
         while (due is { } missed && missed <= now && now - missed > MissedGrace)
         {
-            RecordSlot(bot.Folder, missed, record.LastRunAt, record.LastCompletedAt, "놓친 일정을 건너뛰었습니다.");
-            record = _store.Get(bot.Folder);
+            lastMissed = missed;
             due = schedule.NextAfter(missed);
+        }
+
+        if (lastMissed is { } skipped)
+        {
+            RecordSlot(bot.Folder, skipped, record.LastRunAt, record.LastCompletedAt, "놓친 일정을 건너뛰었습니다.");
         }
 
         if (due is not { } dueAt || dueAt > now)

@@ -352,13 +352,14 @@ public sealed class DailyMemoryCleanupTests : IDisposable
     [Fact]
     public async Task TimeChangeAfterSkip_StillRunsLaterTheSameDay()
     {
-        var now = Local(2026, 12, 15, 8, 0);
+        var now = Local(2026, 12, 15, 7, 0);
         var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true, time: "08:00");
         StampTree(folder, Local(2026, 12, 14, 18, 0));
 
         now = Local(2026, 12, 15, 8, 1);
         await service.TickAsync();
         Assert.Equal(0, runner.Calls);
+        Assert.Equal(Local(2026, 12, 15, 8, 0), service.DailyMemoryCleanup.Store.Get(folder).LastDueAt);
 
         ScratchFolder.SetDailyMemoryCleanup(folder, true, "23:00");
         service.DailyMemoryCleanup.Store.NoteEnabled(folder, Local(2026, 12, 15, 10, 0));
