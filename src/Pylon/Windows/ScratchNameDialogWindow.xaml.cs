@@ -24,7 +24,8 @@ public partial class ScratchNameDialogWindow : Window
         bool dailyCleanupEnabled,
         string dailyCleanupAt,
         string? lastCleanupStatus,
-        bool nameRequired)
+        bool nameRequired,
+        string? agent = null)
     {
         InitializeComponent();
         Owner = owner;
@@ -45,6 +46,12 @@ public partial class ScratchNameDialogWindow : Window
             {
                 LastCleanupTextBlock.Text = lastCleanupStatus;
                 LastCleanupTextBlock.Visibility = Visibility.Visible;
+            }
+
+            if (!DailyMemoryCleanup.IsSupportedAgent(agent))
+            {
+                AgentWarningTextBlock.Text = $"이 봇의 에이전트({agent})는 화면 없는 실행을 지원하지 않습니다. 켜도 정리 시각에 실패로 기록됩니다.";
+                AgentWarningTextBlock.Visibility = Visibility.Visible;
             }
         }
 
@@ -70,7 +77,7 @@ public partial class ScratchNameDialogWindow : Window
     }
 
     /// <summary>Returns pin settings, or null when cancelled or left empty. Daily cleanup defaults to off.</summary>
-    public static ScratchPinDialogResult? Ask(Window? owner, string initialName)
+    public static ScratchPinDialogResult? Ask(Window? owner, string initialName, string? agent = null)
     {
         if (owner is null)
         {
@@ -87,7 +94,8 @@ public partial class ScratchNameDialogWindow : Window
             dailyCleanupEnabled: false,
             dailyCleanupAt: DailyMemoryCleanup.DefaultTime,
             lastCleanupStatus: null,
-            nameRequired: true);
+            nameRequired: true,
+            agent: agent);
         return dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.NameTextBox.Text)
             ? dialog.ReadPinResult()
             : null;
@@ -102,7 +110,8 @@ public partial class ScratchNameDialogWindow : Window
         Window? owner,
         bool enabled,
         string at,
-        string? lastCleanupStatus)
+        string? lastCleanupStatus,
+        string? agent = null)
     {
         if (owner is null)
         {
@@ -119,7 +128,8 @@ public partial class ScratchNameDialogWindow : Window
             dailyCleanupEnabled: enabled,
             dailyCleanupAt: at,
             lastCleanupStatus: lastCleanupStatus,
-            nameRequired: false);
+            nameRequired: false,
+            agent: agent);
         return dialog.ShowDialog() == true ? dialog.ReadCleanupResult() : null;
     }
 
@@ -176,6 +186,11 @@ public partial class ScratchNameDialogWindow : Window
         var timeOk = !_dailyCleanupVisible
                      || DailyCleanupCheckBox.IsChecked != true
                      || DailyMemoryCleanup.TryParseTime(DailyCleanupTimeTextBox.Text, out _);
+        TimeErrorTextBlock.Visibility = _dailyCleanupVisible
+                                       && DailyCleanupCheckBox.IsChecked == true
+                                       && !timeOk
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         ConfirmButton.IsEnabled = nameOk && timeOk;
     }
 

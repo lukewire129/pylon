@@ -1508,7 +1508,19 @@ public sealed partial class RightInspectorViewModel : ObservableObject
                     string.Equals(w.Path.TrimEnd('\\', '/'), project.RootPath.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
             ActiveTargetName = project.Name;
             ActiveTargetBranch = rootWorktree?.BranchName ?? project.DefaultBranch;
+            RefreshDailyMemoryCleanupStatus(project.RootPath);
         }
+    }
+
+    public void RefreshDailyMemoryCleanupStatus()
+    {
+        if (TargetKind == InspectorTargetKind.Project && !string.IsNullOrWhiteSpace(ActiveTargetPath))
+        {
+            RefreshDailyMemoryCleanupStatus(ActiveTargetPath);
+            return;
+        }
+
+        DailyMemoryCleanupStatusText = string.Empty;
     }
 
     public void RefreshActiveWorktreeMetadata()
@@ -2714,8 +2726,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
         try
         {
-            var store = new DailyMemoryCleanupStore(Path.Combine(PylonPaths.UserRootDirectory, "daily-memory-cleanup.json"));
-            var last = DailyMemoryCleanup.FormatLastStatus(store.Get(folder).LastRunAt, DateTimeOffset.Now);
+            var last = DailyMemoryCleanup.FormatRecordStatus(DailyMemoryCleanup.OpenStore().Get(folder), DateTimeOffset.Now);
             DailyMemoryCleanupStatusText = $"{last} · {DailyMemoryCleanup.NormalizeTime(info.DailyMemoryCleanupAt)}";
         }
         catch
@@ -2822,6 +2833,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveTargetName = emptyTitle;
         ActiveTargetBranch = string.Empty;
         ActiveTargetPath = string.Empty;
+        DailyMemoryCleanupStatusText = string.Empty;
         ApplyChangedFiles([]);
         FileTree.Clear();
         HasNoFiles = true;

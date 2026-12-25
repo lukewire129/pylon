@@ -63,7 +63,6 @@ public sealed class DailyMemoryCleanupScheduler
 
     public void RecoverInterruptedRuns()
     {
-        var now = _now();
         foreach (var (folder, record) in _store.Snapshot())
         {
             var lockKey = DailyMemoryCleanup.LockKey(folder);
@@ -74,7 +73,6 @@ public sealed class DailyMemoryCleanupScheduler
 
             _store.Update(folder, r => r with
             {
-                LastRunAt = r.ActiveRunStartedAt ?? now,
                 LastResult = "실행이 중단됨 (완료를 확인하지 못함)",
                 ActiveRunId = null,
                 ActiveRunStartedAt = null
@@ -97,7 +95,7 @@ public sealed class DailyMemoryCleanupScheduler
 
         foreach (var folder in _store.Snapshot().Keys)
         {
-            if (!live.Contains(folder) || !ScratchFolder.IsPinned(folder) || !Directory.Exists(folder))
+            if (!live.Contains(folder))
             {
                 _store.Remove(folder);
             }
@@ -120,20 +118,27 @@ public sealed class DailyMemoryCleanupScheduler
         }
 
         var now = _now();
-        if (AlreadyHandledToday(record, now))
+        if (SucceededToday(record, now))
         {
             return;
         }
 
-        var due = NextDue(info, record, now);
+        if (!AutomationSchedule.TryParse("daily " + DailyMemoryCleanup.NormalizeTime(info.DailyMemoryCleanupAt), out var schedule, out _))
+        {
+            return;
+        }
+
+        var due = NextDue(record, schedule, now);
+        // Advance every missed slot in one tick so a long offline stretch does not eat today's grace window.
+        while (due is { } missed && missed <= now && now - missed > MissedGrace)
+        {
+            RecordSlot(bot.Folder, missed, record.LastRunAt, record.LastCompletedAt, "놓친 일정을 건너뛰었습니다.");
+            record = _store.Get(bot.Folder);
+            due = schedule.NextAfter(missed);
+        }
+
         if (due is not { } dueAt || dueAt > now)
         {
-            return;
-        }
-
-        if (now - dueAt > MissedGrace)
-        {
-            RecordSlot(bot.Folder, dueAt, lastRunAt: record.LastRunAt, "놓친 일정을 건너뛰었습니다.");
             return;
         }
 
@@ -154,7 +159,7 @@ public sealed class DailyMemoryCleanupScheduler
                 return;
             }
 
-            if (AlreadyHandledToday(latest, _now()))
+            if (SucceededToday(latest, _now()))
             {
                 return;
             }
@@ -175,14 +180,14 @@ public sealed class DailyMemoryCleanupScheduler
 
             if (!ScratchFolder.IsPinned(bot.Folder) || !ScratchFolder.IsDailyMemoryCleanupEnabled(bot.Folder))
             {
-                RecordSlot(bot.Folder, dueAt, latest.LastRunAt, "고정이 해제되어 건너뛰었습니다.");
+                RecordSlot(bot.Folder, dueAt, latest.LastRunAt, latest.LastCompletedAt, "고정이 해제되어 건너뛰었습니다.");
                 return;
             }
 
-            var cutoff = DailyMemoryCleanup.ActivityCutoff(startedAt, latest.LastRunAt);
+            var cutoff = DailyMemoryCleanup.ActivityCutoff(startedAt, latest.LastCompletedAt, latest.LastRunAt);
             if (!DailyMemoryCleanup.HasActivitySince(bot.Folder, cutoff, bot.ProjectId, _stateFilePath))
             {
-                RecordSlot(bot.Folder, dueAt, latest.LastRunAt, "변경이 없어 건너뛰었습니다.");
+                RecordSlot(bot.Folder, dueAt, latest.LastRunAt, latest.LastCompletedAt, "변경이 없어 건너뛰었습니다.");
                 return;
             }
 
@@ -191,7 +196,7 @@ public sealed class DailyMemoryCleanupScheduler
             var estimate = AutomationUsageLedger.EstimateTokens(prompt, null);
             if (_usage.WouldExceed(settings, extraRuns: 1, extraTokens: estimate))
             {
-                RecordSlot(bot.Folder, dueAt, latest.LastRunAt, "오늘 토큰·실행 상한에 도달해 에이전트를 깨우지 않았습니다.");
+                RecordSlot(bot.Folder, dueAt, latest.LastRunAt, latest.LastCompletedAt, "오늘 토큰·실행 상한에 도달해 에이전트를 깨우지 않았습니다.");
                 return;
             }
 
@@ -201,7 +206,10 @@ public sealed class DailyMemoryCleanupScheduler
             try
             {
                 result = await _runner.RunAsync(definition, definition.ResolveAgent(), cancellationToken).ConfigureAwait(false);
-                _usage.Record(1, AutomationUsageLedger.EstimateTokens(prompt, result.Output));
+                if (result.Started)
+                {
+                    _usage.Record(1, AutomationUsageLedger.EstimateTokens(prompt, result.Output));
+                }
             }
             catch (OperationCanceledException)
             {
@@ -212,10 +220,13 @@ public sealed class DailyMemoryCleanupScheduler
                 result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, ex.Message);
             }
 
+            var completedAt = _now();
             _store.Update(bot.Folder, r => r with
             {
                 LastDueAt = dueAt,
-                LastRunAt = startedAt,
+                LastRunAt = result.Succeeded ? completedAt : r.LastRunAt,
+                LastCompletedAt = result.Succeeded ? completedAt : r.LastCompletedAt,
+                LastSucceededDueAt = result.Succeeded ? dueAt : r.LastSucceededDueAt,
                 LastResult = result.ResultText,
                 ActiveRunId = null,
                 ActiveRunStartedAt = null
@@ -235,36 +246,29 @@ public sealed class DailyMemoryCleanupScheduler
         }
     }
 
-    private void RecordSlot(string folder, DateTimeOffset dueAt, DateTimeOffset? lastRunAt, string result)
+    private void RecordSlot(
+        string folder,
+        DateTimeOffset dueAt,
+        DateTimeOffset? lastRunAt,
+        DateTimeOffset? lastCompletedAt,
+        string result)
     {
         _store.Update(folder, r => r with
         {
             LastDueAt = dueAt,
             LastRunAt = lastRunAt,
+            LastCompletedAt = lastCompletedAt,
             LastResult = result,
             ActiveRunId = null,
             ActiveRunStartedAt = null
         });
     }
 
-    private static bool AlreadyHandledToday(DailyMemoryCleanupRecord record, DateTimeOffset now)
+    private static bool SucceededToday(DailyMemoryCleanupRecord record, DateTimeOffset now) =>
+        record.LastSucceededDueAt is { } due && due.ToLocalTime().Date == now.ToLocalTime().Date;
+
+    private static DateTimeOffset? NextDue(DailyMemoryCleanupRecord record, AutomationSchedule schedule, DateTimeOffset now)
     {
-        var today = now.ToLocalTime().Date;
-        if (record.LastRunAt is { } lastRun && lastRun.ToLocalTime().Date == today)
-        {
-            return true;
-        }
-
-        return record.LastDueAt is { } lastDue && lastDue.ToLocalTime().Date == today && lastDue <= now;
-    }
-
-    private static DateTimeOffset? NextDue(ScratchBotInfo info, DailyMemoryCleanupRecord record, DateTimeOffset now)
-    {
-        if (!AutomationSchedule.TryParse("daily " + DailyMemoryCleanup.NormalizeTime(info.DailyMemoryCleanupAt), out var schedule, out _))
-        {
-            return null;
-        }
-
         var baseFrom = record.EnabledAt ?? now;
         if (record.LastDueAt is { } lastDue && lastDue > baseFrom)
         {
@@ -326,7 +330,9 @@ public sealed class DailyMemoryCleanupScheduler
 
         if (_state.HasLoadedPersistedState)
         {
-            var scratchRoot = ScratchFolder.ResolveRoot(_state.InitialUiState?.ScratchRootPath);
+            var scratchRoot = ScratchFolder.ResolveRoot(
+                (_state as WorkspaceStateService)?.CurrentUiState?.ScratchRootPath
+                ?? _state.InitialUiState?.ScratchRootPath);
             foreach (var folder in ScratchFolder.Scan(scratchRoot))
             {
                 Add(folder, projectId: null);

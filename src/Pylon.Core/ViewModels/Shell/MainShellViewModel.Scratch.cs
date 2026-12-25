@@ -400,14 +400,14 @@ public sealed partial class MainShellViewModel
             if (string.IsNullOrWhiteSpace(name))
             {
                 ScratchFolder.Unpin(project.RootPath);
-                DailyMemoryCleanupStoreForUi().Remove(project.RootPath);
+                DailyCleanupStore().Remove(project.RootPath);
             }
             else
             {
                 ScratchFolder.Pin(project.RootPath, name, dailyMemoryCleanup, dailyMemoryCleanupAt);
                 if (dailyMemoryCleanup)
                 {
-                    DailyMemoryCleanupStoreForUi().NoteEnabled(project.RootPath, DateTimeOffset.Now);
+                    DailyCleanupStore().NoteEnabled(project.RootPath, DateTimeOffset.Now);
                 }
             }
 
@@ -419,6 +419,7 @@ public sealed partial class MainShellViewModel
 
             RefreshAllScratchHarnesses();
             Sidebar.RefreshScratchAutomations();
+            Inspector.RefreshDailyMemoryCleanupStatus();
             StatusMessage = string.IsNullOrWhiteSpace(name) ? $"낙서 고정 해제: {project.Name}" : $"낙서 고정: {name.Trim()}";
         }
         catch (Exception ex)
@@ -437,12 +438,12 @@ public sealed partial class MainShellViewModel
                 return;
             }
 
-            ScratchFolder.SetDailyMemoryCleanup(project.RootPath, enabled, at);
-            if (enabled)
+            if (ScratchFolder.SetDailyMemoryCleanup(project.RootPath, enabled, at) && enabled)
             {
-                DailyMemoryCleanupStoreForUi().NoteEnabled(project.RootPath, DateTimeOffset.Now);
+                DailyCleanupStore().NoteEnabled(project.RootPath, DateTimeOffset.Now);
             }
 
+            Inspector.RefreshDailyMemoryCleanupStatus();
             StatusMessage = enabled
                 ? $"매일 기억 정리: {ScratchFolder.DisplayName(project.RootPath)} · {DailyMemoryCleanup.NormalizeTime(at)}"
                 : $"매일 기억 정리 꺼짐: {ScratchFolder.DisplayName(project.RootPath)}";
@@ -453,8 +454,8 @@ public sealed partial class MainShellViewModel
         }
     }
 
-    private static DailyMemoryCleanupStore DailyMemoryCleanupStoreForUi() =>
-        new(Path.Combine(PylonPaths.UserRootDirectory, "daily-memory-cleanup.json"));
+    private DailyMemoryCleanupStore DailyCleanupStore() =>
+        _automationService?.DailyMemoryCleanup.Store ?? DailyMemoryCleanup.OpenStore();
 
     /// <summary>Renames an already-pinned scratch pad, preserving its pinned state and automations.</summary>
     public bool RenameScratchPad(ProjectModel project, string name)

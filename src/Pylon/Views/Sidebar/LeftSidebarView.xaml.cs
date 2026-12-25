@@ -320,13 +320,13 @@ public partial class LeftSidebarView : UserControl
             cleanupItem.Click += (_, _) =>
             {
                 var info = ScratchFolder.ReadInfo(project.RootPath);
-                var store = new DailyMemoryCleanupStore(Path.Combine(PylonPaths.UserRootDirectory, "daily-memory-cleanup.json"));
-                var last = DailyMemoryCleanup.FormatLastStatus(store.Get(project.RootPath).LastRunAt, DateTimeOffset.Now);
+                var last = DailyMemoryCleanup.FormatRecordStatus(DailyMemoryCleanup.OpenStore().Get(project.RootPath), DateTimeOffset.Now);
                 var edited = ScratchNameDialogWindow.AskDailyCleanup(
                     Window.GetWindow(this),
                     info?.DailyMemoryCleanup == true,
                     info?.DailyMemoryCleanupAt ?? DailyMemoryCleanup.DefaultTime,
-                    last);
+                    last,
+                    info?.Agent);
                 if (edited is not null)
                 {
                     sidebar.RequestScratchDailyMemoryCleanup(project, edited.Enabled, edited.At);
@@ -343,7 +343,10 @@ public partial class LeftSidebarView : UserControl
             var pinItem = new MenuItem { Header = "고정하고 이름 붙이기" };
             pinItem.Click += (_, _) =>
             {
-                var pin = ScratchNameDialogWindow.Ask(Window.GetWindow(this), project.Name);
+                var pin = ScratchNameDialogWindow.Ask(
+                    Window.GetWindow(this),
+                    project.Name,
+                    ScratchFolder.ReadInfo(project.RootPath)?.Agent);
                 if (pin is not null && !string.IsNullOrWhiteSpace(pin.Name))
                 {
                     sidebar.RequestScratchPinChange(project, pin.Name, pin.DailyMemoryCleanup, pin.DailyMemoryCleanupAt);

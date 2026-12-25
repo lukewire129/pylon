@@ -179,7 +179,9 @@ static async Task<int> HandleAutomationCommandAsync(string[] subArgs)
     {
         var stateStore = new JsonAppStateStore();
         var serviceState = new WorkspaceStateService(new GitService(), appStateStore: stateStore);
-        return new BotAutomationService(serviceState);
+        var service = new BotAutomationService(serviceState);
+        DailyMemoryCleanup.UseStoreFile(service.DailyMemoryCleanup.Store.FilePath);
+        return service;
     }
 
     switch (sub)

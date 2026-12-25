@@ -28,13 +28,23 @@ public sealed class DailyMemoryCleanupTests : IDisposable
         public AutomationPermission? LastPermission;
         public string? LastPrompt;
 
+        public AutomationRunResult Next { get; set; } = new(true, 0, false, "ok", TimeSpan.FromSeconds(1), null);
+        public bool TouchMemory { get; set; } = true;
+        public Action? OnRun { get; set; }
+
         public Task<AutomationRunResult> RunAsync(AutomationDefinition definition, string agent, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref Calls);
             LastAgent = agent;
             LastPermission = definition.Permission;
             LastPrompt = definition.Prompt;
-            return Task.FromResult(new AutomationRunResult(true, 0, false, "ok", TimeSpan.FromSeconds(1), null));
+            OnRun?.Invoke();
+            if (TouchMemory && definition.BotFolder is { } folder)
+            {
+                File.WriteAllText(ScratchFolder.MemoryPath(folder, ScratchFolder.MemoryFileName), "cleaned");
+            }
+
+            return Task.FromResult(Next);
         }
     }
 
@@ -246,11 +256,153 @@ public sealed class DailyMemoryCleanupTests : IDisposable
     }
 
     [Fact]
+    public async Task SuccessfulCleanup_DoesNotRetriggerFromItsOwnMemoryWrite()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+        Assert.Equal(1, runner.Calls);
+
+        var completed = service.DailyMemoryCleanup.Store.Get(folder).LastCompletedAt;
+        Assert.NotNull(completed);
+        File.SetLastWriteTimeUtc(ScratchFolder.MemoryPath(folder, ScratchFolder.MemoryFileName), completed.Value.UtcDateTime);
+        StampTreeExceptMemory(folder, Local(2026, 12, 15, 10, 0));
+
+        now = Local(2026, 12, 16, 23, 1);
+        await service.TickAsync();
+
+        Assert.Equal(1, runner.Calls);
+        Assert.Contains("변경이 없어", service.DailyMemoryCleanup.Store.Get(folder).LastResult);
+    }
+
+    [Fact]
+    public async Task MidnightCrossingSuccess_DoesNotBlockTheNextDaysSlot()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+        runner.OnRun = () => now = Local(2026, 12, 16, 0, 5);
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+        Assert.Equal(1, runner.Calls);
+        Assert.Equal(Local(2026, 12, 15, 23, 0), service.DailyMemoryCleanup.Store.Get(folder).LastSucceededDueAt);
+
+        runner.OnRun = null;
+        StampTree(folder, Local(2026, 12, 16, 10, 0));
+        now = Local(2026, 12, 16, 23, 1);
+        await service.TickAsync();
+
+        Assert.Equal(2, runner.Calls);
+    }
+
+    [Fact]
+    public async Task FailedStart_DoesNotConsumeDailyUsage()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        runner.Next = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "시작하지 못함: grok");
+        runner.TouchMemory = false;
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+
+        Assert.Equal(0, service.Usage.Today().Runs);
+        Assert.Null(service.DailyMemoryCleanup.Store.Get(folder).LastRunAt);
+    }
+
+    [Fact]
+    public void ZipImport_ResetsDailyMemoryCleanupToOff()
+    {
+        var sourceRoot = Path.Combine(_root, "source-scratch");
+        var folder = ScratchFolder.Create(sourceRoot);
+        ScratchFolder.Pin(folder, "비서", dailyMemoryCleanup: true, dailyMemoryCleanupAt: "23:00");
+        var zipPath = Path.Combine(_root, "pad.zip");
+        ScratchArchive.ExportPad(folder, zipPath);
+
+        var targetRoot = Path.Combine(_root, "target-scratch");
+        var imported = ScratchArchive.ImportFromZip(zipPath, targetRoot);
+        var restored = Assert.Single(imported.ImportedFolders);
+        Assert.True(ScratchFolder.IsPinned(restored));
+        Assert.False(ScratchFolder.IsDailyMemoryCleanupEnabled(restored));
+    }
+
+    [Fact]
+    public async Task FailedRun_DoesNotCountAsSuccessfulCleanup()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        runner.Next = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "시작하지 못함: grok");
+        runner.TouchMemory = false;
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+
+        var record = service.DailyMemoryCleanup.Store.Get(folder);
+        Assert.Equal(1, runner.Calls);
+        Assert.Null(record.LastRunAt);
+        Assert.Equal("마지막 정리: 실패", DailyMemoryCleanup.FormatRecordStatus(record, now));
+    }
+
+    [Fact]
+    public async Task TimeChangeAfterSkip_StillRunsLaterTheSameDay()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true, time: "08:00");
+        StampTree(folder, Local(2026, 12, 14, 18, 0));
+
+        now = Local(2026, 12, 15, 8, 1);
+        await service.TickAsync();
+        Assert.Equal(0, runner.Calls);
+
+        ScratchFolder.SetDailyMemoryCleanup(folder, true, "23:00");
+        service.DailyMemoryCleanup.Store.NoteEnabled(folder, Local(2026, 12, 15, 10, 0));
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+
+        Assert.Equal(1, runner.Calls);
+    }
+
+    [Fact]
+    public async Task LongOffline_StillRunsTodaysSlotInsideGrace()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        StampTree(folder, Local(2026, 12, 20, 10, 0));
+
+        now = Local(2026, 12, 20, 23, 1);
+        await service.TickAsync();
+
+        Assert.Equal(1, runner.Calls);
+    }
+
+    [Fact]
     public void LastStatusText_UsesTodayOrNever()
     {
         var now = Local(2026, 12, 15, 23, 5);
         Assert.Equal("마지막 정리: 안 함", DailyMemoryCleanup.FormatLastStatus(null, now));
         Assert.Equal("마지막 정리: 오늘 23:00", DailyMemoryCleanup.FormatLastStatus(Local(2026, 12, 15, 23, 0), now));
+        Assert.Equal("마지막 정리: 실패", DailyMemoryCleanup.FormatRecordStatus(new DailyMemoryCleanupRecord(LastResult: "시작하지 못함: grok"), now));
+    }
+
+    private static void StampTreeExceptMemory(string folder, DateTimeOffset at)
+    {
+        foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+        {
+            if (string.Equals(Path.GetFileName(file), ScratchFolder.MemoryFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            File.SetLastWriteTimeUtc(file, at.UtcDateTime);
+        }
     }
 
     [Fact]

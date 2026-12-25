@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.SessionJournal;
@@ -115,8 +117,13 @@ public static class DailyMemoryCleanup
         return HasSessionActivitySince(projectId, stateFilePath, since);
     }
 
-    public static DateTimeOffset ActivityCutoff(DateTimeOffset now, DateTimeOffset? lastRunAt)
+    public static DateTimeOffset ActivityCutoff(DateTimeOffset now, DateTimeOffset? lastCompletedAt, DateTimeOffset? lastRunAt = null)
     {
+        if (lastCompletedAt is { } completed)
+        {
+            return completed;
+        }
+
         if (lastRunAt is { } last)
         {
             return last;
@@ -124,6 +131,21 @@ public static class DailyMemoryCleanup
 
         var localMidnight = now.ToLocalTime().Date;
         return new DateTimeOffset(localMidnight, TimeZoneInfo.Local.GetUtcOffset(localMidnight));
+    }
+
+    public static string FormatRecordStatus(DailyMemoryCleanupRecord record, DateTimeOffset now)
+    {
+        if (record.LastRunAt is { } succeeded)
+        {
+            return FormatLastStatus(succeeded, now);
+        }
+
+        if (IsFailureResult(record.LastResult))
+        {
+            return "마지막 정리: 실패";
+        }
+
+        return "마지막 정리: 안 함";
     }
 
     public static string FormatLastStatus(DateTimeOffset? lastRunAt, DateTimeOffset now)
@@ -151,6 +173,38 @@ public static class DailyMemoryCleanup
 
     public static string LockKey(string folder) =>
         "daily-memory-cleanup|" + WorkspacePath.Normalize(folder).ToLowerInvariant();
+
+    public static bool IsSupportedAgent(string? agent)
+    {
+        var key = (agent ?? string.Empty).Trim().ToLowerInvariant();
+        return key is "" or "claude" or "claude-code" or "codex" or "openai-codex" or "agy" or "antigravity" or "antigravity-cli";
+    }
+
+    private static bool IsFailureResult(string? result)
+    {
+        if (string.IsNullOrWhiteSpace(result))
+        {
+            return false;
+        }
+
+        return result.Contains("실패", StringComparison.Ordinal)
+               || result.Contains("중단", StringComparison.Ordinal)
+               || result.Contains("시작하지 못함", StringComparison.Ordinal)
+               || result.Contains("시간 초과", StringComparison.Ordinal)
+               || result.Contains("알 수 없음", StringComparison.Ordinal);
+    }
+
+    private static string? _storeFilePath;
+
+    public static string StoreFilePath =>
+        string.IsNullOrWhiteSpace(_storeFilePath)
+            ? Path.Combine(PylonPaths.UserRootDirectory, "daily-memory-cleanup.json")
+            : _storeFilePath;
+
+    public static void UseStoreFile(string? filePath) =>
+        _storeFilePath = string.IsNullOrWhiteSpace(filePath) ? null : Path.GetFullPath(filePath);
+
+    public static DailyMemoryCleanupStore OpenStore() => new(StoreFilePath);
 
     private static bool ShouldIgnore(string folder, string file)
     {
@@ -207,6 +261,8 @@ public sealed record DailyMemoryCleanupRecord(
     DateTimeOffset? EnabledAt = null,
     DateTimeOffset? LastDueAt = null,
     DateTimeOffset? LastRunAt = null,
+    DateTimeOffset? LastCompletedAt = null,
+    DateTimeOffset? LastSucceededDueAt = null,
     string? LastResult = null,
     string? ActiveRunId = null,
     DateTimeOffset? ActiveRunStartedAt = null);
@@ -227,25 +283,28 @@ public sealed class DailyMemoryCleanupStore
 
     public DailyMemoryCleanupRecord Get(string folder)
     {
-        lock (_sync)
+        DailyMemoryCleanupRecord? found = null;
+        WithLock(() =>
         {
-            return Load().TryGetValue(Key(folder), out var record) ? record : new DailyMemoryCleanupRecord();
-        }
+            found = Load().TryGetValue(Key(folder), out var record) ? record : new DailyMemoryCleanupRecord();
+            return true;
+        });
+        return found ?? new DailyMemoryCleanupRecord();
     }
 
     public DailyMemoryCleanupRecord Update(string folder, Func<DailyMemoryCleanupRecord, DailyMemoryCleanupRecord> change)
     {
-        lock (_sync)
+        DailyMemoryCleanupRecord? next = null;
+        WithLock(() =>
         {
-            var records = Load();
+            var records = Load(force: true);
             var key = Key(folder);
-            var next = change(records.TryGetValue(key, out var current) ? current : new DailyMemoryCleanupRecord());
+            next = change(records.TryGetValue(key, out var current) ? current : new DailyMemoryCleanupRecord());
             records[key] = next;
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(FilePath))!);
-            AtomicFileWriter.WriteAllText(FilePath, JsonSerializer.Serialize(records, Json));
-            _loadedWriteTimeUtc = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
-            return next;
-        }
+            Save(records);
+            return true;
+        });
+        return next ?? new DailyMemoryCleanupRecord();
     }
 
     public void NoteEnabled(string folder, DateTimeOffset now) =>
@@ -253,32 +312,34 @@ public sealed class DailyMemoryCleanupStore
 
     public void Remove(string folder)
     {
-        lock (_sync)
+        WithLock(() =>
         {
-            var records = Load();
+            var records = Load(force: true);
             if (!records.Remove(Key(folder)))
             {
-                return;
+                return true;
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(FilePath))!);
-            AtomicFileWriter.WriteAllText(FilePath, JsonSerializer.Serialize(records, Json));
-            _loadedWriteTimeUtc = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
-        }
+            Save(records);
+            return true;
+        });
     }
 
     public IReadOnlyDictionary<string, DailyMemoryCleanupRecord> Snapshot()
     {
-        lock (_sync)
+        Dictionary<string, DailyMemoryCleanupRecord>? copy = null;
+        WithLock(() =>
         {
-            return new Dictionary<string, DailyMemoryCleanupRecord>(Load(), StringComparer.OrdinalIgnoreCase);
-        }
+            copy = new Dictionary<string, DailyMemoryCleanupRecord>(Load(force: true), StringComparer.OrdinalIgnoreCase);
+            return true;
+        });
+        return copy ?? new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
     }
 
-    private Dictionary<string, DailyMemoryCleanupRecord> Load()
+    private Dictionary<string, DailyMemoryCleanupRecord> Load(bool force = false)
     {
         var writeTime = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
-        if (_records is not null && writeTime == _loadedWriteTimeUtc)
+        if (!force && _records is not null && writeTime == _loadedWriteTimeUtc)
         {
             return _records;
         }
@@ -296,6 +357,50 @@ public sealed class DailyMemoryCleanupStore
 
         _loadedWriteTimeUtc = writeTime;
         return _records ??= new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void Save(Dictionary<string, DailyMemoryCleanupRecord> records)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(FilePath))!);
+        AtomicFileWriter.WriteAllText(FilePath, JsonSerializer.Serialize(records, Json));
+        _records = records;
+        _loadedWriteTimeUtc = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
+    }
+
+    private bool WithLock(Func<bool> action)
+    {
+        lock (_sync)
+        {
+            var mutexName = MutexName(FilePath);
+            using var mutex = new Mutex(initiallyOwned: false, mutexName);
+            var acquired = false;
+            try
+            {
+                try
+                {
+                    acquired = mutex.WaitOne(TimeSpan.FromSeconds(3));
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                return acquired && action();
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    try { mutex.ReleaseMutex(); } catch (ApplicationException) { }
+                }
+            }
+        }
+    }
+
+    private static string MutexName(string filePath)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(filePath).ToLowerInvariant())));
+        return @"Local\pylon-daily-memory-" + hash[..16];
     }
 
     private static string Key(string folder) => WorkspacePath.Normalize(folder).ToLowerInvariant();

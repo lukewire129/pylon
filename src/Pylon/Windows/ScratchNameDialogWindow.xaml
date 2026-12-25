@@ -59,6 +59,18 @@
                                    VerticalAlignment="Center"
                                    FontSize="{StaticResource FontSizeBody}" />
                     </DockPanel>
+                    <TextBlock x:Name="TimeErrorTextBlock"
+                               Visibility="Collapsed"
+                               Text="시각은 00:00부터 23:59 사이의 HH:mm 으로 적어 주세요."
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource StatusDangerBrush}"
+                               Margin="0,6,0,0" />
+                    <TextBlock x:Name="AgentWarningTextBlock"
+                               Visibility="Collapsed"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,0" />
                     <TextBlock x:Name="LastCleanupTextBlock"
                                Visibility="Collapsed"
                                FontSize="{StaticResource FontSizeCaption}"
