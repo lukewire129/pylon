@@ -1,0 +1,407 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Pylon.Core.Domain;
+using Pylon.Core.Plugins.SessionJournal;
+using Pylon.Core.Services;
+
+namespace Pylon.Core.Scratch;
+
+/// <summary>User-facing settings and last-run text for a pinned bot's built-in daily memory cleanup.</summary>
+public static class DailyMemoryCleanup
+{
+    public const string DefaultTime = "23:00";
+    public const string DailyFolderName = "daily";
+    public const string BuiltInRunName = "daily-memory-cleanup";
+
+    private static readonly HashSet<string> IgnoredRootFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ScratchFolder.ClaudeInstructionsFileName,
+        ScratchFolder.AgentsInstructionsFileName,
+        ScratchFolder.GeminiInstructionsFileName
+    };
+
+    public static string NormalizeTime(string? raw)
+    {
+        var text = (raw ?? string.Empty).Trim();
+        if (TimeOnly.TryParseExact(text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            || TimeOnly.TryParseExact(text, "H:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out parsed))
+        {
+            return parsed.ToString("HH:mm", CultureInfo.InvariantCulture);
+        }
+
+        return DefaultTime;
+    }
+
+    public static bool TryParseTime(string? raw, out string normalized)
+    {
+        normalized = DefaultTime;
+        var text = (raw ?? string.Empty).Trim();
+        if (TimeOnly.TryParseExact(text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            || TimeOnly.TryParseExact(text, "H:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out parsed))
+        {
+            normalized = parsed.ToString("HH:mm", CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        return false;
+    }
+
+    public static TimeOnly ParseTime(string? raw)
+    {
+        var text = NormalizeTime(raw);
+        return TimeOnly.ParseExact(text, "HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    public static string DailyNotePath(string folder, DateTimeOffset day) =>
+        Path.Combine(folder, DailyFolderName, day.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".md");
+
+    public static string BuildPrompt(DateTimeOffset now)
+    {
+        var date = now.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return $"""
+            오늘({date})의 기억 정리다. 사용자는 보고 있지 않으니 되묻지 말고 아래 두 가지만 한다.
+
+            1. 봇 폴더의 `daily/{date}.md`에 오늘 핵심 작업·결정·트러블슈팅을 5줄 이내로 요약한다. 폴더가 없으면 만든다.
+            2. `.memory/MEMORY.md`를 업데이트한다. 앞으로도 유효한 설계 결정·함정·규칙만 남기고, 이미 끝난 임시 작업과 중복은 지워 100줄 이내로 유지한다.
+
+            `.memory/bot.json`과 이 폴더 밖의 파일은 고치지 않는다. 끝나면 짧게 한 줄로 답한다.
+            """;
+    }
+
+    /// <summary>
+    /// True when MEMORY.md, notes, other work files, or session activity changed after <paramref name="since"/>.
+    /// Pylon-owned harness files, bot.json, and the daily notes written by this cleanup are ignored.
+    /// </summary>
+    public static bool HasActivitySince(
+        string folder,
+        DateTimeOffset since,
+        string? projectId = null,
+        string? stateFilePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+        {
+            return false;
+        }
+
+        var sinceUtc = since.UtcDateTime;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            {
+                if (ShouldIgnore(folder, file))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) > sinceUtc)
+                    {
+                        return true;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A locked file still counts as recent activity rather than a silent skip.
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+
+        return HasSessionActivitySince(projectId, stateFilePath, since);
+    }
+
+    public static DateTimeOffset ActivityCutoff(DateTimeOffset now, DateTimeOffset? lastCompletedAt, DateTimeOffset? lastRunAt = null)
+    {
+        if (lastCompletedAt is { } completed)
+        {
+            return completed;
+        }
+
+        if (lastRunAt is { } last)
+        {
+            return last;
+        }
+
+        var localMidnight = now.ToLocalTime().Date;
+        return new DateTimeOffset(localMidnight, TimeZoneInfo.Local.GetUtcOffset(localMidnight));
+    }
+
+    public static string FormatRecordStatus(DailyMemoryCleanupRecord record, DateTimeOffset now)
+    {
+        if (record.LastRunAt is { } succeeded)
+        {
+            return FormatLastStatus(succeeded, now);
+        }
+
+        if (IsFailureResult(record.LastResult))
+        {
+            return "마지막 정리: 실패";
+        }
+
+        return "마지막 정리: 안 함";
+    }
+
+    public static string FormatLastStatus(DateTimeOffset? lastRunAt, DateTimeOffset now)
+    {
+        if (lastRunAt is not { } at)
+        {
+            return "마지막 정리: 안 함";
+        }
+
+        var local = at.ToLocalTime();
+        var today = now.ToLocalTime().Date;
+        var time = local.ToString("HH:mm", CultureInfo.InvariantCulture);
+        if (local.Date == today)
+        {
+            return $"마지막 정리: 오늘 {time}";
+        }
+
+        if (local.Date == today.AddDays(-1))
+        {
+            return $"마지막 정리: 어제 {time}";
+        }
+
+        return $"마지막 정리: {local.ToString("M/d HH:mm", CultureInfo.InvariantCulture)}";
+    }
+
+    public static string LockKey(string folder) =>
+        "daily-memory-cleanup|" + WorkspacePath.Normalize(folder).ToLowerInvariant();
+
+    public static bool IsSupportedAgent(string? agent)
+    {
+        var key = (agent ?? string.Empty).Trim().ToLowerInvariant();
+        return key is "" or "claude" or "claude-code" or "codex" or "openai-codex" or "agy" or "antigravity" or "antigravity-cli";
+    }
+
+    private static bool IsFailureResult(string? result)
+    {
+        if (string.IsNullOrWhiteSpace(result))
+        {
+            return false;
+        }
+
+        return result.Contains("실패", StringComparison.Ordinal)
+               || result.Contains("중단", StringComparison.Ordinal)
+               || result.Contains("시작하지 못함", StringComparison.Ordinal)
+               || result.Contains("시간 초과", StringComparison.Ordinal)
+               || result.Contains("알 수 없음", StringComparison.Ordinal);
+    }
+
+    private static string? _storeFilePath;
+
+    public static string StoreFilePath =>
+        string.IsNullOrWhiteSpace(_storeFilePath)
+            ? Path.Combine(PylonPaths.UserRootDirectory, "daily-memory-cleanup.json")
+            : _storeFilePath;
+
+    public static void UseStoreFile(string? filePath) =>
+        _storeFilePath = string.IsNullOrWhiteSpace(filePath) ? null : Path.GetFullPath(filePath);
+
+    public static DailyMemoryCleanupStore OpenStore() => new(StoreFilePath);
+
+    private static bool ShouldIgnore(string folder, string file)
+    {
+        var relative = Path.GetRelativePath(folder, file);
+        if (relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            || Path.IsPathRooted(relative))
+        {
+            return true;
+        }
+
+        var parts = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (parts.Length == 1 && IgnoredRootFiles.Contains(parts[0]))
+        {
+            return true;
+        }
+
+        if (parts.Length >= 1 && string.Equals(parts[0], DailyFolderName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return parts.Length == 2
+               && string.Equals(parts[0], ScratchFolder.MemoryDirectoryName, StringComparison.OrdinalIgnoreCase)
+               && string.Equals(parts[1], ScratchFolder.BotFileName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasSessionActivitySince(string? projectId, string? stateFilePath, DateTimeOffset since)
+    {
+        if (string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(stateFilePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!SessionJournalStore.TryCopyRecords(stateFilePath, out var records))
+            {
+                return false;
+            }
+
+            return records.Any(record =>
+                string.Equals(record.ProjectId, projectId, StringComparison.OrdinalIgnoreCase)
+                && record.At > since);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>Last-run bookkeeping kept next to automations.json so an edit-permission agent cannot rewrite it.</summary>
+public sealed record DailyMemoryCleanupRecord(
+    DateTimeOffset? EnabledAt = null,
+    DateTimeOffset? LastDueAt = null,
+    DateTimeOffset? LastRunAt = null,
+    DateTimeOffset? LastCompletedAt = null,
+    DateTimeOffset? LastSucceededDueAt = null,
+    string? LastResult = null,
+    string? ActiveRunId = null,
+    DateTimeOffset? ActiveRunStartedAt = null);
+
+public sealed class DailyMemoryCleanupStore
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private readonly object _sync = new();
+    private Dictionary<string, DailyMemoryCleanupRecord>? _records;
+    private DateTime _loadedWriteTimeUtc;
+
+    public DailyMemoryCleanupStore(string filePath)
+    {
+        FilePath = filePath;
+    }
+
+    public string FilePath { get; }
+
+    public DailyMemoryCleanupRecord Get(string folder)
+    {
+        DailyMemoryCleanupRecord? found = null;
+        WithLock(() =>
+        {
+            found = Load().TryGetValue(Key(folder), out var record) ? record : new DailyMemoryCleanupRecord();
+            return true;
+        });
+        return found ?? new DailyMemoryCleanupRecord();
+    }
+
+    public DailyMemoryCleanupRecord Update(string folder, Func<DailyMemoryCleanupRecord, DailyMemoryCleanupRecord> change)
+    {
+        DailyMemoryCleanupRecord? next = null;
+        WithLock(() =>
+        {
+            var records = Load(force: true);
+            var key = Key(folder);
+            next = change(records.TryGetValue(key, out var current) ? current : new DailyMemoryCleanupRecord());
+            records[key] = next;
+            Save(records);
+            return true;
+        });
+        return next ?? new DailyMemoryCleanupRecord();
+    }
+
+    public void NoteEnabled(string folder, DateTimeOffset now) =>
+        Update(folder, r => r with { EnabledAt = now });
+
+    public void Remove(string folder)
+    {
+        WithLock(() =>
+        {
+            var records = Load(force: true);
+            if (!records.Remove(Key(folder)))
+            {
+                return true;
+            }
+
+            Save(records);
+            return true;
+        });
+    }
+
+    public IReadOnlyDictionary<string, DailyMemoryCleanupRecord> Snapshot()
+    {
+        Dictionary<string, DailyMemoryCleanupRecord>? copy = null;
+        WithLock(() =>
+        {
+            copy = new Dictionary<string, DailyMemoryCleanupRecord>(Load(force: true), StringComparer.OrdinalIgnoreCase);
+            return true;
+        });
+        return copy ?? new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private Dictionary<string, DailyMemoryCleanupRecord> Load(bool force = false)
+    {
+        var writeTime = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
+        if (!force && _records is not null && writeTime == _loadedWriteTimeUtc)
+        {
+            return _records;
+        }
+
+        try
+        {
+            _records = File.Exists(FilePath)
+                ? JsonSerializer.Deserialize<Dictionary<string, DailyMemoryCleanupRecord>>(File.ReadAllText(FilePath), Json)
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _records = null;
+        }
+
+        _loadedWriteTimeUtc = writeTime;
+        return _records ??= new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void Save(Dictionary<string, DailyMemoryCleanupRecord> records)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(FilePath))!);
+        AtomicFileWriter.WriteAllText(FilePath, JsonSerializer.Serialize(records, Json));
+        _records = records;
+        _loadedWriteTimeUtc = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
+    }
+
+    private bool WithLock(Func<bool> action)
+    {
+        lock (_sync)
+        {
+            var mutexName = MutexName(FilePath);
+            using var mutex = new Mutex(initiallyOwned: false, mutexName);
+            var acquired = false;
+            try
+            {
+                try
+                {
+                    acquired = mutex.WaitOne(TimeSpan.FromSeconds(3));
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                return acquired && action();
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    try { mutex.ReleaseMutex(); } catch (ApplicationException) { }
+                }
+            }
+        }
+    }
+
+    private static string MutexName(string filePath)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(filePath).ToLowerInvariant())));
+        return @"Local\pylon-daily-memory-" + hash[..16];
+    }
+
+    private static string Key(string folder) => WorkspacePath.Normalize(folder).ToLowerInvariant();
+}

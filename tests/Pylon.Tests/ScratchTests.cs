@@ -830,21 +830,21 @@ public sealed class ScratchTests : IDisposable
         Assert.True(pinnedTemp.Pinned);
         Assert.Equal("메모봇", ScratchManager.Resolve(ScratchRoot, "메모봇").Match!.Name);
 
-        var unpinned = ScratchManager.Unpin(ScratchRoot, tempPad.Path);
+        var unpinned = ScratchManager.Unpin(ScratchRoot, tempPad.Path, dailyCleanupStorePath: Path.Combine(_root, "daily-memory-cleanup.json"));
         Assert.False(unpinned.Pinned);
 
         // Removing pinned bot without --force is refused.
-        var (refused, refuseErr) = ScratchManager.Remove(ScratchRoot, bot.Path, force: false);
+        var (refused, refuseErr) = ScratchManager.Remove(ScratchRoot, bot.Path, force: false, dailyCleanupStorePath: Path.Combine(_root, "daily-memory-cleanup.json"));
         Assert.False(refused);
         Assert.NotNull(refuseErr);
         Assert.True(Directory.Exists(bot.Path));
 
         // Removing pinned bot with --force succeeds, and removing unpinned pad succeeds without --force.
-        var (removedTemp, tempErr) = ScratchManager.Remove(ScratchRoot, tempPad.Path, force: false);
+        var (removedTemp, tempErr) = ScratchManager.Remove(ScratchRoot, tempPad.Path, force: false, dailyCleanupStorePath: Path.Combine(_root, "daily-memory-cleanup.json"));
         Assert.True(removedTemp, tempErr);
         Assert.False(Directory.Exists(tempPad.Path));
 
-        var (removedBot, botErr) = ScratchManager.Remove(ScratchRoot, bot.Path, force: true);
+        var (removedBot, botErr) = ScratchManager.Remove(ScratchRoot, bot.Path, force: true, dailyCleanupStorePath: Path.Combine(_root, "daily-memory-cleanup.json"));
         Assert.True(removedBot, botErr);
         Assert.False(Directory.Exists(bot.Path));
         Assert.Empty(ScratchManager.List(ScratchRoot));
@@ -868,7 +868,7 @@ public sealed class ScratchTests : IDisposable
 
         // Folder outside ScratchRoot is refused even if it has .memory/bot.json.
         var outside = ScratchFolder.Create(Path.Combine(_root, "other-root"), now: t0);
-        var (removed, err) = ScratchManager.Remove(ScratchRoot, outside, force: true);
+        var (removed, err) = ScratchManager.Remove(ScratchRoot, outside, force: true, dailyCleanupStorePath: Path.Combine(_root, "daily-memory-cleanup.json"));
         Assert.False(removed);
         Assert.NotNull(err);
         Assert.True(Directory.Exists(outside));

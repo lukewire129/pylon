@@ -5,7 +5,13 @@ using Pylon.Core.Services;
 namespace Pylon.Core.Scratch;
 
 /// <summary>Contents of .memory/bot.json. The folder is the source of truth: a restored folder is a bot again.</summary>
-public sealed record ScratchBotInfo(string? Name, bool Pinned, string Agent, DateTimeOffset CreatedAt);
+public sealed record ScratchBotInfo(
+    string? Name,
+    bool Pinned,
+    string Agent,
+    DateTimeOffset CreatedAt,
+    bool DailyMemoryCleanup = false,
+    string? DailyMemoryCleanupAt = null);
 
 /// <summary>The scratch-pad folder format: creating, recognizing and scanning folders, and the files Pylon writes into them.</summary>
 public static class ScratchFolder
@@ -91,10 +97,18 @@ public static class ScratchFolder
     public static void WriteInfo(string folder, ScratchBotInfo info)
         => File.WriteAllText(MemoryPath(folder, BotFileName), JsonSerializer.Serialize(info, JsonOptions));
 
-    public static void Pin(string folder, string name)
+    public static void Pin(string folder, string name, bool dailyMemoryCleanup = false, string? dailyMemoryCleanupAt = null)
     {
         var info = ReadInfo(folder) ?? new ScratchBotInfo(null, false, "claude", DateTimeOffset.Now);
-        WriteInfo(folder, info with { Name = name.Trim(), Pinned = true });
+        WriteInfo(folder, info with
+        {
+            Name = name.Trim(),
+            Pinned = true,
+            DailyMemoryCleanup = dailyMemoryCleanup,
+            DailyMemoryCleanupAt = dailyMemoryCleanup
+                ? DailyMemoryCleanup.NormalizeTime(dailyMemoryCleanupAt)
+                : info.DailyMemoryCleanupAt
+        });
     }
 
     /// <summary>Updates the display name of an already-pinned scratch pad in .memory/bot.json.</summary>
@@ -124,7 +138,13 @@ public static class ScratchFolder
     {
         if (ReadInfo(folder) is { } info)
         {
-            WriteInfo(folder, info with { Name = null, Pinned = false });
+            WriteInfo(folder, info with
+            {
+                Name = null,
+                Pinned = false,
+                DailyMemoryCleanup = false,
+                DailyMemoryCleanupAt = null
+            });
         }
     }
 
@@ -150,6 +170,28 @@ public static class ScratchFolder
         WriteInfo(folder, info with { Agent = trimmed });
         return true;
     }
+
+    /// <summary>Turns daily memory cleanup on or off for an already-pinned bot. Unpinned pads are ignored.</summary>
+    public static bool SetDailyMemoryCleanup(string folder, bool enabled, string? at = null)
+    {
+        if (ReadInfo(folder) is not { Pinned: true } info)
+        {
+            return false;
+        }
+
+        var time = enabled ? DailyMemoryCleanup.NormalizeTime(at ?? info.DailyMemoryCleanupAt) : info.DailyMemoryCleanupAt;
+        if (info.DailyMemoryCleanup == enabled
+            && string.Equals(info.DailyMemoryCleanupAt, time, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        WriteInfo(folder, info with { DailyMemoryCleanup = enabled, DailyMemoryCleanupAt = time });
+        return true;
+    }
+
+    public static bool IsDailyMemoryCleanupEnabled(string folder) =>
+        ReadInfo(folder) is { Pinned: true, DailyMemoryCleanup: true };
 
     public static bool IsPinned(string folder) => ReadInfo(folder)?.Pinned == true;
 

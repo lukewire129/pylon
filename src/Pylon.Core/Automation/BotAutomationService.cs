@@ -158,6 +158,7 @@ public sealed class BotAutomationService
     private readonly AutomationUsageLedger _usage;
     private readonly AutomationRunLock _locks;
     private readonly BackgroundCoreSettingsStore _settings;
+    private readonly DailyMemoryCleanupScheduler _dailyMemoryCleanup;
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
     private readonly HashSet<string> _running = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> _lastDeferredState = new(StringComparer.Ordinal);
@@ -174,7 +175,9 @@ public sealed class BotAutomationService
         AutomationUsageLedger? usage = null,
         AutomationRunLock? locks = null,
         BackgroundCoreSettingsStore? settings = null,
-        string? automationsRoot = null)
+        string? automationsRoot = null,
+        DailyMemoryCleanupStore? dailyMemoryCleanupStore = null,
+        string? stateFilePath = null)
     {
         _state = state;
         _store = store ?? new AutomationStore();
@@ -188,6 +191,16 @@ public sealed class BotAutomationService
         _usage = usage ?? new AutomationUsageLedger(AutomationSidecarPaths.Usage(_store.FilePath), _now);
         _locks = locks ?? new AutomationRunLock(AutomationSidecarPaths.Locks(_store.FilePath));
         _settings = settings ?? new BackgroundCoreSettingsStore(AutomationSidecarPaths.Settings(_store.FilePath));
+        _dailyMemoryCleanup = new DailyMemoryCleanupScheduler(
+            _state,
+            _runner,
+            _now,
+            dailyMemoryCleanupStore ?? new DailyMemoryCleanupStore(AutomationSidecarPaths.DailyMemoryCleanup(_store.FilePath)),
+            _usage,
+            _locks,
+            _settings,
+            _oneAtATime,
+            stateFilePath);
     }
 
     public string AutomationsRoot { get; }
@@ -196,6 +209,7 @@ public sealed class BotAutomationService
     public AutomationApprovalQueue Approvals => _approvals;
     public AutomationUsageLedger Usage => _usage;
     public BackgroundCoreSettingsStore Settings => _settings;
+    public DailyMemoryCleanupScheduler DailyMemoryCleanup => _dailyMemoryCleanup;
     public AutomationRuntimeSnapshot ReadRuntime() => _runtime.Read();
     public IReadOnlyList<AutomationApprovalRequest> PendingApprovals() => _approvals.List();
 
@@ -893,6 +907,7 @@ public sealed class BotAutomationService
             _locks.Release(definition.Key);
         }
 
+        _dailyMemoryCleanup.RecoverInterruptedRuns();
         PublishRuntime();
         Changed?.Invoke();
     }
@@ -993,6 +1008,8 @@ public sealed class BotAutomationService
                     await RunAsync(definition, cancellationToken, due).ConfigureAwait(false);
                 }
             }
+
+            await _dailyMemoryCleanup.TickAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -1023,7 +1040,9 @@ public sealed class BotAutomationService
             }
         }
 
-        return _approvals.List().Count > 0 || _runtime.Read().RunningCount > 0;
+        return _approvals.List().Count > 0
+               || _runtime.Read().RunningCount > 0
+               || _dailyMemoryCleanup.HasEnabled();
     }
 
     /// <summary>

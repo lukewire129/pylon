@@ -413,7 +413,8 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     }
 
     public event EventHandler? ScratchCreateRequested;
-    public event EventHandler<(ProjectModel Project, string? Name)>? ScratchPinChangeRequested;
+    public event EventHandler<(ProjectModel Project, string? Name, bool DailyMemoryCleanup, string? DailyMemoryCleanupAt)>? ScratchPinChangeRequested;
+    public event EventHandler<(ProjectModel Project, bool Enabled, string At)>? ScratchDailyMemoryCleanupRequested;
     public event EventHandler<(ProjectModel Project, string Name)>? ScratchRenameRequested;
     public event EventHandler<ProjectModel>? ScratchDeleteRequested;
     public event EventHandler<string>? ScratchImportZipRequested;
@@ -442,8 +443,16 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
     private void ToggleAgentActivityExpanded() => IsAgentActivityExpanded = !IsAgentActivityExpanded;
 
     /// <summary>"고정하고 이름 붙이기" (name given) or "고정 해제" (name null) from a scratch item's context menu.</summary>
-    public void RequestScratchPinChange(ProjectModel project, string? name)
-        => ScratchPinChangeRequested?.Invoke(this, (project, name));
+    public void RequestScratchPinChange(
+        ProjectModel project,
+        string? name,
+        bool dailyMemoryCleanup = false,
+        string? dailyMemoryCleanupAt = null)
+        => ScratchPinChangeRequested?.Invoke(this, (project, name, dailyMemoryCleanup, dailyMemoryCleanupAt));
+
+    /// <summary>Turns daily memory cleanup on or off for an already-pinned scratch pad.</summary>
+    public void RequestScratchDailyMemoryCleanup(ProjectModel project, bool enabled, string at)
+        => ScratchDailyMemoryCleanupRequested?.Invoke(this, (project, enabled, at));
 
     /// <summary>"이름 변경…" from a pinned scratch item's context menu.</summary>
     public void RequestScratchRename(ProjectModel project, string name)

@@ -1402,6 +1402,12 @@
                             </Button>
                         </StackPanel>
                     </DockPanel>
+                    <TextBlock Visibility="{Binding ShowDailyMemoryCleanupStatus, Converter={StaticResource BoolToVisibility}}"
+                               Text="{Binding DailyMemoryCleanupStatusText}"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="4,4,4,0"
+                               AutomationProperties.AutomationId="DailyMemoryCleanupStatusText" />
                     <TextBlock Visibility="{Binding ErrorMessage, Converter={StaticResource StringToVisibility}}"
                                Text="{Binding ErrorMessage}"
                                FontSize="{StaticResource FontSizeCaption}"

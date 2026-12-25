@@ -224,6 +224,7 @@ public static class ScratchArchive
             try
             {
                 CopyDirectory(normalizedPad, destination);
+                DisableImportedDailyCleanup(destination);
                 ScratchFolder.WriteHarness(destination);
                 imported.Add(destination);
             }
@@ -431,6 +432,16 @@ public static class ScratchArchive
 
             entry.ExtractToFile(destinationPath, overwrite: true);
         }
+    }
+
+    private static void DisableImportedDailyCleanup(string folder)
+    {
+        if (ScratchFolder.ReadInfo(folder) is not { DailyMemoryCleanup: true } info)
+        {
+            return;
+        }
+
+        ScratchFolder.WriteInfo(folder, info with { DailyMemoryCleanup = false });
     }
 
     private static void CopyDirectory(string sourceDir, string destinationDir)

@@ -157,9 +157,19 @@ public static class ScratchManager
     public static ScratchPadSummary Unpin(
         string scratchRoot,
         string folder,
-        IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null)
+        IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null,
+        string? dailyCleanupStorePath = null)
     {
         ScratchFolder.Unpin(folder);
+        try
+        {
+            new DailyMemoryCleanupStore(dailyCleanupStorePath ?? DailyMemoryCleanup.StoreFilePath).Remove(folder);
+        }
+        catch
+        {
+            // Sidecar cleanup is best-effort; the scheduler also drops unpinned folders.
+        }
+
         RefreshHarnesses(scratchRoot, workspaces);
         return Describe(folder);
     }
@@ -172,7 +182,8 @@ public static class ScratchManager
         string scratchRoot,
         string folder,
         bool force = false,
-        IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null)
+        IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null,
+        string? dailyCleanupStorePath = null)
     {
         if (!ScratchFolder.IsScratch(folder))
         {
@@ -209,6 +220,15 @@ public static class ScratchManager
             {
                 Thread.Sleep(250);
             }
+        }
+
+        try
+        {
+            new DailyMemoryCleanupStore(dailyCleanupStorePath ?? DailyMemoryCleanup.StoreFilePath).Remove(folder);
+        }
+        catch
+        {
+            // Sidecar cleanup is best-effort after the folder is gone.
         }
 
         RefreshHarnesses(scratchRoot, workspaces);

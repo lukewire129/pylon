@@ -8,6 +8,7 @@ using System.Windows.Media;
 using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
+using Pylon.Core.Services;
 using Pylon.Windows;
 using Pylon.Core.ViewModels.Features.Sidebar;
 
@@ -315,6 +316,24 @@ public partial class LeftSidebarView : UserControl
             };
             menu.Items.Add(renameItem);
 
+            var cleanupItem = new MenuItem { Header = "매일 기억 정리…" };
+            cleanupItem.Click += (_, _) =>
+            {
+                var info = ScratchFolder.ReadInfo(project.RootPath);
+                var last = DailyMemoryCleanup.FormatRecordStatus(DailyMemoryCleanup.OpenStore().Get(project.RootPath), DateTimeOffset.Now);
+                var edited = ScratchNameDialogWindow.AskDailyCleanup(
+                    Window.GetWindow(this),
+                    info?.DailyMemoryCleanup == true,
+                    info?.DailyMemoryCleanupAt ?? DailyMemoryCleanup.DefaultTime,
+                    last,
+                    info?.Agent);
+                if (edited is not null)
+                {
+                    sidebar.RequestScratchDailyMemoryCleanup(project, edited.Enabled, edited.At);
+                }
+            };
+            menu.Items.Add(cleanupItem);
+
             var unpinItem = new MenuItem { Header = "고정 해제" };
             unpinItem.Click += (_, _) => sidebar.RequestScratchPinChange(project, null);
             menu.Items.Add(unpinItem);
@@ -324,10 +343,13 @@ public partial class LeftSidebarView : UserControl
             var pinItem = new MenuItem { Header = "고정하고 이름 붙이기" };
             pinItem.Click += (_, _) =>
             {
-                var name = ScratchNameDialogWindow.Ask(Window.GetWindow(this), project.Name);
-                if (!string.IsNullOrWhiteSpace(name))
+                var pin = ScratchNameDialogWindow.Ask(
+                    Window.GetWindow(this),
+                    project.Name,
+                    ScratchFolder.ReadInfo(project.RootPath)?.Agent);
+                if (pin is not null && !string.IsNullOrWhiteSpace(pin.Name))
                 {
-                    sidebar.RequestScratchPinChange(project, name);
+                    sidebar.RequestScratchPinChange(project, pin.Name, pin.DailyMemoryCleanup, pin.DailyMemoryCleanupAt);
                 }
             };
             menu.Items.Add(pinItem);

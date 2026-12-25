@@ -9,6 +9,7 @@ C:\Users\<사용자>\.pylon\
 ├── automation-approvals.json        # 사용자 승인을 기다리는 자동화
 ├── automation-usage.json            # 하루 실행·토큰 사용량
 ├── background.json                  # 로그인 자동 시작(기본 꺼짐)과 사용 상한
+├── daily-memory-cleanup.json        # 고정 비서봇 매일 기억 정리의 마지막 실행 기록
 ├── plugin-cards.json                # 플러그인 카드 자리 (창 / 고정 패널)
 ├── bots\                            # 봇 하네스 문서
 ├── hooks\pylon-hook.ps1             # 에이전트 훅 릴레이 스크립트

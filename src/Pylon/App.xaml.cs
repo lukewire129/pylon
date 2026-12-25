@@ -476,9 +476,14 @@ public partial class App : Application
             pluginService: sp.GetRequiredService<IPluginService>()));
         services.AddSingleton<PluginSidebarViewModel>();
         services.AddSingleton<NotificationQueueViewModel>();
-        services.AddSingleton(sp => new BotAutomationService(
-            sp.GetRequiredService<IWorkspaceStateService>(),
-            new AutomationStore(pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "automations.json"))));
+        services.AddSingleton(sp =>
+        {
+            var automations = new BotAutomationService(
+                sp.GetRequiredService<IWorkspaceStateService>(),
+                new AutomationStore(pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "automations.json")));
+            Pylon.Core.Scratch.DailyMemoryCleanup.UseStoreFile(automations.DailyMemoryCleanup.Store.FilePath);
+            return automations;
+        });
         services.AddSingleton<IAgentStartService>(sp => new AgentStartService(
             sp.GetRequiredService<IWorkspaceStateService>(),
             sp.GetRequiredService<IGitService>(),
@@ -625,13 +630,14 @@ public partial class App : Application
         }
     }
 
-    private static (long Store, long Runtime, long Approvals) ReadAutomationFileStamp(BotAutomationService automations)
+    private static (long Store, long Runtime, long Approvals, long DailyCleanup) ReadAutomationFileStamp(BotAutomationService automations)
     {
         static long WriteTicks(string path) => System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path).Ticks : 0L;
         return (
             WriteTicks(automations.Store.FilePath),
             WriteTicks(automations.Runtime.FilePath),
-            WriteTicks(automations.Approvals.FilePath));
+            WriteTicks(automations.Approvals.FilePath),
+            WriteTicks(automations.DailyMemoryCleanup.Store.FilePath));
     }
 
     private static string? ParseCliOption(string[] args, string optionName)

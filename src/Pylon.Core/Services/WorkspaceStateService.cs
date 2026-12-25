@@ -177,6 +177,8 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
     public AppUiState? InitialUiState { get; }
     public bool HasLoadedPersistedState { get; }
+    internal string? AppStateFilePath => _appStateStore?.StateFilePath;
+    internal AppUiState CurrentUiState => _lastUiState;
 
     public WorkspaceStateService(
         IGitService gitService,
@@ -2198,6 +2200,10 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _projects.AddRange(loaded.Projects ?? []);
             _projectGroups.Clear();
             _projectGroups.AddRange(loaded.ProjectGroups ?? []);
+            if (loaded.Ui is not null)
+            {
+                _lastUiState = loaded.Ui;
+            }
         }
     }
 
