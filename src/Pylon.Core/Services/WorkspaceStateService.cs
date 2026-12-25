@@ -177,6 +177,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
 
     public AppUiState? InitialUiState { get; }
     public bool HasLoadedPersistedState { get; }
+    internal string? AppStateFilePath => _appStateStore?.StateFilePath;
 
     public WorkspaceStateService(
         IGitService gitService,

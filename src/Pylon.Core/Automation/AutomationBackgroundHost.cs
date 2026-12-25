@@ -160,7 +160,7 @@ public sealed class AutomationBackgroundHost : IDisposable
 
         _state = new WorkspaceStateService(new GitService(), seedData: null, appStateStore: _stateStore);
         var store = new AutomationStore(StoreFilePath);
-        _service = new BotAutomationService(_state, store, _runner, _now);
+        _service = new BotAutomationService(_state, store, _runner, _now, stateFilePath: _stateFilePath);
         if (Terminal is not null)
         {
             _service.Terminal = Terminal;

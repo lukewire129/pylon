@@ -63,7 +63,8 @@ public sealed partial class MainShellViewModel
         _scratchRootPath = _workspaceState.InitialUiState?.ScratchRootPath;
         _defaultAgent = NormalizeDefaultAgent(_workspaceState.InitialUiState?.DefaultAgent);
         Sidebar.ScratchCreateRequested += (_, _) => _ = StartNewScratchAsync();
-        Sidebar.ScratchPinChangeRequested += (_, args) => ChangeScratchPin(args.Project, args.Name);
+        Sidebar.ScratchPinChangeRequested += (_, args) => ChangeScratchPin(args.Project, args.Name, args.DailyMemoryCleanup, args.DailyMemoryCleanupAt);
+        Sidebar.ScratchDailyMemoryCleanupRequested += (_, args) => ChangeScratchDailyMemoryCleanup(args.Project, args.Enabled, args.At);
         Sidebar.ScratchRenameRequested += (_, args) => RenameScratchPad(args.Project, args.Name);
         Sidebar.ScratchDeleteRequested += (_, project) => _ = DeleteScratchPadAsync(project);
         Sidebar.ScratchImportZipRequested += (_, zipPath) => _ = ImportScratchFromZipAsync(zipPath);
@@ -392,17 +393,22 @@ public sealed partial class MainShellViewModel
         }
     }
 
-    private void ChangeScratchPin(ProjectModel project, string? name)
+    private void ChangeScratchPin(ProjectModel project, string? name, bool dailyMemoryCleanup = false, string? dailyMemoryCleanupAt = null)
     {
         try
         {
             if (string.IsNullOrWhiteSpace(name))
             {
                 ScratchFolder.Unpin(project.RootPath);
+                DailyMemoryCleanupStoreForUi().Remove(project.RootPath);
             }
             else
             {
-                ScratchFolder.Pin(project.RootPath, name);
+                ScratchFolder.Pin(project.RootPath, name, dailyMemoryCleanup, dailyMemoryCleanupAt);
+                if (dailyMemoryCleanup)
+                {
+                    DailyMemoryCleanupStoreForUi().NoteEnabled(project.RootPath, DateTimeOffset.Now);
+                }
             }
 
             var updated = _workspaceState.RenameProject(project.Id, ScratchFolder.DisplayName(project.RootPath));
@@ -420,6 +426,35 @@ public sealed partial class MainShellViewModel
             StatusMessage = $"낙서 고정을 바꾸지 못했습니다: {ex.Message}";
         }
     }
+
+    private void ChangeScratchDailyMemoryCleanup(ProjectModel project, bool enabled, string at)
+    {
+        try
+        {
+            if (!ScratchFolder.IsPinned(project.RootPath))
+            {
+                StatusMessage = $"고정된 비서봇만 매일 기억 정리를 설정할 수 있습니다: {project.Name}";
+                return;
+            }
+
+            ScratchFolder.SetDailyMemoryCleanup(project.RootPath, enabled, at);
+            if (enabled)
+            {
+                DailyMemoryCleanupStoreForUi().NoteEnabled(project.RootPath, DateTimeOffset.Now);
+            }
+
+            StatusMessage = enabled
+                ? $"매일 기억 정리: {ScratchFolder.DisplayName(project.RootPath)} · {DailyMemoryCleanup.NormalizeTime(at)}"
+                : $"매일 기억 정리 꺼짐: {ScratchFolder.DisplayName(project.RootPath)}";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"매일 기억 정리를 바꾸지 못했습니다: {ex.Message}";
+        }
+    }
+
+    private static DailyMemoryCleanupStore DailyMemoryCleanupStoreForUi() =>
+        new(Path.Combine(PylonPaths.UserRootDirectory, "daily-memory-cleanup.json"));
 
     /// <summary>Renames an already-pinned scratch pad, preserving its pinned state and automations.</summary>
     public bool RenameScratchPad(ProjectModel project, string name)

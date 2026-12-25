@@ -12,7 +12,7 @@
         Foreground="{DynamicResource TextPrimaryBrush}"
         PreviewKeyDown="OnPreviewKeyDown">
     <Grid>
-        <Border Width="400"
+        <Border Width="420"
                 Background="{DynamicResource AppSurfaceBrush}"
                 BorderBrush="{DynamicResource AppBorderStrongBrush}"
                 BorderThickness="1"
@@ -27,14 +27,47 @@
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimaryBrush}"
                            Margin="0,0,0,16" />
-                <TextBlock Text="이름" Style="{StaticResource FormLabelTextStyle}" />
+                <TextBlock x:Name="NameLabelTextBlock"
+                           Text="이름"
+                           Style="{StaticResource FormLabelTextStyle}" />
                 <TextBox x:Name="NameTextBox"
                          Margin="0,0,0,8"
                          TextChanged="OnNameTextChanged"
                          AutomationProperties.Name="낙서 이름" />
+                <StackPanel x:Name="DailyCleanupPanel"
+                            Visibility="Collapsed"
+                            Margin="0,8,0,0">
+                    <CheckBox x:Name="DailyCleanupCheckBox"
+                              Content="매일 기억 정리"
+                              Checked="OnDailyCleanupChanged"
+                              Unchecked="OnDailyCleanupChanged"
+                              AutomationProperties.Name="매일 기억 정리" />
+                    <TextBlock Text="켜면 정해진 시각에 오늘 작업을 짧게 남기고 MEMORY.md를 정리합니다. 기본은 꺼짐입니다."
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,4,0,8" />
+                    <DockPanel>
+                        <TextBox x:Name="DailyCleanupTimeTextBox"
+                                 DockPanel.Dock="Right"
+                                 Width="80"
+                                 Text="23:00"
+                                 IsEnabled="False"
+                                 TextChanged="OnDailyCleanupTimeChanged"
+                                 AutomationProperties.Name="매일 기억 정리 시각" />
+                        <TextBlock Text="실행 시각 (HH:mm)"
+                                   VerticalAlignment="Center"
+                                   FontSize="{StaticResource FontSizeBody}" />
+                    </DockPanel>
+                    <TextBlock x:Name="LastCleanupTextBlock"
+                               Visibility="Collapsed"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,8,0,0" />
+                </StackPanel>
                 <StackPanel Orientation="Horizontal"
                             HorizontalAlignment="Right"
-                            Margin="0,8,0,0">
+                            Margin="0,16,0,0">
                     <ui:Button Content="취소"
                                Appearance="Secondary"
                                Click="OnCancelClick"

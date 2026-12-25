@@ -160,6 +160,15 @@ public static class ScratchManager
         IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null)
     {
         ScratchFolder.Unpin(folder);
+        try
+        {
+            new DailyMemoryCleanupStore(Path.Combine(PylonPaths.UserRootDirectory, "daily-memory-cleanup.json")).Remove(folder);
+        }
+        catch
+        {
+            // Sidecar cleanup is best-effort; the scheduler also drops unpinned folders.
+        }
+
         RefreshHarnesses(scratchRoot, workspaces);
         return Describe(folder);
     }

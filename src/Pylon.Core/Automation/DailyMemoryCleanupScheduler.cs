@@ -1,0 +1,343 @@
+using Pylon.Core.Domain;
+using Pylon.Core.Scratch;
+using Pylon.Core.Services;
+
+namespace Pylon.Core.Automation;
+
+/// <summary>
+/// Built-in daily memory cleanup for pinned scratch pads. It is not a user automation: nothing is written
+/// under ~/.pylon/automations and <see cref="BotAutomationService.ListAll"/> never returns it.
+/// Missed slots always skip; a deterministic activity check runs before the agent is woken.
+/// </summary>
+public sealed class DailyMemoryCleanupScheduler
+{
+    internal static readonly TimeSpan MissedGrace = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(10);
+
+    private readonly IWorkspaceStateService _state;
+    private readonly IAutomationRunner _runner;
+    private readonly Func<DateTimeOffset> _now;
+    private readonly DailyMemoryCleanupStore _store;
+    private readonly AutomationUsageLedger _usage;
+    private readonly AutomationRunLock _locks;
+    private readonly BackgroundCoreSettingsStore _settings;
+    private readonly SemaphoreSlim _oneAtATime;
+    private readonly string? _stateFilePath;
+
+    public DailyMemoryCleanupScheduler(
+        IWorkspaceStateService state,
+        IAutomationRunner runner,
+        Func<DateTimeOffset> now,
+        DailyMemoryCleanupStore store,
+        AutomationUsageLedger usage,
+        AutomationRunLock locks,
+        BackgroundCoreSettingsStore settings,
+        SemaphoreSlim oneAtATime,
+        string? stateFilePath = null)
+    {
+        _state = state;
+        _runner = runner;
+        _now = now;
+        _store = store;
+        _usage = usage;
+        _locks = locks;
+        _settings = settings;
+        _oneAtATime = oneAtATime;
+        _stateFilePath = stateFilePath ?? TryStateFilePath(state);
+    }
+
+    public DailyMemoryCleanupStore Store => _store;
+
+    public bool HasEnabled()
+    {
+        foreach (var bot in ListPinnedBots())
+        {
+            if (ScratchFolder.IsDailyMemoryCleanupEnabled(bot.Folder))
+            {
+                return true;
+            }
+        }
+
+        return _store.Snapshot().Values.Any(record => record.ActiveRunId is not null);
+    }
+
+    public void RecoverInterruptedRuns()
+    {
+        var now = _now();
+        foreach (var (folder, record) in _store.Snapshot())
+        {
+            var lockKey = DailyMemoryCleanup.LockKey(folder);
+            if (record.ActiveRunId is null && !_locks.IsHeld(lockKey))
+            {
+                continue;
+            }
+
+            _store.Update(folder, r => r with
+            {
+                LastRunAt = r.ActiveRunStartedAt ?? now,
+                LastResult = "실행이 중단됨 (완료를 확인하지 못함)",
+                ActiveRunId = null,
+                ActiveRunStartedAt = null
+            });
+            _locks.Release(lockKey);
+        }
+    }
+
+    public void Forget(string folder) => _store.Remove(folder);
+
+    public async Task TickAsync(CancellationToken cancellationToken = default)
+    {
+        var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var bot in ListPinnedBots())
+        {
+            live.Add(WorkspacePath.Normalize(bot.Folder));
+            cancellationToken.ThrowIfCancellationRequested();
+            await TickBotAsync(bot, cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var folder in _store.Snapshot().Keys)
+        {
+            if (!live.Contains(folder) || !ScratchFolder.IsPinned(folder) || !Directory.Exists(folder))
+            {
+                _store.Remove(folder);
+            }
+        }
+    }
+
+    private async Task TickBotAsync(PinnedBot bot, CancellationToken cancellationToken)
+    {
+        var info = ScratchFolder.ReadInfo(bot.Folder);
+        if (info is not { Pinned: true, DailyMemoryCleanup: true })
+        {
+            return;
+        }
+
+        var record = _store.Get(bot.Folder);
+        if (record.EnabledAt is null)
+        {
+            // Switching on must not catch up a slot that already passed; count from the moment we first see it on.
+            record = _store.Update(bot.Folder, r => r with { EnabledAt = _now() });
+        }
+
+        var now = _now();
+        if (AlreadyHandledToday(record, now))
+        {
+            return;
+        }
+
+        var due = NextDue(info, record, now);
+        if (due is not { } dueAt || dueAt > now)
+        {
+            return;
+        }
+
+        if (now - dueAt > MissedGrace)
+        {
+            RecordSlot(bot.Folder, dueAt, lastRunAt: record.LastRunAt, "놓친 일정을 건너뛰었습니다.");
+            return;
+        }
+
+        await RunAsync(bot, info, dueAt, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RunAsync(PinnedBot bot, ScratchBotInfo info, DateTimeOffset dueAt, CancellationToken cancellationToken)
+    {
+        await _oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var lockKey = DailyMemoryCleanup.LockKey(bot.Folder);
+        var runId = Guid.NewGuid().ToString("N");
+        var acquired = false;
+        try
+        {
+            var latest = _store.Get(bot.Folder);
+            if (latest.LastDueAt is { } lastDue && lastDue >= dueAt)
+            {
+                return;
+            }
+
+            if (AlreadyHandledToday(latest, _now()))
+            {
+                return;
+            }
+
+            if (!_locks.TryAcquire(lockKey, runId, _now()))
+            {
+                return;
+            }
+
+            acquired = true;
+            var startedAt = _now();
+            _store.Update(bot.Folder, r => r with
+            {
+                ActiveRunId = runId,
+                ActiveRunStartedAt = startedAt,
+                LastDueAt = dueAt
+            });
+
+            if (!ScratchFolder.IsPinned(bot.Folder) || !ScratchFolder.IsDailyMemoryCleanupEnabled(bot.Folder))
+            {
+                RecordSlot(bot.Folder, dueAt, latest.LastRunAt, "고정이 해제되어 건너뛰었습니다.");
+                return;
+            }
+
+            var cutoff = DailyMemoryCleanup.ActivityCutoff(startedAt, latest.LastRunAt);
+            if (!DailyMemoryCleanup.HasActivitySince(bot.Folder, cutoff, bot.ProjectId, _stateFilePath))
+            {
+                RecordSlot(bot.Folder, dueAt, latest.LastRunAt, "변경이 없어 건너뛰었습니다.");
+                return;
+            }
+
+            var prompt = DailyMemoryCleanup.BuildPrompt(startedAt);
+            var settings = _settings.Load();
+            var estimate = AutomationUsageLedger.EstimateTokens(prompt, null);
+            if (_usage.WouldExceed(settings, extraRuns: 1, extraTokens: estimate))
+            {
+                RecordSlot(bot.Folder, dueAt, latest.LastRunAt, "오늘 토큰·실행 상한에 도달해 에이전트를 깨우지 않았습니다.");
+                return;
+            }
+
+            Directory.CreateDirectory(Path.Combine(bot.Folder, DailyMemoryCleanup.DailyFolderName));
+            var definition = BuildDefinition(bot.Folder, info, prompt);
+            AutomationRunResult result;
+            try
+            {
+                result = await _runner.RunAsync(definition, definition.ResolveAgent(), cancellationToken).ConfigureAwait(false);
+                _usage.Record(1, AutomationUsageLedger.EstimateTokens(prompt, result.Output));
+            }
+            catch (OperationCanceledException)
+            {
+                result = new AutomationRunResult(true, -1, false, string.Empty, TimeSpan.Zero, null, Interrupted: true);
+            }
+            catch (Exception ex)
+            {
+                result = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, ex.Message);
+            }
+
+            _store.Update(bot.Folder, r => r with
+            {
+                LastDueAt = dueAt,
+                LastRunAt = startedAt,
+                LastResult = result.ResultText,
+                ActiveRunId = null,
+                ActiveRunStartedAt = null
+            });
+        }
+        finally
+        {
+            if (acquired)
+            {
+                _store.Update(bot.Folder, r => r.ActiveRunId == runId
+                    ? r with { ActiveRunId = null, ActiveRunStartedAt = null }
+                    : r);
+                _locks.Release(lockKey);
+            }
+
+            _oneAtATime.Release();
+        }
+    }
+
+    private void RecordSlot(string folder, DateTimeOffset dueAt, DateTimeOffset? lastRunAt, string result)
+    {
+        _store.Update(folder, r => r with
+        {
+            LastDueAt = dueAt,
+            LastRunAt = lastRunAt,
+            LastResult = result,
+            ActiveRunId = null,
+            ActiveRunStartedAt = null
+        });
+    }
+
+    private static bool AlreadyHandledToday(DailyMemoryCleanupRecord record, DateTimeOffset now)
+    {
+        var today = now.ToLocalTime().Date;
+        if (record.LastRunAt is { } lastRun && lastRun.ToLocalTime().Date == today)
+        {
+            return true;
+        }
+
+        return record.LastDueAt is { } lastDue && lastDue.ToLocalTime().Date == today && lastDue <= now;
+    }
+
+    private static DateTimeOffset? NextDue(ScratchBotInfo info, DailyMemoryCleanupRecord record, DateTimeOffset now)
+    {
+        if (!AutomationSchedule.TryParse("daily " + DailyMemoryCleanup.NormalizeTime(info.DailyMemoryCleanupAt), out var schedule, out _))
+        {
+            return null;
+        }
+
+        var baseFrom = record.EnabledAt ?? now;
+        if (record.LastDueAt is { } lastDue && lastDue > baseFrom)
+        {
+            baseFrom = lastDue;
+        }
+
+        if (record.LastRunAt is { } lastRun && lastRun > baseFrom)
+        {
+            baseFrom = lastRun;
+        }
+
+        return schedule.NextAfter(baseFrom);
+    }
+
+    private static AutomationDefinition BuildDefinition(string folder, ScratchBotInfo info, string prompt) =>
+        new(
+            StorageRoot: folder,
+            Name: DailyMemoryCleanup.BuiltInRunName,
+            FilePath: ScratchFolder.MemoryPath(folder, ScratchFolder.BotFileName),
+            Prompt: prompt,
+            Schedule: AutomationSchedule.Manual,
+            Permission: AutomationPermission.Edit,
+            Timeout: DefaultTimeout,
+            Hash: "builtin-daily-memory-cleanup",
+            Error: null,
+            MissedPolicy: AutomationMissedPolicy.Skip,
+            BotFolder: folder,
+            Agent: info.Agent);
+
+    private IReadOnlyList<PinnedBot> ListPinnedBots()
+    {
+        var bots = new List<PinnedBot>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string? folder, string? projectId)
+        {
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder) || !ScratchFolder.IsScratch(folder))
+            {
+                return;
+            }
+
+            var normalized = WorkspacePath.Normalize(folder);
+            if (!seen.Add(normalized) || !ScratchFolder.IsPinned(normalized))
+            {
+                return;
+            }
+
+            bots.Add(new PinnedBot(normalized, projectId));
+        }
+
+        foreach (var project in _state.GetAllProjects())
+        {
+            if (string.Equals(project.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase)
+                || ScratchFolder.IsScratch(project.RootPath))
+            {
+                Add(project.RootPath, project.Id);
+            }
+        }
+
+        if (_state.HasLoadedPersistedState)
+        {
+            var scratchRoot = ScratchFolder.ResolveRoot(_state.InitialUiState?.ScratchRootPath);
+            foreach (var folder in ScratchFolder.Scan(scratchRoot))
+            {
+                Add(folder, projectId: null);
+            }
+        }
+
+        return bots;
+    }
+
+    private static string? TryStateFilePath(IWorkspaceStateService state) =>
+        state is WorkspaceStateService { } concrete ? concrete.AppStateFilePath : null;
+
+    private sealed record PinnedBot(string Folder, string? ProjectId);
+}

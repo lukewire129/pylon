@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Pylon.Core.Domain;
+using Pylon.Core.Scratch;
 using Pylon.Core.Services;
 using Pylon.Core.ViewModels.Features.Workspace;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -237,6 +238,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsProjectTarget))]
     [NotifyPropertyChangedFor(nameof(ShowBotInspector))]
     [NotifyPropertyChangedFor(nameof(ShowFilesAndGit))]
+    [NotifyPropertyChangedFor(nameof(ShowDailyMemoryCleanupStatus))]
     [NotifyPropertyChangedFor(nameof(AllScopeDetailTabLabel))]
     private InspectorTargetKind _targetKind = InspectorTargetKind.None;
 
@@ -248,6 +250,13 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     [ObservableProperty]
     private string _activeTargetPath = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowDailyMemoryCleanupStatus))]
+    private string _dailyMemoryCleanupStatusText = string.Empty;
+
+    public bool ShowDailyMemoryCleanupStatus =>
+        IsProjectTarget && !string.IsNullOrWhiteSpace(DailyMemoryCleanupStatusText);
 
     public bool IsActiveTargetRealPath => _activeTargetIsRealPath;
 
@@ -1354,6 +1363,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
         CancelPendingOperations(waitTimeoutMs: 0);
         ClearWorktreeMetadata();
+        DailyMemoryCleanupStatusText = string.Empty;
         TargetKind = InspectorTargetKind.Bot;
         ActiveBotId = bot.Id;
         IsEditingBotSettings = false;
@@ -1376,6 +1386,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             && string.IsNullOrWhiteSpace(ErrorMessage);
 
         ClearBotMetadata();
+        DailyMemoryCleanupStatusText = string.Empty;
         TargetKind = InspectorTargetKind.Worktree;
         if (IsAllScope)
         {
@@ -1410,6 +1421,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ClearBotMetadata();
         ClearWorktreeMetadata();
         TargetKind = InspectorTargetKind.Project;
+        RefreshDailyMemoryCleanupStatus(project.RootPath);
         if (IsAllScope)
         {
             AllScopeTab = AllScopeInspectorTab.FilesAndGit;
@@ -2682,6 +2694,33 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             {
                 IsLoading = false;
             }
+        }
+    }
+
+    private void RefreshDailyMemoryCleanupStatus(string folder)
+    {
+        if (!ScratchFolder.IsScratch(folder) || !ScratchFolder.IsPinned(folder))
+        {
+            DailyMemoryCleanupStatusText = string.Empty;
+            return;
+        }
+
+        var info = ScratchFolder.ReadInfo(folder);
+        if (info is not { DailyMemoryCleanup: true })
+        {
+            DailyMemoryCleanupStatusText = "매일 기억 정리: 꺼짐";
+            return;
+        }
+
+        try
+        {
+            var store = new DailyMemoryCleanupStore(Path.Combine(PylonPaths.UserRootDirectory, "daily-memory-cleanup.json"));
+            var last = DailyMemoryCleanup.FormatLastStatus(store.Get(folder).LastRunAt, DateTimeOffset.Now);
+            DailyMemoryCleanupStatusText = $"{last} · {DailyMemoryCleanup.NormalizeTime(info.DailyMemoryCleanupAt)}";
+        }
+        catch
+        {
+            DailyMemoryCleanupStatusText = DailyMemoryCleanup.FormatLastStatus(null, DateTimeOffset.Now);
         }
     }
 
