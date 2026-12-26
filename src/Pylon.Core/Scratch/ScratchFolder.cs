@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
 using Pylon.Core.Domain;
 using Pylon.Core.Services;
@@ -25,6 +27,10 @@ public static class ScratchFolder
     public const string GeminiInstructionsFileName = "GEMINI.md";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly ConcurrentDictionary<string, object> InfoLocks = new(StringComparer.OrdinalIgnoreCase);
+
+    private static object GetInfoLock(string path) =>
+        InfoLocks.GetOrAdd(WorkspacePath.Normalize(path), static _ => new object());
 
     public static string ResolveRoot(string? configuredRoot)
         => string.IsNullOrWhiteSpace(configuredRoot) ? PylonPaths.DefaultScratchDirectory : configuredRoot.Trim();
@@ -96,27 +102,32 @@ public static class ScratchFolder
         }
 
         var path = MemoryPath(folder, BotFileName);
-        if (!File.Exists(path))
+        lock (GetInfoLock(path))
         {
-            return true;
-        }
+            if (!File.Exists(path))
+            {
+                return true;
+            }
 
-        try
-        {
-            info = JsonSerializer.Deserialize<ScratchBotInfo>(File.ReadAllText(path), JsonOptions);
-            return info is not null;
-        }
-        catch (FileNotFoundException)
-        {
-            return true;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                info = JsonSerializer.Deserialize<ScratchBotInfo>(reader.ReadToEnd(), JsonOptions);
+                return info is not null;
+            }
+            catch (FileNotFoundException)
+            {
+                return true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                return false;
+            }
         }
     }
 
@@ -124,7 +135,13 @@ public static class ScratchFolder
         TryReadInfo(folder, out var info) ? info : null;
 
     public static void WriteInfo(string folder, ScratchBotInfo info)
-        => AtomicFileWriter.WriteAllText(MemoryPath(folder, BotFileName), JsonSerializer.Serialize(info, JsonOptions));
+    {
+        var path = MemoryPath(folder, BotFileName);
+        lock (GetInfoLock(path))
+        {
+            AtomicFileWriter.WriteAllText(path, JsonSerializer.Serialize(info, JsonOptions));
+        }
+    }
 
     public static void Pin(string folder, string name, bool dailyMemoryCleanup = false, string? dailyMemoryCleanupAt = null)
     {

@@ -1047,4 +1047,174 @@ public sealed class DailyMemoryCleanupTests : IDisposable
         Assert.Contains("100줄", secondRecord.LastResult ?? string.Empty);
         Assert.Equal("마지막 정리: 오늘 23:01", DailyMemoryCleanup.FormatRecordStatus(secondRecord, now));
     }
+
+    [Fact]
+    public async Task TransientReadLockOnCleanupSidecar_DoesNotPoisonCacheOrResetEnabledAt()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-sidecar-lock"), agent: "codex");
+        ScratchFolder.Pin(folder, "비서", dailyMemoryCleanup: true, dailyMemoryCleanupAt: "23:00");
+        await ScratchWorkspace.RegisterAsync(state, folder);
+
+        var storeFile = Path.Combine(_root, "home-sidecar-lock", "automations.json");
+        var initialService = new BotAutomationService(state, new AutomationStore(storeFile), new FakeRunner(), () => now);
+        initialService.DailyMemoryCleanup.Store.NoteEnabled(folder, now);
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        var sidecarPath = initialService.DailyMemoryCleanup.Store.FilePath;
+        var expectedEnabledAt = initialService.DailyMemoryCleanup.Store.Get(folder).EnabledAt;
+        Assert.Equal(Local(2026, 12, 15, 8, 0), expectedEnabledAt);
+
+        // Cold-cache service (e.g. background core reading sidecar from disk) encounters a transient lock at 23:01:00.
+        var runner = new FakeRunner();
+        var service = new BotAutomationService(state, new AutomationStore(storeFile), runner, () => now);
+        FileStream? exclusiveLock = null;
+        var changedUnixMode = false;
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                exclusiveLock = new FileStream(sidecarPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+            else
+            {
+                File.SetUnixFileMode(sidecarPath, UnixFileMode.None);
+                changedUnixMode = true;
+            }
+
+            now = Local(2026, 12, 15, 23, 1);
+            Assert.False(service.DailyMemoryCleanup.Store.TryGet(folder, out _));
+            await service.TickAsync();
+            Assert.Equal(0, runner.Calls);
+        }
+        finally
+        {
+            exclusiveLock?.Dispose();
+            if (changedUnixMode && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(sidecarPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
+
+        // After unlocking without changing mtime, EnabledAt is intact and 23:01:30 runs today's slot once.
+        Assert.Equal(expectedEnabledAt, service.DailyMemoryCleanup.Store.Get(folder).EnabledAt);
+        now = Local(2026, 12, 15, 23, 1).AddSeconds(30);
+        await service.TickAsync();
+
+        Assert.Equal(1, runner.Calls);
+        Assert.NotNull(service.DailyMemoryCleanup.Store.Get(folder).LastRunAt);
+    }
+
+    [Fact]
+    public async Task FailedCleanup_LeavingDailyNote_DoesNotSelfTriggerNextDay()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true, time: "23:00");
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        runner.TouchMemory = false;
+        runner.Next = new AutomationRunResult(true, 1, false, string.Empty, TimeSpan.FromSeconds(1), "실패");
+        runner.OnRun = () =>
+        {
+            var dailyFile = DailyMemoryCleanup.DailyNotePath(folder, Local(2026, 12, 15, 23, 0));
+            Directory.CreateDirectory(Path.GetDirectoryName(dailyFile)!);
+            File.WriteAllText(dailyFile, "- 실패 전 부분 작성");
+            File.SetLastWriteTimeUtc(dailyFile, Local(2026, 12, 15, 23, 1).UtcDateTime);
+        };
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+        Assert.Equal(1, runner.Calls);
+        var failedRecord = service.DailyMemoryCleanup.Store.Get(folder);
+        Assert.Null(failedRecord.LastRunAt);
+        Assert.Equal("마지막 정리: 실패", DailyMemoryCleanup.FormatRecordStatus(failedRecord, now));
+
+        // Next day with no user edits must NOT re-trigger from the failed run's leftover daily note.
+        runner.OnRun = null;
+        runner.Next = new AutomationRunResult(true, 0, false, "ok", TimeSpan.FromSeconds(1), null);
+        now = Local(2026, 12, 16, 23, 1);
+        await service.TickAsync();
+        Assert.Equal(1, runner.Calls);
+
+        // User editing a daily note afterwards must still trigger on the following slot.
+        var userDaily = DailyMemoryCleanup.DailyNotePath(folder, Local(2026, 12, 17, 14, 0));
+        File.WriteAllText(userDaily, "- 사용자 직접 메모");
+        File.SetLastWriteTimeUtc(userDaily, Local(2026, 12, 17, 14, 0).UtcDateTime);
+        now = Local(2026, 12, 17, 23, 1);
+        await service.TickAsync();
+        Assert.Equal(2, runner.Calls);
+    }
+
+    [Fact]
+    public async Task MissingSidecarEnabledAt_StillRunsCurrentGraceSlotAndCleansPreviousDayWork()
+    {
+        var now = Local(2026, 12, 16, 23, 1);
+        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-no-sidecar"), agent: "codex");
+        ScratchFolder.Pin(folder, "비서", dailyMemoryCleanup: true, dailyMemoryCleanupAt: "23:00");
+        await ScratchWorkspace.RegisterAsync(state, folder);
+
+        // Intentionally do NOT call Store.NoteEnabled: sidecar has no EnabledAt for this bot.
+        var workFile = Path.Combine(folder, "yesterday-work.md");
+        File.WriteAllText(workFile, "어제 작업");
+        File.SetLastWriteTimeUtc(workFile, Local(2026, 12, 15, 16, 0).UtcDateTime);
+
+        var runner = new FakeRunner();
+        var service = new BotAutomationService(
+            state,
+            new AutomationStore(Path.Combine(_root, "home-no-sidecar", "automations.json")),
+            runner,
+            () => now);
+
+        await service.TickAsync();
+
+        Assert.Equal(1, runner.Calls);
+        Assert.NotNull(service.DailyMemoryCleanup.Store.Get(folder).LastRunAt);
+    }
+
+    [Fact]
+    public async Task ConcurrentReadAndWriteInfo_SucceedsWithoutUnauthorizedAccess()
+    {
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-concurrent"));
+        ScratchFolder.Pin(folder, "비서", dailyMemoryCleanup: true, dailyMemoryCleanupAt: "23:00");
+        var botPath = ScratchFolder.MemoryPath(folder, ScratchFolder.BotFileName);
+
+        // 1) Held concurrent FileShare.ReadWrite reader stream (without FileShare.Delete) must not fail WriteInfo.
+        using (var heldReader = new FileStream(botPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            var current = ScratchFolder.ReadInfo(folder)!;
+            ScratchFolder.WriteInfo(folder, current with { Name = "비서-갱신" });
+        }
+
+        Assert.Equal("비서-갱신", ScratchFolder.ReadInfo(folder)?.Name);
+
+        // 2) Parallel reader and writer loops must complete cleanly without torn/failed writes.
+        using var cts = new CancellationTokenSource();
+        var readerTask = Task.Run(() =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                _ = ScratchFolder.ReadInfo(folder);
+            }
+        });
+
+        try
+        {
+            for (var i = 0; i < 40; i++)
+            {
+                Assert.True(ScratchFolder.SetDailyMemoryCleanup(folder, enabled: true, at: i % 2 == 0 ? "22:30" : "23:00"));
+            }
+        }
+        finally
+        {
+            cts.Cancel();
+            await readerTask;
+        }
+
+        var finalInfo = ScratchFolder.ReadInfo(folder);
+        Assert.NotNull(finalInfo);
+        Assert.True(finalInfo!.Pinned);
+        Assert.True(finalInfo.DailyMemoryCleanup);
+    }
 }

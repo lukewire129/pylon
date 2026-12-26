@@ -44,7 +44,8 @@ public sealed class AutomationStore
     {
         lock (_sync)
         {
-            return Load().TryGetValue(key, out var record) ? record : new AutomationRecord();
+            TryLoadLocked(force: false, out var records, out _);
+            return records.TryGetValue(key, out var record) ? record : new AutomationRecord();
         }
     }
 
@@ -52,7 +53,8 @@ public sealed class AutomationStore
     {
         lock (_sync)
         {
-            return new Dictionary<string, AutomationRecord>(Load(), StringComparer.Ordinal);
+            TryLoadLocked(force: false, out var records, out _);
+            return new Dictionary<string, AutomationRecord>(records, StringComparer.Ordinal);
         }
     }
 
@@ -60,7 +62,12 @@ public sealed class AutomationStore
     {
         lock (_sync)
         {
-            var records = Load();
+            if (!TryLoadLocked(force: true, out var records, out var readError)
+                && readError is IOException or UnauthorizedAccessException)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(readError).Throw();
+            }
+
             var next = change(records.TryGetValue(key, out var current) ? current : new AutomationRecord());
             var updated = new Dictionary<string, AutomationRecord>(records, StringComparer.Ordinal)
             {
@@ -74,33 +81,47 @@ public sealed class AutomationStore
         }
     }
 
-    private Dictionary<string, AutomationRecord> Load()
+    private bool TryLoadLocked(bool force, out Dictionary<string, AutomationRecord> records, out Exception? error)
     {
-        var writeTime = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
-        if (_records is not null && writeTime == _loadedWriteTimeUtc)
+        error = null;
+        if (!File.Exists(FilePath))
         {
-            return _records;
+            _records ??= new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
+            if (_loadedWriteTimeUtc != DateTime.MinValue)
+            {
+                _records = new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
+                _loadedWriteTimeUtc = DateTime.MinValue;
+            }
+
+            records = _records;
+            return true;
+        }
+
+        var writeTime = File.GetLastWriteTimeUtc(FilePath);
+        if (!force && _records is not null && writeTime == _loadedWriteTimeUtc)
+        {
+            records = _records;
+            return true;
         }
 
         try
         {
-            if (File.Exists(FilePath))
-            {
-                _records = JsonSerializer.Deserialize<Dictionary<string, AutomationRecord>>(File.ReadAllText(FilePath), Json);
-            }
-            else
-            {
-                _records = null;
-            }
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, AutomationRecord>>(File.ReadAllText(FilePath), Json);
+            _records = parsed ?? new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
+            _loadedWriteTimeUtc = writeTime;
+            records = _records;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            // An unreadable file means "nothing approved": every automation asks again rather than running unasked.
+            // An unreadable file means "nothing approved" for this call, but must never poison the cache
+            // with an empty dictionary pinned to the current write time.
             _records = null;
+            _loadedWriteTimeUtc = DateTime.MinValue;
+            records = new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
+            error = ex;
+            return false;
         }
-
-        _loadedWriteTimeUtc = writeTime;
-        return _records ??= new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
     }
 }
 

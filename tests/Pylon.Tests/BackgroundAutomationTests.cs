@@ -467,6 +467,46 @@ public sealed class BackgroundAutomationTests : IDisposable
         Assert.True(host.ShouldStayResident);
     }
 
+    [Fact]
+    public async Task TransientReadLockOnAutomationsStore_DoesNotPoisonInMemoryCache()
+    {
+        var (_, _, service, _, storeFile) = await CreateAsync();
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
+        var definition = Assert.Single(AutomationFiles.ScanStandalone(service.AutomationsRoot));
+        service.Approve(definition);
+
+        var readerStore = new AutomationStore(storeFile);
+        FileStream? exclusiveLock = null;
+        var changedUnixMode = false;
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                exclusiveLock = new FileStream(storeFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+            else
+            {
+                File.SetUnixFileMode(storeFile, UnixFileMode.None);
+                changedUnixMode = true;
+            }
+
+            // Transiently unreadable store returns an unapproved default record for this call only.
+            Assert.Null(readerStore.Get(definition.Key).ApprovedHash);
+        }
+        finally
+        {
+            exclusiveLock?.Dispose();
+            if (changedUnixMode && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(storeFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
+
+        // File mtime did not change after unlocking, yet the real ApprovedHash must load again.
+        Assert.Equal(definition.Hash, readerStore.Get(definition.Key).ApprovedHash);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);

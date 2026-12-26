@@ -177,16 +177,28 @@ public static class DailyMemoryCleanup
         DateTimeOffset now,
         DateTimeOffset? lastCompletedAt,
         DateTimeOffset? lastRunAt = null,
-        DateTimeOffset? enabledAt = null)
+        DateTimeOffset? enabledAt = null,
+        DateTimeOffset? lastAttemptedAt = null)
     {
+        DateTimeOffset? latest = null;
         if (lastCompletedAt is { } completed)
         {
-            return completed;
+            latest = completed;
         }
 
-        if (lastRunAt is { } last)
+        if (lastRunAt is { } last && (latest is null || last > latest.Value))
         {
-            return last;
+            latest = last;
+        }
+
+        if (lastAttemptedAt is { } attempted && (latest is null || attempted > latest.Value))
+        {
+            latest = attempted;
+        }
+
+        if (latest is { } cutoff)
+        {
+            return cutoff;
         }
 
         if (enabledAt is { } enabled)
@@ -333,7 +345,8 @@ public sealed record DailyMemoryCleanupRecord(
     DateTimeOffset? LastSucceededDueAt = null,
     string? LastResult = null,
     string? ActiveRunId = null,
-    DateTimeOffset? ActiveRunStartedAt = null);
+    DateTimeOffset? ActiveRunStartedAt = null,
+    DateTimeOffset? LastAttemptedAt = null);
 
 public sealed class DailyMemoryCleanupStore
 {
@@ -349,23 +362,40 @@ public sealed class DailyMemoryCleanupStore
 
     public string FilePath { get; }
 
-    public DailyMemoryCleanupRecord Get(string folder)
+    public bool TryGet(string folder, out DailyMemoryCleanupRecord record)
     {
-        DailyMemoryCleanupRecord? found = null;
+        var found = new DailyMemoryCleanupRecord();
+        var ok = false;
         WithLock(() =>
         {
-            found = Load().TryGetValue(Key(folder), out var record) ? record : new DailyMemoryCleanupRecord();
+            if (!TryLoadLocked(force: false, out var records, out _))
+            {
+                return true;
+            }
+
+            found = records.TryGetValue(Key(folder), out var existing) ? existing : new DailyMemoryCleanupRecord();
+            ok = true;
             return true;
         });
-        return found ?? new DailyMemoryCleanupRecord();
+        record = found;
+        return ok;
     }
+
+    public DailyMemoryCleanupRecord Get(string folder) =>
+        TryGet(folder, out var record) ? record : new DailyMemoryCleanupRecord();
 
     public DailyMemoryCleanupRecord Update(string folder, Func<DailyMemoryCleanupRecord, DailyMemoryCleanupRecord> change)
     {
         DailyMemoryCleanupRecord? next = null;
         WithLock(() =>
         {
-            var records = new Dictionary<string, DailyMemoryCleanupRecord>(Load(force: true), StringComparer.OrdinalIgnoreCase);
+            if (!TryLoadLocked(force: true, out var loaded, out var readError)
+                && readError is IOException or UnauthorizedAccessException)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(readError).Throw();
+            }
+
+            var records = new Dictionary<string, DailyMemoryCleanupRecord>(loaded, StringComparer.OrdinalIgnoreCase);
             var key = Key(folder);
             next = change(records.TryGetValue(key, out var current) ? current : new DailyMemoryCleanupRecord());
             records[key] = next;
@@ -382,7 +412,13 @@ public sealed class DailyMemoryCleanupStore
     {
         WithLock(() =>
         {
-            var records = new Dictionary<string, DailyMemoryCleanupRecord>(Load(force: true), StringComparer.OrdinalIgnoreCase);
+            if (!TryLoadLocked(force: true, out var loaded, out var readError)
+                && readError is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+
+            var records = new Dictionary<string, DailyMemoryCleanupRecord>(loaded, StringComparer.OrdinalIgnoreCase);
             if (!records.Remove(Key(folder)))
             {
                 return true;
@@ -393,38 +429,71 @@ public sealed class DailyMemoryCleanupStore
         });
     }
 
-    public IReadOnlyDictionary<string, DailyMemoryCleanupRecord> Snapshot()
+    public bool TrySnapshot(out IReadOnlyDictionary<string, DailyMemoryCleanupRecord> snapshot)
     {
         Dictionary<string, DailyMemoryCleanupRecord>? copy = null;
+        var ok = false;
         WithLock(() =>
         {
-            copy = new Dictionary<string, DailyMemoryCleanupRecord>(Load(force: true), StringComparer.OrdinalIgnoreCase);
+            if (!TryLoadLocked(force: true, out var loaded, out _))
+            {
+                return true;
+            }
+
+            copy = new Dictionary<string, DailyMemoryCleanupRecord>(loaded, StringComparer.OrdinalIgnoreCase);
+            ok = true;
             return true;
         });
-        return copy ?? new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+        snapshot = copy ?? new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+        return ok;
     }
 
-    private Dictionary<string, DailyMemoryCleanupRecord> Load(bool force = false)
+    public IReadOnlyDictionary<string, DailyMemoryCleanupRecord> Snapshot() =>
+        TrySnapshot(out var snapshot)
+            ? snapshot
+            : new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+
+    private bool TryLoadLocked(bool force, out Dictionary<string, DailyMemoryCleanupRecord> records, out Exception? error)
     {
-        var writeTime = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
+        error = null;
+        if (!File.Exists(FilePath))
+        {
+            if (_records is null || _loadedWriteTimeUtc != DateTime.MinValue)
+            {
+                _records = new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+                _loadedWriteTimeUtc = DateTime.MinValue;
+            }
+
+            records = _records;
+            return true;
+        }
+
+        var writeTime = File.GetLastWriteTimeUtc(FilePath);
         if (!force && _records is not null && writeTime == _loadedWriteTimeUtc)
         {
-            return _records;
+            records = _records;
+            return true;
         }
 
         try
         {
-            _records = File.Exists(FilePath)
-                ? JsonSerializer.Deserialize<Dictionary<string, DailyMemoryCleanupRecord>>(File.ReadAllText(FilePath), Json)
-                : null;
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, DailyMemoryCleanupRecord>>(File.ReadAllText(FilePath), Json);
+            _records = parsed is null
+                ? new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, DailyMemoryCleanupRecord>(parsed, StringComparer.OrdinalIgnoreCase);
+            _loadedWriteTimeUtc = writeTime;
+            records = _records;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
+            // Never cache an empty dictionary pinned to the current write time on a transient read failure.
             _records = null;
+            _loadedWriteTimeUtc = DateTime.MinValue;
+            records = new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+            error = ex;
+            return false;
         }
-
-        _loadedWriteTimeUtc = writeTime;
-        return _records ??= new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
     }
 
     private void Save(Dictionary<string, DailyMemoryCleanupRecord> records)
