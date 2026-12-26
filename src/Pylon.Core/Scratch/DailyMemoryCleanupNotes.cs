@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -43,7 +44,20 @@ public static partial class DailyMemoryCleanupNotes
 {
     public const int MaxNotesPerRun = 3;
 
+    private sealed class FolderMutationState
+    {
+        public long Sequence;
+        public long LastDismissAllSequence;
+        public long LastNormalizedSequence;
+        public Dictionary<string, long> DismissedIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, long> DismissedKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed record SnapshotContext(string NormalizedNotesPath, long Sequence);
+
     private static readonly ConcurrentDictionary<string, object> PathLocks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, FolderMutationState> MutationStates = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConditionalWeakTable<IReadOnlyList<CleanupNoteItem>, SnapshotContext> SnapshotTokens = new();
 
     [GeneratedRegex(@"^\s*[-*]\s+\[(?<state>[ xX])\]\s*(?<rest>.*)$", RegexOptions.Compiled)]
     private static partial Regex TaskBulletRegex();
@@ -60,8 +74,25 @@ public static partial class DailyMemoryCleanupNotes
     [GeneratedRegex(@"<\s*/\s*cleanup-notes\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex ClosingTagRegex();
 
+    private static string NormalizeNotesPath(string folder) =>
+        WorkspacePath.Normalize(DailyMemoryCleanup.NotesPath(folder));
+
     private static object GetPathLock(string folder) =>
-        PathLocks.GetOrAdd(WorkspacePath.Normalize(DailyMemoryCleanup.NotesPath(folder)), static _ => new object());
+        PathLocks.GetOrAdd(NormalizeNotesPath(folder), static _ => new object());
+
+    private static FolderMutationState GetMutationState(string normalizedPath) =>
+        MutationStates.GetOrAdd(normalizedPath, static _ => new FolderMutationState());
+
+    private static IReadOnlyList<CleanupNoteItem> AttachSnapshotToken(
+        string normalizedPath,
+        long sequence,
+        IReadOnlyList<CleanupNoteItem> parsed)
+    {
+        // Always use a distinct list instance for empty snapshots so the shared Array.Empty singleton is never tagged.
+        var snapshot = parsed.Count == 0 ? new List<CleanupNoteItem>(0) : parsed;
+        SnapshotTokens.AddOrUpdate(snapshot, new SnapshotContext(normalizedPath, sequence));
+        return snapshot;
+    }
 
     /// <summary>
     /// Reads pending notes from <c>.memory/cleanup-notes.md</c>.
@@ -78,23 +109,28 @@ public static partial class DailyMemoryCleanupNotes
 
         lock (GetPathLock(folder))
         {
+            var normalizedPath = NormalizeNotesPath(folder);
+            var state = GetMutationState(normalizedPath);
             var path = DailyMemoryCleanup.NotesPath(folder);
             if (!File.Exists(path))
             {
+                items = AttachSnapshotToken(normalizedPath, state.Sequence, []);
                 return true;
             }
 
             try
             {
-                items = Parse(File.ReadAllText(path, Encoding.UTF8));
+                items = AttachSnapshotToken(normalizedPath, state.Sequence, Parse(File.ReadAllText(path, Encoding.UTF8)));
                 return true;
             }
             catch (FileNotFoundException)
             {
+                items = AttachSnapshotToken(normalizedPath, state.Sequence, []);
                 return true;
             }
             catch (DirectoryNotFoundException)
             {
+                items = AttachSnapshotToken(normalizedPath, state.Sequence, []);
                 return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -154,7 +190,7 @@ public static partial class DailyMemoryCleanupNotes
             var trimmed = rawLine.Trim();
             if (inHtmlComment)
             {
-                if (trimmed.Contains("-->", StringComparison.Ordinal))
+                if (IsHtmlCommentClosingLine(rawLine, trimmed))
                 {
                     inHtmlComment = false;
                 }
@@ -327,17 +363,81 @@ public static partial class DailyMemoryCleanupNotes
                 return false;
             }
 
-            var remaining = existing.Where(item => !string.Equals(item.Id, noteId, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (remaining.Count == existing.Count)
+            var remaining = new List<CleanupNoteItem>(existing.Count);
+            var removed = new List<CleanupNoteItem>(1);
+            foreach (var item in existing)
+            {
+                if (string.Equals(item.Id, noteId, StringComparison.OrdinalIgnoreCase))
+                {
+                    removed.Add(item);
+                }
+                else
+                {
+                    remaining.Add(item);
+                }
+            }
+
+            if (removed.Count == 0)
             {
                 return false;
             }
 
-            return TryWrite(folder, remaining);
+            if (!TryWrite(folder, remaining))
+            {
+                return false;
+            }
+
+            var state = GetMutationState(NormalizeNotesPath(folder));
+            var seq = ++state.Sequence;
+            state.DismissedIds[noteId] = seq;
+            foreach (var item in removed)
+            {
+                state.DismissedIds[item.Id] = seq;
+                var key = NormalizeKey(item.Text);
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    state.DismissedKeys[key] = seq;
+                }
+            }
+
+            return true;
         }
     }
 
-    public static bool DismissAll(string folder) => DeleteFile(folder);
+    public static bool DismissAll(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return false;
+        }
+
+        lock (GetPathLock(folder))
+        {
+            var path = DailyMemoryCleanup.NotesPath(folder);
+            IReadOnlyList<CleanupNoteItem>? existing = TryRead(folder, out var current) ? current : null;
+            var deleted = DeleteFile(folder);
+            if (deleted || !File.Exists(path))
+            {
+                var state = GetMutationState(NormalizeNotesPath(folder));
+                var seq = ++state.Sequence;
+                state.LastDismissAllSequence = seq;
+                if (existing is not null)
+                {
+                    foreach (var item in existing)
+                    {
+                        state.DismissedIds[item.Id] = seq;
+                        var key = NormalizeKey(item.Text);
+                        if (!string.IsNullOrWhiteSpace(key))
+                        {
+                            state.DismissedKeys[key] = seq;
+                        }
+                    }
+                }
+            }
+
+            return deleted;
+        }
+    }
 
     public static bool DeleteFile(string? folder)
     {
@@ -368,7 +468,8 @@ public static partial class DailyMemoryCleanupNotes
 
     /// <summary>
     /// Enforces cleanup-notes guardrails right after a daily cleanup run:
-    /// preserves all pre-existing unchecked notes (restoring any omitted by the agent), removes empty/checked-only files,
+    /// preserves pre-existing unchecked notes that were not explicitly dismissed by the user during the run
+    /// (restoring any omitted by the agent), removes empty/checked-only files,
     /// deduplicates against prior notes, and caps new items to <paramref name="maxNewItems"/>.
     /// Returns <see langword="false"/> when normalization could not be applied (for example, due to a transient file lock
     /// or failed pre-run read), so the scheduler does not record completion with un-normalized notes on disk.
@@ -391,15 +492,48 @@ public static partial class DailyMemoryCleanupNotes
                 return !File.Exists(path);
             }
 
+            var normalizedPath = NormalizeNotesPath(folder);
+            var state = GetMutationState(normalizedPath);
+            var sinceSequence = SnapshotTokens.TryGetValue(beforeRun, out var ctx)
+                && string.Equals(ctx.NormalizedNotesPath, normalizedPath, StringComparison.OrdinalIgnoreCase)
+                    ? ctx.Sequence
+                    : state.LastNormalizedSequence;
+
+            var dismissedAllDuringRun = state.LastDismissAllSequence > sinceSequence;
+            var beforeRunKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var effectiveBeforeRun = new List<CleanupNoteItem>(beforeRun.Count);
+
+            foreach (var prior in beforeRun)
+            {
+                var key = NormalizeKey(prior.Text);
+                if (string.IsNullOrWhiteSpace(key))
+                {
+                    continue;
+                }
+
+                beforeRunKeys.Add(key);
+                if (!dismissedAllDuringRun && !IsDismissedSince(state, prior.Id, key, sinceSequence))
+                {
+                    effectiveBeforeRun.Add(prior);
+                }
+            }
+
             if (!File.Exists(path))
             {
-                if (beforeRun.Count == 0)
+                if (effectiveBeforeRun.Count == 0)
                 {
+                    state.LastNormalizedSequence = state.Sequence;
                     return true;
                 }
 
                 // Agent deleted or emptied cleanup-notes.md despite pre-existing unchecked notes; restore them.
-                return TryWrite(folder, DeduplicateItems(beforeRun));
+                var restored = TryWrite(folder, DeduplicateItems(effectiveBeforeRun));
+                if (restored)
+                {
+                    state.LastNormalizedSequence = state.Sequence;
+                }
+
+                return restored;
             }
 
             string raw;
@@ -413,11 +547,11 @@ public static partial class DailyMemoryCleanupNotes
             }
 
             var parsed = Parse(raw);
-            var kept = new List<CleanupNoteItem>(beforeRun.Count + Math.Max(0, maxNewItems));
+            var kept = new List<CleanupNoteItem>(effectiveBeforeRun.Count + Math.Max(0, maxNewItems));
             var keptKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // Preserve all pre-existing unchecked notes first so an agent run cannot silently drop them.
-            foreach (var prior in beforeRun)
+            // Preserve pre-existing unchecked notes that were not dismissed by the user so an agent run cannot silently drop them.
+            foreach (var prior in effectiveBeforeRun)
             {
                 var key = NormalizeKey(prior.Text);
                 if (!string.IsNullOrWhiteSpace(key) && keptKeys.Add(key))
@@ -431,7 +565,19 @@ public static partial class DailyMemoryCleanupNotes
             foreach (var item in parsed)
             {
                 var key = NormalizeKey(item.Text);
-                if (string.IsNullOrWhiteSpace(key) || !keptKeys.Add(key))
+                if (string.IsNullOrWhiteSpace(key))
+                {
+                    continue;
+                }
+
+                // Never resurrect notes explicitly dismissed by the user while the run was in flight.
+                if (IsDismissedSince(state, item.Id, key, sinceSequence)
+                    || (dismissedAllDuringRun && beforeRunKeys.Contains(key)))
+                {
+                    continue;
+                }
+
+                if (!keptKeys.Add(key))
                 {
                     continue;
                 }
@@ -445,7 +591,14 @@ public static partial class DailyMemoryCleanupNotes
 
             if (kept.Count == 0)
             {
-                return DeleteFile(folder);
+                var deleted = DeleteFile(folder);
+                if (deleted || !File.Exists(path))
+                {
+                    state.LastNormalizedSequence = state.Sequence;
+                    return true;
+                }
+
+                return false;
             }
 
             var canonical = Format(kept);
@@ -453,12 +606,22 @@ public static partial class DailyMemoryCleanupNotes
             var normalizedCanonical = canonical.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n');
             if (!string.Equals(normalizedRaw, normalizedCanonical, StringComparison.Ordinal))
             {
-                return TryWrite(folder, kept);
+                if (!TryWrite(folder, kept))
+                {
+                    return false;
+                }
             }
 
+            state.LastNormalizedSequence = state.Sequence;
             return true;
         }
     }
+
+    private static bool IsDismissedSince(FolderMutationState state, string noteId, string normalizedKey, long sinceSequence) =>
+        (state.DismissedIds.TryGetValue(noteId, out var idSeq) && idSeq > sinceSequence)
+        || (!string.IsNullOrWhiteSpace(normalizedKey)
+            && state.DismissedKeys.TryGetValue(normalizedKey, out var keySeq)
+            && keySeq > sinceSequence);
 
     /// <summary>
     /// Wraps a user's explicit one-line reply together with the selected cleanup note(s) as quoted data,
@@ -484,6 +647,12 @@ public static partial class DailyMemoryCleanupNotes
         return sb.ToString();
     }
 
+    private static bool IsBulletLine(string rawLine) =>
+        TaskBulletRegex().IsMatch(rawLine) || PlainBulletRegex().IsMatch(rawLine);
+
+    private static bool IsHtmlCommentClosingLine(string rawLine, string trimmed) =>
+        !IsBulletLine(rawLine) && trimmed.EndsWith("-->", StringComparison.Ordinal);
+
     private static bool HasClosingHtmlCommentAhead(string[] lines, int startIndex)
     {
         for (var j = startIndex; j < lines.Length; j++)
@@ -494,7 +663,7 @@ public static partial class DailyMemoryCleanupNotes
                 return false;
             }
 
-            if (trimmed.Contains("-->", StringComparison.Ordinal))
+            if (IsHtmlCommentClosingLine(lines[j], trimmed))
             {
                 return true;
             }

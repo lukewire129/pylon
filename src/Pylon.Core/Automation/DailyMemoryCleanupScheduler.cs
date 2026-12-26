@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
@@ -23,6 +24,8 @@ public sealed class DailyMemoryCleanupScheduler
     private readonly BackgroundCoreSettingsStore _settings;
     private readonly SemaphoreSlim _oneAtATime;
     private readonly string? _stateFilePath;
+    private readonly ConcurrentDictionary<string, IReadOnlyList<CleanupNoteItem>> _pendingNormalizationBeforeNotes =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public DailyMemoryCleanupScheduler(
         IWorkspaceStateService state,
@@ -81,7 +84,11 @@ public sealed class DailyMemoryCleanupScheduler
         }
     }
 
-    public void Forget(string folder) => _store.Remove(folder);
+    public void Forget(string folder)
+    {
+        _pendingNormalizationBeforeNotes.TryRemove(WorkspacePath.Normalize(folder), out _);
+        _store.Remove(folder);
+    }
 
     public async Task<bool> TickAsync(CancellationToken cancellationToken = default)
     {
@@ -101,6 +108,7 @@ public sealed class DailyMemoryCleanupScheduler
         {
             if (!live.Contains(folder))
             {
+                _pendingNormalizationBeforeNotes.TryRemove(folder, out _);
                 _store.Remove(folder);
                 changed = true;
             }
@@ -124,6 +132,20 @@ public sealed class DailyMemoryCleanupScheduler
             // Switching on must not catch up a slot that already passed; count from the moment we first see it on.
             record = _store.Update(bot.Folder, r => r with { EnabledAt = _now() });
             changed = true;
+        }
+
+        if (record.PendingNormalizationDueAt is not null)
+        {
+            if (await RetryPendingNormalizationAsync(bot, cancellationToken).ConfigureAwait(false))
+            {
+                changed = true;
+            }
+
+            record = _store.Get(bot.Folder);
+            if (record.PendingNormalizationDueAt is not null)
+            {
+                return changed;
+            }
         }
 
         var now = _now();
@@ -163,6 +185,65 @@ public sealed class DailyMemoryCleanupScheduler
         }
 
         return changed;
+    }
+
+    private async Task<bool> RetryPendingNormalizationAsync(PinnedBot bot, CancellationToken cancellationToken)
+    {
+        await _oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var lockKey = DailyMemoryCleanup.LockKey(bot.Folder);
+        var runId = Guid.NewGuid().ToString("N");
+        var acquired = false;
+        try
+        {
+            var latest = _store.Get(bot.Folder);
+            if (latest.PendingNormalizationDueAt is not { } pendingDueAt)
+            {
+                return false;
+            }
+
+            if (!_locks.TryAcquire(lockKey, runId, _now()))
+            {
+                return false;
+            }
+
+            acquired = true;
+            var normalizedFolder = WorkspacePath.Normalize(bot.Folder);
+            var beforeNotes = _pendingNormalizationBeforeNotes.TryGetValue(normalizedFolder, out var tracked)
+                ? tracked
+                : latest.PendingNormalizationBeforeNotes;
+
+            if (!DailyMemoryCleanupNotes.NormalizeAfterRun(bot.Folder, beforeNotes))
+            {
+                return false;
+            }
+
+            _pendingNormalizationBeforeNotes.TryRemove(normalizedFolder, out _);
+            var completedAt = _now();
+            var effectiveDue = latest.LastDueAt is { } lastDue && lastDue > pendingDueAt ? lastDue : pendingDueAt;
+            _store.Update(bot.Folder, r => r with
+            {
+                LastDueAt = effectiveDue,
+                LastRunAt = completedAt,
+                LastCompletedAt = completedAt,
+                LastSucceededDueAt = pendingDueAt,
+                LastResult = latest.PendingNormalizationResult ?? "완료",
+                PendingNormalizationDueAt = null,
+                PendingNormalizationResult = null,
+                PendingNormalizationBeforeNotes = null,
+                ActiveRunId = null,
+                ActiveRunStartedAt = null
+            });
+            return true;
+        }
+        finally
+        {
+            if (acquired)
+            {
+                _locks.Release(lockKey);
+            }
+
+            _oneAtATime.Release();
+        }
     }
 
     private async Task<bool> RunAsync(PinnedBot bot, ScratchBotInfo info, DateTimeOffset dueAt, CancellationToken cancellationToken)
@@ -221,7 +302,19 @@ public sealed class DailyMemoryCleanupScheduler
             }
 
             Directory.CreateDirectory(Path.Combine(bot.Folder, DailyMemoryCleanup.DailyFolderName));
-            var beforeNotes = DailyMemoryCleanupNotes.TryRead(bot.Folder, out var existingNotes) ? existingNotes : null;
+            if (!DailyMemoryCleanupNotes.TryRead(bot.Folder, out var existingNotes))
+            {
+                // Avoid waking the agent while cleanup-notes.md is locked; restore LastDueAt so the next tick can retry.
+                _store.Update(bot.Folder, r => r with
+                {
+                    LastDueAt = latest.LastDueAt,
+                    LastResult = "기억 정리 메모 파일이 잠겨 있어 정리를 시작하지 못했습니다.",
+                    ActiveRunId = null,
+                    ActiveRunStartedAt = null
+                });
+                return true;
+            }
+
             var definition = BuildDefinition(bot.Folder, info, prompt);
             AutomationRunResult result;
             try
@@ -242,10 +335,21 @@ public sealed class DailyMemoryCleanupScheduler
             }
 
             // Finalize cleanup-notes.md before persisting LastCompletedAt so the GUI poll sees the normalized file.
-            // If normalization failed (e.g. due to a transient file lock), do not record completion while uncapped notes remain.
-            var normalized = !result.Succeeded || DailyMemoryCleanupNotes.NormalizeAfterRun(bot.Folder, beforeNotes);
+            // If normalization failed (e.g. due to a transient file lock), keep pending state so the next tick retries normalization.
+            var normalized = !result.Succeeded || DailyMemoryCleanupNotes.NormalizeAfterRun(bot.Folder, existingNotes);
+            var pendingNormalization = result.Succeeded && !normalized;
             var completed = result.Succeeded && normalized;
-            var resultText = result.Succeeded && !normalized
+            var normalizedFolder = WorkspacePath.Normalize(bot.Folder);
+            if (pendingNormalization)
+            {
+                _pendingNormalizationBeforeNotes[normalizedFolder] = existingNotes;
+            }
+            else
+            {
+                _pendingNormalizationBeforeNotes.TryRemove(normalizedFolder, out _);
+            }
+
+            var resultText = pendingNormalization
                 ? "기억 정리 메모 파일이 잠겨 있어 정리를 완료하지 못했습니다."
                 : result.ResultText;
 
@@ -257,6 +361,9 @@ public sealed class DailyMemoryCleanupScheduler
                 LastCompletedAt = completed ? completedAt : r.LastCompletedAt,
                 LastSucceededDueAt = completed ? dueAt : r.LastSucceededDueAt,
                 LastResult = resultText,
+                PendingNormalizationDueAt = pendingNormalization ? dueAt : null,
+                PendingNormalizationResult = pendingNormalization ? result.ResultText : null,
+                PendingNormalizationBeforeNotes = pendingNormalization ? existingNotes : null,
                 ActiveRunId = null,
                 ActiveRunStartedAt = null
             });

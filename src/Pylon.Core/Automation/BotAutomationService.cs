@@ -419,7 +419,7 @@ public sealed class BotAutomationService
             if (items.Count > 0)
             {
                 PublishRuntime();
-                Changed?.Invoke();
+                NotifyChangedSafely();
             }
 
             return new AutomationMigrationResult(items, errors);
@@ -557,7 +557,7 @@ public sealed class BotAutomationService
         });
         _approvals.Remove(definition.Key);
         PublishRuntime();
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return null;
     }
 
@@ -577,7 +577,7 @@ public sealed class BotAutomationService
         var resumeDay = localToday.AddDays(count);
         var until = new DateTimeOffset(resumeDay, TimeZoneInfo.Local.GetUtcOffset(resumeDay)).AddTicks(-1);
         var updated = _store.Update(definition.Key, r => r with { DeferredUntil = until, SnoozedUntil = null });
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return NextRun(definition, updated);
     }
 
@@ -599,7 +599,7 @@ public sealed class BotAutomationService
         var now = _now();
         var until = next.Value > now ? next.Value : now;
         var updated = _store.Update(definition.Key, r => r with { DeferredUntil = until, SnoozedUntil = null });
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return NextRun(definition, updated);
     }
 
@@ -617,7 +617,7 @@ public sealed class BotAutomationService
         var anchor = next is { } n && n > now ? n : now;
         var target = anchor + duration;
         var updated = _store.Update(definition.Key, r => r with { SnoozedUntil = target });
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return NextRun(definition, updated);
     }
 
@@ -645,7 +645,7 @@ public sealed class BotAutomationService
         }
 
         _store.Update(definition.Key, _ => updatedRecord);
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return targetNext;
     }
 
@@ -661,7 +661,7 @@ public sealed class BotAutomationService
             var normalNext = NextRun(definition, r with { DeferredUntil = null, SnoozedUntil = null });
             return ClearDeferralRecord(r, normalNext, now);
         });
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>Lists all standalone automations under <see cref="AutomationsRoot"/> (auto-migrating any legacy bot automations first).</summary>
@@ -870,7 +870,7 @@ public sealed class BotAutomationService
         });
         _approvals.Remove(definition.Key);
         PublishRuntime();
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>Switches it off, and remembers the user said no to this version so it is not asked again.</summary>
@@ -879,7 +879,7 @@ public sealed class BotAutomationService
         _store.Update(definition.Key, r => r with { ApprovedHash = null, DeclinedHash = definition.Hash });
         _approvals.Remove(definition.Key);
         PublishRuntime();
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>
@@ -909,7 +909,7 @@ public sealed class BotAutomationService
 
         _dailyMemoryCleanup.RecoverInterruptedRuns();
         PublishRuntime();
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>
@@ -1239,7 +1239,7 @@ public sealed class BotAutomationService
         {
             EndRun(definition, runId);
             PublishRuntime();
-            Changed?.Invoke();
+            NotifyChangedSafely();
         }
     }
 
@@ -1367,7 +1367,7 @@ public sealed class BotAutomationService
             }
 
             PublishRuntime();
-            Changed?.Invoke();
+            NotifyChangedSafely();
 
             AutomationRunResult result;
             try
@@ -1416,7 +1416,7 @@ public sealed class BotAutomationService
 
             _oneAtATime.Release();
             PublishRuntime();
-            Changed?.Invoke();
+            NotifyChangedSafely();
         }
     }
 
@@ -1433,7 +1433,7 @@ public sealed class BotAutomationService
             definition.Name,
             new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Skipped, result.ResultText, 0, runFile));
         FinishRun(definition, startedAt, result, runFile, due);
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>

@@ -1242,4 +1242,244 @@ public sealed class DailyMemoryCleanupTests : IDisposable
         Assert.Equal("신규 알림 2입니다.", after[2].Text);
         Assert.Equal("신규 질문 3인가요?", after[3].Text);
     }
+
+    [Fact]
+    public async Task Scheduler_UserDismissDuringRun_DoesNotResurrectDismissedNote()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        var notesPath = DailyMemoryCleanup.NotesPath(folder);
+        File.WriteAllText(notesPath, """
+            - [ ] [질문] 실행 중 삭제할 메모 A인가요?
+            - [ ] [알림] 유지되어야 할 메모 B입니다.
+            """);
+        var before = DailyMemoryCleanupNotes.Read(folder);
+        Assert.Equal(2, before.Count);
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        runner.OnRun = () =>
+        {
+            // User dismisses note A while the cleanup run is in flight; agent then writes stale A + new C (and omits B).
+            Assert.True(DailyMemoryCleanupNotes.Dismiss(folder, before[0].Id));
+            File.WriteAllText(notesPath, """
+                - [ ] [질문] 실행 중 삭제할 메모 A인가요?
+                - [ ] [알림] 신규 메모 C입니다.
+                """);
+        };
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+
+        var after = DailyMemoryCleanupNotes.Read(folder);
+        Assert.Equal(2, after.Count);
+        Assert.DoesNotContain(after, item => item.Id == before[0].Id);
+        Assert.Equal("유지되어야 할 메모 B입니다.", after[0].Text);
+        Assert.Equal("신규 메모 C입니다.", after[1].Text);
+    }
+
+    [Fact]
+    public async Task Scheduler_UserDismissLastNoteDuringRun_KeepsFileDeleted()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        var notesPath = DailyMemoryCleanup.NotesPath(folder);
+        File.WriteAllText(notesPath, "- [ ] [질문] 마지막 남은 메모 A인가요?\n");
+        var before = DailyMemoryCleanupNotes.Read(folder);
+        Assert.Single(before);
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        runner.OnRun = () =>
+        {
+            Assert.True(DailyMemoryCleanupNotes.Dismiss(folder, before[0].Id));
+            Assert.False(File.Exists(notesPath));
+        };
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+
+        Assert.False(File.Exists(notesPath));
+        Assert.Empty(DailyMemoryCleanupNotes.Read(folder));
+    }
+
+    [Fact]
+    public async Task Scheduler_UserDismissAllDuringRun_DoesNotResurrectPriorNotes()
+    {
+        // Case 1: User clears all notes during run and agent writes nothing -> file stays deleted.
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        var notesPath = DailyMemoryCleanup.NotesPath(folder);
+        File.WriteAllText(notesPath, """
+            - [ ] [질문] 기존 메모 1인가요?
+            - [ ] [알림] 기존 메모 2입니다.
+            """);
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        runner.OnRun = () =>
+        {
+            Assert.True(DailyMemoryCleanupNotes.DismissAll(folder));
+            Assert.False(File.Exists(notesPath));
+        };
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+
+        Assert.False(File.Exists(notesPath));
+        Assert.Empty(DailyMemoryCleanupNotes.Read(folder));
+
+        // Case 2: User clears all notes during run while agent rewrites stale prior notes + one brand-new note.
+        var folder2 = ScratchFolder.Create(Path.Combine(_root, "scratch-dismiss-all-rewrite"));
+        var notesPath2 = DailyMemoryCleanup.NotesPath(folder2);
+        File.WriteAllText(notesPath2, """
+            - [ ] [질문] 비워질 메모 1인가요?
+            - [ ] [알림] 비워질 메모 2입니다.
+            """);
+        var before2 = DailyMemoryCleanupNotes.Read(folder2);
+        Assert.True(DailyMemoryCleanupNotes.DismissAll(folder2));
+        File.WriteAllText(notesPath2, """
+            - [ ] [질문] 비워질 메모 1인가요?
+            - [ ] [알림] 비워질 메모 2입니다.
+            - [ ] [알림] 실행 중 새로 추가된 메모 3입니다.
+            """);
+
+        Assert.True(DailyMemoryCleanupNotes.NormalizeAfterRun(folder2, before2));
+        var remaining2 = DailyMemoryCleanupNotes.Read(folder2);
+        var only = Assert.Single(remaining2);
+        Assert.Equal("실행 중 새로 추가된 메모 3입니다.", only.Text);
+    }
+
+    [Fact]
+    public async Task Scheduler_WhenNotesFileUnlockedOnNextTick_RetriesNormalizationAndRecordsCompletion()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        IDisposable? lockHandle = null;
+        runner.OnRun = () =>
+        {
+            var notesPath = DailyMemoryCleanup.NotesPath(folder);
+            File.WriteAllText(notesPath, """
+                - [ ] [질문] 메모 1?
+                - [ ] [질문] 메모 2?
+                - [ ] [질문] 메모 3?
+                - [ ] [질문] 메모 4?
+                - [ ] [질문] 메모 5?
+                """);
+            lockHandle = LockFileTemporarily(notesPath);
+        };
+
+        try
+        {
+            now = Local(2026, 12, 15, 23, 1);
+            await service.TickAsync();
+
+            var lockedRecord = service.DailyMemoryCleanup.Store.Get(folder);
+            Assert.Equal(1, runner.Calls);
+            Assert.Null(lockedRecord.LastCompletedAt);
+            Assert.Null(lockedRecord.LastSucceededDueAt);
+            Assert.NotNull(lockedRecord.PendingNormalizationDueAt);
+        }
+        finally
+        {
+            lockHandle?.Dispose();
+            lockHandle = null;
+        }
+
+        // Before the next tick, all 5 uncapped notes are still on disk.
+        Assert.Equal(5, DailyMemoryCleanupNotes.Read(folder).Count);
+
+        // Next tick after unlock (even after MissedGrace) retries normalization without re-running the agent.
+        now = Local(2026, 12, 15, 23, 5);
+        await service.TickAsync();
+
+        var completedRecord = service.DailyMemoryCleanup.Store.Get(folder);
+        Assert.Equal(1, runner.Calls);
+        Assert.NotNull(completedRecord.LastCompletedAt);
+        Assert.NotNull(completedRecord.LastSucceededDueAt);
+        Assert.Null(completedRecord.PendingNormalizationDueAt);
+        Assert.Equal(3, DailyMemoryCleanupNotes.Read(folder).Count);
+
+        // Subsequent tick on the same day does not re-run.
+        now = Local(2026, 12, 15, 23, 6);
+        await service.TickAsync();
+        Assert.Equal(1, runner.Calls);
+    }
+
+    [Fact]
+    public void Parse_UnclosedHtmlCommentFollowedByArrowInNoteBody_ParsesAllNotes()
+    {
+        const string content = """
+            - [ ] [질문] 주석 이전 첫 번째 질문인가요?
+            <!-- 닫히지 않은 주석
+            - [ ] [질문] 주석 이후 두 번째 질문인가요?
+            - [ ] [알림] A --> B 경로 전환이 필요한지 확인해 주세요.
+            - [ ] [알림] 네 번째 알림입니다.
+            <!-- 정상적으로 닫힌 주석
+            - [ ] [알림] 이 줄은 주석 내부이므로 무시됩니다.
+            -->
+            - [ ] [알림] 다섯 번째 알림입니다.
+            """;
+
+        var parsed = DailyMemoryCleanupNotes.Parse(content);
+        Assert.Equal(5, parsed.Count);
+        Assert.Equal("주석 이전 첫 번째 질문인가요?", parsed[0].Text);
+        Assert.Equal("주석 이후 두 번째 질문인가요?", parsed[1].Text);
+        Assert.Equal("A --> B 경로 전환이 필요한지 확인해 주세요.", parsed[2].Text);
+        Assert.Equal("네 번째 알림입니다.", parsed[3].Text);
+        Assert.Equal("다섯 번째 알림입니다.", parsed[4].Text);
+    }
+
+    [Fact]
+    public async Task TickAsync_WhenRegularAutomationChangedSubscriberThrows_StillRunsDailyMemoryCleanup()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true, time: "23:00");
+        service.ConfirmApproval = (_, _) => true;
+
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(
+            Path.Combine(service.AutomationsRoot, "nightly-report.md"),
+            "---\nschedule: daily 23:00\n---\n보고서 작성");
+
+        // First tick approves the standalone automation.
+        await service.TickAsync();
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        var secondSubscriberCalls = 0;
+        service.Changed += () => throw new InvalidOperationException("observer boom");
+        service.Changed += () => Interlocked.Increment(ref secondSubscriberCalls);
+
+        now = Local(2026, 12, 15, 23, 1);
+        var ex = await Record.ExceptionAsync(() => service.TickAsync());
+
+        Assert.Null(ex);
+        Assert.Equal(2, runner.Calls);
+        Assert.True(secondSubscriberCalls > 0);
+        Assert.NotNull(service.DailyMemoryCleanup.Store.Get(folder).LastCompletedAt);
+    }
+
+    [Fact]
+    public async Task RecoverInterruptedRuns_WhenChangedSubscriberThrows_CompletesWithoutThrowing()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, _, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+
+        service.DailyMemoryCleanup.Store.Update(folder, r => r with
+        {
+            ActiveRunId = "leftover-run",
+            ActiveRunStartedAt = now
+        });
+
+        var secondSubscriberCalled = false;
+        service.Changed += () => throw new InvalidOperationException("recover observer boom");
+        service.Changed += () => secondSubscriberCalled = true;
+
+        var ex = Record.Exception(() => service.RecoverInterruptedRuns());
+
+        Assert.Null(ex);
+        Assert.True(secondSubscriberCalled);
+        var recovered = service.DailyMemoryCleanup.Store.Get(folder);
+        Assert.Null(recovered.ActiveRunId);
+        Assert.Contains("중단", recovered.LastResult ?? string.Empty);
+    }
 }
