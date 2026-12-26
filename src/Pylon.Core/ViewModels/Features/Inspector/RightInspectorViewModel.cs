@@ -2790,6 +2790,8 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         }
     }
 
+    private string? _pendingCleanupNotesFolder;
+
     private void RefreshDailyMemoryCleanupStatus(string folder)
     {
         if (!ScratchFolder.IsScratch(folder) || !ScratchFolder.IsPinned(folder))
@@ -2798,7 +2800,16 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             return;
         }
 
-        ApplyPendingCleanupNotes(DailyMemoryCleanupNotes.Read(folder));
+        if (DailyMemoryCleanupNotes.TryRead(folder, out var notes))
+        {
+            _pendingCleanupNotesFolder = folder;
+            ApplyPendingCleanupNotes(notes);
+        }
+        else if (_pendingCleanupNotesFolder is null || !WorkspacePath.IsSame(_pendingCleanupNotesFolder, folder))
+        {
+            _pendingCleanupNotesFolder = null;
+            ApplyPendingCleanupNotes([]);
+        }
 
         var info = ScratchFolder.ReadInfo(folder);
         if (info is not { DailyMemoryCleanup: true })
@@ -2820,6 +2831,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
     private void ClearDailyMemoryCleanupState()
     {
+        _pendingCleanupNotesFolder = null;
         DailyMemoryCleanupStatusText = string.Empty;
         ApplyPendingCleanupNotes([]);
     }

@@ -223,7 +223,7 @@ public sealed class BotAutomationService
     public event Action? Changed;
 
     /// <summary>Lets the GUI refresh after the background core wrote new status.</summary>
-    public void NotifyExternalChange() => Changed?.Invoke();
+    public void NotifyExternalChange() => NotifyChangedSafely();
 
     /// <summary>
     /// Opens a workspace's terminal for an automation with a <c>workspace</c>. Set by the window or daemon.
@@ -1026,7 +1026,28 @@ public sealed class BotAutomationService
 
         if (deferredStateChanged)
         {
-            Changed?.Invoke();
+            NotifyChangedSafely();
+        }
+    }
+
+    private void NotifyChangedSafely()
+    {
+        var handlers = Changed?.GetInvocationList();
+        if (handlers is null)
+        {
+            return;
+        }
+
+        foreach (var handler in handlers)
+        {
+            try
+            {
+                ((Action)handler)();
+            }
+            catch
+            {
+                // Isolate observer exceptions so background scheduling and remaining subscribers continue cleanly.
+            }
         }
     }
 

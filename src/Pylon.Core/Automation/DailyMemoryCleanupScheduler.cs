@@ -242,16 +242,21 @@ public sealed class DailyMemoryCleanupScheduler
             }
 
             // Finalize cleanup-notes.md before persisting LastCompletedAt so the GUI poll sees the normalized file.
-            DailyMemoryCleanupNotes.NormalizeAfterRun(bot.Folder, beforeNotes);
+            // If normalization failed (e.g. due to a transient file lock), do not record completion while uncapped notes remain.
+            var normalized = !result.Succeeded || DailyMemoryCleanupNotes.NormalizeAfterRun(bot.Folder, beforeNotes);
+            var completed = result.Succeeded && normalized;
+            var resultText = result.Succeeded && !normalized
+                ? "기억 정리 메모 파일이 잠겨 있어 정리를 완료하지 못했습니다."
+                : result.ResultText;
 
             var completedAt = _now();
             _store.Update(bot.Folder, r => r with
             {
                 LastDueAt = dueAt,
-                LastRunAt = result.Succeeded ? completedAt : r.LastRunAt,
-                LastCompletedAt = result.Succeeded ? completedAt : r.LastCompletedAt,
-                LastSucceededDueAt = result.Succeeded ? dueAt : r.LastSucceededDueAt,
-                LastResult = result.ResultText,
+                LastRunAt = completed ? completedAt : r.LastRunAt,
+                LastCompletedAt = completed ? completedAt : r.LastCompletedAt,
+                LastSucceededDueAt = completed ? dueAt : r.LastSucceededDueAt,
+                LastResult = resultText,
                 ActiveRunId = null,
                 ActiveRunStartedAt = null
             });

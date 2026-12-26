@@ -899,4 +899,347 @@ public sealed class DailyMemoryCleanupTests : IDisposable
         Assert.DoesNotContain("</ cleanup-notes", inner, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("[/cleanup-notes]", inner);
     }
+
+    private static IDisposable LockFileTemporarily(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        }
+
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        return new UnixUnlockHandle(path);
+    }
+
+    private sealed class UnixUnlockHandle(string path) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (!OperatingSystem.IsWindows() && File.Exists(path))
+            {
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
+    }
+
+    [Fact]
+    public void NormalizeAfterRun_RestoresPreExistingNotesOmittedByAgent_AndCapsNewItemsAtThree()
+    {
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-restore-prior"));
+        var path = DailyMemoryCleanup.NotesPath(folder);
+
+        File.WriteAllText(path, """
+            - [ ] [질문] 기존 미확인 질문 A인가요?
+            - [ ] [알림] 기존 미확인 알림 B입니다.
+            """);
+        var before = DailyMemoryCleanupNotes.Read(folder);
+        Assert.Equal(2, before.Count);
+
+        // Agent rewrites the file with only new notes and omits both pre-existing unchecked items.
+        File.WriteAllText(path, """
+            - [ ] [질문] 신규 질문 1인가요?
+            - [ ] [알림] 신규 알림 2입니다.
+            - [ ] [질문] 신규 질문 3인가요?
+            - [ ] [알림] 신규 알림 4는 잘려야 합니다.
+            """);
+
+        Assert.True(DailyMemoryCleanupNotes.NormalizeAfterRun(folder, before));
+        var after = DailyMemoryCleanupNotes.Read(folder);
+        Assert.Equal(5, after.Count);
+        Assert.Equal("기존 미확인 질문 A인가요?", after[0].Text);
+        Assert.Equal("기존 미확인 알림 B입니다.", after[1].Text);
+        Assert.Equal("신규 질문 1인가요?", after[2].Text);
+        Assert.Equal("신규 알림 2입니다.", after[3].Text);
+        Assert.Equal("신규 질문 3인가요?", after[4].Text);
+
+        // Even if the agent deleted cleanup-notes.md outright, pre-existing unchecked notes must be restored.
+        File.Delete(path);
+        Assert.True(DailyMemoryCleanupNotes.NormalizeAfterRun(folder, before));
+        var restored = DailyMemoryCleanupNotes.Read(folder);
+        Assert.Equal(2, restored.Count);
+        Assert.Equal("기존 미확인 질문 A인가요?", restored[0].Text);
+        Assert.Equal("기존 미확인 알림 B입니다.", restored[1].Text);
+    }
+
+    [Fact]
+    public async Task InspectorDismiss_RemovesDismissedNoteFromOpenChatPendingCleanupReply()
+    {
+        var git = new FakeGitService();
+        var dispatcher = new ImmediateUiDispatcher();
+        var api = new FakeLocalApiInfo();
+        var state = new WorkspaceStateService(git, seedData: null, new BotHarnessService(Path.Combine(_root, "bots-sync")), new JsonAppStateStore(Path.Combine(_root, "state-sync.json")));
+        var scratchRoot = Path.Combine(_root, "scratch-sync-chat");
+        var folder = ScratchFolder.Create(scratchRoot, agent: "claude");
+        ScratchFolder.Pin(folder, "비서", dailyMemoryCleanup: true, dailyMemoryCleanupAt: "23:00");
+        var bot = await ScratchWorkspace.RegisterAsync(state, folder);
+
+        File.WriteAllText(DailyMemoryCleanup.NotesPath(folder), """
+            - [ ] [질문] 첫 번째 확인 메모인가요?
+            - [ ] [알림] 두 번째 확인 메모입니다.
+            """);
+
+        var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService(), new BotHarnessService(Path.Combine(_root, "bots-sync")), git);
+        var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, new MarkdownRenderService(), api, new FileSystemService());
+        var inspector = new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService());
+        var shell = new MainShellViewModel(state, api, dispatcher, sidebar, workspace, inspector, gitService: git);
+        shell.SetScratchRoot(scratchRoot);
+        shell.SetAgentOpenMode(MainShellViewModel.AgentOpenModeChat);
+        shell.IsCliInstalled = _ => true;
+        shell.SetDefaultAgent("claude");
+
+        await shell.InitializeAsync(restoreOpenTabs: false, autoOpenInitialTab: false);
+        await inspector.LoadProjectAsync(bot);
+        Assert.Equal(2, inspector.PendingCleanupNotes.Count);
+
+        var opened = await shell.OpenCleanupNoteReplyAsync(folder, inspector.PendingCleanupNotes.ToList());
+        Assert.True(opened);
+        var chat = Assert.IsType<AgentChatTabViewModel>(workspace.FindAgentChatForDirectory(folder)!.Document);
+        var sinkEvents = new List<string>();
+        chat.AttachView(sinkEvents.Add);
+        Assert.Equal(2, chat.PendingCleanupReply!.Notes.Count);
+
+        // Dismiss first note from inspector -> removed from both inspector and open chat PendingCleanupReply.
+        var firstNote = inspector.PendingCleanupNotes[0];
+        var secondNote = inspector.PendingCleanupNotes[1];
+        sinkEvents.Clear();
+        inspector.DismissCleanupNoteCommand.Execute(firstNote);
+
+        Assert.Single(inspector.PendingCleanupNotes);
+        Assert.NotNull(chat.PendingCleanupReply);
+        var remainingInChat = Assert.Single(chat.PendingCleanupReply!.Notes);
+        Assert.Equal(secondNote.Id, remainingInChat.Id);
+        Assert.Contains(sinkEvents, e =>
+            e.Contains("\"cleanupReplyContext\"", StringComparison.Ordinal)
+            && e.Contains("\"active\":true", StringComparison.Ordinal)
+            && e.Contains(secondNote.Id, StringComparison.Ordinal)
+            && !e.Contains(firstNote.Id, StringComparison.Ordinal));
+
+        // Dismiss remaining note -> chat PendingCleanupReply clears completely.
+        sinkEvents.Clear();
+        inspector.DismissCleanupNoteCommand.Execute(secondNote);
+
+        Assert.Empty(inspector.PendingCleanupNotes);
+        Assert.Null(chat.PendingCleanupReply);
+        Assert.Contains(sinkEvents, e => e.Contains("\"cleanupReplyContext\"", StringComparison.Ordinal) && e.Contains("\"active\":false", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ConcurrentDismiss_DifferentNotes_DoesNotLoseEitherDeletion()
+    {
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-concurrent"));
+        var path = DailyMemoryCleanup.NotesPath(folder);
+
+        for (var round = 0; round < 15; round++)
+        {
+            File.WriteAllText(path, $"""
+                - [ ] [질문] 항목 A (round {round})?
+                - [ ] [질문] 항목 B (round {round})?
+                - [ ] [알림] 항목 C (round {round})
+                """);
+            var notes = DailyMemoryCleanupNotes.Read(folder);
+            Assert.Equal(3, notes.Count);
+
+            using var barrier = new Barrier(2);
+            var t1 = Task.Run(() =>
+            {
+                barrier.SignalAndWait();
+                return DailyMemoryCleanupNotes.Dismiss(folder, notes[0].Id);
+            });
+            var t2 = Task.Run(() =>
+            {
+                barrier.SignalAndWait();
+                return DailyMemoryCleanupNotes.Dismiss(folder, notes[1].Id);
+            });
+
+            var results = await Task.WhenAll(t1, t2);
+            Assert.All(results, Assert.True);
+
+            var remaining = DailyMemoryCleanupNotes.Read(folder);
+            var only = Assert.Single(remaining);
+            Assert.Equal(notes[2].Id, only.Id);
+        }
+    }
+
+    [Fact]
+    public void Parse_UnclosedHtmlComment_DoesNotSwallowFollowingNotes()
+    {
+        const string content = """
+            - [ ] [질문] 주석 이전 첫 번째 질문인가요?
+            <!-- 닫히지 않은 주석
+            - [ ] [질문] 주석 이후 두 번째 질문인가요?
+            - [ ] [알림] 주석 이후 세 번째 알림입니다.
+            <!-- 정상적으로 닫힌
+            - [ ] [알림] 이 줄은 주석 내부이므로 무시됩니다.
+            -->
+            - [ ] [알림] 닫힌 주석 이후 네 번째 알림입니다.
+            """;
+
+        var parsed = DailyMemoryCleanupNotes.Parse(content);
+        Assert.Equal(4, parsed.Count);
+        Assert.Equal("주석 이전 첫 번째 질문인가요?", parsed[0].Text);
+        Assert.Equal("주석 이후 두 번째 질문인가요?", parsed[1].Text);
+        Assert.Equal("주석 이후 세 번째 알림입니다.", parsed[2].Text);
+        Assert.Equal("닫힌 주석 이후 네 번째 알림입니다.", parsed[3].Text);
+    }
+
+    [Fact]
+    public async Task TransientFileLock_PreservesInspectorCardAndSidebarBadge()
+    {
+        var git = new FakeGitService();
+        var state = new WorkspaceStateService(git, seedData: null);
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-lock-ui"));
+        ScratchFolder.Pin(folder, "비서", dailyMemoryCleanup: true, dailyMemoryCleanupAt: "23:00");
+        var bot = await ScratchWorkspace.RegisterAsync(state, folder);
+
+        var path = DailyMemoryCleanup.NotesPath(folder);
+        File.WriteAllText(path, """
+            - [ ] [질문] 잠금 중에도 유지될 질문 1인가요?
+            - [ ] [알림] 잠금 중에도 유지될 알림 2입니다.
+            """);
+
+        var inspector = new RightInspectorViewModel(state, git, new FileSystemService(), new DiffService());
+        var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService(), new BotHarnessService(Path.Combine(_root, "bots-lock-ui")), git);
+        await inspector.LoadProjectAsync(bot);
+        sidebar.RefreshScratchAutomations();
+
+        Assert.True(inspector.ShowPendingCleanupNotes);
+        Assert.Equal(2, inspector.PendingCleanupNotes.Count);
+        var padBefore = Assert.Single(sidebar.ScratchPads);
+        Assert.True(padBefore.HasPendingCleanupNotes);
+        Assert.Equal(2, padBefore.PendingCleanupNotesCount);
+
+        using (LockFileTemporarily(path))
+        {
+            Assert.False(DailyMemoryCleanupNotes.TryCountPending(folder, out _));
+            inspector.RefreshDailyMemoryCleanupStatus();
+            sidebar.RefreshScratchAutomations();
+
+            Assert.True(inspector.ShowPendingCleanupNotes);
+            Assert.Equal(2, inspector.PendingCleanupNotes.Count);
+            var padDuringLock = Assert.Single(sidebar.ScratchPads);
+            Assert.True(padDuringLock.HasPendingCleanupNotes);
+            Assert.Equal(2, padDuringLock.PendingCleanupNotesCount);
+        }
+    }
+
+    [Fact]
+    public async Task Scheduler_WhenNotesFileLockedDuringNormalize_DoesNotRecordLastCompletedAt()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        IDisposable? lockHandle = null;
+        runner.OnRun = () =>
+        {
+            var notesPath = DailyMemoryCleanup.NotesPath(folder);
+            File.WriteAllText(notesPath, """
+                - [ ] [질문] 메모 1?
+                - [ ] [질문] 메모 2?
+                - [ ] [질문] 메모 3?
+                - [ ] [질문] 메모 4?
+                - [ ] [질문] 메모 5?
+                """);
+            lockHandle = LockFileTemporarily(notesPath);
+        };
+
+        try
+        {
+            now = Local(2026, 12, 15, 23, 1);
+            await service.TickAsync();
+
+            var record = service.DailyMemoryCleanup.Store.Get(folder);
+            Assert.Null(record.LastCompletedAt);
+            Assert.Null(record.LastSucceededDueAt);
+            Assert.Contains("잠겨", record.LastResult ?? string.Empty);
+        }
+        finally
+        {
+            lockHandle?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task TickAsync_IsolatesChangedSubscriberException_AndNotifiesOtherSubscribers()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, _, folder) = await CreatePinnedAsync(() => now, enableCleanup: true);
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        var secondSubscriberCalled = false;
+        service.Changed += () => throw new InvalidOperationException("observer boom");
+        service.Changed += () => secondSubscriberCalled = true;
+
+        now = Local(2026, 12, 15, 23, 1);
+        var ex = await Record.ExceptionAsync(() => service.TickAsync());
+
+        Assert.Null(ex);
+        Assert.True(secondSubscriberCalled);
+        Assert.NotNull(service.DailyMemoryCleanup.Store.Get(folder).LastCompletedAt);
+    }
+
+    [Fact]
+    public void ZipAndDirectoryImport_RemoveAllNestedCleanupNotesFiles()
+    {
+        var sourceRoot = Path.Combine(_root, "source-nested-notes");
+        var folder = ScratchFolder.Create(sourceRoot);
+        ScratchFolder.Pin(folder, "비서", dailyMemoryCleanup: true, dailyMemoryCleanupAt: "23:00");
+
+        var nestedPaths = new[]
+        {
+            Path.Combine(folder, ".memory", DailyMemoryCleanup.NotesFileName),
+            Path.Combine(folder, DailyMemoryCleanup.NotesFileName),
+            Path.Combine(folder, "nested-pad", ".memory", DailyMemoryCleanup.NotesFileName),
+            Path.Combine(folder, "inner", ".memory", DailyMemoryCleanup.NotesFileName)
+        };
+        foreach (var nestedPath in nestedPaths)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(nestedPath)!);
+            File.WriteAllText(nestedPath, "- [ ] [질문] 중첩 주입 메모\n");
+        }
+
+        // 1) ZIP import removes every cleanup-notes.md under the imported pad.
+        var zipPath = Path.Combine(_root, "nested-notes.zip");
+        ScratchArchive.ExportPad(folder, zipPath);
+        var zipTargetRoot = Path.Combine(_root, "target-zip-nested");
+        var zipImported = ScratchArchive.ImportFromZip(zipPath, zipTargetRoot);
+        var zipRestored = Assert.Single(zipImported.ImportedFolders);
+        Assert.Empty(Directory.EnumerateFiles(zipRestored, DailyMemoryCleanup.NotesFileName, SearchOption.AllDirectories));
+
+        // 2) Directory import removes every cleanup-notes.md under the imported pad.
+        var dirTargetRoot = Path.Combine(_root, "target-dir-nested");
+        var dirImported = ScratchArchive.ImportFromDirectory(folder, dirTargetRoot);
+        var dirRestored = Assert.Single(dirImported.ImportedFolders);
+        Assert.Empty(Directory.EnumerateFiles(dirRestored, DailyMemoryCleanup.NotesFileName, SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void ZeroWidthSpaceVariant_DeduplicatesAgainstExistingAndCountsTowardCap()
+    {
+        var folder = ScratchFolder.Create(Path.Combine(_root, "scratch-zwsp"));
+        var path = DailyMemoryCleanup.NotesPath(folder);
+
+        File.WriteAllText(path, "- [ ] [질문] 기존 규칙을 유지할까요?\n");
+        var before = DailyMemoryCleanupNotes.Read(folder);
+        Assert.Single(before);
+
+        // Agent re-emits the same question with ZWSP (\u200B) plus 4 genuinely new items.
+        File.WriteAllText(path, """
+            - [ ] [질문] 기존 규칙을 유지할까요?
+            - [ ] [질문] 기존​ 규칙을 유지할까요?
+            - [ ] [질문] 신규 질문 1인가요?
+            - [ ] [질문] 신규 질문​ 1인가요?
+            - [ ] [알림] 신규 알림 2입니다.
+            - [ ] [질문] 신규 질문 3인가요?
+            - [ ] [알림] 신규 알림 4는 잘려야 합니다.
+            """);
+
+        Assert.True(DailyMemoryCleanupNotes.NormalizeAfterRun(folder, before));
+        var after = DailyMemoryCleanupNotes.Read(folder);
+        Assert.Equal(4, after.Count);
+        Assert.Equal("기존 규칙을 유지할까요?", after[0].Text);
+        Assert.Equal("신규 질문 1인가요?", after[1].Text);
+        Assert.Equal("신규 알림 2입니다.", after[2].Text);
+        Assert.Equal("신규 질문 3인가요?", after[3].Text);
+    }
 }
