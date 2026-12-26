@@ -18,7 +18,50 @@ public static partial class PylonPaths
     public static string DefaultContextsDirectory => Path.Combine(UserRootDirectory, "contexts");
     public static string DefaultScratchDirectory => Path.Combine(UserRootDirectory, "scratch");
     public static string DefaultAutomationsDirectory => Path.Combine(UserRootDirectory, "automations");
+    public static string DefaultDelegationsFilePath => Path.Combine(UserRootDirectory, "delegations.json");
+    public static string DefaultDelegationHandoffsDirectory => Path.Combine(DefaultContextsDirectory, "delegations");
     public static string RuntimeInfoFilePath => Path.Combine(UserRootDirectory, "runtime.json");
+
+    /// <summary>
+    /// Resolves the delegations.json path corresponding to an explicit <c>--state-path</c> override.
+    /// </summary>
+    public static string ResolveDelegationsFilePath(string? stateFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(stateFilePath))
+        {
+            return DefaultDelegationsFilePath;
+        }
+
+        var trimmed = stateFilePath.Trim();
+        var full = Path.GetFullPath(trimmed);
+        if (Directory.Exists(full) ||
+            trimmed.EndsWith(Path.DirectorySeparatorChar) ||
+            trimmed.EndsWith(Path.AltDirectorySeparatorChar))
+        {
+            return Path.Combine(full, "delegations.json");
+        }
+
+        var dir = Path.GetDirectoryName(full);
+        return string.IsNullOrWhiteSpace(dir)
+            ? DefaultDelegationsFilePath
+            : Path.Combine(dir, "delegations.json");
+    }
+
+    /// <summary>
+    /// Resolves the handoff context directory colocated with the given delegations.json store path.
+    /// </summary>
+    public static string ResolveDelegationHandoffsDirectory(string? delegationsFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(delegationsFilePath))
+        {
+            return DefaultDelegationHandoffsDirectory;
+        }
+
+        var dir = Path.GetDirectoryName(Path.GetFullPath(delegationsFilePath.Trim()));
+        return string.IsNullOrWhiteSpace(dir)
+            ? DefaultDelegationHandoffsDirectory
+            : Path.Combine(dir, "contexts", "delegations");
+    }
 
     private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
     {

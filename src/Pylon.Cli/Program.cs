@@ -151,6 +151,9 @@ switch (command)
     case "scratch":
         return await HandleScratchCommandAsync(args.Skip(1).ToArray());
 
+    case "delegation":
+        return await DelegationCliHandler.ExecuteAsync(args.Skip(1).ToArray());
+
     case "doctor":
         return await RunDoctorAsync(args.Skip(1).ToArray());
 
@@ -1786,6 +1789,7 @@ static void PrintUsage()
     Console.WriteLine("  pylon --daemon [start|status|list|stop]    Manage persistent ConPTY terminal daemon");
     Console.WriteLine("  pylon --daemon attach [index|query]        Mirror a running Pylon terminal session");
     Console.WriteLine("  pylon scratch [list|new|pin|unpin|remove]  Manage scratch pads and pinned assistant bots");
+    Console.WriteLine("  pylon delegation [list|upsert|start|progress|report|done|remove]  Manage Team Office delegations");
     Console.WriteLine("  pylon automation [status|list|logs|run|approvals|approve|decline|migrate]  Manage background automations");
     Console.WriteLine("  pylon --help                               Show this help message");
 }

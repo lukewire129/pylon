@@ -78,6 +78,7 @@ public sealed class TabKindToSymbolConverter : IValueConverter
             WorkspaceTabKind.GitDiff => SymbolRegular.BranchCompare24,
             WorkspaceTabKind.GitHistory => SymbolRegular.History24,
             WorkspaceTabKind.AutomationHistory => SymbolRegular.History24,
+            WorkspaceTabKind.TeamOffice => SymbolRegular.PeopleTeam24,
             _ => SymbolRegular.Document24
         };
     }

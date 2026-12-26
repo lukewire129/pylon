@@ -1022,21 +1022,46 @@ public sealed partial class LeftSidebarViewModel : ObservableObject
         }
     }
 
+    private readonly Dictionary<string, int> _lastKnownPendingCleanupCounts = new(StringComparer.OrdinalIgnoreCase);
+
     private void RebuildScratchPadsCore()
     {
         ScratchPads.Clear();
+        var activeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var pad in _workspaceState.GetAllProjects()
                      .Where(p => string.Equals(p.GroupId, DefaultProjectGroupIds.Scratch, StringComparison.OrdinalIgnoreCase))
                      .Select(p =>
                      {
+                         var key = WorkspacePath.Normalize(p.RootPath);
+                         activeKeys.Add(key);
                          var pinned = ScratchFolder.IsPinned(p.RootPath);
-                         var pendingNotes = pinned ? DailyMemoryCleanupNotes.CountPending(p.RootPath) : 0;
+                         int pendingNotes;
+                         if (!pinned)
+                         {
+                             _lastKnownPendingCleanupCounts.Remove(key);
+                             pendingNotes = 0;
+                         }
+                         else if (DailyMemoryCleanupNotes.TryCountPending(p.RootPath, out var freshCount))
+                         {
+                             _lastKnownPendingCleanupCounts[key] = freshCount;
+                             pendingNotes = freshCount;
+                         }
+                         else
+                         {
+                             pendingNotes = _lastKnownPendingCleanupCounts.TryGetValue(key, out var cached) ? cached : 0;
+                         }
+
                          return new ScratchPadItem(p, pinned, pendingNotes);
                      })
                      .OrderByDescending(i => i.IsPinned)
                      .ThenByDescending(i => Path.GetFileName(i.Project.RootPath), StringComparer.Ordinal))
         {
             ScratchPads.Add(pad);
+        }
+
+        foreach (var staleKey in _lastKnownPendingCleanupCounts.Keys.Where(k => !activeKeys.Contains(k)).ToList())
+        {
+            _lastKnownPendingCleanupCounts.Remove(staleKey);
         }
 
         HasNoScratchPads = ScratchPads.Count == 0;

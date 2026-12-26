@@ -61,6 +61,9 @@ public sealed class AgentHookProcessor
     /// <summary>Set by the app: reloads scratch pads from disk after the CLI mutates them.</summary>
     public Func<AgentHookEventResponse>? ScratchRefresher { get; set; }
 
+    /// <summary>Set by the app: reloads delegation state from disk after the CLI mutates it.</summary>
+    public Func<AgentHookEventResponse>? DelegationRefresher { get; set; }
+
     /// <summary>
     /// Set by the app when the terminal daemon is enabled: reports the agent seen on a hook's terminal key
     /// so <c>pylon agent list</c> recognizes agents whose launch/title detection missed them (e.g. agy).
@@ -87,6 +90,13 @@ public sealed class AgentHookProcessor
             return ScratchRefresher is null
                 ? new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: "Pylon 앱이 실행 중이 아닙니다.")
                 : ScratchRefresher();
+        }
+
+        if (string.Equals(payload.Event?.Trim(), AgentReviewRules.RefreshDelegationsEvent, StringComparison.OrdinalIgnoreCase))
+        {
+            return DelegationRefresher is null
+                ? new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: "Pylon 앱이 실행 중이 아닙니다.")
+                : DelegationRefresher();
         }
 
         if (string.Equals(payload.Event?.Trim(), AgentReviewRules.ReviewedEvent, StringComparison.OrdinalIgnoreCase))
@@ -342,6 +352,13 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
     {
         get => _processor.ScratchRefresher;
         set => _processor.ScratchRefresher = value;
+    }
+
+    /// <summary>The app's handler for `refresh_delegations` requests from the CLI.</summary>
+    public Func<AgentHookEventResponse>? DelegationRefresher
+    {
+        get => _processor.DelegationRefresher;
+        set => _processor.DelegationRefresher = value;
     }
 
     /// <summary>The app's handler for syncing hook-observed agents to the terminal daemon.</summary>
