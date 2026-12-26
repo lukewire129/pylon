@@ -75,7 +75,47 @@ public sealed partial class MainShellViewModel
         Sidebar.ScratchRefreshRequested += (_, _) => _ = RefreshScratchAsync();
         Sidebar.ScratchOpenRootFolderRequested += (_, _) => OpenScratchRootFolder();
         Inspector.CleanupNoteReplyRequested += (_, args) => _ = OpenCleanupNoteReplyAsync(args.FolderPath, args.Notes);
-        Inspector.CleanupNotesChanged += (_, _) => Sidebar.RefreshScratchAutomations();
+        Inspector.CleanupNotesChanged += (_, folderPath) =>
+        {
+            Sidebar.RefreshScratchAutomations();
+            SyncOpenChatCleanupReply(folderPath);
+        };
+    }
+
+    private void SyncOpenChatCleanupReply(string? folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            return;
+        }
+
+        if (!ScratchFolder.IsScratch(folderPath) || !ScratchFolder.IsPinned(folderPath))
+        {
+            ClearOrSyncChatCleanupReply(folderPath, []);
+            return;
+        }
+
+        if (!DailyMemoryCleanupNotes.TryRead(folderPath, out var remaining))
+        {
+            return;
+        }
+
+        ClearOrSyncChatCleanupReply(folderPath, remaining);
+    }
+
+    private void ClearOrSyncChatCleanupReply(string folderPath, IReadOnlyList<CleanupNoteItem> remaining)
+    {
+        foreach (var docContainer in Workspace.Tabs.OfType<DocumentWorkspaceTabViewModel>())
+        {
+            foreach (var pane in docContainer.EnumeratePanes())
+            {
+                if (pane.Document is AgentChatTabViewModel chat &&
+                    WorkspacePath.IsSame(chat.WorkingDirectory, folderPath))
+                {
+                    chat.SyncPendingCleanupReply(remaining);
+                }
+            }
+        }
     }
 
     public void SetDefaultAgent(string? agentKey)
@@ -423,6 +463,7 @@ public sealed partial class MainShellViewModel
             RefreshAllScratchHarnesses();
             Sidebar.RefreshScratchAutomations();
             Inspector.RefreshDailyMemoryCleanupStatus();
+            SyncOpenChatCleanupReply(project.RootPath);
             StatusMessage = string.IsNullOrWhiteSpace(name) ? $"낙서 고정 해제: {project.Name}" : $"낙서 고정: {name.Trim()}";
         }
         catch (Exception ex)

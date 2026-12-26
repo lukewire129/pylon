@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Services;
@@ -281,7 +282,10 @@ public sealed record DailyMemoryCleanupRecord(
     DateTimeOffset? LastSucceededDueAt = null,
     string? LastResult = null,
     string? ActiveRunId = null,
-    DateTimeOffset? ActiveRunStartedAt = null);
+    DateTimeOffset? ActiveRunStartedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? PendingNormalizationDueAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingNormalizationResult = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CleanupNoteItem>? PendingNormalizationBeforeNotes = null);
 
 public sealed class DailyMemoryCleanupStore
 {

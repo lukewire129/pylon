@@ -441,7 +441,40 @@ public static class ScratchArchive
             ScratchFolder.WriteInfo(folder, info with { DailyMemoryCleanup = false });
         }
 
-        DailyMemoryCleanupNotes.DeleteFile(folder);
+        DeleteAllCleanupNotesFiles(folder);
+    }
+
+    private static void DeleteAllCleanupNotesFiles(string directory)
+    {
+        if (!Directory.Exists(directory) || IsSymbolicLinkDirectory(directory))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(directory))
+        {
+            if (IsSymbolicLinkFile(file))
+            {
+                continue;
+            }
+
+            if (string.Equals(Path.GetFileName(file), DailyMemoryCleanup.NotesFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort removal of untrusted imported notes.
+                }
+            }
+        }
+
+        foreach (var subdir in Directory.EnumerateDirectories(directory))
+        {
+            DeleteAllCleanupNotesFiles(subdir);
+        }
     }
 
     private static void CopyDirectory(string sourceDir, string destinationDir)

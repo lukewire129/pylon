@@ -190,6 +190,45 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
 
     public void ClearPendingCleanupReply() => SetPendingCleanupReply(null);
 
+    /// <summary>
+    /// Reconciles any attached cleanup-note reply context against the notes currently remaining on disk,
+    /// removing notes dismissed from the inspector and clearing the banner if none remain.
+    /// </summary>
+    public void SyncPendingCleanupReply(IReadOnlyList<CleanupNoteItem> remainingNotes)
+    {
+        Action<string>[] sinks;
+        string payload;
+        lock (_gate)
+        {
+            if (_pendingCleanupReply is null)
+            {
+                return;
+            }
+
+            var remainingIds = new HashSet<string>(
+                remainingNotes.Select(n => n.Id),
+                StringComparer.OrdinalIgnoreCase);
+            var filtered = _pendingCleanupReply.Notes
+                .Where(n => remainingIds.Contains(n.Id))
+                .ToList();
+            if (filtered.Count == _pendingCleanupReply.Notes.Count)
+            {
+                return;
+            }
+
+            _pendingCleanupReply = filtered.Count > 0
+                ? _pendingCleanupReply with { Notes = filtered }
+                : null;
+            sinks = _sinks.ToArray();
+            payload = BuildCleanupReplyContextEvent(_pendingCleanupReply).ToJsonString();
+        }
+
+        foreach (var sink in sinks)
+        {
+            sink(payload);
+        }
+    }
+
     private sealed record QueuedUserMessage(
         string Id,
         string ShownText,
