@@ -1287,7 +1287,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             _orphanTimerCts?.Dispose();
             _orphanTimerCts = null;
 
-            if (_disposed || _sessions.IsEmpty || TotalClientCount > 0 || HasProtectedActiveAgent())
+            if (_disposed || _sessions.IsEmpty || TotalClientCount > 0 || HasProtectedActiveAgent() || ShouldKeepAlive())
             {
                 return;
             }
@@ -1301,7 +1301,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 {
                     while (!cts.Token.IsCancellationRequested)
                     {
-                        if (_sessions.IsEmpty || TotalClientCount > 0 || HasProtectedActiveAgent())
+                        if (_sessions.IsEmpty || TotalClientCount > 0 || HasProtectedActiveAgent() || ShouldKeepAlive())
                         {
                             return;
                         }
@@ -1318,7 +1318,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                             if (!cts.Token.IsCancellationRequested &&
                                 !_sessions.IsEmpty &&
                                 TotalClientCount == 0 &&
-                                !HasProtectedActiveAgent())
+                                !HasProtectedActiveAgent() &&
+                                !ShouldKeepAlive())
                             {
                                 RequestStop();
                             }

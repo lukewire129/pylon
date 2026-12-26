@@ -62,9 +62,13 @@ public sealed class AutomationStore
         {
             var records = Load();
             var next = change(records.TryGetValue(key, out var current) ? current : new AutomationRecord());
-            records[key] = next;
+            var updated = new Dictionary<string, AutomationRecord>(records, StringComparer.Ordinal)
+            {
+                [key] = next
+            };
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(FilePath))!);
-            AtomicFileWriter.WriteAllText(FilePath, JsonSerializer.Serialize(records, Json));
+            AtomicFileWriter.WriteAllText(FilePath, JsonSerializer.Serialize(updated, Json));
+            _records = updated;
             _loadedWriteTimeUtc = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
             return next;
         }
@@ -223,7 +227,7 @@ public sealed class BotAutomationService
     public event Action? Changed;
 
     /// <summary>Lets the GUI refresh after the background core wrote new status.</summary>
-    public void NotifyExternalChange() => Changed?.Invoke();
+    public void NotifyExternalChange() => NotifyChangedSafely();
 
     /// <summary>
     /// Opens a workspace's terminal for an automation with a <c>workspace</c>. Set by the window or daemon.
@@ -419,7 +423,7 @@ public sealed class BotAutomationService
             if (items.Count > 0)
             {
                 PublishRuntime();
-                Changed?.Invoke();
+                NotifyChangedSafely();
             }
 
             return new AutomationMigrationResult(items, errors);
@@ -557,7 +561,7 @@ public sealed class BotAutomationService
         });
         _approvals.Remove(definition.Key);
         PublishRuntime();
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return null;
     }
 
@@ -577,7 +581,7 @@ public sealed class BotAutomationService
         var resumeDay = localToday.AddDays(count);
         var until = new DateTimeOffset(resumeDay, TimeZoneInfo.Local.GetUtcOffset(resumeDay)).AddTicks(-1);
         var updated = _store.Update(definition.Key, r => r with { DeferredUntil = until, SnoozedUntil = null });
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return NextRun(definition, updated);
     }
 
@@ -599,7 +603,7 @@ public sealed class BotAutomationService
         var now = _now();
         var until = next.Value > now ? next.Value : now;
         var updated = _store.Update(definition.Key, r => r with { DeferredUntil = until, SnoozedUntil = null });
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return NextRun(definition, updated);
     }
 
@@ -617,7 +621,7 @@ public sealed class BotAutomationService
         var anchor = next is { } n && n > now ? n : now;
         var target = anchor + duration;
         var updated = _store.Update(definition.Key, r => r with { SnoozedUntil = target });
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return NextRun(definition, updated);
     }
 
@@ -645,7 +649,7 @@ public sealed class BotAutomationService
         }
 
         _store.Update(definition.Key, _ => updatedRecord);
-        Changed?.Invoke();
+        NotifyChangedSafely();
         return targetNext;
     }
 
@@ -661,7 +665,7 @@ public sealed class BotAutomationService
             var normalNext = NextRun(definition, r with { DeferredUntil = null, SnoozedUntil = null });
             return ClearDeferralRecord(r, normalNext, now);
         });
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>Lists all standalone automations under <see cref="AutomationsRoot"/> (auto-migrating any legacy bot automations first).</summary>
@@ -870,7 +874,7 @@ public sealed class BotAutomationService
         });
         _approvals.Remove(definition.Key);
         PublishRuntime();
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>Switches it off, and remembers the user said no to this version so it is not asked again.</summary>
@@ -879,7 +883,7 @@ public sealed class BotAutomationService
         _store.Update(definition.Key, r => r with { ApprovedHash = null, DeclinedHash = definition.Hash });
         _approvals.Remove(definition.Key);
         PublishRuntime();
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>
@@ -909,7 +913,7 @@ public sealed class BotAutomationService
 
         _dailyMemoryCleanup.RecoverInterruptedRuns();
         PublishRuntime();
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>
@@ -1026,11 +1030,32 @@ public sealed class BotAutomationService
 
         if (deferredStateChanged)
         {
-            Changed?.Invoke();
+            NotifyChangedSafely();
         }
     }
 
-    /// <summary>True when any approved automation still needs the background core to stay alive.</summary>
+    private void NotifyChangedSafely()
+    {
+        var handlers = Changed?.GetInvocationList();
+        if (handlers is null)
+        {
+            return;
+        }
+
+        foreach (var handler in handlers)
+        {
+            try
+            {
+                ((Action)handler)();
+            }
+            catch
+            {
+                // Isolate observer exceptions so background scheduling and remaining subscribers continue cleanly.
+            }
+        }
+    }
+
+    /// <summary>True when any approved automation or active run still needs the background core to stay alive.</summary>
     public bool HasEnabledAutomations()
     {
         MigrateLegacyBotAutomations();
@@ -1043,7 +1068,13 @@ public sealed class BotAutomationService
             }
         }
 
-        return _approvals.List().Count > 0
+        bool hasInProcessRun;
+        lock (_running)
+        {
+            hasInProcessRun = _running.Count > 0;
+        }
+
+        return hasInProcessRun
                || _runtime.Read().RunningCount > 0
                || _dailyMemoryCleanup.HasEnabled();
     }
@@ -1218,7 +1249,7 @@ public sealed class BotAutomationService
         {
             EndRun(definition, runId);
             PublishRuntime();
-            Changed?.Invoke();
+            NotifyChangedSafely();
         }
     }
 
@@ -1273,10 +1304,12 @@ public sealed class BotAutomationService
         string? runId = null;
         try
         {
-            if (!TryBeginRun(definition, dueAt, manual, out runId, out var blocked))
+            if (!TryBeginRun(definition, dueAt, manual, out var startedRunId, out var blocked))
             {
                 return blocked!;
             }
+
+            runId = startedRunId;
 
             var startedAt = _now();
             if (!manual)
@@ -1346,7 +1379,7 @@ public sealed class BotAutomationService
             }
 
             PublishRuntime();
-            Changed?.Invoke();
+            NotifyChangedSafely();
 
             AutomationRunResult result;
             try
@@ -1383,19 +1416,25 @@ public sealed class BotAutomationService
         }
         finally
         {
-            lock (_running)
+            try
             {
-                _running.Remove(definition.Key);
+                lock (_running)
+                {
+                    _running.Remove(definition.Key);
+                }
+
+                if (runId is not null)
+                {
+                    EndRun(definition, runId);
+                }
+            }
+            finally
+            {
+                _oneAtATime.Release();
             }
 
-            if (runId is not null)
-            {
-                EndRun(definition, runId);
-            }
-
-            _oneAtATime.Release();
             PublishRuntime();
-            Changed?.Invoke();
+            NotifyChangedSafely();
         }
     }
 
@@ -1412,7 +1451,7 @@ public sealed class BotAutomationService
             definition.Name,
             new AutomationRunHistoryEntry(startedAt, AutomationRunOutcome.Skipped, result.ResultText, 0, runFile));
         FinishRun(definition, startedAt, result, runFile, due);
-        Changed?.Invoke();
+        NotifyChangedSafely();
     }
 
     /// <summary>
@@ -1472,7 +1511,7 @@ public sealed class BotAutomationService
 
     private bool TryBeginRun(AutomationDefinition definition, DateTimeOffset? dueAt, bool manual, out string runId, out AutomationRunResult? blocked)
     {
-        runId = Guid.NewGuid().ToString("N");
+        runId = string.Empty;
         blocked = null;
         var record = _store.Get(definition.Key);
         if (!manual && dueAt is { } due && record.LastDueAt is { } lastDue && lastDue >= due)
@@ -1488,22 +1527,48 @@ public sealed class BotAutomationService
             return false;
         }
 
-        if (!_locks.TryAcquire(definition.Key, runId, _now()))
+        var candidateRunId = Guid.NewGuid().ToString("N");
+        if (!_locks.TryAcquire(definition.Key, candidateRunId, _now()))
         {
             blocked = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "이미 실행 중입니다.");
             return false;
         }
 
         var started = _now();
-        var capturedRunId = runId;
-        _store.Update(definition.Key, r => r with { ActiveRunId = capturedRunId, ActiveRunStartedAt = started, LastDueAt = dueAt ?? r.LastDueAt });
+        try
+        {
+            _store.Update(definition.Key, r => r with { ActiveRunId = candidateRunId, ActiveRunStartedAt = started, LastDueAt = dueAt ?? r.LastDueAt });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _locks.Release(definition.Key);
+            blocked = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, ex.Message);
+            return false;
+        }
+        catch
+        {
+            _locks.Release(definition.Key);
+            throw;
+        }
+
+        runId = candidateRunId;
         return true;
     }
 
     private void EndRun(AutomationDefinition definition, string runId)
     {
-        _store.Update(definition.Key, r => r.ActiveRunId == runId ? r with { ActiveRunId = null, ActiveRunStartedAt = null } : r);
-        _locks.Release(definition.Key);
+        try
+        {
+            _store.Update(definition.Key, r => r.ActiveRunId == runId ? r with { ActiveRunId = null, ActiveRunStartedAt = null } : r);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort clear of ActiveRunId; the run lock must still be released below.
+        }
+        finally
+        {
+            _locks.Release(definition.Key);
+        }
     }
 
     private void FinishRun(AutomationDefinition definition, DateTimeOffset startedAt, AutomationRunResult result, string? runFile, DateTimeOffset? dueAt)
@@ -1553,15 +1618,22 @@ public sealed class BotAutomationService
             }).ToList();
         }
 
-        _runtime.Write(new AutomationRuntimeSnapshot(
-            Environment.ProcessId,
-            _now(),
-            running,
-            _approvals.List(),
-            runs,
-            tokens,
-            settings.DailyRunCap,
-            settings.DailyTokenCap));
+        try
+        {
+            _runtime.Write(new AutomationRuntimeSnapshot(
+                Environment.ProcessId,
+                _now(),
+                running,
+                _approvals.List(),
+                runs,
+                tokens,
+                settings.DailyRunCap,
+                settings.DailyTokenCap));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort runtime snapshot; a transient lock must not abort run cleanup or Changed notifications.
+        }
     }
 
     private static string LockKey(string key) => key;

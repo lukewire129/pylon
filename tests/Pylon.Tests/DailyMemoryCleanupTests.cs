@@ -899,4 +899,152 @@ public sealed class DailyMemoryCleanupTests : IDisposable
         Assert.DoesNotContain("</ cleanup-notes", inner, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("[/cleanup-notes]", inner);
     }
+
+    [Fact]
+    public async Task FirstRun_AfterMissedSlot_StillCleansPreviousDaysActivity()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true, time: "23:00");
+        StampTree(folder, Local(2026, 12, 15, 16, 0));
+
+        // 12/15 23:00 slot was missed; next day at 12/16 23:01 the uncleaned work from 12/15 16:00 must still run.
+        now = Local(2026, 12, 16, 23, 1);
+        await service.TickAsync();
+
+        Assert.Equal(1, runner.Calls);
+        Assert.NotNull(service.DailyMemoryCleanup.Store.Get(folder).LastRunAt);
+    }
+
+    [Fact]
+    public async Task FirstRun_AtMidnightSlot_StillCleansPreviousDaysActivity()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true, time: "00:00");
+        StampTree(folder, Local(2026, 12, 15, 16, 0));
+
+        // Midnight slot 12/16 00:00 ticked at 00:01 must see 12/15 16:00 activity instead of truncating at 12/16 00:00.
+        now = Local(2026, 12, 16, 0, 1);
+        await service.TickAsync();
+
+        Assert.Equal(1, runner.Calls);
+        var completed = service.DailyMemoryCleanup.Store.Get(folder).LastCompletedAt;
+        Assert.NotNull(completed);
+
+        // Next midnight with no new activity after completedAt must still skip.
+        File.SetLastWriteTimeUtc(ScratchFolder.MemoryPath(folder, ScratchFolder.MemoryFileName), completed!.Value.UtcDateTime);
+        StampTreeExceptMemory(folder, Local(2026, 12, 15, 16, 0));
+        now = Local(2026, 12, 17, 0, 1);
+        await service.TickAsync();
+
+        Assert.Equal(1, runner.Calls);
+    }
+
+    [Fact]
+    public async Task TransientBotJsonFailure_PreservesSidecarRecord_AndRunsWhenRecoveredInsideGrace()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true, time: "23:00");
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+
+        var botJsonPath = ScratchFolder.MemoryPath(folder, ScratchFolder.BotFileName);
+        var originalJson = File.ReadAllText(botJsonPath);
+        var expectedEnabledAt = service.DailyMemoryCleanup.Store.Get(folder).EnabledAt;
+        Assert.Equal(Local(2026, 12, 15, 8, 0), expectedEnabledAt);
+
+        // 23:01:00 -> bot.json temporarily corrupt. Sidecar record must NOT be deleted.
+        File.WriteAllText(botJsonPath, "{corrupt");
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+
+        Assert.Equal(0, runner.Calls);
+        Assert.Equal(expectedEnabledAt, service.DailyMemoryCleanup.Store.Get(folder).EnabledAt);
+        Assert.True(service.HasEnabledAutomations());
+
+        // 23:01:30 -> bot.json recovered inside the 2-minute grace window; today's slot must run once.
+        File.WriteAllText(botJsonPath, originalJson);
+        now = Local(2026, 12, 15, 23, 1).AddSeconds(30);
+        await service.TickAsync();
+
+        Assert.Equal(1, runner.Calls);
+        Assert.NotNull(service.DailyMemoryCleanup.Store.Get(folder).LastRunAt);
+    }
+
+    [Fact]
+    public async Task DirectUserEditInDailyFolder_TriggersCleanup_WhileOwnCleanupWriteDoesNot()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true, time: "23:00");
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+        runner.OnRun = () =>
+        {
+            var dailyFile = DailyMemoryCleanup.DailyNotePath(folder, Local(2026, 12, 15, 23, 0));
+            Directory.CreateDirectory(Path.GetDirectoryName(dailyFile)!);
+            File.WriteAllText(dailyFile, "- 오늘 정리");
+        };
+
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+        Assert.Equal(1, runner.Calls);
+
+        var completed = service.DailyMemoryCleanup.Store.Get(folder).LastCompletedAt;
+        Assert.NotNull(completed);
+        StampTreeExceptMemory(folder, Local(2026, 12, 15, 10, 0));
+        File.SetLastWriteTimeUtc(ScratchFolder.MemoryPath(folder, ScratchFolder.MemoryFileName), completed!.Value.UtcDateTime);
+        File.SetLastWriteTimeUtc(DailyMemoryCleanup.DailyNotePath(folder, Local(2026, 12, 15, 23, 0)), completed.Value.UtcDateTime);
+
+        // Cleanup's own daily note write (<= completedAt) must not self-trigger the next day.
+        Assert.False(DailyMemoryCleanup.HasActivitySince(folder, completed.Value));
+        now = Local(2026, 12, 16, 23, 1);
+        await service.TickAsync();
+        Assert.Equal(1, runner.Calls);
+
+        // Direct user edit to daily/YYYY-MM-DD.md after completedAt must be detected as activity.
+        var userDaily = DailyMemoryCleanup.DailyNotePath(folder, Local(2026, 12, 17, 14, 0));
+        File.WriteAllText(userDaily, "- 사용자가 직접 작성한 메모");
+        File.SetLastWriteTimeUtc(userDaily, Local(2026, 12, 17, 14, 0).UtcDateTime);
+
+        Assert.True(DailyMemoryCleanup.HasActivitySince(folder, completed.Value));
+        now = Local(2026, 12, 17, 23, 1);
+        await service.TickAsync();
+        Assert.Equal(2, runner.Calls);
+    }
+
+    [Fact]
+    public async Task MemoryExceeding100Lines_RecordsWarningInLastResult_WithoutMarkingFailure()
+    {
+        var now = Local(2026, 12, 15, 8, 0);
+        var (_, service, runner, folder) = await CreatePinnedAsync(() => now, enableCleanup: true, time: "23:00");
+        runner.TouchMemory = false;
+        var memoryPath = ScratchFolder.MemoryPath(folder, ScratchFolder.MemoryFileName);
+
+        // Exactly 100 lines -> no warning.
+        runner.OnRun = () =>
+        {
+            File.WriteAllLines(memoryPath, Enumerable.Range(1, 100).Select(i => $"- line {i}"));
+        };
+        StampTree(folder, Local(2026, 12, 15, 10, 0));
+        now = Local(2026, 12, 15, 23, 1);
+        await service.TickAsync();
+
+        var firstRecord = service.DailyMemoryCleanup.Store.Get(folder);
+        Assert.Equal(100, DailyMemoryCleanup.CountMemoryLines(folder));
+        Assert.DoesNotContain("경고", firstRecord.LastResult ?? string.Empty);
+
+        // 101 lines -> warning appended, run still counts as succeeded.
+        runner.OnRun = () =>
+        {
+            File.WriteAllLines(memoryPath, Enumerable.Range(1, 101).Select(i => $"- line {i}"));
+        };
+        StampTree(folder, Local(2026, 12, 16, 10, 0));
+        now = Local(2026, 12, 16, 23, 1);
+        await service.TickAsync();
+
+        var secondRecord = service.DailyMemoryCleanup.Store.Get(folder);
+        Assert.Equal(101, DailyMemoryCleanup.CountMemoryLines(folder));
+        Assert.NotNull(secondRecord.LastRunAt);
+        Assert.Contains("경고", secondRecord.LastResult ?? string.Empty);
+        Assert.Contains("101줄", secondRecord.LastResult ?? string.Empty);
+        Assert.Contains("100줄", secondRecord.LastResult ?? string.Empty);
+        Assert.Equal("마지막 정리: 오늘 23:01", DailyMemoryCleanup.FormatRecordStatus(secondRecord, now));
+    }
 }

@@ -82,20 +82,49 @@ public static class ScratchFolder
         }
     }
 
-    public static ScratchBotInfo? ReadInfo(string folder)
+    /// <summary>
+    /// Reads <c>.memory/bot.json</c>. Returns <see langword="true"/> when the file is genuinely absent
+    /// (<paramref name="info"/> is <see langword="null"/>) or parsed cleanly, and <see langword="false"/>
+    /// when reading or parsing fails (for example, due to a transient file lock or corrupt JSON).
+    /// </summary>
+    public static bool TryReadInfo(string folder, out ScratchBotInfo? info)
     {
+        info = null;
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return true;
+        }
+
+        var path = MemoryPath(folder, BotFileName);
+        if (!File.Exists(path))
+        {
+            return true;
+        }
+
         try
         {
-            return JsonSerializer.Deserialize<ScratchBotInfo>(File.ReadAllText(MemoryPath(folder, BotFileName)), JsonOptions);
+            info = JsonSerializer.Deserialize<ScratchBotInfo>(File.ReadAllText(path), JsonOptions);
+            return info is not null;
         }
-        catch
+        catch (FileNotFoundException)
         {
-            return null;
+            return true;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
         }
     }
 
+    public static ScratchBotInfo? ReadInfo(string folder) =>
+        TryReadInfo(folder, out var info) ? info : null;
+
     public static void WriteInfo(string folder, ScratchBotInfo info)
-        => File.WriteAllText(MemoryPath(folder, BotFileName), JsonSerializer.Serialize(info, JsonOptions));
+        => AtomicFileWriter.WriteAllText(MemoryPath(folder, BotFileName), JsonSerializer.Serialize(info, JsonOptions));
 
     public static void Pin(string folder, string name, bool dailyMemoryCleanup = false, string? dailyMemoryCleanupAt = null)
     {

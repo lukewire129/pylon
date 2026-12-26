@@ -15,6 +15,7 @@ public static class DailyMemoryCleanup
     public const string DailyFolderName = "daily";
     public const string BuiltInRunName = "daily-memory-cleanup";
     public const string NotesFileName = "cleanup-notes.md";
+    public const int MaxMemoryLines = 100;
 
     private static readonly HashSet<string> IgnoredRootFiles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -68,7 +69,7 @@ public static class DailyMemoryCleanup
             오늘({date})의 기억 정리다. 사용자는 보고 있지 않으니 되묻지 말고 아래 규칙대로 정리한다.
 
             1. 봇 폴더의 `daily/{date}.md`에 오늘 핵심 작업·결정·트러블슈팅을 5줄 이내로 요약한다. 폴더가 없으면 만든다.
-            2. `.memory/MEMORY.md`를 업데이트한다. 앞으로도 유효한 설계 결정·함정·규칙만 남기고, 이미 끝난 임시 작업과 중복은 지워 100줄 이내로 유지한다.
+            2. `.memory/MEMORY.md`를 업데이트한다. 앞으로도 유효한 설계 결정·함정·규칙만 남기고, 이미 끝난 임시 작업과 중복은 지워 {MaxMemoryLines}줄 이내로 유지한다.
             3. 확인이 필요한 항목만 `.memory/cleanup-notes.md`에 남긴다.
                - 이전 결정과 새 메모가 충돌하거나 오래된 규칙을 지워도 될지 애매할 때는 임의로 삭제하거나 추측해 확정하지 말고, 선택지를 담은 짧은 질문(`- [ ] [질문] ...`)으로 남긴다.
                - 사용자가 꼭 알아야 할 주의사항·미결 사항이 있으면 짧은 알림(`- [ ] [알림] ...`)으로 남긴다.
@@ -79,9 +80,55 @@ public static class DailyMemoryCleanup
             """;
     }
 
+    /// <summary>Counts lines in <c>.memory/MEMORY.md</c> (0 when missing or unreadable).</summary>
+    public static int CountMemoryLines(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return 0;
+        }
+
+        var path = ScratchFolder.MemoryPath(folder, ScratchFolder.MemoryFileName);
+        if (!File.Exists(path))
+        {
+            return 0;
+        }
+
+        try
+        {
+            using var reader = new StreamReader(path, Encoding.UTF8);
+            var count = 0;
+            while (reader.ReadLine() is not null)
+            {
+                count++;
+            }
+
+            return count;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>Appends a warning when <c>.memory/MEMORY.md</c> exceeds <see cref="MaxMemoryLines"/> after cleanup.</summary>
+    public static string AppendMemoryLineLimitWarning(string folder, string? resultText)
+    {
+        var baseText = resultText ?? string.Empty;
+        var lineCount = CountMemoryLines(folder);
+        if (lineCount <= MaxMemoryLines)
+        {
+            return baseText;
+        }
+
+        var warning = $"경고: MEMORY.md가 {lineCount}줄로 {MaxMemoryLines}줄 제한을 초과했습니다.";
+        return string.IsNullOrWhiteSpace(baseText) ? warning : $"{baseText} ({warning})";
+    }
+
     /// <summary>
-    /// True when MEMORY.md, notes, other work files, or session activity changed after <paramref name="since"/>.
-    /// Pylon-owned harness files, bot.json, and the daily notes written by this cleanup are ignored.
+    /// True when MEMORY.md, daily notes, other work files, or session activity changed after <paramref name="since"/>.
+    /// Pylon-owned harness files, bot.json, and cleanup-notes.md are ignored; the cleanup run's own writes
+    /// are excluded by <c>LastCompletedAt</c>.
     /// </summary>
     public static bool HasActivitySince(
         string folder,
@@ -126,7 +173,11 @@ public static class DailyMemoryCleanup
         return HasSessionActivitySince(projectId, stateFilePath, since);
     }
 
-    public static DateTimeOffset ActivityCutoff(DateTimeOffset now, DateTimeOffset? lastCompletedAt, DateTimeOffset? lastRunAt = null)
+    public static DateTimeOffset ActivityCutoff(
+        DateTimeOffset now,
+        DateTimeOffset? lastCompletedAt,
+        DateTimeOffset? lastRunAt = null,
+        DateTimeOffset? enabledAt = null)
     {
         if (lastCompletedAt is { } completed)
         {
@@ -138,8 +189,14 @@ public static class DailyMemoryCleanup
             return last;
         }
 
-        var localMidnight = now.ToLocalTime().Date;
-        return new DateTimeOffset(localMidnight, TimeZoneInfo.Local.GetUtcOffset(localMidnight));
+        if (enabledAt is { } enabled)
+        {
+            var anchor = enabled <= now ? enabled : now;
+            var enabledDay = anchor.ToLocalTime().Date;
+            return new DateTimeOffset(enabledDay, TimeZoneInfo.Local.GetUtcOffset(enabledDay));
+        }
+
+        return now - TimeSpan.FromDays(1);
     }
 
     public static string FormatRecordStatus(DailyMemoryCleanupRecord record, DateTimeOffset now)
@@ -230,11 +287,6 @@ public static class DailyMemoryCleanup
             return true;
         }
 
-        if (parts.Length >= 1 && string.Equals(parts[0], DailyFolderName, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
         return parts.Length == 2
                && string.Equals(parts[0], ScratchFolder.MemoryDirectoryName, StringComparison.OrdinalIgnoreCase)
                && IsIgnoredMemoryFile(parts[1]);
@@ -313,7 +365,7 @@ public sealed class DailyMemoryCleanupStore
         DailyMemoryCleanupRecord? next = null;
         WithLock(() =>
         {
-            var records = Load(force: true);
+            var records = new Dictionary<string, DailyMemoryCleanupRecord>(Load(force: true), StringComparer.OrdinalIgnoreCase);
             var key = Key(folder);
             next = change(records.TryGetValue(key, out var current) ? current : new DailyMemoryCleanupRecord());
             records[key] = next;
@@ -330,7 +382,7 @@ public sealed class DailyMemoryCleanupStore
     {
         WithLock(() =>
         {
-            var records = Load(force: true);
+            var records = new Dictionary<string, DailyMemoryCleanupRecord>(Load(force: true), StringComparer.OrdinalIgnoreCase);
             if (!records.Remove(Key(folder)))
             {
                 return true;

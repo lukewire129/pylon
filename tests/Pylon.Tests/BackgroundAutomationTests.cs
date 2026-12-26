@@ -329,6 +329,144 @@ public sealed class BackgroundAutomationTests : IDisposable
         Assert.False(locks.IsHeld(definition.Key));
     }
 
+    [Fact]
+    public async Task LockedStoreDuringBeginRun_ReleasesRunLock_AndAllowsSubsequentRunNow()
+    {
+        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
+        var storeDir = Directory.CreateDirectory(Path.Combine(_root, "locked-store")).FullName;
+        var storeFile = Path.Combine(storeDir, "automations.json");
+        var locksDir = Path.Combine(_root, "separate-locks");
+        var locks = new AutomationRunLock(locksDir);
+        var runner = new FakeRunner();
+        var now = Local(2026, 12, 15, 8, 0);
+        var service = new BotAutomationService(
+            state,
+            new AutomationStore(storeFile),
+            runner,
+            () => now,
+            locks: locks,
+            automationsRoot: Path.Combine(_root, "locked-automations"))
+        {
+            ConfirmApproval = (_, _) => true
+        };
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
+        var definition = Assert.Single(AutomationFiles.ScanStandalone(service.AutomationsRoot));
+        service.Approve(definition);
+
+        // Lock automations.json (Windows file lock / Unix read-only directory) so TryBeginRun acquires the lock file
+        // first and then fails during _store.Update.
+        FileStream? exclusiveLock = null;
+        var changedUnixMode = false;
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                exclusiveLock = new FileStream(storeFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+            else
+            {
+                File.SetUnixFileMode(storeDir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                changedUnixMode = true;
+            }
+
+            var blocked = await service.RunNowAsync("daily");
+            Assert.NotNull(blocked);
+            Assert.False(blocked!.Succeeded);
+        }
+        finally
+        {
+            exclusiveLock?.Dispose();
+            if (changedUnixMode && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(storeDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+
+        Assert.False(locks.IsHeld(definition.Key));
+        Assert.False(Assert.Single(service.ListAll()).IsRunning);
+
+        var recovered = await service.RunNowAsync("daily");
+        Assert.NotNull(recovered);
+        Assert.True(recovered!.Succeeded);
+        Assert.Equal(1, runner.Calls);
+        Assert.False(locks.IsHeld(definition.Key));
+        Assert.False(Assert.Single(service.ListAll()).IsRunning);
+    }
+
+    [Fact]
+    public async Task BlockedRun_DoesNotReleaseAnotherOwnersRunLock()
+    {
+        var (_, _, service, runner, storeFile) = await CreateAsync();
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
+        var definition = Assert.Single(AutomationFiles.ScanStandalone(service.AutomationsRoot));
+        service.Approve(definition);
+
+        var locks = new AutomationRunLock(AutomationSidecarPaths.Locks(storeFile));
+        Assert.True(locks.TryAcquire(definition.Key, "external-owner", Local(2026, 12, 15, 8, 5)));
+
+        var blocked = await service.RunNowAsync("daily");
+        Assert.NotNull(blocked);
+        Assert.False(blocked!.Succeeded);
+        Assert.Equal(0, runner.Calls);
+        Assert.True(locks.IsHeld(definition.Key));
+
+        locks.Release(definition.Key);
+    }
+
+    [Fact]
+    public async Task ChangedEvent_ThrowingSubscriber_DoesNotBreakOtherSubscribersOrRunNow()
+    {
+        var (_, _, service, runner, _) = await CreateAsync();
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
+        var definition = Assert.Single(AutomationFiles.ScanStandalone(service.AutomationsRoot));
+
+        var beforeCount = 0;
+        var afterCount = 0;
+        service.Changed += () => beforeCount++;
+        service.Changed += () => throw new InvalidOperationException("subscriber boom");
+        service.Changed += () => afterCount++;
+
+        service.Approve(definition);
+        Assert.Equal(1, beforeCount);
+        Assert.Equal(1, afterCount);
+
+        var result = await service.RunNowAsync("daily");
+        Assert.NotNull(result);
+        Assert.True(result!.Succeeded);
+        Assert.Equal(1, runner.Calls);
+        Assert.True(beforeCount >= 3);
+        Assert.Equal(beforeCount, afterCount);
+    }
+
+    [Fact]
+    public async Task PendingApprovalsOnly_DoesNotKeepBackgroundHostResident()
+    {
+        var stateFile = Path.Combine(_root, "residency", "state.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(stateFile)!);
+        File.WriteAllText(stateFile, "{}");
+        var storeFile = Path.Combine(Path.GetDirectoryName(stateFile)!, "automations.json");
+
+        using var host = new AutomationBackgroundHost(stateFile, storeFile, keepAlive: false, runner: new FakeRunner());
+        Assert.True(host.TryStart());
+        var service = host.Service!;
+        Directory.CreateDirectory(service.AutomationsRoot);
+        File.WriteAllText(Path.Combine(service.AutomationsRoot, "pending.md"), "---\nschedule: daily 09:00\n---\n정리");
+
+        await service.TickAsync();
+
+        Assert.Single(service.PendingApprovals());
+        Assert.False(service.HasEnabledAutomations());
+        Assert.False(host.ShouldStayResident);
+
+        Assert.True(host.ResolveApproval("pending", accepted: true));
+        Assert.Empty(service.PendingApprovals());
+        Assert.True(service.HasEnabledAutomations());
+        Assert.True(host.ShouldStayResident);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
