@@ -16,7 +16,8 @@ public enum WorkspaceTabKind
     WebBrowser,
     GitDiff,
     GitHistory,
-    AutomationHistory
+    AutomationHistory,
+    TeamOffice
 }
 
 public abstract partial class WorkspaceTabViewModel : ObservableObject

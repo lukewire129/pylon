@@ -1,0 +1,2565 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pylon 팀 오피스</title>
+<style>
+  :root {
+    --bg-floor: #171412;
+    --bg-floor-2: #1d1916;
+    --bg-header: #1c1916;
+    --bg-surface: #231f1b;
+    --bg-elevated: #2b2621;
+    --border-subtle: rgba(245, 236, 224, 0.08);
+    --border-medium: rgba(245, 236, 224, 0.14);
+    --text-primary: #f4efe6;
+    --text-secondary: #b5aba0;
+    --text-muted: #7d746b;
+    --amber: #f0a848;
+    --amber-soft: rgba(240, 168, 72, 0.16);
+    --amber-glow: rgba(240, 168, 72, 0.36);
+    --blue: #5ea0e6;
+    --blue-soft: rgba(94, 160, 230, 0.16);
+    --green: #4fb374;
+    --green-soft: rgba(79, 179, 116, 0.15);
+    --bubble-bg: #f5f1e9;
+    --bubble-ink: #1e1a16;
+    --bubble-muted: #5a5248;
+    --ivory-btn-bg: #f3eee5;
+    --ivory-btn-ink: #181512;
+    --wood-top: #6b4d39;
+    --wood-mid: #553d2d;
+    --wood-dark: #3f2d21;
+    --wood-done-top: #4b3a2e;
+    --wood-done-dark: #342820;
+    --overlay-bg: rgba(15, 14, 12, 0.94);
+    --font-ui: "Pretendard Variable", "Pretendard", "Segoe UI Variable", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-editorial: "Noto Serif KR", "Batang", "Georgia", serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-floor);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  .app-shell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background:
+      radial-gradient(ellipse 68% 58% at 50% 24%, rgba(240, 188, 120, 0.07), transparent 72%),
+      linear-gradient(180deg, #191613 0%, #141210 100%);
+  }
+
+  /* ===== A. Top Header Bar ===== */
+  .office-header {
+    height: 46px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(24, 21, 18, 0.92);
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+    z-index: 5;
+  }
+
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .brand-pill {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+  }
+
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: #2b2621;
+    border: 1px solid rgba(245, 236, 224, 0.14);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .header-divider {
+    width: 1px;
+    height: 14px;
+    background: var(--border-medium);
+  }
+
+  .status-summary {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+
+  .summary-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-family: inherit;
+    cursor: default;
+    transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  .summary-chip.clickable {
+    cursor: pointer;
+  }
+
+  .summary-chip.clickable:hover {
+    background: rgba(240, 168, 72, 0.12);
+    border-color: rgba(240, 168, 72, 0.28);
+    color: var(--text-primary);
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .dot-amber { background: var(--amber); box-shadow: 0 0 8px rgba(240, 168, 72, 0.6); }
+  .dot-blue  { background: var(--blue); }
+  .dot-green { background: var(--green); }
+  .dot-muted { background: #8e857b; }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .ghost-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-medium);
+    background: rgba(255, 248, 238, 0.03);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .ghost-pill-btn:hover {
+    background: rgba(255, 248, 238, 0.08);
+    color: var(--text-primary);
+    border-color: rgba(245, 236, 224, 0.24);
+  }
+
+  .ghost-pill-btn.active {
+    background: rgba(240, 168, 72, 0.14);
+    border-color: rgba(240, 168, 72, 0.36);
+    color: var(--amber);
+  }
+
+  .clock-label {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+    padding-left: 4px;
+  }
+
+  /* ===== A. Mini Office Canvas ===== */
+  .office-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 24px 16px;
+  }
+
+  .studio-grid-bg {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(255, 244, 230, 0.024) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 244, 230, 0.024) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+  }
+
+  .studio-viewport {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    max-width: 1260px;
+    max-height: 780px;
+  }
+
+  .studio-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    overflow: visible;
+  }
+
+  /* SVG animations (GPU-friendly stroke & opacity/transform) */
+  @keyframes dashFlow {
+    from { stroke-dashoffset: 28; }
+    to   { stroke-dashoffset: 0; }
+  }
+
+  @keyframes ringPulse {
+    0%, 100% { opacity: 0.92; transform: scale(1); }
+    50%      { opacity: 0.52; transform: scale(1.028); }
+  }
+
+  @keyframes haloBreathe {
+    0%, 100% { opacity: 0.24; }
+    50%      { opacity: 0.44; }
+  }
+
+  @keyframes bubbleFloat {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-2.5px); }
+  }
+
+  @keyframes steamRise {
+    0%   { opacity: 0; transform: translateY(3px); }
+    45%  { opacity: 0.55; }
+    100% { opacity: 0; transform: translateY(-6px); }
+  }
+
+  @keyframes codePulse {
+    0%, 100% { opacity: 0.55; }
+    50%      { opacity: 1; }
+  }
+
+  .conn-line {
+    fill: none;
+    stroke-linecap: round;
+    transition: stroke 260ms ease, opacity 260ms ease;
+  }
+
+  .conn-waiting {
+    stroke: var(--amber);
+    stroke-width: 2;
+    stroke-dasharray: 5 6;
+    animation: dashFlow 1.5s linear infinite;
+    opacity: 0.85;
+  }
+
+  .conn-running {
+    stroke: var(--blue);
+    stroke-width: 1.8;
+    stroke-dasharray: 5 6;
+    animation: dashFlow 1.9s linear infinite;
+    opacity: 0.72;
+  }
+
+  .conn-done {
+    stroke: rgba(244, 239, 230, 0.22);
+    stroke-width: 1.25;
+    stroke-dasharray: 3 7;
+    opacity: 0.48;
+  }
+
+  .desk-group {
+    cursor: pointer;
+    transition: opacity 220ms ease;
+  }
+
+  .desk-group:hover .desk-hover-outline {
+    opacity: 1;
+  }
+
+  .desk-group:hover .desk-jump-pill {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .desk-hover-outline {
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  .focus-ring-outer {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: ringPulse 2.6s ease-in-out infinite;
+  }
+
+  .focus-ring-halo {
+    animation: haloBreathe 2.6s ease-in-out infinite;
+  }
+
+  .bubble-waiting-group {
+    cursor: pointer;
+    animation: bubbleFloat 3.4s ease-in-out infinite;
+  }
+
+  .bubble-running-group {
+    cursor: pointer;
+  }
+
+  .desk-jump-pill {
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 150ms ease;
+  }
+
+  .desk-jump-pill:hover rect {
+    fill: #39322b;
+    stroke: rgba(244, 239, 230, 0.36);
+  }
+
+  .steam-line {
+    animation: steamRise 2.6s ease-in-out infinite;
+  }
+
+  .code-bar-active {
+    animation: codePulse 2s ease-in-out infinite;
+  }
+
+  /* Empty state CTA strip inside A stage */
+  .empty-cta-bar {
+    position: absolute;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    border-radius: 12px;
+    background: rgba(34, 30, 26, 0.92);
+    border: 1px solid var(--border-medium);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36);
+    z-index: 4;
+  }
+
+  .empty-cta-bar.hidden {
+    display: none;
+  }
+
+  .empty-cta-text {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+
+  .empty-cta-btn {
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: none;
+    background: var(--ivory-btn-bg);
+    color: var(--ivory-btn-ink);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 120ms ease, filter 120ms ease;
+  }
+
+  .empty-cta-btn:hover {
+    filter: brightness(0.95);
+  }
+
+  /* ===== B. Decision Overlay (Centered Modal) ===== */
+  .decision-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    background: var(--overlay-bg);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(0.985);
+    transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .decision-overlay.open {
+    opacity: 1;
+    pointer-events: auto;
+    transform: scale(1);
+  }
+
+  .overlay-topbar {
+    height: 54px;
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+    gap: 12px;
+  }
+
+  .overlay-top-left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .overlay-agent-chips {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .overlay-agent-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mini-agent-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px 4px 5px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .mini-agent-chip:hover {
+    background: rgba(255, 248, 238, 0.06);
+    color: var(--text-primary);
+  }
+
+  .mini-agent-chip.selected {
+    background: rgba(255, 248, 238, 0.07);
+    border-color: var(--border-medium);
+    color: var(--text-primary);
+  }
+
+  .mini-avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: #161412;
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .mini-avatar.ring-amber { box-shadow: 0 0 0 2px var(--bg-floor), 0 0 0 3.5px var(--amber); }
+  .mini-avatar.ring-blue  { box-shadow: 0 0 0 2px var(--bg-floor), 0 0 0 3.5px var(--blue); }
+  .mini-avatar.ring-green { box-shadow: 0 0 0 2px var(--bg-floor), 0 0 0 3.5px var(--green); }
+
+  .mini-chip-status-amber { color: var(--amber); font-weight: 500; }
+  .mini-chip-status-blue  { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .mini-chip-status-green { color: var(--text-muted); }
+
+  .overlay-top-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .overlay-assistant-meta {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .kbd-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: rgba(255, 248, 238, 0.06);
+    border: 1px solid var(--border-medium);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  /* Center Decision Card Area */
+  .overlay-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px 32px;
+  }
+
+  .decision-card {
+    width: 100%;
+    max-width: 760px;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .queue-divider {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    margin-bottom: 14px;
+    color: var(--amber);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+  }
+
+  .queue-divider.status-running { color: var(--blue); }
+  .queue-divider.status-done    { color: var(--green); }
+
+  .queue-divider-line {
+    width: 48px;
+    height: 1px;
+    background: rgba(244, 239, 230, 0.14);
+  }
+
+  .queue-nav-btn {
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    transition: background 130ms ease, color 130ms ease;
+  }
+
+  .queue-nav-btn:hover {
+    background: rgba(255, 248, 238, 0.08);
+    color: var(--text-primary);
+  }
+
+  .meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+
+  .meta-left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .meta-sep {
+    color: var(--text-muted);
+  }
+
+  .ci-pass {
+    color: var(--green);
+    font-weight: 500;
+  }
+
+  .ci-fail {
+    color: #e87264;
+    font-weight: 500;
+  }
+
+  .meta-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    flex-shrink: 0;
+  }
+
+  .tab-jump-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border-medium);
+    background: rgba(255, 248, 238, 0.04);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+  }
+
+  .tab-jump-link:hover {
+    background: rgba(255, 248, 238, 0.1);
+    color: var(--text-primary);
+    border-color: rgba(244, 239, 230, 0.28);
+  }
+
+  .headline {
+    font-family: var(--font-editorial);
+    font-size: clamp(25px, 3.1vw, 34px);
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+    margin-bottom: 10px;
+    word-break: keep-all;
+  }
+
+  .headline-accent {
+    color: var(--amber);
+    display: block;
+    margin-top: 2px;
+  }
+
+  .headline-accent.running { color: var(--blue); }
+  .headline-accent.done    { color: var(--green); }
+
+  .context-copy {
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+    margin-bottom: 18px;
+    word-break: keep-all;
+  }
+
+  /* Findings list */
+  .findings-list {
+    border-top: 1px solid var(--border-subtle);
+    margin-bottom: 20px;
+  }
+
+  .finding-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 13px 2px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .finding-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .finding-index {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--amber);
+    padding-top: 2px;
+    flex-shrink: 0;
+  }
+
+  .finding-index.sev-high { color: #ef7467; }
+  .finding-index.sev-low  { color: var(--blue); }
+
+  .finding-text {
+    min-width: 0;
+  }
+
+  .finding-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.4;
+    margin-bottom: 3px;
+  }
+
+  .finding-detail {
+    font-size: 13px;
+    color: var(--text-muted);
+    line-height: 1.45;
+  }
+
+  .impact-pill {
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border-medium);
+    background: rgba(255, 248, 238, 0.03);
+    color: var(--text-secondary);
+    font-size: 12px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .no-findings-box {
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    background: rgba(255, 248, 238, 0.025);
+    color: var(--text-secondary);
+    font-size: 13.5px;
+    margin-bottom: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  /* Actions */
+  .action-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .btn-primary-decision {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    height: 46px;
+    padding: 0 22px;
+    border-radius: 10px;
+    border: none;
+    background: var(--ivory-btn-bg);
+    color: var(--ivory-btn-ink);
+    font-family: inherit;
+    font-size: 14.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+    transition: transform 120ms ease, filter 120ms ease, box-shadow 150ms ease;
+    outline: none;
+  }
+
+  .btn-primary-decision:hover {
+    filter: brightness(0.96);
+    transform: translateY(-1px);
+  }
+
+  .btn-primary-decision:focus-visible {
+    box-shadow: 0 0 0 2px var(--bg-floor), 0 0 0 4px var(--amber);
+  }
+
+  .btn-primary-decision .enter-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: rgba(24, 21, 18, 0.12);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .btn-secondary-decision {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 46px;
+    padding: 0 18px;
+    border-radius: 10px;
+    border: 1px solid var(--border-medium);
+    background: rgba(255, 248, 238, 0.03);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease;
+  }
+
+  .btn-secondary-decision:hover,
+  .btn-secondary-decision.expanded {
+    background: rgba(255, 248, 238, 0.08);
+    border-color: rgba(244, 239, 230, 0.28);
+  }
+
+  .btn-tertiary-decision {
+    height: 46px;
+    padding: 0 14px;
+    border-radius: 10px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 140ms ease, background 140ms ease;
+  }
+
+  .btn-tertiary-decision:hover {
+    color: var(--text-primary);
+    background: rgba(255, 248, 238, 0.05);
+  }
+
+  /* Handoff target picker drawer */
+  .handoff-drawer {
+    display: none;
+    padding: 14px 16px;
+    margin-bottom: 18px;
+    border-radius: 11px;
+    background: rgba(34, 30, 26, 0.96);
+    border: 1px solid var(--border-medium);
+    gap: 10px;
+    flex-direction: column;
+  }
+
+  .handoff-drawer.open {
+    display: flex;
+  }
+
+  .handoff-drawer-title {
+    font-size: 12px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .handoff-targets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .handoff-target-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 13px;
+    border-radius: 8px;
+    border: 1px solid var(--border-medium);
+    background: rgba(255, 248, 238, 0.04);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+  }
+
+  .handoff-target-btn:hover {
+    background: rgba(240, 168, 72, 0.14);
+    border-color: rgba(240, 168, 72, 0.45);
+    transform: translateY(-1px);
+  }
+
+  .handoff-target-btn.selected {
+    background: rgba(240, 168, 72, 0.18);
+    border-color: var(--amber);
+  }
+
+  .handoff-sub {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  /* Inline Custom Instruction Bar */
+  .custom-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 2px 4px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .custom-input-icon {
+    color: var(--text-muted);
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+
+  .custom-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+
+  .custom-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .custom-hint {
+    font-size: 12px;
+    color: rgba(181, 171, 160, 0.55);
+    white-space: nowrap;
+  }
+
+  .custom-send-btn {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 7px;
+    border: 1px solid var(--border-medium);
+    background: rgba(255, 248, 238, 0.06);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms ease, background 140ms ease;
+  }
+
+  .custom-send-btn.visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .custom-send-btn:hover {
+    background: rgba(240, 168, 72, 0.2);
+    border-color: rgba(240, 168, 72, 0.45);
+  }
+
+  /* Bottom Ticker inside B Overlay */
+  .overlay-ticker {
+    height: 44px;
+    padding: 0 24px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+    background: rgba(18, 16, 14, 0.86);
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+
+  .ticker-section {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .ticker-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+    padding: 3px 6px;
+    border-radius: 6px;
+    transition: background 130ms ease;
+  }
+
+  .ticker-item:hover {
+    background: rgba(255, 248, 238, 0.06);
+  }
+
+  .ticker-progress-track {
+    width: 82px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 248, 238, 0.1);
+    overflow: hidden;
+  }
+
+  .ticker-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--blue);
+    transition: width 280ms ease;
+  }
+
+  .ticker-done-mark {
+    color: var(--green);
+    font-weight: 700;
+  }
+
+  /* Toast feedback */
+  .toast {
+    position: fixed;
+    top: 58px;
+    left: 50%;
+    transform: translate(-50%, -10px);
+    padding: 9px 16px;
+    border-radius: 10px;
+    background: rgba(34, 30, 26, 0.96);
+    border: 1px solid rgba(240, 168, 72, 0.38);
+    color: var(--text-primary);
+    font-size: 13px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 60;
+    transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  .toast.error {
+    border-color: rgba(232, 114, 100, 0.52);
+  }
+</style>
+</head>
+<body>
+<div class="app-shell" id="appShell">
+  <!-- A. Top Header Bar -->
+  <header class="office-header">
+    <div class="header-left">
+      <div class="brand-pill">
+        <span class="brand-mark">P</span>
+        <span>Pylon 팀 오피스</span>
+      </div>
+      <div class="header-divider"></div>
+      <div class="status-summary">
+        <button class="summary-chip clickable" id="btnWaitingSummary" type="button" title="보고 대기 건 결재함 열기">
+          <span class="dot dot-amber"></span>
+          <span id="countWaiting">0 보고 대기</span>
+        </button>
+        <span class="summary-chip">
+          <span class="dot dot-blue"></span>
+          <span id="countRunning">0 작업 중</span>
+        </span>
+        <span class="summary-chip">
+          <span class="dot dot-green"></span>
+          <span id="countDone">0 완료</span>
+        </span>
+      </div>
+    </div>
+    <div class="header-right">
+      <button class="ghost-pill-btn" id="btnToggleDemo" type="button" title="샘플 시나리오 전환">데모 보기</button>
+      <button class="ghost-pill-btn" id="btnRefresh" type="button" title="위임 상태 새로고침">새로고침</button>
+      <span class="clock-label" id="clockLabel">--:--</span>
+    </div>
+  </header>
+
+  <!-- A. Mini Office Top-Down Studio Canvas -->
+  <main class="office-stage" id="officeStage">
+    <div class="studio-grid-bg"></div>
+    <div class="studio-viewport">
+      <svg class="studio-svg" id="officeSvg" viewBox="0 0 1120 680" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Pylon 미니 오피스 위임 현황">
+        <defs>
+          <linearGradient id="woodDesk" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#72533e" />
+            <stop offset="100%" stop-color="#4e3829" />
+          </linearGradient>
+          <linearGradient id="woodDeskDone" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#4d3d32" />
+            <stop offset="100%" stop-color="#372b23" />
+          </linearGradient>
+          <linearGradient id="hubDeskGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#7a5943" />
+            <stop offset="100%" stop-color="#523b2c" />
+          </linearGradient>
+          <radialGradient id="amberHalo" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#f0a848" stop-opacity="0.34" />
+            <stop offset="68%" stop-color="#f0a848" stop-opacity="0.11" />
+            <stop offset="100%" stop-color="#f0a848" stop-opacity="0" />
+          </radialGradient>
+          <radialGradient id="blueHalo" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#5ea0e6" stop-opacity="0.22" />
+            <stop offset="100%" stop-color="#5ea0e6" stop-opacity="0" />
+          </radialGradient>
+          <filter id="softShadow" x="-20%" y="-20%" width="140%" height="150%">
+            <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000000" flood-opacity="0.46" />
+          </filter>
+          <filter id="bubbleShadow" x="-20%" y="-20%" width="140%" height="160%">
+            <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#000000" flood-opacity="0.48" />
+          </filter>
+        </defs>
+
+        <!-- Studio architecture layer -->
+        <g id="studioArchitecture">
+          <!-- Top transom windows -->
+          <g opacity="0.62">
+            <rect x="46" y="14" width="136" height="22" rx="4" fill="#17202b" stroke="#303842" stroke-width="1.2" />
+            <line x1="114" y1="14" x2="114" y2="36" stroke="#303842" stroke-width="1.2" />
+            <circle cx="145" cy="24" r="2.2" fill="#e8d6b3" opacity="0.7" />
+            <rect x="938" y="14" width="136" height="22" rx="4" fill="#17202b" stroke="#303842" stroke-width="1.2" />
+            <line x1="1006" y1="14" x2="1006" y2="36" stroke="#303842" stroke-width="1.2" />
+            <circle cx="972" cy="25" r="1.8" fill="#8bb5e8" opacity="0.55" />
+          </g>
+
+          <!-- Top center wall bookshelf -->
+          <g transform="translate(446, 36)">
+            <rect x="0" y="16" width="228" height="12" rx="3" fill="#463529" />
+            <rect x="14" y="0" width="11" height="17" rx="1.5" fill="#c76953" />
+            <rect x="27" y="3" width="9" height="14" rx="1.5" fill="#d9a559" />
+            <rect x="38" y="1" width="11" height="16" rx="1.5" fill="#5e966f" />
+            <rect x="52" y="5" width="9" height="12" rx="1.5" fill="#5c84b3" />
+            <rect x="168" y="2" width="10" height="15" rx="1.5" fill="#6b8eb5" />
+            <rect x="180" y="0" width="11" height="17" rx="1.5" fill="#c98456" />
+            <rect x="193" y="4" width="9" height="13" rx="1.5" fill="#8b7665" />
+          </g>
+
+          <!-- Top-right potted plant -->
+          <g transform="translate(1038, 66)">
+            <ellipse cx="0" cy="40" rx="22" ry="7" fill="rgba(0,0,0,0.32)" />
+            <polygon points="-13,22 13,22 9,40 -9,40" fill="#84573e" />
+            <ellipse cx="0" cy="22" rx="13" ry="3.5" fill="#69432f" />
+            <ellipse cx="-10" cy="10" rx="7" ry="15" transform="rotate(-24 -10 10)" fill="#4a8c57" />
+            <ellipse cx="10" cy="11" rx="7" ry="14" transform="rotate(24 10 11)" fill="#3f7c4c" />
+            <ellipse cx="0" cy="5" rx="7.5" ry="16" fill="#5ca46a" />
+          </g>
+
+          <!-- Bottom-left potted plant -->
+          <g transform="translate(64, 588)">
+            <ellipse cx="0" cy="40" rx="22" ry="7" fill="rgba(0,0,0,0.34)" />
+            <polygon points="-13,22 13,22 9,40 -9,40" fill="#84573e" />
+            <ellipse cx="0" cy="22" rx="13" ry="3.5" fill="#69432f" />
+            <ellipse cx="-9" cy="10" rx="6.5" ry="14" transform="rotate(-22 -9 10)" fill="#498756" />
+            <ellipse cx="9" cy="11" rx="6.5" ry="13" transform="rotate(22 9 11)" fill="#3d7448" />
+            <ellipse cx="0" cy="6" rx="7" ry="15" fill="#5a9f68" />
+          </g>
+        </g>
+
+        <!-- Dynamic dashed connector lines layer -->
+        <g id="connectorsLayer"></g>
+
+        <!-- Hub Desk (Assistant Bot) -->
+        <g id="hubDeskLayer"></g>
+
+        <!-- Team Agent Desks -->
+        <g id="desksLayer"></g>
+      </svg>
+    </div>
+
+    <!-- Shown only when no live delegations exist and not in demo mode -->
+    <div class="empty-cta-bar hidden" id="emptyCtaBar">
+      <span class="empty-cta-text">아직 등록된 비서 위임이 없습니다.</span>
+      <button class="empty-cta-btn" id="btnTryDemoEmpty" type="button">데모 시나리오 체험</button>
+    </div>
+  </main>
+
+  <!-- B. Assistant Decision Overlay -->
+  <section class="decision-overlay" id="decisionOverlay" role="dialog" aria-modal="true" aria-labelledby="decisionHeadline">
+    <div class="overlay-topbar">
+      <div class="overlay-top-left">
+        <div class="brand-pill">
+          <span class="brand-mark">P</span>
+          <span>Pylon 결재함</span>
+        </div>
+        <div class="overlay-agent-chips" id="overlayAgentChips"></div>
+      </div>
+      <div class="overlay-top-right">
+        <span class="overlay-assistant-meta" id="overlayAssistantMeta">비서봇 그로기</span>
+        <button class="ghost-pill-btn" id="btnOverlayJumpTop" type="button" title="실제 Pylon 터미널 탭으로 점프">탭 열기 ↗</button>
+        <button class="ghost-pill-btn" id="btnCloseOverlay" type="button">오피스 <span class="kbd-badge">Esc</span></button>
+      </div>
+    </div>
+
+    <div class="overlay-body">
+      <div class="decision-card" id="decisionCard">
+        <div class="queue-divider" id="queueDivider">
+          <button class="queue-nav-btn" id="btnPrevWaiting" type="button" title="이전 건 ([)">←</button>
+          <span class="queue-divider-line"></span>
+          <span id="queueCounterText">결재 대기 1 / 1</span>
+          <span class="queue-divider-line"></span>
+          <button class="queue-nav-btn" id="btnNextWaiting" type="button" title="다음 건 (])">→</button>
+        </div>
+
+        <div class="meta-row">
+          <div class="meta-left" id="decisionMetaLeft"></div>
+          <div class="meta-right">
+            <span id="decisionTimeAgo"></span>
+            <button class="tab-jump-link" id="btnJumpMeta" type="button">탭 열기 ↗</button>
+          </div>
+        </div>
+
+        <h1 class="headline" id="decisionHeadline"></h1>
+        <p class="context-copy" id="decisionContext"></p>
+
+        <div class="findings-list" id="decisionFindings"></div>
+
+        <div class="action-row" id="decisionActions">
+          <button class="btn-primary-decision" id="btnPrimaryAction" type="button">
+            <span id="primaryActionLabel">↻ 같은 세션에 이어 지시</span>
+            <span class="enter-chip">↵</span>
+          </button>
+          <button class="btn-secondary-decision" id="btnHandoffToggle" type="button">다른 에이전트로 넘기기</button>
+          <button class="btn-tertiary-decision" id="btnCompleteAction" type="button">이대로 완료</button>
+        </div>
+
+        <div class="handoff-drawer" id="handoffDrawer">
+          <div class="handoff-drawer-title">
+            <span>새 탭을 열고 직전 보고 결론과 이슈 목록을 구조화해 전달할 에이전트를 선택하세요.</span>
+            <span class="handoff-sub">클릭 즉시 핸드오프</span>
+          </div>
+          <div class="handoff-targets" id="handoffTargets"></div>
+        </div>
+
+        <div class="custom-input-wrap">
+          <span class="custom-input-icon">💬</span>
+          <input class="custom-input" id="customInstructionInput" type="text" placeholder="비서에게 한 줄 코멘트 남기기..." autocomplete="off" />
+          <span class="custom-hint" id="customHint">예: "2번만 먼저 고쳐줘"</span>
+          <button class="custom-send-btn" id="btnCustomSend" type="button">전송 ↵</button>
+        </div>
+      </div>
+    </div>
+
+    <footer class="overlay-ticker" id="overlayTicker"></footer>
+  </section>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const hasWebViewHost = Boolean(window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function');
+
+  const AGENT_META = {
+    'claude':      { name: 'Claude',      short: 'C', color: '#e2814b', light: '#f4b082' },
+    'antigravity': { name: 'Antigravity', short: 'A', color: '#5b9de0', light: '#99c5f2' },
+    'grok-build':  { name: 'Grok Build',  short: 'G', color: '#8f887f', light: '#c3bdb5' },
+    'codex':       { name: 'Codex',       short: 'X', color: '#5bb88a', light: '#97dbba' }
+  };
+
+  function agentInfo(raw) {
+    const key = String(raw || 'claude').trim().toLowerCase();
+    if (key === 'agy') return AGENT_META['antigravity'];
+    if (key === 'grok') return AGENT_META['grok-build'];
+    return AGENT_META[key] || { name: raw || 'Agent', short: (raw || 'A')[0].toUpperCase(), color: '#8e867c', light: '#c8c0b6' };
+  }
+
+  function normalizeAgentKey(raw) {
+    const key = String(raw || 'claude').trim().toLowerCase();
+    if (key === 'agy' || key === 'antigravity-cli') return 'antigravity';
+    if (key === 'grok' || key === 'grokbuild') return 'grok-build';
+    return key || 'claude';
+  }
+
+  function createSampleState() {
+    const now = Date.now();
+    return {
+      assistantName: '비서봇 그로기',
+      isDemoMode: true,
+      theme: 'dark',
+      updatedAt: new Date(now).toISOString(),
+      delegations: [
+        {
+          delegationId: 'del_20261226_01',
+          title: 'PR #41 리뷰',
+          repo: 'pylon',
+          agentType: 'claude',
+          sessionId: 'tab-claude-041',
+          status: 'waiting_decision',
+          progress: 100,
+          ciPassed: true,
+          speechBubble: 'PR #41 리뷰 끝!\nMedium 2건 어떡할까요?',
+          reportSummary: 'High 버그 없음 — Medium 2건 이어서 수정할까요?',
+          reportContext: 'Claude가 PR #41 리뷰를 마쳤습니다. 아래 두 건은 리뷰를 진행한 같은 세션에 맥락이 남아 있어, 이어서 맡기는 편이 가장 빠릅니다.',
+          findings: [
+            {
+              id: '01',
+              title: 'LoadPreviousSession 배너 불일치',
+              detail: '이전 세션을 불러올 때 배너가 실제 상태와 다르게 표시됩니다',
+              severity: 'medium',
+              impactTag: '세션 복원 · UI'
+            },
+            {
+              id: '02',
+              title: 'Dismiss 파일 잠금 시 메모 삭제 위험',
+              detail: '파일이 잠긴 상태에서 닫으면 메모가 지워질 수 있습니다',
+              severity: 'medium',
+              impactTag: '데이터 손실 위험'
+            }
+          ],
+          recommendedAction: {
+            type: 'reuse_session',
+            label: '같은 Claude 세션에 수정 지시',
+            prompt: '위 Medium 2건(LoadPreviousSession 배너, Dismiss 파일 잠금)을 현재 세션에서 이어서 수정해줘.'
+          },
+          nextTargets: ['antigravity', 'grok-build'],
+          reportedAt: new Date(now - 4 * 60 * 1000).toISOString()
+        },
+        {
+          delegationId: 'del_20261226_02',
+          title: 'WSS 전송 계층',
+          repo: 'pylon',
+          agentType: 'antigravity',
+          sessionId: 'tab-agy-002',
+          status: 'running',
+          progress: 68,
+          ciPassed: null,
+          speechBubble: 'WSS 테스트 작성 중...',
+          reportSummary: 'WSS 전송 계층 구현 및 핸드셰이크 테스트 작성 중입니다.',
+          reportContext: '프레임 인코딩 구현을 마치고 핸드셰이크 단위 테스트를 보강하고 있습니다.',
+          findings: [],
+          nextTargets: ['claude', 'grok-build'],
+          updatedAt: new Date(now - 30 * 1000).toISOString()
+        },
+        {
+          delegationId: 'del_20261226_03',
+          title: 'PR #39 후속',
+          repo: 'pylon',
+          agentType: 'grok-build',
+          sessionId: 'tab-grok-039',
+          status: 'done',
+          progress: 100,
+          ciPassed: true,
+          speechBubble: 'PR #39 후속 반영 완료',
+          reportSummary: 'PR #39 리뷰 지적 사항 반영 및 1313 tests pass 완료.',
+          completionLabel: 'PR #39 완료',
+          findings: [],
+          updatedAt: new Date(now - 45 * 60 * 1000).toISOString()
+        },
+        {
+          delegationId: 'del_20261226_04',
+          title: '새 탭 전환',
+          repo: 'pylon',
+          agentType: 'grok-build',
+          sessionId: 'tab-grok-040',
+          status: 'done',
+          progress: 100,
+          ciPassed: true,
+          speechBubble: '새 탭 전환 main 머지 완료',
+          reportSummary: '새 탭 전환 구현 및 main 머지를 완료했습니다.',
+          completionLabel: '새 탭 머지 완료',
+          findings: [],
+          updatedAt: new Date(now - 75 * 60 * 1000).toISOString()
+        }
+      ]
+    };
+  }
+
+  const state = {
+    assistantName: '비서봇 그로기',
+    isDemoMode: false,
+    theme: 'dark',
+    delegations: [],
+    activeOverlayId: null,
+    handoffOpen: false,
+    selectedHandoffAgent: null,
+    toastTimer: null
+  };
+
+  // DOM refs
+  const countWaitingEl = document.getElementById('countWaiting');
+  const countRunningEl = document.getElementById('countRunning');
+  const countDoneEl = document.getElementById('countDone');
+  const btnWaitingSummary = document.getElementById('btnWaitingSummary');
+  const btnToggleDemo = document.getElementById('btnToggleDemo');
+  const btnRefresh = document.getElementById('btnRefresh');
+  const clockLabel = document.getElementById('clockLabel');
+  const connectorsLayer = document.getElementById('connectorsLayer');
+  const hubDeskLayer = document.getElementById('hubDeskLayer');
+  const desksLayer = document.getElementById('desksLayer');
+  const emptyCtaBar = document.getElementById('emptyCtaBar');
+  const btnTryDemoEmpty = document.getElementById('btnTryDemoEmpty');
+
+  const overlay = document.getElementById('decisionOverlay');
+  const overlayAgentChips = document.getElementById('overlayAgentChips');
+  const overlayAssistantMeta = document.getElementById('overlayAssistantMeta');
+  const btnOverlayJumpTop = document.getElementById('btnOverlayJumpTop');
+  const btnCloseOverlay = document.getElementById('btnCloseOverlay');
+  const queueDivider = document.getElementById('queueDivider');
+  const queueCounterText = document.getElementById('queueCounterText');
+  const btnPrevWaiting = document.getElementById('btnPrevWaiting');
+  const btnNextWaiting = document.getElementById('btnNextWaiting');
+  const decisionMetaLeft = document.getElementById('decisionMetaLeft');
+  const decisionTimeAgo = document.getElementById('decisionTimeAgo');
+  const btnJumpMeta = document.getElementById('btnJumpMeta');
+  const decisionHeadline = document.getElementById('decisionHeadline');
+  const decisionContext = document.getElementById('decisionContext');
+  const decisionFindings = document.getElementById('decisionFindings');
+  const decisionActions = document.getElementById('decisionActions');
+  const btnPrimaryAction = document.getElementById('btnPrimaryAction');
+  const primaryActionLabel = document.getElementById('primaryActionLabel');
+  const btnHandoffToggle = document.getElementById('btnHandoffToggle');
+  const btnCompleteAction = document.getElementById('btnCompleteAction');
+  const handoffDrawer = document.getElementById('handoffDrawer');
+  const handoffTargets = document.getElementById('handoffTargets');
+  const customInput = document.getElementById('customInstructionInput');
+  const customHint = document.getElementById('customHint');
+  const btnCustomSend = document.getElementById('btnCustomSend');
+  const overlayTicker = document.getElementById('overlayTicker');
+  const toastEl = document.getElementById('toast');
+
+  function svgEl(tag, attrs = {}) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== null && v !== undefined) el.setAttribute(k, String(v));
+    }
+    return el;
+  }
+
+  function showToast(message, isError = false) {
+    if (!message) return;
+    toastEl.textContent = message;
+    toastEl.classList.toggle('error', Boolean(isError));
+    toastEl.classList.add('show');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
+  }
+
+  function updateClock() {
+    const now = new Date();
+    const days = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
+    const dayName = days[now.getDay()];
+    const hours = now.getHours();
+    const period = hours < 12 ? '오전' : '오후';
+    const h12 = String(hours % 12 || 12).padStart(2, '0');
+    const mins = String(now.getMinutes()).padStart(2, '0');
+    clockLabel.textContent = `${dayName} ${period} ${h12}:${mins}`;
+  }
+
+  function formatRelativeTime(iso) {
+    if (!iso) return '방금 도착';
+    const ms = Date.now() - new Date(iso).getTime();
+    if (Number.isNaN(ms) || ms < 45000) return '방금 도착';
+    const mins = Math.round(ms / 60000);
+    if (mins < 60) return `${mins}분 전 도착`;
+    const hours = Math.round(mins / 60);
+    if (hours < 24) return `${hours}시간 전 도착`;
+    return `${Math.round(hours / 24)}일 전 도착`;
+  }
+
+  function postToHost(msg) {
+    if (hasWebViewHost) {
+      window.chrome.webview.postMessage(JSON.stringify(msg));
+    } else {
+      handleStandaloneAction(msg);
+    }
+  }
+
+  function handleStandaloneAction(msg) {
+    if (msg.type === 'toggleDemo') {
+      if (msg.enabled) {
+        applyState(createSampleState());
+      } else {
+        applyState({ assistantName: '비서봇 그로기', isDemoMode: false, theme: state.theme, delegations: [] });
+      }
+      return;
+    }
+
+    if (msg.type === 'jumpToSession') {
+      showToast(`터미널 탭으로 포커스 점프: ${msg.sessionId || msg.delegationId}`);
+      return;
+    }
+
+    if (msg.type === 'decision') {
+      const idx = state.delegations.findIndex(d => d.delegationId === msg.delegationId);
+      if (idx < 0) return;
+      const item = state.delegations[idx];
+      const nowIso = new Date().toISOString();
+
+      if (msg.action === 'complete') {
+        state.delegations[idx] = {
+          ...item,
+          status: 'done',
+          progress: 100,
+          completionLabel: `${item.title} 완료`,
+          speechBubble: `${item.title} 완료`,
+          updatedAt: nowIso
+        };
+        closeOverlay();
+        renderAll();
+        showToast(`완료 처리되었습니다: ${item.title}`);
+        return;
+      }
+
+      if (msg.action === 'handoff') {
+        const target = normalizeAgentKey(msg.targetAgent || (item.nextTargets && item.nextTargets[0]) || 'antigravity');
+        const info = agentInfo(target);
+        state.delegations[idx] = {
+          ...item,
+          status: 'done',
+          progress: 100,
+          completionLabel: `${info.name}로 핸드오프`,
+          speechBubble: `${info.name}로 인계 완료`,
+          updatedAt: nowIso
+        };
+        state.delegations.unshift({
+          delegationId: `${item.delegationId}_ho_${Date.now().toString().slice(-3)}`,
+          title: `${item.title} · 후속`,
+          repo: item.repo,
+          agentType: target,
+          sessionId: `tab-${target}-${Date.now().toString().slice(-3)}`,
+          status: 'running',
+          progress: 12,
+          speechBubble: msg.prompt ? `${msg.prompt.slice(0, 26)}...` : '핸드오프 컨텍스트 확인 중...',
+          reportSummary: `${info.name} 새 세션에서 후속 작업을 시작했습니다.`,
+          findings: item.findings || [],
+          nextTargets: ['claude', 'antigravity', 'grok-build'].filter(a => a !== target),
+          updatedAt: nowIso
+        });
+        closeOverlay();
+        renderAll();
+        showToast(`${info.name} 새 세션으로 요약 컨텍스트를 핸드오프했습니다.`);
+        return;
+      }
+
+      // reuse_session or custom
+      const bubble = msg.action === 'custom' && msg.prompt
+        ? `지시 반영 중: ${msg.prompt.slice(0, 22)}${msg.prompt.length > 22 ? '…' : ''}`
+        : '수정 시작합니다...';
+      state.delegations[idx] = {
+        ...item,
+        status: 'running',
+        progress: 15,
+        speechBubble: bubble,
+        reportSummary: msg.prompt || (item.recommendedAction && item.recommendedAction.prompt) || '후속 작업을 진행 중입니다.',
+        updatedAt: nowIso
+      };
+      closeOverlay();
+      renderAll();
+      showToast(`${agentInfo(item.agentType).name} 기존 세션(${item.sessionId})에 지시를 전달했습니다.`);
+    }
+  }
+
+  function applyState(payload) {
+    if (!payload) return;
+    state.assistantName = payload.assistantName || '비서봇 그로기';
+    state.isDemoMode = Boolean(payload.isDemoMode);
+    if (payload.theme) state.theme = payload.theme;
+    state.delegations = Array.isArray(payload.delegations) ? payload.delegations : [];
+
+    if (state.activeOverlayId && !state.delegations.some(d => d.delegationId === state.activeOverlayId)) {
+      closeOverlay(false);
+    }
+
+    renderAll();
+  }
+
+  function getSortedDelegations() {
+    const order = { waiting_decision: 0, running: 1, done: 2 };
+    return [...state.delegations].sort((a, b) => {
+      const diff = (order[a.status] ?? 9) - (order[b.status] ?? 9);
+      if (diff !== 0) return diff;
+      return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    });
+  }
+
+  function computeDeskPositions(items) {
+    const hub = { x: 560, y: 154 };
+    const positions = [];
+    const active = items.filter(d => d.status !== 'done');
+    const done = items.filter(d => d.status === 'done');
+
+    function spreadRow(list, y, maxPerRow) {
+      if (list.length === 0) return;
+      const count = list.length;
+      if (count === 1) {
+        positions.push({ item: list[0], x: 560, y });
+        return;
+      }
+      if (count === 2) {
+        positions.push({ item: list[0], x: 280, y });
+        positions.push({ item: list[1], x: 840, y });
+        return;
+      }
+      const cols = Math.min(maxPerRow, count);
+      const marginX = cols >= 3 ? 205 : 275;
+      const span = 1120 - marginX * 2;
+      list.forEach((item, idx) => {
+        const row = Math.floor(idx / cols);
+        const col = idx % cols;
+        const rowCount = Math.min(cols, count - row * cols);
+        const step = rowCount > 1 ? span / (rowCount - 1) : 0;
+        const startX = rowCount > 1 ? marginX : 560;
+        positions.push({
+          item,
+          x: startX + col * step,
+          y: y + row * 175
+        });
+      });
+    }
+
+    if (active.length > 0 && done.length > 0) {
+      spreadRow(active.slice(0, 3), 382, 3);
+      spreadRow(done.slice(0, 3), 576, 3);
+    } else if (active.length > 0) {
+      spreadRow(active.slice(0, 6), active.length <= 3 ? 406 : 368, 3);
+    } else if (done.length > 0) {
+      spreadRow(done.slice(0, 6), done.length <= 3 ? 416 : 374, 3);
+    }
+
+    return { hub, positions };
+  }
+
+  function buildDeskLabel(item, sameAgentCounts, seenCounter) {
+    const info = agentInfo(item.agentType);
+    const key = normalizeAgentKey(item.agentType);
+    let label = info.name;
+    if ((sameAgentCounts[key] || 0) > 1 && item.status === 'done') {
+      seenCounter[key] = (seenCounter[key] || 0) + 1;
+      label = `${info.name} #${seenCounter[key]}`;
+    }
+    if (item.status === 'done') {
+      const suffix = item.completionLabel || `${item.title} 완료`;
+      return `${label}  ·  ✓ ${suffix}`;
+    }
+    return item.repo ? `${label} · ${item.repo}` : label;
+  }
+
+  function renderHubDesk(hub, isEmpty) {
+    hubDeskLayer.innerHTML = '';
+    const g = svgEl('g', { transform: `translate(${hub.x}, ${hub.y})` });
+
+    // Studio rug under assistant desk
+    g.appendChild(svgEl('ellipse', {
+      cx: 0, cy: 4, rx: 196, ry: 72,
+      fill: 'rgba(245, 232, 214, 0.035)',
+      stroke: 'rgba(245, 232, 214, 0.075)',
+      'stroke-width': 1.2
+    }));
+
+    // Desk chair behind hub desk
+    g.appendChild(svgEl('ellipse', { cx: 0, cy: -39, rx: 25, ry: 11, fill: '#2a2521' }));
+
+    // Main Walnut Desk
+    g.appendChild(svgEl('rect', {
+      x: -116, y: -34, width: 232, height: 68, rx: 12,
+      fill: 'url(#hubDeskGrad)',
+      stroke: 'rgba(255, 238, 214, 0.14)',
+      'stroke-width': 1.2,
+      filter: 'url(#softShadow)'
+    }));
+
+    // Left & Right dual monitors
+    [-68, 12].forEach((mx) => {
+      g.appendChild(svgEl('rect', {
+        x: mx, y: -22, width: 58, height: 30, rx: 4,
+        fill: '#23201d', stroke: '#3a342f', 'stroke-width': 1.2
+      }));
+      g.appendChild(svgEl('rect', { x: mx + 8, y: -15, width: 32, height: 3, rx: 1.5, fill: '#92887d' }));
+      g.appendChild(svgEl('rect', { x: mx + 8, y: -9, width: 42, height: 3, rx: 1.5, fill: '#6c635a' }));
+      g.appendChild(svgEl('rect', { x: mx + 8, y: -3, width: 24, height: 3, rx: 1.5, fill: '#575049' }));
+    });
+
+    // Small sticky note & cup on hub desk
+    g.appendChild(svgEl('rect', { x: -102, y: 2, width: 20, height: 18, rx: 2, fill: '#ede5d5', transform: 'rotate(-8 -92 11)' }));
+    g.appendChild(svgEl('circle', { cx: 92, cy: 12, r: 7, fill: '#e8e0d2' }));
+    g.appendChild(svgEl('circle', { cx: 92, cy: 12, r: 4.5, fill: '#473225' }));
+
+    // Assistant Bot Avatar (top-down shoulders + head + headset)
+    g.appendChild(svgEl('ellipse', { cx: 0, cy: 40, rx: 23, ry: 17, fill: '#d6ccb8' }));
+    g.appendChild(svgEl('circle', { cx: 0, cy: 29, r: 15, fill: '#ece4d6' }));
+    g.appendChild(svgEl('path', {
+      d: 'M -15 28 A 15 15 0 0 1 15 28',
+      fill: 'none', stroke: '#2c2723', 'stroke-width': 4.5, 'stroke-linecap': 'round'
+    }));
+    // Tiny headset mic
+    g.appendChild(svgEl('path', {
+      d: 'M 14 31 Q 18 37 11 40',
+      fill: 'none', stroke: '#2c2723', 'stroke-width': 2.2, 'stroke-linecap': 'round'
+    }));
+
+    // Name pill
+    const nameWidth = Math.max(118, state.assistantName.length * 10 + 44);
+    g.appendChild(svgEl('rect', {
+      x: -nameWidth / 2, y: 66, width: nameWidth, height: 26, rx: 13,
+      fill: 'rgba(20, 18, 16, 0.88)', stroke: 'rgba(244, 239, 230, 0.14)', 'stroke-width': 1
+    }));
+    g.appendChild(svgEl('circle', { cx: -nameWidth / 2 + 16, cy: 79, r: 3.5, fill: '#e8e1d5' }));
+    const labelText = svgEl('text', {
+      x: 6, y: 83, 'text-anchor': 'middle', fill: '#f2ece2',
+      'font-size': 12.5, 'font-weight': 600
+    });
+    labelText.textContent = state.assistantName;
+    g.appendChild(labelText);
+
+    // Friendly bubble when empty
+    if (isEmpty) {
+      const bg = svgEl('g', { transform: 'translate(160, -14)' });
+      bg.appendChild(svgEl('rect', {
+        x: 0, y: -22, width: 256, height: 50, rx: 12,
+        fill: '#24201c', stroke: 'rgba(244, 239, 230, 0.14)', 'stroke-width': 1
+      }));
+      const t1 = svgEl('text', { x: 16, y: -1, fill: '#e8e1d5', 'font-size': 12.5, 'font-weight': 600 });
+      t1.textContent = '팀이 대기 중입니다';
+      const t2 = svgEl('text', { x: 16, y: 17, fill: '#958b80', 'font-size': 11.5 });
+      t2.textContent = '위임 보고가 도착하면 책상에 불이 켜져요.';
+      bg.appendChild(t1);
+      bg.appendChild(t2);
+      g.appendChild(bg);
+    }
+
+    hubDeskLayer.appendChild(g);
+  }
+
+  function renderSpeechBubble(parentGroup, item, isWaiting) {
+    const lines = String(item.speechBubble || item.title || '').split('\n').filter(Boolean);
+    if (lines.length === 0) return;
+
+    if (isWaiting) {
+      const firstLine = lines[0];
+      const secondLine = lines[1] || (item.findings && item.findings.length > 0 ? `발견 사항 ${item.findings.length}건 확인 필요` : item.reportSummary || '');
+      const truncated1 = firstLine.length > 26 ? firstLine.slice(0, 25) + '…' : firstLine;
+      const truncated2 = secondLine.length > 28 ? secondLine.slice(0, 27) + '…' : secondLine;
+      const width = Math.max(226, Math.min(296, Math.max(truncated1.length, truncated2.length) * 9.6 + 44));
+      const height = truncated2 ? 64 : 46;
+      const bx = -width / 2 - 14;
+      const by = -148;
+
+      const bg = svgEl('g', { class: 'bubble-waiting-group' });
+      bg.appendChild(svgEl('rect', {
+        x: bx, y: by, width, height, rx: 14,
+        fill: '#f5f1e9', filter: 'url(#bubbleShadow)'
+      }));
+      // Tail
+      bg.appendChild(svgEl('polygon', {
+        points: `${bx + width * 0.44},${by + height - 1} ${bx + width * 0.54},${by + height - 1} ${bx + width * 0.49},${by + height + 13}`,
+        fill: '#f5f1e9'
+      }));
+
+      const t1 = svgEl('text', {
+        x: bx + width / 2, y: by + (truncated2 ? 25 : 28),
+        'text-anchor': 'middle', fill: '#1b1713', 'font-size': 13.5, 'font-weight': 700
+      });
+      t1.textContent = truncated1;
+      bg.appendChild(t1);
+
+      if (truncated2) {
+        const t2 = svgEl('text', {
+          x: bx + width / 2, y: by + 46,
+          'text-anchor': 'middle', fill: '#4b433a', 'font-size': 12.5, 'font-weight': 500
+        });
+        t2.textContent = truncated2;
+        bg.appendChild(t2);
+      }
+
+      // Top-right amber "!" badge
+      const badgeX = bx + width - 4;
+      const badgeY = by + 4;
+      bg.appendChild(svgEl('circle', {
+        cx: badgeX, cy: badgeY, r: 15,
+        fill: '#f0a848', stroke: '#171412', 'stroke-width': 2.6
+      }));
+      const excl = svgEl('text', {
+        x: badgeX, y: badgeY + 5.5,
+        'text-anchor': 'middle', fill: '#171412', 'font-size': 16, 'font-weight': 800
+      });
+      excl.textContent = '!';
+      bg.appendChild(excl);
+
+      parentGroup.appendChild(bg);
+      return;
+    }
+
+    // Running compact bubble
+    const text = lines.join(' ');
+    const clipped = text.length > 26 ? text.slice(0, 25) + '…' : text;
+    const width = Math.max(186, Math.min(256, clipped.length * 8.8 + 44));
+    const bx = -width / 2;
+    const by = -114;
+
+    const bg = svgEl('g', { class: 'bubble-running-group' });
+    bg.appendChild(svgEl('rect', {
+      x: bx, y: by, width, height: 40, rx: 12,
+      fill: '#ede8df', filter: 'url(#bubbleShadow)'
+    }));
+    bg.appendChild(svgEl('polygon', {
+      points: `${bx + width * 0.45},${by + 39} ${bx + width * 0.55},${by + 39} ${bx + width * 0.5},${by + 49}`,
+      fill: '#ede8df'
+    }));
+    bg.appendChild(svgEl('circle', { cx: bx + 18, cy: by + 20, r: 4, fill: '#5ea0e6' }));
+    const t = svgEl('text', {
+      x: bx + 30, y: by + 24.5, fill: '#221e1a', 'font-size': 12.5, 'font-weight': 600
+    });
+    t.textContent = clipped;
+    bg.appendChild(t);
+    parentGroup.appendChild(bg);
+  }
+
+  function renderAgentDesk(pos, labelText, deskIndex) {
+    const { item, x, y } = pos;
+    const info = agentInfo(item.agentType);
+    const isWaiting = item.status === 'waiting_decision';
+    const isRunning = item.status === 'running';
+    const isDone = item.status === 'done';
+
+    const g = svgEl('g', {
+      class: 'desk-group',
+      transform: `translate(${x}, ${y})`,
+      'data-id': item.delegationId,
+      role: 'button',
+      tabindex: '0',
+      'aria-label': `${labelText} · ${item.title}`
+    });
+
+    // Subtle status halo & focus ring
+    if (isWaiting) {
+      g.appendChild(svgEl('ellipse', {
+        class: 'focus-ring-halo',
+        cx: 0, cy: 14, rx: 158, ry: 96,
+        fill: 'url(#amberHalo)'
+      }));
+      g.appendChild(svgEl('ellipse', {
+        class: 'focus-ring-outer',
+        cx: 0, cy: 14, rx: 146, ry: 88,
+        fill: 'none', stroke: '#f0a848', 'stroke-width': 2.2
+      }));
+    } else if (isRunning) {
+      g.appendChild(svgEl('ellipse', {
+        cx: 0, cy: 10, rx: 140, ry: 74,
+        fill: 'url(#blueHalo)'
+      }));
+    }
+
+    // Hover outline for clickable feedback
+    g.appendChild(svgEl('rect', {
+      class: 'desk-hover-outline',
+      x: -118, y: -42, width: 236, height: 108, rx: 18,
+      fill: 'none',
+      stroke: isWaiting ? 'rgba(240,168,72,0.5)' : isRunning ? 'rgba(94,160,230,0.45)' : 'rgba(244,239,230,0.22)',
+      'stroke-width': 1.2,
+      'stroke-dasharray': '4 4'
+    }));
+
+    // Desk body
+    const deskW = isDone ? 188 : 214;
+    const deskH = isDone ? 58 : 66;
+    g.appendChild(svgEl('rect', {
+      x: -deskW / 2, y: -deskH / 2, width: deskW, height: deskH, rx: 11,
+      fill: isDone ? 'url(#woodDeskDone)' : 'url(#woodDesk)',
+      stroke: isWaiting ? 'rgba(240, 168, 72, 0.34)' : isRunning ? 'rgba(94, 160, 230, 0.25)' : 'rgba(244, 239, 230, 0.08)',
+      'stroke-width': 1.2,
+      filter: 'url(#softShadow)'
+    }));
+
+    // Monitor
+    const monW = isDone ? 72 : 82;
+    const monH = isDone ? 34 : 38;
+    const monY = -deskH / 2 + 11;
+    g.appendChild(svgEl('rect', {
+      x: -monW / 2, y: monY, width: monW, height: monH, rx: 5,
+      fill: isDone ? '#222823' : '#1b1d20',
+      stroke: isWaiting ? '#554736' : isRunning ? '#2f455e' : '#313a33',
+      'stroke-width': 1.4
+    }));
+
+    if (isWaiting) {
+      // Amber-highlighted code lines
+      g.appendChild(svgEl('rect', { x: -29, y: monY + 9,  width: 34, height: 3, rx: 1.5, fill: '#f0a848' }));
+      g.appendChild(svgEl('rect', { x: -29, y: monY + 15, width: 48, height: 3, rx: 1.5, fill: '#b38953' }));
+      g.appendChild(svgEl('rect', { x: -29, y: monY + 21, width: 26, height: 3, rx: 1.5, fill: '#7d684f' }));
+      g.appendChild(svgEl('rect', { x: -29, y: monY + 27, width: 40, height: 3, rx: 1.5, fill: '#f0a848', opacity: 0.7 }));
+      // Sticky note + warm lamp on desk
+      g.appendChild(svgEl('rect', { x: -89, y: 0, width: 20, height: 18, rx: 2, fill: '#f0e7d8', transform: 'rotate(-7 -79 9)' }));
+      g.appendChild(svgEl('circle', { cx: 78, cy: 10, r: 5, fill: '#2c2520' }));
+      g.appendChild(svgEl('line', { x1: 78, y1: 10, x2: 72, y2: -10, stroke: '#7b6149', 'stroke-width': 2.4 }));
+      g.appendChild(svgEl('rect', { x: 64, y: -17, width: 19, height: 9, rx: 3, fill: '#d6a45e', transform: 'rotate(16 73 -12)' }));
+    } else if (isRunning) {
+      // Blue active code + live progress bar inside monitor
+      g.appendChild(svgEl('rect', { class: 'code-bar-active', x: -29, y: monY + 9, width: 42, height: 3, rx: 1.5, fill: '#5ea0e6' }));
+      g.appendChild(svgEl('rect', { x: -29, y: monY + 15, width: 54, height: 3, rx: 1.5, fill: '#3f6a99' }));
+      g.appendChild(svgEl('rect', { x: -29, y: monY + 25, width: 58, height: 5, rx: 2.5, fill: '#233142' }));
+      const fillW = Math.max(8, Math.round(58 * (Math.min(100, Math.max(5, item.progress || 15)) / 100)));
+      g.appendChild(svgEl('rect', { x: -29, y: monY + 25, width: fillW, height: 5, rx: 2.5, fill: '#6fb3f5' }));
+      // Yellow sticky note
+      g.appendChild(svgEl('rect', { x: 68, y: -2, width: 19, height: 19, rx: 2, fill: '#e5d48a', transform: 'rotate(7 77 7)' }));
+    } else {
+      // Green checkmark on resting monitor
+      g.appendChild(svgEl('path', {
+        d: `M -10 ${monY + 17} L -3 ${monY + 24} L 11 ${monY + 10}`,
+        fill: 'none', stroke: '#55be7c', 'stroke-width': 3.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+      }));
+      // Resting coffee mug OR mini desk plant
+      if (deskIndex % 2 === 0) {
+        g.appendChild(svgEl('rect', { x: 52, y: -4, width: 16, height: 17, rx: 3, fill: '#d6cfc4' }));
+        g.appendChild(svgEl('path', { d: 'M 68 0 Q 74 4 68 9', fill: 'none', stroke: '#d6cfc4', 'stroke-width': 2.2 }));
+        g.appendChild(svgEl('path', { class: 'steam-line', d: 'M 57 -8 Q 59 -13 57 -18', fill: 'none', stroke: '#b8b0a4', 'stroke-width': 1.4, 'stroke-linecap': 'round' }));
+        g.appendChild(svgEl('path', { class: 'steam-line', d: 'M 63 -7 Q 65 -12 63 -17', fill: 'none', stroke: '#b8b0a4', 'stroke-width': 1.4, 'stroke-linecap': 'round' }));
+      } else {
+        g.appendChild(svgEl('polygon', { points: '-72,8 -56,8 -59,19 -69,19', fill: '#7f533b' }));
+        g.appendChild(svgEl('ellipse', { cx: -64, cy: 2, rx: 5, ry: 9, fill: '#4e8f5b' }));
+      }
+    }
+
+    // Agent avatar sitting at desk
+    const avatarY = deskH / 2 + 6;
+    const avatarColor = isDone ? '#6a625a' : info.color;
+    const headColor = isDone ? '#8c8378' : info.light;
+    g.appendChild(svgEl('ellipse', { cx: 0, cy: avatarY + 6, rx: 21, ry: 15, fill: avatarColor }));
+    g.appendChild(svgEl('circle', { cx: 0, cy: avatarY - 5, r: 13.5, fill: headColor }));
+
+    // Progress pill for running
+    if (isRunning) {
+      const pct = `${Math.min(100, Math.max(0, Number(item.progress || 0)))}%`;
+      const pg = svgEl('g', { transform: 'translate(92, 42)' });
+      pg.appendChild(svgEl('rect', {
+        x: 0, y: -13, width: 52, height: 26, rx: 13,
+        fill: '#1b2b3d', stroke: 'rgba(94, 160, 230, 0.55)', 'stroke-width': 1.2
+      }));
+      const pt = svgEl('text', {
+        x: 26, y: 4.5, 'text-anchor': 'middle', fill: '#97c7f5',
+        'font-size': 12, 'font-weight': 700, 'font-family': 'var(--font-mono)'
+      });
+      pt.textContent = pct;
+      pg.appendChild(pt);
+      g.appendChild(pg);
+    }
+
+    // Hover "탭 열기 ↗" jump chip on top-right of desk
+    if (item.sessionId) {
+      const jg = svgEl('g', {
+        class: 'desk-jump-pill',
+        transform: `translate(${deskW / 2 - 66}, ${-deskH / 2 - 14})`
+      });
+      jg.appendChild(svgEl('rect', {
+        x: 0, y: 0, width: 72, height: 22, rx: 11,
+        fill: '#231f1b', stroke: 'rgba(244, 239, 230, 0.22)', 'stroke-width': 1
+      }));
+      const jt = svgEl('text', {
+        x: 36, y: 14.5, 'text-anchor': 'middle', fill: '#e8e1d5',
+        'font-size': 10.5, 'font-weight': 600
+      });
+      jt.textContent = '탭 열기 ↗';
+      jg.appendChild(jt);
+      jg.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        postToHost({ type: 'jumpToSession', delegationId: item.delegationId, sessionId: item.sessionId });
+      });
+      g.appendChild(jg);
+    }
+
+    // Bottom desk label pill
+    const pillY = isDone ? 66 : 74;
+    const pillW = Math.max(134, Math.min(254, labelText.length * 8.4 + 34));
+    g.appendChild(svgEl('rect', {
+      x: -pillW / 2, y: pillY, width: pillW, height: 26, rx: 13,
+      fill: 'rgba(20, 18, 16, 0.88)',
+      stroke: isWaiting ? 'rgba(240, 168, 72, 0.28)' : 'rgba(244, 239, 230, 0.1)',
+      'stroke-width': 1
+    }));
+    g.appendChild(svgEl('circle', {
+      cx: -pillW / 2 + 15, cy: pillY + 13, r: 3.5,
+      fill: isDone ? '#787067' : info.color
+    }));
+    const lt = svgEl('text', {
+      x: 6, y: pillY + 17, 'text-anchor': 'middle',
+      fill: isDone ? '#8f877d' : '#f2ece2',
+      'font-size': 12, 'font-weight': isDone ? 500 : 600
+    });
+    lt.textContent = labelText;
+    g.appendChild(lt);
+
+    // Speech bubble
+    if (isWaiting || isRunning) {
+      renderSpeechBubble(g, item, isWaiting);
+    }
+
+    g.addEventListener('click', () => openOverlay(item.delegationId));
+    g.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        openOverlay(item.delegationId);
+      }
+    });
+    desksLayer.appendChild(g);
+  }
+
+  function renderEmptyGhostDesks() {
+    const spots = [
+      { x: 280, y: 394, label: 'Claude · 대기' },
+      { x: 560, y: 394, label: 'Antigravity · 대기' },
+      { x: 840, y: 394, label: 'Grok Build · 대기' }
+    ];
+    spots.forEach((spot) => {
+      const line = svgEl('path', {
+        class: 'conn-line conn-done',
+        d: `M 560 198 Q ${(560 + spot.x) / 2} 290 ${spot.x} ${spot.y - 34}`
+      });
+      connectorsLayer.appendChild(line);
+
+      const g = svgEl('g', { transform: `translate(${spot.x}, ${spot.y})`, opacity: 0.45 });
+      g.appendChild(svgEl('rect', {
+        x: -94, y: -29, width: 188, height: 58, rx: 11,
+        fill: 'url(#woodDeskDone)', stroke: 'rgba(244, 239, 230, 0.1)', 'stroke-width': 1
+      }));
+      g.appendChild(svgEl('rect', { x: -34, y: -17, width: 68, height: 32, rx: 5, fill: '#1c1a18', stroke: '#332e29' }));
+      const t = svgEl('text', { x: 0, y: 56, 'text-anchor': 'middle', fill: '#7f776e', 'font-size': 12 });
+      t.textContent = spot.label;
+      g.appendChild(t);
+      desksLayer.appendChild(g);
+    });
+  }
+
+  function renderOffice() {
+    const items = getSortedDelegations();
+    const waiting = items.filter(d => d.status === 'waiting_decision');
+    const running = items.filter(d => d.status === 'running');
+    const done = items.filter(d => d.status === 'done');
+
+    countWaitingEl.textContent = `${waiting.length} 보고 대기`;
+    countRunningEl.textContent = `${running.length} 작업 중`;
+    countDoneEl.textContent = `${done.length} 완료`;
+    btnWaitingSummary.classList.toggle('clickable', waiting.length > 0);
+
+    btnToggleDemo.textContent = state.isDemoMode ? '실제 상태로' : '데모 보기';
+    btnToggleDemo.classList.toggle('active', state.isDemoMode);
+
+    const isEmpty = items.length === 0;
+    emptyCtaBar.classList.toggle('hidden', !isEmpty);
+
+    connectorsLayer.innerHTML = '';
+    desksLayer.innerHTML = '';
+    const { hub, positions } = computeDeskPositions(items);
+    renderHubDesk(hub, isEmpty);
+
+    if (isEmpty) {
+      renderEmptyGhostDesks();
+      return;
+    }
+
+    const sameAgentCounts = {};
+    items.forEach((it) => {
+      const k = normalizeAgentKey(it.agentType);
+      sameAgentCounts[k] = (sameAgentCounts[k] || 0) + 1;
+    });
+    const seenCounter = {};
+
+    // Draw dashed spoke lines from hub desk to every team desk
+    positions.forEach(({ item, x, y }) => {
+      const startX = hub.x + (x < hub.x ? -54 : x > hub.x ? 54 : 0);
+      const startY = hub.y + 34;
+      const endY = y - (item.status === 'done' ? 30 : 35);
+      const midY = (startY + endY) / 2;
+      const cls = item.status === 'waiting_decision'
+        ? 'conn-line conn-waiting'
+        : item.status === 'running'
+          ? 'conn-line conn-running'
+          : 'conn-line conn-done';
+
+      const path = svgEl('path', {
+        class: cls,
+        d: `M ${startX} ${startY} Q ${startX + (x - startX) * 0.45} ${midY} ${x} ${endY}`
+      });
+      connectorsLayer.appendChild(path);
+    });
+
+    positions.forEach((pos, idx) => {
+      const label = buildDeskLabel(pos.item, sameAgentCounts, seenCounter);
+      renderAgentDesk(pos, label, idx);
+    });
+  }
+
+  function openOverlay(delegationId) {
+    const target = state.delegations.find(d => d.delegationId === delegationId) || getSortedDelegations()[0];
+    if (!target) return;
+    state.activeOverlayId = target.delegationId;
+    state.handoffOpen = false;
+    state.selectedHandoffAgent = null;
+    customInput.value = '';
+    updateCustomSendVisibility();
+    renderOverlay();
+    overlay.classList.add('open');
+
+    // Focus primary Enter button automatically for 1-second keyboard approval
+    if (target.status === 'waiting_decision') {
+      requestAnimationFrame(() => btnPrimaryAction.focus({ preventScroll: true }));
+    }
+  }
+
+  function closeOverlay(restoreFocus = true) {
+    state.activeOverlayId = null;
+    state.handoffOpen = false;
+    state.selectedHandoffAgent = null;
+    overlay.classList.remove('open');
+    if (restoreFocus && document.activeElement) {
+      document.activeElement.blur();
+    }
+  }
+
+  function renderOverlay() {
+    if (!state.activeOverlayId) return;
+    const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
+    if (!item) {
+      closeOverlay(false);
+      return;
+    }
+
+    const sorted = getSortedDelegations();
+    const waitingItems = sorted.filter(d => d.status === 'waiting_decision');
+    const runningItems = sorted.filter(d => d.status === 'running');
+    const doneItems = sorted.filter(d => d.status === 'done');
+
+    // 1. Top agent status chips
+    overlayAgentChips.innerHTML = '';
+    const groupedAgents = [];
+    const seenChipKeys = new Set();
+    sorted.forEach((d) => {
+      const k = normalizeAgentKey(d.agentType);
+      if (d.status === 'done') {
+        if (!seenChipKeys.has(`done:${k}`)) {
+          seenChipKeys.add(`done:${k}`);
+          const count = doneItems.filter(x => normalizeAgentKey(x.agentType) === k).length;
+          groupedAgents.push({ kind: 'doneGroup', key: k, item: d, count });
+        }
+      } else {
+        groupedAgents.push({ kind: 'single', key: k, item: d });
+      }
+    });
+
+    groupedAgents.forEach((entry) => {
+      const info = agentInfo(entry.item.agentType);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mini-agent-chip' + (entry.item.delegationId === item.delegationId ? ' selected' : '');
+
+      const ringClass = entry.item.status === 'waiting_decision'
+        ? 'ring-amber'
+        : entry.item.status === 'running'
+          ? 'ring-blue'
+          : 'ring-green';
+
+      const statusHtml = entry.kind === 'doneGroup'
+        ? `<span class="mini-chip-status-green">완료 ${entry.count}</span>`
+        : entry.item.status === 'waiting_decision'
+          ? `<span class="mini-chip-status-amber">보고 대기</span>`
+          : `<span class="mini-chip-status-blue">${entry.item.progress ?? 0}%</span>`;
+
+      btn.innerHTML = `
+        <span class="mini-avatar ${ringClass}" style="background:${info.light};">${info.short}</span>
+        <span>${escapeHtml(info.name)}</span>
+        ${statusHtml}
+      `;
+      btn.addEventListener('click', () => openOverlay(entry.item.delegationId));
+      overlayAgentChips.appendChild(btn);
+    });
+
+    overlayAssistantMeta.textContent = `${state.assistantName} · ${state.delegations.length}건 관리 중`;
+    const hasSession = Boolean(item.sessionId);
+    btnOverlayJumpTop.style.display = hasSession ? '' : 'none';
+    btnJumpMeta.style.display = hasSession ? '' : 'none';
+
+    // 2. Queue divider & navigation
+    queueDivider.className = 'queue-divider' + (item.status === 'running' ? ' status-running' : item.status === 'done' ? ' status-done' : '');
+    if (item.status === 'waiting_decision') {
+      const idx = Math.max(0, waitingItems.findIndex(w => w.delegationId === item.delegationId));
+      queueCounterText.textContent = `결재 대기  ${idx + 1} / ${waitingItems.length}`;
+      const showNav = waitingItems.length > 1;
+      btnPrevWaiting.style.display = showNav ? '' : 'none';
+      btnNextWaiting.style.display = showNav ? '' : 'none';
+    } else if (item.status === 'running') {
+      queueCounterText.textContent = `작업 진행 중  ·  ${item.progress ?? 0}%`;
+      btnPrevWaiting.style.display = 'none';
+      btnNextWaiting.style.display = 'none';
+    } else {
+      queueCounterText.textContent = '완료된 위임';
+      btnPrevWaiting.style.display = 'none';
+      btnNextWaiting.style.display = 'none';
+    }
+
+    // 3. Meta row
+    const metaParts = [escapeHtml(item.title)];
+    if (item.repo) metaParts.push(escapeHtml(item.repo));
+    metaParts.push(escapeHtml(normalizeAgentKey(item.agentType)));
+    let metaHtml = metaParts.join(' <span class="meta-sep">·</span> ');
+    if (item.ciPassed === true) {
+      metaHtml += ' <span class="meta-sep">·</span> <span class="ci-pass">✓ CI 통과</span>';
+    } else if (item.ciPassed === false) {
+      metaHtml += ' <span class="meta-sep">·</span> <span class="ci-fail">✕ CI 확인 필요</span>';
+    }
+    decisionMetaLeft.innerHTML = metaHtml;
+    decisionTimeAgo.textContent = formatRelativeTime(item.reportedAt || item.updatedAt);
+
+    // 4. Editorial headline
+    const rawHeadline = item.reportSummary || item.speechBubble || item.title;
+    const splitMatch = rawHeadline.match(/^(.+?)\s*[—–]\s*(.+)$/);
+    const accentCls = item.status === 'running' ? 'running' : item.status === 'done' ? 'done' : '';
+    if (splitMatch) {
+      decisionHeadline.innerHTML = `${escapeHtml(splitMatch[1])} —<span class="headline-accent ${accentCls}">${escapeHtml(splitMatch[2])}</span>`;
+    } else {
+      decisionHeadline.innerHTML = `<span class="headline-accent ${accentCls}">${escapeHtml(rawHeadline)}</span>`;
+    }
+
+    const agentDisplay = agentInfo(item.agentType).name;
+    decisionContext.textContent = item.reportContext || (
+      item.status === 'waiting_decision'
+        ? `${agentDisplay}가 ${item.title} 작업을 마쳤습니다. 같은 세션에 맥락이 남아 있어 이어서 지시하는 편이 가장 빠릅니다.`
+        : item.status === 'running'
+          ? `${agentDisplay} 세션(${item.sessionId || '진행 중'})에서 작업을 처리하고 있습니다.`
+          : `${agentDisplay}에서 완료된 위임입니다. 필요하면 아래 입력창에서 후속 지시를 이어서 보낼 수 있습니다.`
+    );
+
+    // 5. Findings list
+    decisionFindings.innerHTML = '';
+    const findings = Array.isArray(item.findings) ? item.findings : [];
+    if (findings.length > 0) {
+      decisionFindings.style.display = '';
+      findings.forEach((f, idx) => {
+        const row = document.createElement('div');
+        row.className = 'finding-row';
+        const num = f.id || String(idx + 1).padStart(2, '0');
+        const sev = String(f.severity || 'medium').toLowerCase();
+        const sevCls = sev === 'high' || sev === 'critical' ? 'sev-high' : sev === 'low' ? 'sev-low' : '';
+        row.innerHTML = `
+          <div class="finding-main">
+            <span class="finding-index ${sevCls}">${escapeHtml(num)}</span>
+            <div class="finding-text">
+              <div class="finding-title">${escapeHtml(f.title || '')}</div>
+              <div class="finding-detail">${escapeHtml(f.detail || '')}</div>
+            </div>
+          </div>
+          ${f.impactTag ? `<span class="impact-pill">${escapeHtml(f.impactTag)}</span>` : ''}
+        `;
+        decisionFindings.appendChild(row);
+      });
+    } else {
+      decisionFindings.style.display = 'none';
+    }
+
+    // 6. Action buttons
+    const rec = item.recommendedAction;
+    if (item.status === 'waiting_decision') {
+      decisionActions.style.display = 'flex';
+      primaryActionLabel.textContent = `↻ ${(rec && rec.label) ? rec.label : `같은 ${agentDisplay} 세션에 이어 지시`}`;
+      btnPrimaryAction.style.display = '';
+      btnHandoffToggle.style.display = '';
+      btnCompleteAction.style.display = '';
+      btnCompleteAction.textContent = '이대로 완료';
+    } else if (item.status === 'running') {
+      decisionActions.style.display = 'flex';
+      btnPrimaryAction.style.display = 'none';
+      btnHandoffToggle.style.display = '';
+      btnCompleteAction.style.display = '';
+      btnCompleteAction.textContent = '완료로 표시';
+    } else {
+      decisionActions.style.display = 'flex';
+      btnPrimaryAction.style.display = 'none';
+      btnHandoffToggle.style.display = '';
+      btnCompleteAction.style.display = 'none';
+    }
+
+    // 7. Handoff target picker
+    btnHandoffToggle.classList.toggle('expanded', state.handoffOpen);
+    handoffDrawer.classList.toggle('open', state.handoffOpen);
+    handoffTargets.innerHTML = '';
+    const targets = (Array.isArray(item.nextTargets) && item.nextTargets.length > 0)
+      ? item.nextTargets
+      : ['claude', 'antigravity', 'grok-build', 'codex'].filter(a => a !== normalizeAgentKey(item.agentType));
+
+    targets.forEach((tKey) => {
+      const normalized = normalizeAgentKey(tKey);
+      const tInfo = agentInfo(normalized);
+      const tb = document.createElement('button');
+      tb.type = 'button';
+      tb.className = 'handoff-target-btn' + (state.selectedHandoffAgent === normalized ? ' selected' : '');
+      tb.innerHTML = `
+        <span class="mini-avatar" style="width:20px;height:20px;font-size:10px;background:${tInfo.light};">${tInfo.short}</span>
+        <span>${escapeHtml(tInfo.name)}</span>
+        <span class="handoff-sub">새 탭 위임 ↗</span>
+      `;
+      tb.addEventListener('click', () => {
+        const customText = customInput.value.trim();
+        submitDecision(item.delegationId, 'handoff', customText || (rec && rec.prompt) || null, normalized);
+      });
+      handoffTargets.appendChild(tb);
+    });
+
+    // 8. Bottom ticker
+    overlayTicker.innerHTML = '';
+    const leftTicker = document.createElement('div');
+    leftTicker.className = 'ticker-section';
+    if (runningItems.length > 0) {
+      const label = document.createElement('span');
+      label.textContent = '진행 중';
+      leftTicker.appendChild(label);
+      runningItems.slice(0, 2).forEach((r) => {
+        const rInfo = agentInfo(r.agentType);
+        const el = document.createElement('div');
+        el.className = 'ticker-item';
+        el.innerHTML = `
+          <span class="mini-avatar ring-blue" style="width:20px;height:20px;font-size:10px;background:${rInfo.light};">${rInfo.short}</span>
+          <strong>${escapeHtml(rInfo.name)}</strong>
+          <span>· ${escapeHtml(r.title)}</span>
+          <span class="ticker-progress-track"><span class="ticker-progress-fill" style="width:${Math.min(100, Math.max(0, r.progress ?? 0))}%;"></span></span>
+          <span>${r.progress ?? 0}%</span>
+          <span style="color:var(--text-muted);">${escapeHtml(r.speechBubble || '')}</span>
+        `;
+        el.addEventListener('click', () => openOverlay(r.delegationId));
+        leftTicker.appendChild(el);
+      });
+    } else {
+      leftTicker.textContent = '진행 중인 다른 작업 없음';
+    }
+
+    const rightTicker = document.createElement('div');
+    rightTicker.className = 'ticker-section';
+    if (doneItems.length > 0) {
+      const label = document.createElement('span');
+      label.textContent = '완료';
+      rightTicker.appendChild(label);
+      doneItems.slice(0, 2).forEach((d) => {
+        const el = document.createElement('div');
+        el.className = 'ticker-item';
+        el.innerHTML = `<span class="ticker-done-mark">✓</span><span>${escapeHtml(d.completionLabel || d.title)}</span>`;
+        el.addEventListener('click', () => openOverlay(d.delegationId));
+        rightTicker.appendChild(el);
+      });
+    }
+
+    overlayTicker.appendChild(leftTicker);
+    overlayTicker.appendChild(rightTicker);
+  }
+
+  function submitDecision(delegationId, action, prompt = null, targetAgent = null) {
+    if (!delegationId) return;
+    postToHost({
+      type: 'decision',
+      delegationId,
+      action,
+      prompt: prompt || undefined,
+      targetAgent: targetAgent || undefined
+    });
+  }
+
+  function cycleWaiting(delta) {
+    const waiting = getSortedDelegations().filter(d => d.status === 'waiting_decision');
+    if (waiting.length <= 1) return;
+    const curIdx = waiting.findIndex(w => w.delegationId === state.activeOverlayId);
+    const nextIdx = (curIdx + delta + waiting.length) % waiting.length;
+    openOverlay(waiting[nextIdx].delegationId);
+  }
+
+  function updateCustomSendVisibility() {
+    const hasText = customInput.value.trim().length > 0;
+    btnCustomSend.classList.toggle('visible', hasText);
+    customHint.style.display = hasText ? 'none' : '';
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function renderAll() {
+    renderOffice();
+    if (state.activeOverlayId) {
+      renderOverlay();
+    }
+  }
+
+  // ===== Event wiring =====
+  btnWaitingSummary.addEventListener('click', () => {
+    const firstWaiting = getSortedDelegations().find(d => d.status === 'waiting_decision');
+    if (firstWaiting) openOverlay(firstWaiting.delegationId);
+  });
+
+  btnToggleDemo.addEventListener('click', () => {
+    postToHost({ type: 'toggleDemo', enabled: !state.isDemoMode });
+  });
+
+  btnTryDemoEmpty.addEventListener('click', () => {
+    postToHost({ type: 'toggleDemo', enabled: true });
+  });
+
+  btnRefresh.addEventListener('click', () => {
+    postToHost({ type: 'refresh' });
+    showToast('위임 상태를 새로고침했습니다.');
+  });
+
+  btnCloseOverlay.addEventListener('click', () => closeOverlay());
+
+  function jumpCurrentSession() {
+    const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
+    if (!item || !item.sessionId) return;
+    postToHost({ type: 'jumpToSession', delegationId: item.delegationId, sessionId: item.sessionId });
+  }
+
+  btnOverlayJumpTop.addEventListener('click', jumpCurrentSession);
+  btnJumpMeta.addEventListener('click', jumpCurrentSession);
+
+  btnPrevWaiting.addEventListener('click', () => cycleWaiting(-1));
+  btnNextWaiting.addEventListener('click', () => cycleWaiting(1));
+
+  btnPrimaryAction.addEventListener('click', () => {
+    const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
+    if (!item) return;
+    const rec = item.recommendedAction;
+    const action = (rec && rec.type) ? rec.type : 'reuse_session';
+    submitDecision(item.delegationId, action, (rec && rec.prompt) || null, (rec && rec.targetAgent) || null);
+  });
+
+  btnHandoffToggle.addEventListener('click', () => {
+    state.handoffOpen = !state.handoffOpen;
+    renderOverlay();
+    if (!state.handoffOpen) {
+      const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
+      if (item && item.status === 'waiting_decision') {
+        requestAnimationFrame(() => btnPrimaryAction.focus({ preventScroll: true }));
+      }
+    }
+  });
+
+  btnCompleteAction.addEventListener('click', () => {
+    const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
+    if (!item) return;
+    submitDecision(item.delegationId, 'complete');
+  });
+
+  customInput.addEventListener('input', updateCustomSendVisibility);
+
+  function submitCustomInstruction() {
+    const text = customInput.value.trim();
+    const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
+    if (!text || !item) return;
+    if (state.handoffOpen && state.selectedHandoffAgent) {
+      submitDecision(item.delegationId, 'handoff', text, state.selectedHandoffAgent);
+    } else {
+      submitDecision(item.delegationId, 'custom', text);
+    }
+    customInput.value = '';
+    updateCustomSendVisibility();
+  }
+
+  btnCustomSend.addEventListener('click', submitCustomInstruction);
+  customInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      submitCustomInstruction();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      customInput.blur();
+    }
+  });
+
+  // Global keyboard shortcuts (1-second approval UX)
+  window.addEventListener('keydown', (e) => {
+    if (!state.activeOverlayId) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeOverlay();
+      return;
+    }
+
+    const inInput = document.activeElement === customInput;
+    if (inInput) return;
+
+    if (e.key === 'Enter' && !e.isComposing) {
+      const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
+      if (item && item.status === 'waiting_decision' && document.activeElement !== btnHandoffToggle && document.activeElement !== btnCompleteAction) {
+        e.preventDefault();
+        btnPrimaryAction.click();
+      }
+    } else if (e.key === '[') {
+      cycleWaiting(-1);
+    } else if (e.key === ']') {
+      cycleWaiting(1);
+    }
+  });
+
+  // Host <-> WebView2 bridge receiver
+  function receiveEnvelope(raw) {
+    let msg = raw;
+    if (typeof raw === 'string') {
+      try { msg = JSON.parse(raw); } catch { return; }
+    }
+    if (!msg || typeof msg !== 'object') return;
+
+    switch (msg.type) {
+      case 'officeState':
+        applyState(msg.payload);
+        break;
+      case 'themeChanged':
+        if (msg.payload && msg.payload.theme) {
+          state.theme = msg.payload.theme;
+        }
+        break;
+      case 'actionResult': {
+        const res = msg.payload || {};
+        if (res.ok && res.action !== 'jumpToSession') {
+          closeOverlay();
+        }
+        if (res.message) {
+          showToast(res.message, !res.ok);
+        }
+        break;
+      }
+    }
+  }
+
+  if (hasWebViewHost) {
+    window.chrome.webview.addEventListener('message', (event) => {
+      receiveEnvelope(event.data);
+    });
+  }
+
+  window.PylonOffice = {
+    receiveMessage: receiveEnvelope,
+    setState: applyState,
+    openOverlay,
+    closeOverlay
+  };
+
+  // Boot
+  updateClock();
+  setInterval(updateClock, 15000);
+
+  if (hasWebViewHost) {
+    postToHost({ type: 'officeReady' });
+  } else {
+    // Standalone preview/prototype mode boots with the spec sample scenario
+    applyState(createSampleState());
+  }
+})();
+</script>
+</body>
+</html>

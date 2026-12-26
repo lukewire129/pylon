@@ -145,6 +145,9 @@ public static class AgentReviewRules
     /// <summary>Event sent by the CLI when scratch pads changed on disk so running GUIs reload them cleanly.</summary>
     public const string RefreshScratchEvent = "refresh_scratch";
 
+    /// <summary>Event sent by the CLI when delegations changed on disk so running GUIs refresh the Team Office view.</summary>
+    public const string RefreshDelegationsEvent = "refresh_delegations";
+
     /// <summary>
     /// A screen's answer to <see cref="OpenCardEvent"/> when the asking card is not one it shows. The CLI then asks
     /// the next screen (desktop app, TUI) instead of reporting an error.

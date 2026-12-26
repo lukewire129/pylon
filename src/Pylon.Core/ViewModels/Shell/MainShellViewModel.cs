@@ -237,7 +237,8 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         IDiffService? diffService = null,
         WorkspaceLayoutStore? sharedLayouts = null,
         BotAutomationService? automationService = null,
-        IShellLauncherService? shellLauncher = null)
+        IShellLauncherService? shellLauncher = null,
+        Pylon.Core.Delegations.DelegationStore? delegationStore = null)
     {
         _workspaceState = workspaceState;
         _localApiInfo = localApiInfo;
@@ -297,6 +298,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
         Sidebar.BranchCreated += OnBranchCreated;
         Sidebar.StatusNotice += (_, msg) => StatusMessage = msg;
         InitScratch();
+        InitTeamOffice(delegationStore);
         InitAutomations();
         InitAgentOpenMode();
         InitWebLinkOpenMode();
@@ -1814,6 +1816,7 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
 
         _isShuttingDown = true;
         DisposeAutomations();
+        DisposeTeamOffice();
         _layoutSync?.Dispose();
         StopPrTrafficRefresh();
         _daemonAgentPollCts.Cancel();

@@ -303,6 +303,7 @@ public partial class App : Application
             var hookPipe = _host.Services.GetRequiredService<PylonHookPipeService>();
             hookPipe.CardOpener = shell.OpenCardFromAgent;
             hookPipe.ScratchRefresher = shell.RefreshScratchFromExternal;
+            hookPipe.DelegationRefresher = shell.RefreshDelegationsFromExternal;
             hookPipe.SessionTelemetryObserved = shell.ApplyHookSessionTelemetry;
             if (!disableDaemon)
             {
@@ -501,6 +502,8 @@ public partial class App : Application
         services.AddSingleton<WorkspaceTabsViewModel>();
         services.AddSingleton<RightInspectorViewModel>();
         services.AddSingleton(new WorkspaceLayoutStore());
+        services.AddSingleton(_ => new Pylon.Core.Delegations.DelegationStore(
+            pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "delegations.json")));
         services.AddSingleton<MainShellViewModel>();
 
         // Windows
