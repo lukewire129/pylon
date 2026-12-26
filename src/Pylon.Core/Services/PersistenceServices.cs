@@ -506,6 +506,7 @@ public sealed class BotSessionStore : IBotSessionStore
 internal static class AtomicFileWriter
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    private static readonly int[] ReplaceRetryDelaysMs = [5, 10, 20];
 
     public static void WriteAllText(string targetPath, string content)
     {
@@ -526,7 +527,7 @@ internal static class AtomicFileWriter
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(tempPath, targetPath, overwrite: true);
+            MoveWithRetryOrFallback(tempPath, targetPath, content);
         }
         finally
         {
@@ -542,5 +543,41 @@ internal static class AtomicFileWriter
                 }
             }
         }
+    }
+
+    private static void MoveWithRetryOrFallback(string tempPath, string targetPath, string content)
+    {
+        Exception? lastError = null;
+        for (var attempt = 0; attempt <= ReplaceRetryDelaysMs.Length; attempt++)
+        {
+            try
+            {
+                File.Move(tempPath, targetPath, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                lastError = ex;
+                if (attempt < ReplaceRetryDelaysMs.Length)
+                {
+                    Thread.Sleep(ReplaceRetryDelaysMs[attempt]);
+                }
+            }
+        }
+
+        // On Windows, a concurrent reader holding FileShare.ReadWrite (without FileShare.Delete) rejects
+        // File.Move(..., overwrite: true) with UnauthorizedAccessException while permitting in-place overwrite.
+        // Exclusively locked (FileShare.None) or read-only targets still throw as expected.
+        if (OperatingSystem.IsWindows() && lastError is UnauthorizedAccessException && File.Exists(targetPath))
+        {
+            using var stream = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+            using var writer = new StreamWriter(stream, Utf8NoBom);
+            writer.Write(content);
+            writer.Flush();
+            stream.Flush(flushToDisk: true);
+            return;
+        }
+
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(lastError!).Throw();
     }
 }

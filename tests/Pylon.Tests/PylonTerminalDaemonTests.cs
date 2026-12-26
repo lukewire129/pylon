@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
+using Pylon.Core.Automation;
 using Pylon.Core.Domain;
 using Pylon.Core.Plugins.AttentionQueue;
 using Pylon.Core.Plugins.SessionJournal;
@@ -642,6 +643,64 @@ public sealed class PylonTerminalDaemonTests
 
         var ran = await serverTask.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.True(ran);
+    }
+
+    [Fact]
+    public async Task DaemonServer_OrphanIdleShutdown_StaysAliveWhenAutomationsAreEnabled()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("pylon-daemon-auto-orphan-").FullName;
+        try
+        {
+            var stateFile = Path.Combine(tempDir, "state.json");
+            File.WriteAllText(stateFile, "{}");
+            var storeFile = Path.Combine(tempDir, "automations.json");
+
+            // Approve a standalone automation so AutomationBackgroundHost.ShouldStayResident is true.
+            var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
+            var service = new BotAutomationService(state, new AutomationStore(storeFile));
+            Directory.CreateDirectory(service.AutomationsRoot);
+            File.WriteAllText(Path.Combine(service.AutomationsRoot, "daily.md"), "---\nschedule: daily 09:00\n---\n정리");
+            service.Approve(Assert.Single(AutomationFiles.ScanStandalone(service.AutomationsRoot)));
+
+            var pipeName = UniquePipe("orphan-auto-keepalive");
+            var factory = new FakeDaemonInnerSessionFactory();
+            using var server = new PylonTerminalDaemonServer(
+                factory,
+                pipeName,
+                idleShutdownDelay: Timeout.InfiniteTimeSpan,
+                orphanIdleShutdownDelay: TimeSpan.FromMilliseconds(200),
+                stateFilePath: stateFile,
+                keepAlive: false,
+                hostAutomations: true);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var serverTask = server.RunAsync(cts.Token);
+            await WaitForDaemonReadyAsync(pipeName);
+
+            var daemonFactory = new DaemonPowerShellSessionFactory(
+                pipeName,
+                launchDaemon: () => false,
+                fallbackFactory: null);
+            var client = (DaemonPowerShellSession)daemonFactory.Create(new PowerShellSessionOptions(
+                Environment.CurrentDirectory,
+                new Dictionary<string, string>(),
+                SessionKey: "ps:orphan-auto-test"));
+
+            client.Start();
+            client.Detach();
+
+            // Longer than orphanIdleShutdownDelay: enabled automation must keep the daemon resident.
+            await Task.Delay(450);
+            Assert.False(serverTask.IsCompleted);
+            Assert.NotNull(await PylonTerminalDaemonClient.PingAsync(pipeName, timeoutMs: 500));
+
+            Assert.True(await PylonTerminalDaemonClient.StopDaemonAsync(pipeName));
+            Assert.True(await serverTask.WaitAsync(TimeSpan.FromSeconds(3)));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
     }
 
     [Fact]

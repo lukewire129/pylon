@@ -44,7 +44,8 @@ public sealed class AutomationStore
     {
         lock (_sync)
         {
-            return Load().TryGetValue(key, out var record) ? record : new AutomationRecord();
+            TryLoadLocked(force: false, out var records, out _);
+            return records.TryGetValue(key, out var record) ? record : new AutomationRecord();
         }
     }
 
@@ -52,7 +53,8 @@ public sealed class AutomationStore
     {
         lock (_sync)
         {
-            return new Dictionary<string, AutomationRecord>(Load(), StringComparer.Ordinal);
+            TryLoadLocked(force: false, out var records, out _);
+            return new Dictionary<string, AutomationRecord>(records, StringComparer.Ordinal);
         }
     }
 
@@ -60,43 +62,66 @@ public sealed class AutomationStore
     {
         lock (_sync)
         {
-            var records = Load();
+            if (!TryLoadLocked(force: true, out var records, out var readError)
+                && readError is IOException or UnauthorizedAccessException)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(readError).Throw();
+            }
+
             var next = change(records.TryGetValue(key, out var current) ? current : new AutomationRecord());
-            records[key] = next;
+            var updated = new Dictionary<string, AutomationRecord>(records, StringComparer.Ordinal)
+            {
+                [key] = next
+            };
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(FilePath))!);
-            AtomicFileWriter.WriteAllText(FilePath, JsonSerializer.Serialize(records, Json));
+            AtomicFileWriter.WriteAllText(FilePath, JsonSerializer.Serialize(updated, Json));
+            _records = updated;
             _loadedWriteTimeUtc = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
             return next;
         }
     }
 
-    private Dictionary<string, AutomationRecord> Load()
+    private bool TryLoadLocked(bool force, out Dictionary<string, AutomationRecord> records, out Exception? error)
     {
-        var writeTime = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
-        if (_records is not null && writeTime == _loadedWriteTimeUtc)
+        error = null;
+        if (!File.Exists(FilePath))
         {
-            return _records;
+            _records ??= new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
+            if (_loadedWriteTimeUtc != DateTime.MinValue)
+            {
+                _records = new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
+                _loadedWriteTimeUtc = DateTime.MinValue;
+            }
+
+            records = _records;
+            return true;
+        }
+
+        var writeTime = File.GetLastWriteTimeUtc(FilePath);
+        if (!force && _records is not null && writeTime == _loadedWriteTimeUtc)
+        {
+            records = _records;
+            return true;
         }
 
         try
         {
-            if (File.Exists(FilePath))
-            {
-                _records = JsonSerializer.Deserialize<Dictionary<string, AutomationRecord>>(File.ReadAllText(FilePath), Json);
-            }
-            else
-            {
-                _records = null;
-            }
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, AutomationRecord>>(File.ReadAllText(FilePath), Json);
+            _records = parsed ?? new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
+            _loadedWriteTimeUtc = writeTime;
+            records = _records;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            // An unreadable file means "nothing approved": every automation asks again rather than running unasked.
+            // An unreadable file means "nothing approved" for this call, but must never poison the cache
+            // with an empty dictionary pinned to the current write time.
             _records = null;
+            _loadedWriteTimeUtc = DateTime.MinValue;
+            records = new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
+            error = ex;
+            return false;
         }
-
-        _loadedWriteTimeUtc = writeTime;
-        return _records ??= new Dictionary<string, AutomationRecord>(StringComparer.Ordinal);
     }
 }
 
@@ -1051,7 +1076,7 @@ public sealed class BotAutomationService
         }
     }
 
-    /// <summary>True when any approved automation still needs the background core to stay alive.</summary>
+    /// <summary>True when any approved automation or active run still needs the background core to stay alive.</summary>
     public bool HasEnabledAutomations()
     {
         MigrateLegacyBotAutomations();
@@ -1064,7 +1089,13 @@ public sealed class BotAutomationService
             }
         }
 
-        return _approvals.List().Count > 0
+        bool hasInProcessRun;
+        lock (_running)
+        {
+            hasInProcessRun = _running.Count > 0;
+        }
+
+        return hasInProcessRun
                || _runtime.Read().RunningCount > 0
                || _dailyMemoryCleanup.HasEnabled();
     }
@@ -1294,10 +1325,12 @@ public sealed class BotAutomationService
         string? runId = null;
         try
         {
-            if (!TryBeginRun(definition, dueAt, manual, out runId, out var blocked))
+            if (!TryBeginRun(definition, dueAt, manual, out var startedRunId, out var blocked))
             {
                 return blocked!;
             }
+
+            runId = startedRunId;
 
             var startedAt = _now();
             if (!manual)
@@ -1404,17 +1437,23 @@ public sealed class BotAutomationService
         }
         finally
         {
-            lock (_running)
+            try
             {
-                _running.Remove(definition.Key);
+                lock (_running)
+                {
+                    _running.Remove(definition.Key);
+                }
+
+                if (runId is not null)
+                {
+                    EndRun(definition, runId);
+                }
+            }
+            finally
+            {
+                _oneAtATime.Release();
             }
 
-            if (runId is not null)
-            {
-                EndRun(definition, runId);
-            }
-
-            _oneAtATime.Release();
             PublishRuntime();
             NotifyChangedSafely();
         }
@@ -1493,7 +1532,7 @@ public sealed class BotAutomationService
 
     private bool TryBeginRun(AutomationDefinition definition, DateTimeOffset? dueAt, bool manual, out string runId, out AutomationRunResult? blocked)
     {
-        runId = Guid.NewGuid().ToString("N");
+        runId = string.Empty;
         blocked = null;
         var record = _store.Get(definition.Key);
         if (!manual && dueAt is { } due && record.LastDueAt is { } lastDue && lastDue >= due)
@@ -1509,22 +1548,48 @@ public sealed class BotAutomationService
             return false;
         }
 
-        if (!_locks.TryAcquire(definition.Key, runId, _now()))
+        var candidateRunId = Guid.NewGuid().ToString("N");
+        if (!_locks.TryAcquire(definition.Key, candidateRunId, _now()))
         {
             blocked = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, "이미 실행 중입니다.");
             return false;
         }
 
         var started = _now();
-        var capturedRunId = runId;
-        _store.Update(definition.Key, r => r with { ActiveRunId = capturedRunId, ActiveRunStartedAt = started, LastDueAt = dueAt ?? r.LastDueAt });
+        try
+        {
+            _store.Update(definition.Key, r => r with { ActiveRunId = candidateRunId, ActiveRunStartedAt = started, LastDueAt = dueAt ?? r.LastDueAt });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _locks.Release(definition.Key);
+            blocked = new AutomationRunResult(false, -1, false, string.Empty, TimeSpan.Zero, ex.Message);
+            return false;
+        }
+        catch
+        {
+            _locks.Release(definition.Key);
+            throw;
+        }
+
+        runId = candidateRunId;
         return true;
     }
 
     private void EndRun(AutomationDefinition definition, string runId)
     {
-        _store.Update(definition.Key, r => r.ActiveRunId == runId ? r with { ActiveRunId = null, ActiveRunStartedAt = null } : r);
-        _locks.Release(definition.Key);
+        try
+        {
+            _store.Update(definition.Key, r => r.ActiveRunId == runId ? r with { ActiveRunId = null, ActiveRunStartedAt = null } : r);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort clear of ActiveRunId; the run lock must still be released below.
+        }
+        finally
+        {
+            _locks.Release(definition.Key);
+        }
     }
 
     private void FinishRun(AutomationDefinition definition, DateTimeOffset startedAt, AutomationRunResult result, string? runFile, DateTimeOffset? dueAt)
@@ -1574,15 +1639,22 @@ public sealed class BotAutomationService
             }).ToList();
         }
 
-        _runtime.Write(new AutomationRuntimeSnapshot(
-            Environment.ProcessId,
-            _now(),
-            running,
-            _approvals.List(),
-            runs,
-            tokens,
-            settings.DailyRunCap,
-            settings.DailyTokenCap));
+        try
+        {
+            _runtime.Write(new AutomationRuntimeSnapshot(
+                Environment.ProcessId,
+                _now(),
+                running,
+                _approvals.List(),
+                runs,
+                tokens,
+                settings.DailyRunCap,
+                settings.DailyTokenCap));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort runtime snapshot; a transient lock must not abort run cleanup or Changed notifications.
+        }
     }
 
     private static string LockKey(string key) => key;

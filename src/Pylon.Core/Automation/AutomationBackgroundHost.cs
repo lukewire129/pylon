@@ -50,7 +50,7 @@ public sealed class AutomationBackgroundHost : IDisposable
     public BotAutomationService? Service => _service;
     public bool OwnsScheduler { get; private set; }
 
-    /// <summary>True when the daemon must not idle-exit: enabled automations, pending approvals, or login residency.</summary>
+    /// <summary>True when the daemon must not idle-exit: enabled automations, active runs, or login residency.</summary>
     public bool ShouldStayResident
     {
         get

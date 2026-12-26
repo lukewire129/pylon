@@ -16,6 +16,7 @@ public static class DailyMemoryCleanup
     public const string DailyFolderName = "daily";
     public const string BuiltInRunName = "daily-memory-cleanup";
     public const string NotesFileName = "cleanup-notes.md";
+    public const int MaxMemoryLines = 100;
 
     private static readonly HashSet<string> IgnoredRootFiles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -69,7 +70,7 @@ public static class DailyMemoryCleanup
             오늘({date})의 기억 정리다. 사용자는 보고 있지 않으니 되묻지 말고 아래 규칙대로 정리한다.
 
             1. 봇 폴더의 `daily/{date}.md`에 오늘 핵심 작업·결정·트러블슈팅을 5줄 이내로 요약한다. 폴더가 없으면 만든다.
-            2. `.memory/MEMORY.md`를 업데이트한다. 앞으로도 유효한 설계 결정·함정·규칙만 남기고, 이미 끝난 임시 작업과 중복은 지워 100줄 이내로 유지한다.
+            2. `.memory/MEMORY.md`를 업데이트한다. 앞으로도 유효한 설계 결정·함정·규칙만 남기고, 이미 끝난 임시 작업과 중복은 지워 {MaxMemoryLines}줄 이내로 유지한다.
             3. 확인이 필요한 항목만 `.memory/cleanup-notes.md`에 남긴다.
                - 이전 결정과 새 메모가 충돌하거나 오래된 규칙을 지워도 될지 애매할 때는 임의로 삭제하거나 추측해 확정하지 말고, 선택지를 담은 짧은 질문(`- [ ] [질문] ...`)으로 남긴다.
                - 사용자가 꼭 알아야 할 주의사항·미결 사항이 있으면 짧은 알림(`- [ ] [알림] ...`)으로 남긴다.
@@ -80,9 +81,55 @@ public static class DailyMemoryCleanup
             """;
     }
 
+    /// <summary>Counts lines in <c>.memory/MEMORY.md</c> (0 when missing or unreadable).</summary>
+    public static int CountMemoryLines(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return 0;
+        }
+
+        var path = ScratchFolder.MemoryPath(folder, ScratchFolder.MemoryFileName);
+        if (!File.Exists(path))
+        {
+            return 0;
+        }
+
+        try
+        {
+            using var reader = new StreamReader(path, Encoding.UTF8);
+            var count = 0;
+            while (reader.ReadLine() is not null)
+            {
+                count++;
+            }
+
+            return count;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>Appends a warning when <c>.memory/MEMORY.md</c> exceeds <see cref="MaxMemoryLines"/> after cleanup.</summary>
+    public static string AppendMemoryLineLimitWarning(string folder, string? resultText)
+    {
+        var baseText = resultText ?? string.Empty;
+        var lineCount = CountMemoryLines(folder);
+        if (lineCount <= MaxMemoryLines)
+        {
+            return baseText;
+        }
+
+        var warning = $"경고: MEMORY.md가 {lineCount}줄로 {MaxMemoryLines}줄 제한을 초과했습니다.";
+        return string.IsNullOrWhiteSpace(baseText) ? warning : $"{baseText} ({warning})";
+    }
+
     /// <summary>
-    /// True when MEMORY.md, notes, other work files, or session activity changed after <paramref name="since"/>.
-    /// Pylon-owned harness files, bot.json, and the daily notes written by this cleanup are ignored.
+    /// True when MEMORY.md, daily notes, other work files, or session activity changed after <paramref name="since"/>.
+    /// Pylon-owned harness files, bot.json, and cleanup-notes.md are ignored; the cleanup run's own writes
+    /// are excluded by <c>LastCompletedAt</c>.
     /// </summary>
     public static bool HasActivitySince(
         string folder,
@@ -127,20 +174,42 @@ public static class DailyMemoryCleanup
         return HasSessionActivitySince(projectId, stateFilePath, since);
     }
 
-    public static DateTimeOffset ActivityCutoff(DateTimeOffset now, DateTimeOffset? lastCompletedAt, DateTimeOffset? lastRunAt = null)
+    public static DateTimeOffset ActivityCutoff(
+        DateTimeOffset now,
+        DateTimeOffset? lastCompletedAt,
+        DateTimeOffset? lastRunAt = null,
+        DateTimeOffset? enabledAt = null,
+        DateTimeOffset? lastAttemptedAt = null)
     {
+        DateTimeOffset? latest = null;
         if (lastCompletedAt is { } completed)
         {
-            return completed;
+            latest = completed;
         }
 
-        if (lastRunAt is { } last)
+        if (lastRunAt is { } last && (latest is null || last > latest.Value))
         {
-            return last;
+            latest = last;
         }
 
-        var localMidnight = now.ToLocalTime().Date;
-        return new DateTimeOffset(localMidnight, TimeZoneInfo.Local.GetUtcOffset(localMidnight));
+        if (lastAttemptedAt is { } attempted && (latest is null || attempted > latest.Value))
+        {
+            latest = attempted;
+        }
+
+        if (latest is { } cutoff)
+        {
+            return cutoff;
+        }
+
+        if (enabledAt is { } enabled)
+        {
+            var anchor = enabled <= now ? enabled : now;
+            var enabledDay = anchor.ToLocalTime().Date;
+            return new DateTimeOffset(enabledDay, TimeZoneInfo.Local.GetUtcOffset(enabledDay));
+        }
+
+        return now - TimeSpan.FromDays(1);
     }
 
     public static string FormatRecordStatus(DailyMemoryCleanupRecord record, DateTimeOffset now)
@@ -231,11 +300,6 @@ public static class DailyMemoryCleanup
             return true;
         }
 
-        if (parts.Length >= 1 && string.Equals(parts[0], DailyFolderName, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
         return parts.Length == 2
                && string.Equals(parts[0], ScratchFolder.MemoryDirectoryName, StringComparison.OrdinalIgnoreCase)
                && IsIgnoredMemoryFile(parts[1]);
@@ -283,6 +347,7 @@ public sealed record DailyMemoryCleanupRecord(
     string? LastResult = null,
     string? ActiveRunId = null,
     DateTimeOffset? ActiveRunStartedAt = null,
+    DateTimeOffset? LastAttemptedAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? PendingNormalizationDueAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingNormalizationResult = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CleanupNoteItem>? PendingNormalizationBeforeNotes = null);
@@ -301,23 +366,40 @@ public sealed class DailyMemoryCleanupStore
 
     public string FilePath { get; }
 
-    public DailyMemoryCleanupRecord Get(string folder)
+    public bool TryGet(string folder, out DailyMemoryCleanupRecord record)
     {
-        DailyMemoryCleanupRecord? found = null;
+        var found = new DailyMemoryCleanupRecord();
+        var ok = false;
         WithLock(() =>
         {
-            found = Load().TryGetValue(Key(folder), out var record) ? record : new DailyMemoryCleanupRecord();
+            if (!TryLoadLocked(force: false, out var records, out _))
+            {
+                return true;
+            }
+
+            found = records.TryGetValue(Key(folder), out var existing) ? existing : new DailyMemoryCleanupRecord();
+            ok = true;
             return true;
         });
-        return found ?? new DailyMemoryCleanupRecord();
+        record = found;
+        return ok;
     }
+
+    public DailyMemoryCleanupRecord Get(string folder) =>
+        TryGet(folder, out var record) ? record : new DailyMemoryCleanupRecord();
 
     public DailyMemoryCleanupRecord Update(string folder, Func<DailyMemoryCleanupRecord, DailyMemoryCleanupRecord> change)
     {
         DailyMemoryCleanupRecord? next = null;
         WithLock(() =>
         {
-            var records = Load(force: true);
+            if (!TryLoadLocked(force: true, out var loaded, out var readError)
+                && readError is IOException or UnauthorizedAccessException)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(readError).Throw();
+            }
+
+            var records = new Dictionary<string, DailyMemoryCleanupRecord>(loaded, StringComparer.OrdinalIgnoreCase);
             var key = Key(folder);
             next = change(records.TryGetValue(key, out var current) ? current : new DailyMemoryCleanupRecord());
             records[key] = next;
@@ -334,7 +416,13 @@ public sealed class DailyMemoryCleanupStore
     {
         WithLock(() =>
         {
-            var records = Load(force: true);
+            if (!TryLoadLocked(force: true, out var loaded, out var readError)
+                && readError is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+
+            var records = new Dictionary<string, DailyMemoryCleanupRecord>(loaded, StringComparer.OrdinalIgnoreCase);
             if (!records.Remove(Key(folder)))
             {
                 return true;
@@ -345,38 +433,71 @@ public sealed class DailyMemoryCleanupStore
         });
     }
 
-    public IReadOnlyDictionary<string, DailyMemoryCleanupRecord> Snapshot()
+    public bool TrySnapshot(out IReadOnlyDictionary<string, DailyMemoryCleanupRecord> snapshot)
     {
         Dictionary<string, DailyMemoryCleanupRecord>? copy = null;
+        var ok = false;
         WithLock(() =>
         {
-            copy = new Dictionary<string, DailyMemoryCleanupRecord>(Load(force: true), StringComparer.OrdinalIgnoreCase);
+            if (!TryLoadLocked(force: true, out var loaded, out _))
+            {
+                return true;
+            }
+
+            copy = new Dictionary<string, DailyMemoryCleanupRecord>(loaded, StringComparer.OrdinalIgnoreCase);
+            ok = true;
             return true;
         });
-        return copy ?? new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+        snapshot = copy ?? new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+        return ok;
     }
 
-    private Dictionary<string, DailyMemoryCleanupRecord> Load(bool force = false)
+    public IReadOnlyDictionary<string, DailyMemoryCleanupRecord> Snapshot() =>
+        TrySnapshot(out var snapshot)
+            ? snapshot
+            : new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+
+    private bool TryLoadLocked(bool force, out Dictionary<string, DailyMemoryCleanupRecord> records, out Exception? error)
     {
-        var writeTime = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
+        error = null;
+        if (!File.Exists(FilePath))
+        {
+            if (_records is null || _loadedWriteTimeUtc != DateTime.MinValue)
+            {
+                _records = new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+                _loadedWriteTimeUtc = DateTime.MinValue;
+            }
+
+            records = _records;
+            return true;
+        }
+
+        var writeTime = File.GetLastWriteTimeUtc(FilePath);
         if (!force && _records is not null && writeTime == _loadedWriteTimeUtc)
         {
-            return _records;
+            records = _records;
+            return true;
         }
 
         try
         {
-            _records = File.Exists(FilePath)
-                ? JsonSerializer.Deserialize<Dictionary<string, DailyMemoryCleanupRecord>>(File.ReadAllText(FilePath), Json)
-                : null;
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, DailyMemoryCleanupRecord>>(File.ReadAllText(FilePath), Json);
+            _records = parsed is null
+                ? new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, DailyMemoryCleanupRecord>(parsed, StringComparer.OrdinalIgnoreCase);
+            _loadedWriteTimeUtc = writeTime;
+            records = _records;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
+            // Never cache an empty dictionary pinned to the current write time on a transient read failure.
             _records = null;
+            _loadedWriteTimeUtc = DateTime.MinValue;
+            records = new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
+            error = ex;
+            return false;
         }
-
-        _loadedWriteTimeUtc = writeTime;
-        return _records ??= new Dictionary<string, DailyMemoryCleanupRecord>(StringComparer.OrdinalIgnoreCase);
     }
 
     private void Save(Dictionary<string, DailyMemoryCleanupRecord> records)
