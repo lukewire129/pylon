@@ -29,6 +29,15 @@ internal static class ScratchTemplates
         - 상대 터미널 출력 읽기: `pylon agent read "<지정된 이름 또는 경로 또는 키>"`
         - 대상 낙서장의 터미널이 아직 열려 있지 않으면 `pylon agent list`에 나오지 않는다. 이때는 아래 '다른 낙서장' 목록에서 이름에 맞는 폴더를 확인해 사용자에게 해당 낙서장을 먼저 열어 달라고 알리거나, 사용자가 요청한 범위에서 해당 경로를 참조한다.
 
+        ## 팀 오피스 위임·보고 (`pylon delegation`)
+
+        코딩 에이전트에게 작업을 위임하거나 완료 보고를 사용자 결재함(Pylon 팀 오피스)에 올릴 때는 `pylon delegation`을 사용해 `~/.pylon/delegations.json` 상태를 갱신한다.
+
+        - 위임 시작 등록: `pylon delegation start --id <id> --title "<제목>" --repo "<레포>" --agent <claude|antigravity|grok-build|codex> --session "<sessionKey>" --bubble "<진행 문구>"`
+        - 진행률 갱신: `pylon delegation progress <id> <0-100> --bubble "<현재 작업>"`
+        - 결재 대기 보고 올리기: `pylon delegation report <id> --summary "<핵심 결론 — 질문>" --bubble "<말풍선>" --ci-passed true --finding "제목|설명|medium|영향 태그" --recommend-label "<추천 버튼명>" --recommend-prompt "<기존 세션 후속 프롬프트>"` (또는 JSON 전체를 `pylon delegation upsert -`로 표준 입력 전달)
+        - 완료 처리: `pylon delegation done <id> --label "<완료 라벨>"`
+
         ## 자동화
 
         Pylon 자동화는 비서봇과 독립된 `~/.pylon/automations/<이름>.md` 파일로 관리된다.

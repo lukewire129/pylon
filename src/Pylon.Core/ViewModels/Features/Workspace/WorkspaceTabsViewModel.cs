@@ -386,7 +386,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return true;
         }
 
-        if (tab.Kind is WorkspaceTabKind.WorkGraph or WorkspaceTabKind.GroupChat)
+        if (tab.Kind is WorkspaceTabKind.WorkGraph or WorkspaceTabKind.GroupChat or WorkspaceTabKind.TeamOffice)
         {
             return true;
         }
@@ -403,7 +403,7 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             return false;
         }
 
-        if (tab.Kind is WorkspaceTabKind.WorkGraph or WorkspaceTabKind.GroupChat)
+        if (tab.Kind is WorkspaceTabKind.WorkGraph or WorkspaceTabKind.GroupChat or WorkspaceTabKind.TeamOffice)
         {
             return false;
         }
@@ -683,6 +683,47 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         Tabs.Add(tab);
         ActiveTab = tab;
         return tab;
+    }
+
+    public TeamOfficeTabViewModel OpenOrFocusTeamOffice(
+        Pylon.Core.Delegations.DelegationBoardState initialBoard,
+        bool isDemoMode,
+        Func<TeamOfficeDecisionRequest, Task<TeamOfficeActionResult>> onDecisionAsync,
+        Func<string, string, Task<TeamOfficeActionResult>> onJumpToSessionAsync,
+        Action<bool> onToggleDemoMode,
+        Action onRefreshRequested,
+        Action<string>? onDismissDelegation = null)
+    {
+        if (FindTab<TeamOfficeTabViewModel>(TeamOfficeTabViewModel.DefaultTabKey) is { } existing)
+        {
+            existing.UpdateBoard(initialBoard, isDemoMode);
+            FocusExistingOrRestoreVisible(existing);
+            TabsChanged?.Invoke(this, EventArgs.Empty);
+            return existing;
+        }
+
+        var tab = new TeamOfficeTabViewModel(
+            initialBoard,
+            isDemoMode,
+            onDecisionAsync,
+            onJumpToSessionAsync,
+            onToggleDemoMode,
+            onRefreshRequested,
+            onDismissDelegation,
+            _themeService.CurrentTheme);
+
+        Tabs.Add(tab);
+        ActiveTab = tab;
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return tab;
+    }
+
+    public void RefreshOpenTeamOffice(Pylon.Core.Delegations.DelegationBoardState board, bool isDemoMode)
+    {
+        if (FindTab<TeamOfficeTabViewModel>(TeamOfficeTabViewModel.DefaultTabKey) is { } existing)
+        {
+            existing.UpdateBoard(board, isDemoMode);
+        }
     }
 
     /// <summary>
@@ -1279,11 +1320,105 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Opens a fresh terminal tab for an assistant-bot delegation handoff. Always creates its own session key
+    /// so it never collides with the previous agent's terminal in the same repository.
+    /// </summary>
+    public TerminalTabViewModel OpenDelegationTerminal(
+        string workingDirectory,
+        string label,
+        string? startupCommand,
+        string? agentBadge = null,
+        string? projectId = null,
+        string? worktreeId = null,
+        bool focus = false)
+    {
+        var normalized = WorkspacePath.Normalize(workingDirectory);
+        var key = $"del:{Guid.NewGuid():N}";
+        var env = CreateTerminalHookEnvironment();
+        env["PYLON_API_URL"] = string.IsNullOrWhiteSpace(_localApiInfo.BaseUrl) ? "http://127.0.0.1:0" : _localApiInfo.BaseUrl;
+        env["PYLON_WORKDIR"] = normalized;
+        if (!string.IsNullOrWhiteSpace(agentBadge))
+        {
+            env["PYLON_AGENT"] = agentBadge;
+        }
+
+        var effectiveWorktreeId = string.IsNullOrWhiteSpace(worktreeId) ? WorktreeIdForPath?.Invoke(normalized) : worktreeId.Trim();
+        if (!string.IsNullOrWhiteSpace(effectiveWorktreeId))
+        {
+            env["PYLON_WORKTREE_ID"] = effectiveWorktreeId;
+        }
+
+        var tab = new TerminalTabViewModel(
+            key,
+            label,
+            normalized,
+            _sessionFactory,
+            _dispatcher,
+            env,
+            bot: null,
+            label: label,
+            worktreeId: effectiveWorktreeId,
+            overrideLaunchCommand: startupCommand,
+            overrideAgentBadge: agentBadge);
+
+        tab.ProjectId = projectId ?? ActiveProjectId;
+        if (!string.IsNullOrWhiteSpace(effectiveWorktreeId))
+        {
+            tab.AssignArea(effectiveWorktreeId);
+        }
+
+        tab.SplitPaneChanged += (_, _) => TabsChanged?.Invoke(this, EventArgs.Empty);
+        WireTerminalNavigation(tab);
+
+        Tabs.Add(tab);
+        if (focus)
+        {
+            ActiveTab = tab;
+        }
+
+        TabsChanged?.Invoke(this, EventArgs.Empty);
+        return tab;
+    }
+
+    /// <summary>
     /// The open terminal tab whose session runs in <paramref name="directory"/> (one with an agent first),
     /// so a workspace keeps one terminal however it was opened (sidebar click, resume, "open terminal").
     /// </summary>
     public TerminalTabViewModel? FindTerminalByKey(string? key) =>
         string.IsNullOrWhiteSpace(key) ? null : FindTab<TerminalTabViewModel>(key.Trim());
+
+    /// <summary>
+    /// Finds either a root terminal tab or a split pane inside a multi-pane terminal tab matching
+    /// <paramref name="sessionId"/> (by TabKey or LastAgentSessionId).
+    /// </summary>
+    public (TerminalTabViewModel RootTab, TerminalTabViewModel Pane)? FindTerminalOrPaneByKey(string? sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return null;
+        }
+
+        var target = sessionId.Trim();
+        foreach (var root in Tabs.OfType<TerminalTabViewModel>())
+        {
+            if (string.Equals(root.TabKey, target, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(root.LastAgentSessionId, target, StringComparison.OrdinalIgnoreCase))
+            {
+                return (root, root);
+            }
+
+            foreach (var pane in root.AllPanes)
+            {
+                if (string.Equals(pane.TabKey, target, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(pane.LastAgentSessionId, target, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (root, pane);
+                }
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>The card lying next to <paramref name="origin"/> in that direction within its workspace, if any.</summary>
     public WorkspaceTabViewModel? FindNeighborTile(WorkspaceTabViewModel origin, TileDropZone zone)
