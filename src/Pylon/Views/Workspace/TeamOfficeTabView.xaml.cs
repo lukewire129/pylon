@@ -159,6 +159,26 @@ public partial class TeamOfficeTabView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        // WPF fires Unloaded during temporary visual-tree detachments (splitting, moving, or switching tabs).
+        // Detach theme listeners and suspend while hidden, but only dispose WebView2 when the tab itself is closed.
+        if (App.ThemeService is not null)
+        {
+            App.ThemeService.ThemeChanged -= OnThemeChanged;
+        }
+
+        if (_isInitialized)
+        {
+            ScheduleSuspendIfHidden();
+        }
+    }
+
+    private void DisposeWebView()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         _isDisposed = true;
         _isNavigationCompleted = false;
         DetachViewModel();
@@ -232,6 +252,7 @@ public partial class TeamOfficeTabView : UserControl
         if (_boundVm is not null)
         {
             _boundVm.WebMessageOutbound += OnWebMessageOutbound;
+            _boundVm.Closed += OnViewModelClosed;
         }
     }
 
@@ -240,8 +261,21 @@ public partial class TeamOfficeTabView : UserControl
         if (_boundVm is not null)
         {
             _boundVm.WebMessageOutbound -= OnWebMessageOutbound;
+            _boundVm.Closed -= OnViewModelClosed;
             _boundVm = null;
         }
+    }
+
+    private void OnViewModelClosed(object? sender, EventArgs e)
+    {
+        // Defer disposal so WPF DataTemplate reuse updates DataContext/_boundVm first.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+        {
+            if (!_isDisposed && !IsLoaded && ReferenceEquals(_boundVm, sender))
+            {
+                DisposeWebView();
+            }
+        });
     }
 
     private void OnWebMessageOutbound(object? sender, string jsonEnvelope)

@@ -503,7 +503,9 @@ public partial class App : Application
         services.AddSingleton<RightInspectorViewModel>();
         services.AddSingleton(new WorkspaceLayoutStore());
         services.AddSingleton(_ => new Pylon.Core.Delegations.DelegationStore(
-            pluginRoot is null ? null : System.IO.Path.Combine(pluginRoot, "delegations.json")));
+            string.IsNullOrWhiteSpace(statePathOverride)
+                ? null
+                : PylonPaths.ResolveDelegationsFilePath(statePathOverride)));
         services.AddSingleton<MainShellViewModel>();
 
         // Windows

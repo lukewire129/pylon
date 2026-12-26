@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Pylon.Core.Delegations;
@@ -11,6 +13,7 @@ namespace Pylon.Core.ViewModels.Shell;
 
 public sealed partial class MainShellViewModel
 {
+    private readonly ConcurrentDictionary<string, byte> _inFlightDelegationDecisions = new(StringComparer.OrdinalIgnoreCase);
     private DelegationStore? _delegationStore;
     private bool _ownsDelegationStore;
     private DelegationBoardState _delegationBoard = DelegationBoardState.Empty();
@@ -39,7 +42,10 @@ public sealed partial class MainShellViewModel
         _ownsDelegationStore = delegationStore is null;
         _delegationStore = delegationStore ?? new DelegationStore();
         _delegationStore.Changed += OnDelegationStoreChanged;
-        _delegationBoard = EnrichBoardWithAssistantName(_delegationStore.Load());
+        if (TryLoadDelegationBoard(out var loaded, out _))
+        {
+            _delegationBoard = loaded;
+        }
         UpdateWaitingDelegationCount(_delegationBoard);
         _delegationStore.StartWatching();
     }
@@ -70,6 +76,22 @@ public sealed partial class MainShellViewModel
                 Workspace.RefreshOpenTeamOffice(enriched, isDemoMode: false);
             }
         });
+    }
+
+    private bool TryLoadDelegationBoard(out DelegationBoardState board, out string? errorMessage)
+    {
+        try
+        {
+            board = EnrichBoardWithAssistantName(DelegationStore.Load());
+            errorMessage = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            board = _delegationBoard;
+            errorMessage = ex.Message;
+            return false;
+        }
     }
 
     private DelegationBoardState EnrichBoardWithAssistantName(DelegationBoardState board)
@@ -105,7 +127,12 @@ public sealed partial class MainShellViewModel
     [RelayCommand]
     public void OpenTeamOffice()
     {
-        _delegationBoard = EnrichBoardWithAssistantName(DelegationStore.Load());
+        string? loadError = null;
+        if (TryLoadDelegationBoard(out var loaded, out loadError))
+        {
+            _delegationBoard = loaded;
+        }
+
         UpdateWaitingDelegationCount(_delegationBoard);
 
         var activeBoard = _isTeamOfficeDemoMode
@@ -121,14 +148,22 @@ public sealed partial class MainShellViewModel
             RefreshTeamOfficeFromDisk,
             DismissDelegation);
 
-        StatusMessage = WaitingDelegationCount > 0
-            ? $"팀 오피스 열기 ({WaitingDelegationCount}건 보고 대기)"
-            : "팀 오피스 열기";
+        StatusMessage = !string.IsNullOrWhiteSpace(loadError)
+            ? $"위임 보드 읽기 오류: {loadError}"
+            : WaitingDelegationCount > 0
+                ? $"팀 오피스 열기 ({WaitingDelegationCount}건 보고 대기)"
+                : "팀 오피스 열기";
     }
 
     public void RefreshTeamOfficeFromDisk()
     {
-        _delegationBoard = EnrichBoardWithAssistantName(DelegationStore.Load());
+        if (!TryLoadDelegationBoard(out var loaded, out var loadError))
+        {
+            StatusMessage = $"위임 보드 읽기 오류: {loadError}";
+            return;
+        }
+
+        _delegationBoard = loaded;
         UpdateWaitingDelegationCount(_delegationBoard);
         if (!_isTeamOfficeDemoMode)
         {
@@ -141,7 +176,16 @@ public sealed partial class MainShellViewModel
     {
         try
         {
-            _dispatcher.Invoke(RefreshTeamOfficeFromDisk);
+            var loaded = EnrichBoardWithAssistantName(DelegationStore.Load());
+            _dispatcher.Invoke(() =>
+            {
+                _delegationBoard = loaded;
+                UpdateWaitingDelegationCount(_delegationBoard);
+                if (!_isTeamOfficeDemoMode)
+                {
+                    Workspace.RefreshOpenTeamOffice(_delegationBoard, isDemoMode: false);
+                }
+            });
             return new AgentHookEventResponse(true, null, WorktreeRunStatus.Idle, Message: "delegations_refreshed");
         }
         catch (Exception ex)
@@ -161,10 +205,18 @@ public sealed partial class MainShellViewModel
         }
         else
         {
-            _delegationBoard = EnrichBoardWithAssistantName(DelegationStore.Load());
+            if (TryLoadDelegationBoard(out var loaded, out var loadError))
+            {
+                _delegationBoard = loaded;
+                StatusMessage = "팀 오피스 실제 위임 상태로 전환";
+            }
+            else
+            {
+                StatusMessage = $"위임 보드 읽기 오류: {loadError}";
+            }
+
             UpdateWaitingDelegationCount(_delegationBoard);
             Workspace.RefreshOpenTeamOffice(_delegationBoard, isDemoMode: false);
-            StatusMessage = "팀 오피스 실제 위임 상태로 전환";
         }
     }
 
@@ -188,9 +240,16 @@ public sealed partial class MainShellViewModel
             return;
         }
 
-        _delegationBoard = EnrichBoardWithAssistantName(DelegationStore.Remove(delegationId));
-        UpdateWaitingDelegationCount(_delegationBoard);
-        Workspace.RefreshOpenTeamOffice(_delegationBoard, isDemoMode: false);
+        try
+        {
+            _delegationBoard = EnrichBoardWithAssistantName(DelegationStore.Remove(delegationId));
+            UpdateWaitingDelegationCount(_delegationBoard);
+            Workspace.RefreshOpenTeamOffice(_delegationBoard, isDemoMode: false);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            StatusMessage = $"위임 항목 삭제 실패: {ex.Message}";
+        }
     }
 
     /// <summary>
@@ -201,106 +260,151 @@ public sealed partial class MainShellViewModel
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (_isTeamOfficeDemoMode)
+        var delegationId = (request.DelegationId ?? string.Empty).Trim();
+        var actionWire = DelegationActionTypeJsonConverter.ToWireValue(request.ActionType);
+        if (string.IsNullOrWhiteSpace(delegationId))
         {
-            return HandleDemoTeamOfficeDecision(request);
+            return new TeamOfficeActionResult(false, string.Empty, actionWire, "위임 ID가 비어 있습니다.");
         }
 
-        var currentBoard = EnrichBoardWithAssistantName(DelegationStore.Load());
-        var item = currentBoard.Delegations.FirstOrDefault(d =>
-            string.Equals(d.DelegationId, request.DelegationId, StringComparison.OrdinalIgnoreCase));
-        if (item is null)
+        if (!_inFlightDelegationDecisions.TryAdd(delegationId, 0))
         {
-            return new TeamOfficeActionResult(false, request.DelegationId, DelegationActionTypeJsonConverter.ToWireValue(request.ActionType),
-                $"위임 항목을 찾을 수 없습니다: {request.DelegationId}");
+            return new TeamOfficeActionResult(false, delegationId, actionWire, "이미 처리 중인 결재 요청입니다.");
         }
 
-        var now = DateTimeOffset.UtcNow;
-
-        switch (request.ActionType)
+        try
         {
-            case DelegationActionType.Complete:
+            if (_isTeamOfficeDemoMode)
             {
-                var completed = item with
-                {
-                    Status = DelegationStatus.Done,
-                    Progress = 100,
-                    CompletionLabel = string.IsNullOrWhiteSpace(item.CompletionLabel) ? $"{item.Title} 완료" : item.CompletionLabel,
-                    SpeechBubble = $"{item.Title} 완료",
-                    UpdatedAt = now,
-                    LastDecision = new DelegationDecisionRecord(
-                        DelegationActionType.Complete,
-                        null,
-                        null,
-                        item.SessionId,
-                        now,
-                        "디렉터 완료 처리")
-                };
-
-                SaveAndPushDelegation(completed);
-                var msg = $"완료 처리되었습니다: {item.Title}";
-                _dispatcher.Invoke(() => StatusMessage = msg);
-                return new TeamOfficeActionResult(true, item.DelegationId, "complete", msg);
+                return HandleDemoTeamOfficeDecision(request with { DelegationId = delegationId });
             }
 
-            case DelegationActionType.Handoff:
+            DelegationBoardState currentBoard;
+            try
             {
-                return await ExecuteDelegationHandoffAsync(item, request, now).ConfigureAwait(false);
+                currentBoard = EnrichBoardWithAssistantName(DelegationStore.Load());
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                var err = $"위임 보드 읽기 실패: {ex.Message}";
+                _dispatcher.Invoke(() => StatusMessage = err);
+                return new TeamOfficeActionResult(false, delegationId, actionWire, err);
             }
 
-            case DelegationActionType.ReuseSession:
-            case DelegationActionType.Custom:
-            default:
+            var item = currentBoard.Delegations.FirstOrDefault(d =>
+                string.Equals(d.DelegationId, delegationId, StringComparison.OrdinalIgnoreCase));
+            if (item is null)
             {
-                var prompt = !string.IsNullOrWhiteSpace(request.Prompt)
-                    ? request.Prompt.Trim()
-                    : !string.IsNullOrWhiteSpace(item.RecommendedAction?.Prompt)
-                        ? item.RecommendedAction.Prompt.Trim()
-                        : $"'{item.Title}' 보고 내용을 바탕으로 후속 작업을 이어서 진행해 주세요.";
+                return new TeamOfficeActionResult(false, delegationId, actionWire,
+                    $"위임 항목을 찾을 수 없습니다: {delegationId}");
+            }
 
-                var (delivered, deliveryMessage, resolvedSessionKey) =
-                    await DeliverPromptToExistingSessionAsync(item.SessionId, prompt).ConfigureAwait(false);
+            var now = DateTimeOffset.UtcNow;
 
-                if (!delivered)
+            switch (request.ActionType)
+            {
+                case DelegationActionType.Complete:
                 {
-                    _dispatcher.Invoke(() => StatusMessage = deliveryMessage);
-                    return new TeamOfficeActionResult(
-                        false,
-                        item.DelegationId,
-                        DelegationActionTypeJsonConverter.ToWireValue(request.ActionType),
-                        deliveryMessage);
+                    var completed = item with
+                    {
+                        Status = DelegationStatus.Done,
+                        Progress = 100,
+                        CompletionLabel = string.IsNullOrWhiteSpace(item.CompletionLabel) ? $"{item.Title} 완료" : item.CompletionLabel,
+                        SpeechBubble = $"{item.Title} 완료",
+                        UpdatedAt = now,
+                        LastDecision = new DelegationDecisionRecord(
+                            DelegationActionType.Complete,
+                            null,
+                            null,
+                            item.SessionId,
+                            now,
+                            "디렉터 완료 처리")
+                    };
+
+                    SaveAndPushDelegation(completed);
+                    var msg = $"완료 처리되었습니다: {item.Title}";
+                    _dispatcher.Invoke(() => StatusMessage = msg);
+                    return new TeamOfficeActionResult(true, item.DelegationId, "complete", msg);
                 }
 
-                var bubblePreview = request.ActionType == DelegationActionType.Custom
-                    ? BuildShortSpeechBubble($"지시 반영 중: {prompt}")
-                    : "후속 지시 전달됨 · 수정 시작합니다";
-
-                var updated = item with
+                case DelegationActionType.Handoff:
                 {
-                    SessionId = string.IsNullOrWhiteSpace(resolvedSessionKey) ? item.SessionId : resolvedSessionKey,
-                    Status = DelegationStatus.Running,
-                    Progress = 12,
-                    SpeechBubble = bubblePreview,
-                    ReportSummary = prompt,
-                    UpdatedAt = now,
-                    LastDecision = new DelegationDecisionRecord(
-                        request.ActionType,
-                        prompt,
-                        item.AgentType,
-                        string.IsNullOrWhiteSpace(resolvedSessionKey) ? item.SessionId : resolvedSessionKey,
-                        now)
-                };
+                    if (item.Status == DelegationStatus.Done)
+                    {
+                        var doneMsg = "이미 완료된 위임 항목은 다시 핸드오프할 수 없습니다.";
+                        _dispatcher.Invoke(() => StatusMessage = doneMsg);
+                        return new TeamOfficeActionResult(false, item.DelegationId, "handoff", doneMsg);
+                    }
 
-                SaveAndPushDelegation(updated);
-                var okMsg = $"{DelegationAgentNames.ToDisplayName(item.AgentType)} 기존 세션에 지시를 전달했습니다.";
-                _dispatcher.Invoke(() => StatusMessage = okMsg);
-                return new TeamOfficeActionResult(
-                    true,
-                    item.DelegationId,
-                    DelegationActionTypeJsonConverter.ToWireValue(request.ActionType),
-                    okMsg,
-                    updated.SessionId);
+                    return await ExecuteDelegationHandoffAsync(item, request with { DelegationId = delegationId }, now).ConfigureAwait(false);
+                }
+
+                case DelegationActionType.ReuseSession:
+                case DelegationActionType.Custom:
+                default:
+                {
+                    if (request.ActionType == DelegationActionType.ReuseSession &&
+                        item.Status != DelegationStatus.WaitingDecision)
+                    {
+                        var busyMsg = "결재 대기 중인 항목만 기존 세션에 이어 지시할 수 있습니다.";
+                        _dispatcher.Invoke(() => StatusMessage = busyMsg);
+                        return new TeamOfficeActionResult(false, item.DelegationId, actionWire, busyMsg);
+                    }
+
+                    var prompt = !string.IsNullOrWhiteSpace(request.Prompt)
+                        ? request.Prompt.Trim()
+                        : !string.IsNullOrWhiteSpace(item.RecommendedAction?.Prompt)
+                            ? item.RecommendedAction.Prompt.Trim()
+                            : $"'{item.Title}' 보고 내용을 바탕으로 후속 작업을 이어서 진행해 주세요.";
+
+                    var (delivered, deliveryMessage, resolvedSessionKey) =
+                        await DeliverPromptToExistingSessionAsync(item.SessionId, prompt).ConfigureAwait(false);
+
+                    if (!delivered)
+                    {
+                        _dispatcher.Invoke(() => StatusMessage = deliveryMessage);
+                        return new TeamOfficeActionResult(
+                            false,
+                            item.DelegationId,
+                            actionWire,
+                            deliveryMessage);
+                    }
+
+                    var bubblePreview = request.ActionType == DelegationActionType.Custom
+                        ? BuildShortSpeechBubble($"지시 반영 중: {prompt}")
+                        : "후속 지시 전달됨 · 수정 시작합니다";
+
+                    var updated = item with
+                    {
+                        SessionId = string.IsNullOrWhiteSpace(resolvedSessionKey) ? item.SessionId : resolvedSessionKey,
+                        Status = DelegationStatus.Running,
+                        Progress = 12,
+                        SpeechBubble = bubblePreview,
+                        ReportSummary = prompt,
+                        UpdatedAt = now,
+                        LastDecision = new DelegationDecisionRecord(
+                            request.ActionType,
+                            prompt,
+                            item.AgentType,
+                            string.IsNullOrWhiteSpace(resolvedSessionKey) ? item.SessionId : resolvedSessionKey,
+                            now)
+                    };
+
+                    SaveAndPushDelegation(updated);
+                    var okMsg = $"{DelegationAgentNames.ToDisplayName(item.AgentType)} 기존 세션에 지시를 전달했습니다.";
+                    _dispatcher.Invoke(() => StatusMessage = okMsg);
+                    return new TeamOfficeActionResult(
+                        true,
+                        item.DelegationId,
+                        actionWire,
+                        okMsg,
+                        updated.SessionId);
+                }
             }
+        }
+        finally
+        {
+            _inFlightDelegationDecisions.TryRemove(delegationId, out _);
         }
     }
 
@@ -330,7 +434,11 @@ public sealed partial class MainShellViewModel
         string handoffFile;
         try
         {
-            handoffFile = DelegationHandoffFormatter.WriteHandoffFile(source, targetAgentKey, request.Prompt);
+            handoffFile = DelegationHandoffFormatter.WriteHandoffFile(
+                source,
+                targetAgentKey,
+                request.Prompt,
+                handoffsDirectory: DelegationStore.HandoffsDirectory);
         }
         catch (Exception ex)
         {
@@ -376,7 +484,7 @@ public sealed partial class MainShellViewModel
         };
 
         var childDelegation = new DelegationItem(
-            DelegationId: $"{source.DelegationId}_ho_{now:HHmmss}",
+            DelegationId: CreateUniqueHandoffChildId(source.DelegationId, now),
             Title: $"{source.Title} · 후속",
             Repo: source.Repo,
             AgentType: targetAgentKey,
@@ -405,7 +513,13 @@ public sealed partial class MainShellViewModel
                 list[idx] = handedOffSource;
             }
 
-            list.Insert(0, childDelegation);
+            var uniqueChild = childDelegation;
+            while (list.Any(d => string.Equals(d.DelegationId, uniqueChild.DelegationId, StringComparison.OrdinalIgnoreCase)))
+            {
+                uniqueChild = uniqueChild with { DelegationId = CreateUniqueHandoffChildId(source.DelegationId, now) };
+            }
+
+            list.Insert(0, uniqueChild);
             return board with { UpdatedAt = now, Delegations = list };
         }));
 
@@ -556,6 +670,7 @@ public sealed partial class MainShellViewModel
 
         var item = list[idx];
         var now = DateTimeOffset.UtcNow;
+        var actionWire = DelegationActionTypeJsonConverter.ToWireValue(request.ActionType);
         string msg;
         string? newSessionId = item.SessionId;
 
@@ -573,9 +688,16 @@ public sealed partial class MainShellViewModel
         }
         else if (request.ActionType == DelegationActionType.Handoff)
         {
+            if (item.Status == DelegationStatus.Done)
+            {
+                return new TeamOfficeActionResult(false, item.DelegationId, "handoff",
+                    "이미 완료된 위임 항목은 다시 핸드오프할 수 없습니다.");
+            }
+
             var target = DelegationAgentNames.NormalizeWireKey(request.TargetAgent ?? item.SafeNextTargets.FirstOrDefault() ?? "antigravity");
             var display = DelegationAgentNames.ToDisplayName(target);
-            newSessionId = $"demo-{target}-{now:mmss}";
+            var uniqueSuffix = Guid.NewGuid().ToString("N")[..6];
+            newSessionId = $"demo-{target}-{now:HHmmss}-{uniqueSuffix}";
             list[idx] = item with
             {
                 Status = DelegationStatus.Done,
@@ -585,7 +707,7 @@ public sealed partial class MainShellViewModel
                 UpdatedAt = now
             };
             list.Insert(0, new DelegationItem(
-                DelegationId: $"{item.DelegationId}_ho_{now:mmss}",
+                DelegationId: CreateUniqueHandoffChildId(item.DelegationId, now),
                 Title: $"{item.Title} · 후속",
                 Repo: item.Repo,
                 AgentType: target,
@@ -602,6 +724,13 @@ public sealed partial class MainShellViewModel
         }
         else
         {
+            if (request.ActionType == DelegationActionType.ReuseSession &&
+                item.Status != DelegationStatus.WaitingDecision)
+            {
+                return new TeamOfficeActionResult(false, item.DelegationId, actionWire,
+                    "결재 대기 중인 항목만 기존 세션에 이어 지시할 수 있습니다.");
+            }
+
             var bubble = request.ActionType == DelegationActionType.Custom && !string.IsNullOrWhiteSpace(request.Prompt)
                 ? BuildShortSpeechBubble($"지시 반영 중: {request.Prompt}")
                 : "수정 시작합니다...";
@@ -622,7 +751,7 @@ public sealed partial class MainShellViewModel
             Workspace.RefreshOpenTeamOffice(_demoDelegationBoard, isDemoMode: true);
             StatusMessage = msg;
         });
-        return new TeamOfficeActionResult(true, request.DelegationId, DelegationActionTypeJsonConverter.ToWireValue(request.ActionType), msg, newSessionId);
+        return new TeamOfficeActionResult(true, request.DelegationId, actionWire, msg, newSessionId);
     }
 
     private void SaveAndPushDelegation(DelegationItem updated)
@@ -654,8 +783,7 @@ public sealed partial class MainShellViewModel
             return WorkspacePath.Normalize(project.RootPath);
         }
 
-        return _workspaceState.GetAllProjects()
-            .FirstOrDefault(p => p.IsRealPath && Directory.Exists(p.RootPath))?.RootPath;
+        return null;
     }
 
     private ProjectModel? ResolveProjectForDirectory(string? directory, string? repoName)
@@ -683,6 +811,12 @@ public sealed partial class MainShellViewModel
         }
 
         return null;
+    }
+
+    private static string CreateUniqueHandoffChildId(string sourceDelegationId, DateTimeOffset now)
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        return $"{sourceDelegationId}_ho_{now:HHmmss}_{suffix}";
     }
 
     private static string BuildShortSpeechBubble(string raw)

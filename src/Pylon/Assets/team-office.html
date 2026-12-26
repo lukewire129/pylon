@@ -1056,6 +1056,14 @@
   .toast.error {
     border-color: rgba(232, 114, 100, 0.52);
   }
+
+  .decision-actions button:disabled,
+  .handoff-target-btn:disabled,
+  .custom-send-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
 </style>
 </head>
 <body>
@@ -1390,10 +1398,12 @@
     activeOverlayId: null,
     handoffOpen: false,
     selectedHandoffAgent: null,
+    inFlightDecisions: new Set(),
     toastTimer: null
   };
 
   // DOM refs
+  const officeSvg = document.getElementById('officeSvg');
   const countWaitingEl = document.getElementById('countWaiting');
   const countRunningEl = document.getElementById('countRunning');
   const countDoneEl = document.getElementById('countDone');
@@ -1498,72 +1508,87 @@
     }
 
     if (msg.type === 'decision') {
-      const idx = state.delegations.findIndex(d => d.delegationId === msg.delegationId);
-      if (idx < 0) return;
-      const item = state.delegations[idx];
-      const nowIso = new Date().toISOString();
+      try {
+        const idx = state.delegations.findIndex(d => d.delegationId === msg.delegationId);
+        if (idx < 0) return;
+        const item = state.delegations[idx];
+        const nowIso = new Date().toISOString();
 
-      if (msg.action === 'complete') {
+        if (msg.action === 'complete') {
+          state.delegations[idx] = {
+            ...item,
+            status: 'done',
+            progress: 100,
+            completionLabel: `${item.title} 완료`,
+            speechBubble: `${item.title} 완료`,
+            updatedAt: nowIso
+          };
+          closeOverlay();
+          renderAll();
+          showToast(`완료 처리되었습니다: ${item.title}`);
+          return;
+        }
+
+        if (msg.action === 'handoff') {
+          if (item.status === 'done') {
+            showToast('이미 완료된 위임 항목은 다시 핸드오프할 수 없습니다.', true);
+            return;
+          }
+          const target = normalizeAgentKey(msg.targetAgent || (item.nextTargets && item.nextTargets[0]) || 'antigravity');
+          const info = agentInfo(target);
+          const unique = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+          state.delegations[idx] = {
+            ...item,
+            status: 'done',
+            progress: 100,
+            completionLabel: `${info.name}로 핸드오프`,
+            speechBubble: `${info.name}로 인계 완료`,
+            updatedAt: nowIso
+          };
+          state.delegations.unshift({
+            delegationId: `${item.delegationId}_ho_${unique}`,
+            title: `${item.title} · 후속`,
+            repo: item.repo,
+            agentType: target,
+            sessionId: `tab-${target}-${unique}`,
+            status: 'running',
+            progress: 12,
+            speechBubble: msg.prompt ? `${msg.prompt.slice(0, 26)}...` : '핸드오프 컨텍스트 확인 중...',
+            reportSummary: `${info.name} 새 세션에서 후속 작업을 시작했습니다.`,
+            findings: item.findings || [],
+            nextTargets: ['claude', 'antigravity', 'grok-build'].filter(a => a !== target),
+            updatedAt: nowIso
+          });
+          closeOverlay();
+          renderAll();
+          showToast(`${info.name} 새 세션으로 요약 컨텍스트를 핸드오프했습니다.`);
+          return;
+        }
+
+        if (msg.action === 'reuse_session' && item.status !== 'waiting_decision') {
+          showToast('결재 대기 중인 항목만 기존 세션에 이어 지시할 수 있습니다.', true);
+          return;
+        }
+
+        // reuse_session or custom
+        const bubble = msg.action === 'custom' && msg.prompt
+          ? `지시 반영 중: ${msg.prompt.slice(0, 22)}${msg.prompt.length > 22 ? '…' : ''}`
+          : '수정 시작합니다...';
         state.delegations[idx] = {
           ...item,
-          status: 'done',
-          progress: 100,
-          completionLabel: `${item.title} 완료`,
-          speechBubble: `${item.title} 완료`,
-          updatedAt: nowIso
-        };
-        closeOverlay();
-        renderAll();
-        showToast(`완료 처리되었습니다: ${item.title}`);
-        return;
-      }
-
-      if (msg.action === 'handoff') {
-        const target = normalizeAgentKey(msg.targetAgent || (item.nextTargets && item.nextTargets[0]) || 'antigravity');
-        const info = agentInfo(target);
-        state.delegations[idx] = {
-          ...item,
-          status: 'done',
-          progress: 100,
-          completionLabel: `${info.name}로 핸드오프`,
-          speechBubble: `${info.name}로 인계 완료`,
-          updatedAt: nowIso
-        };
-        state.delegations.unshift({
-          delegationId: `${item.delegationId}_ho_${Date.now().toString().slice(-3)}`,
-          title: `${item.title} · 후속`,
-          repo: item.repo,
-          agentType: target,
-          sessionId: `tab-${target}-${Date.now().toString().slice(-3)}`,
           status: 'running',
-          progress: 12,
-          speechBubble: msg.prompt ? `${msg.prompt.slice(0, 26)}...` : '핸드오프 컨텍스트 확인 중...',
-          reportSummary: `${info.name} 새 세션에서 후속 작업을 시작했습니다.`,
-          findings: item.findings || [],
-          nextTargets: ['claude', 'antigravity', 'grok-build'].filter(a => a !== target),
+          progress: 15,
+          speechBubble: bubble,
+          reportSummary: msg.prompt || (item.recommendedAction && item.recommendedAction.prompt) || '후속 작업을 진행 중입니다.',
           updatedAt: nowIso
-        });
+        };
         closeOverlay();
         renderAll();
-        showToast(`${info.name} 새 세션으로 요약 컨텍스트를 핸드오프했습니다.`);
-        return;
+        showToast(`${agentInfo(item.agentType).name} 기존 세션(${item.sessionId})에 지시를 전달했습니다.`);
+      } finally {
+        state.inFlightDecisions.delete(msg.delegationId);
+        syncDecisionControlsDisabled();
       }
-
-      // reuse_session or custom
-      const bubble = msg.action === 'custom' && msg.prompt
-        ? `지시 반영 중: ${msg.prompt.slice(0, 22)}${msg.prompt.length > 22 ? '…' : ''}`
-        : '수정 시작합니다...';
-      state.delegations[idx] = {
-        ...item,
-        status: 'running',
-        progress: 15,
-        speechBubble: bubble,
-        reportSummary: msg.prompt || (item.recommendedAction && item.recommendedAction.prompt) || '후속 작업을 진행 중입니다.',
-        updatedAt: nowIso
-      };
-      closeOverlay();
-      renderAll();
-      showToast(`${agentInfo(item.agentType).name} 기존 세션(${item.sessionId})에 지시를 전달했습니다.`);
     }
   }
 
@@ -1573,6 +1598,13 @@
     state.isDemoMode = Boolean(payload.isDemoMode);
     if (payload.theme) state.theme = payload.theme;
     state.delegations = Array.isArray(payload.delegations) ? payload.delegations : [];
+
+    const validIds = new Set(state.delegations.map(d => d.delegationId));
+    for (const id of [...state.inFlightDecisions]) {
+      if (!validIds.has(id)) {
+        state.inFlightDecisions.delete(id);
+      }
+    }
 
     if (state.activeOverlayId && !state.delegations.some(d => d.delegationId === state.activeOverlayId)) {
       closeOverlay(false);
@@ -1595,18 +1627,19 @@
     const positions = [];
     const active = items.filter(d => d.status !== 'done');
     const done = items.filter(d => d.status === 'done');
+    const rowStep = 175;
 
     function spreadRow(list, y, maxPerRow) {
-      if (list.length === 0) return;
+      if (list.length === 0) return 0;
       const count = list.length;
       if (count === 1) {
         positions.push({ item: list[0], x: 560, y });
-        return;
+        return 1;
       }
       if (count === 2) {
         positions.push({ item: list[0], x: 280, y });
         positions.push({ item: list[1], x: 840, y });
-        return;
+        return 1;
       }
       const cols = Math.min(maxPerRow, count);
       const marginX = cols >= 3 ? 205 : 275;
@@ -1620,21 +1653,27 @@
         positions.push({
           item,
           x: startX + col * step,
-          y: y + row * 175
+          y: y + row * rowStep
         });
       });
+      return Math.ceil(count / cols);
     }
 
     if (active.length > 0 && done.length > 0) {
-      spreadRow(active.slice(0, 3), 382, 3);
-      spreadRow(done.slice(0, 3), 576, 3);
+      const activeStartY = active.length <= 3 ? 382 : 368;
+      const activeRows = spreadRow(active, activeStartY, 3);
+      const doneStartY = activeStartY + activeRows * rowStep + 19;
+      spreadRow(done, doneStartY, 3);
     } else if (active.length > 0) {
-      spreadRow(active.slice(0, 6), active.length <= 3 ? 406 : 368, 3);
+      spreadRow(active, active.length <= 3 ? 406 : 368, 3);
     } else if (done.length > 0) {
-      spreadRow(done.slice(0, 6), done.length <= 3 ? 416 : 374, 3);
+      spreadRow(done, done.length <= 3 ? 416 : 374, 3);
     }
 
-    return { hub, positions };
+    const maxY = positions.reduce((acc, p) => Math.max(acc, p.y), 576);
+    const viewHeight = Math.max(680, maxY + 104);
+
+    return { hub, positions, viewHeight };
   }
 
   function buildDeskLabel(item, sameAgentCounts, seenCounter) {
@@ -2055,7 +2094,10 @@
 
     connectorsLayer.innerHTML = '';
     desksLayer.innerHTML = '';
-    const { hub, positions } = computeDeskPositions(items);
+    const { hub, positions, viewHeight } = computeDeskPositions(items);
+    if (officeSvg) {
+      officeSvg.setAttribute('viewBox', `0 0 1120 ${viewHeight}`);
+    }
     renderHubDesk(hub, isEmpty);
 
     if (isEmpty) {
@@ -2277,10 +2319,11 @@
       btnCompleteAction.style.display = '';
       btnCompleteAction.textContent = '완료로 표시';
     } else {
-      decisionActions.style.display = 'flex';
+      decisionActions.style.display = 'none';
       btnPrimaryAction.style.display = 'none';
-      btnHandoffToggle.style.display = '';
+      btnHandoffToggle.style.display = 'none';
       btnCompleteAction.style.display = 'none';
+      state.handoffOpen = false;
     }
 
     // 7. Handoff target picker
@@ -2308,6 +2351,8 @@
       });
       handoffTargets.appendChild(tb);
     });
+
+    syncDecisionControlsDisabled();
 
     // 8. Bottom ticker
     overlayTicker.innerHTML = '';
@@ -2355,8 +2400,26 @@
     overlayTicker.appendChild(rightTicker);
   }
 
+  function isDecisionInFlight(delegationId) {
+    return Boolean(delegationId && state.inFlightDecisions.has(delegationId));
+  }
+
+  function syncDecisionControlsDisabled() {
+    const busy = isDecisionInFlight(state.activeOverlayId);
+    btnPrimaryAction.disabled = busy;
+    btnHandoffToggle.disabled = busy;
+    btnCompleteAction.disabled = busy;
+    btnCustomSend.disabled = busy;
+    customInput.disabled = busy;
+    handoffTargets.querySelectorAll('button').forEach((btn) => {
+      btn.disabled = busy;
+    });
+  }
+
   function submitDecision(delegationId, action, prompt = null, targetAgent = null) {
-    if (!delegationId) return;
+    if (!delegationId || isDecisionInFlight(delegationId)) return false;
+    state.inFlightDecisions.add(delegationId);
+    syncDecisionControlsDisabled();
     postToHost({
       type: 'decision',
       delegationId,
@@ -2364,6 +2427,7 @@
       prompt: prompt || undefined,
       targetAgent: targetAgent || undefined
     });
+    return true;
   }
 
   function cycleWaiting(delta) {
@@ -2431,13 +2495,14 @@
 
   btnPrimaryAction.addEventListener('click', () => {
     const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
-    if (!item) return;
+    if (!item || isDecisionInFlight(item.delegationId)) return;
     const rec = item.recommendedAction;
     const action = (rec && rec.type) ? rec.type : 'reuse_session';
     submitDecision(item.delegationId, action, (rec && rec.prompt) || null, (rec && rec.targetAgent) || null);
   });
 
   btnHandoffToggle.addEventListener('click', () => {
+    if (isDecisionInFlight(state.activeOverlayId)) return;
     state.handoffOpen = !state.handoffOpen;
     renderOverlay();
     if (!state.handoffOpen) {
@@ -2450,7 +2515,7 @@
 
   btnCompleteAction.addEventListener('click', () => {
     const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
-    if (!item) return;
+    if (!item || isDecisionInFlight(item.delegationId)) return;
     submitDecision(item.delegationId, 'complete');
   });
 
@@ -2459,14 +2524,17 @@
   function submitCustomInstruction() {
     const text = customInput.value.trim();
     const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
-    if (!text || !item) return;
+    if (!text || !item || isDecisionInFlight(item.delegationId)) return;
+    let submitted;
     if (state.handoffOpen && state.selectedHandoffAgent) {
-      submitDecision(item.delegationId, 'handoff', text, state.selectedHandoffAgent);
+      submitted = submitDecision(item.delegationId, 'handoff', text, state.selectedHandoffAgent);
     } else {
-      submitDecision(item.delegationId, 'custom', text);
+      submitted = submitDecision(item.delegationId, 'custom', text);
     }
-    customInput.value = '';
-    updateCustomSendVisibility();
+    if (submitted) {
+      customInput.value = '';
+      updateCustomSendVisibility();
+    }
   }
 
   btnCustomSend.addEventListener('click', submitCustomInstruction);
@@ -2495,7 +2563,14 @@
 
     if (e.key === 'Enter' && !e.isComposing) {
       const item = state.delegations.find(d => d.delegationId === state.activeOverlayId);
-      if (item && item.status === 'waiting_decision' && document.activeElement !== btnHandoffToggle && document.activeElement !== btnCompleteAction) {
+      if (
+        item &&
+        item.status === 'waiting_decision' &&
+        !isDecisionInFlight(item.delegationId) &&
+        !btnPrimaryAction.disabled &&
+        document.activeElement !== btnHandoffToggle &&
+        document.activeElement !== btnCompleteAction
+      ) {
         e.preventDefault();
         btnPrimaryAction.click();
       }
@@ -2525,6 +2600,12 @@
         break;
       case 'actionResult': {
         const res = msg.payload || {};
+        if (res.delegationId) {
+          state.inFlightDecisions.delete(res.delegationId);
+        } else {
+          state.inFlightDecisions.clear();
+        }
+        syncDecisionControlsDisabled();
         if (res.ok && res.action !== 'jumpToSession') {
           closeOverlay();
         }

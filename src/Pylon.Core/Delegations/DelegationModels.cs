@@ -364,7 +364,8 @@ public static class DelegationHandoffFormatter
         var safeId = Pylon.Core.Services.PylonPaths.BuildSafeAsciiSegment(source.DelegationId, "del");
         var safeTarget = Pylon.Core.Services.PylonPaths.BuildSafeAsciiSegment(targetAgent, "agent");
         var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmssfff");
-        var filePath = Path.Combine(dir, $"{safeId}-{safeTarget}-{stamp}.md");
+        var unique = Guid.NewGuid().ToString("N")[..6];
+        var filePath = Path.Combine(dir, $"{safeId}-{safeTarget}-{stamp}-{unique}.md");
         File.WriteAllText(filePath, FormatMarkdown(source, targetAgent, customInstruction), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return filePath;
     }

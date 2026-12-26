@@ -51,8 +51,24 @@ public sealed partial class TeamOfficeTabViewModel : WorkspaceTabViewModel
     /// <summary>Raised whenever a new JSON message envelope should be pushed to WebView2 via PostWebMessageAsJson.</summary>
     public event EventHandler<string>? WebMessageOutbound;
 
+    /// <summary>Raised when the Team Office tab is actually closed (not during temporary visual-tree Unloaded).</summary>
+    public event EventHandler? Closed;
+
     public DelegationBoardState CurrentBoard => _board;
     public bool IsDemoMode => _isDemoMode;
+    public bool IsClosed { get; private set; }
+
+    public override void OnClosed()
+    {
+        if (IsClosed)
+        {
+            return;
+        }
+
+        IsClosed = true;
+        Closed?.Invoke(this, EventArgs.Empty);
+        base.OnClosed();
+    }
 
     public TeamOfficeTabViewModel(
         DelegationBoardState initialBoard,
@@ -117,16 +133,26 @@ public sealed partial class TeamOfficeTabViewModel : WorkspaceTabViewModel
             return;
         }
 
+        var currentDelegationId = string.Empty;
+        var currentAction = "bridge";
+
         try
         {
             using var doc = JsonDocument.Parse(rawJson);
             var root = doc.RootElement;
             if (!root.TryGetProperty("type", out var typeProp))
             {
+                EmitActionResult(new TeamOfficeActionResult(
+                    false,
+                    string.Empty,
+                    "bridge",
+                    "브리지 메시지에 type 필드가 없습니다."));
                 return;
             }
 
             var messageType = typeProp.GetString();
+            currentAction = string.IsNullOrWhiteSpace(messageType) ? "bridge" : messageType.Trim();
+
             switch (messageType)
             {
                 case "officeReady":
@@ -154,7 +180,8 @@ public sealed partial class TeamOfficeTabViewModel : WorkspaceTabViewModel
                     var id = root.TryGetProperty("delegationId", out var idProp) ? idProp.GetString() : null;
                     if (!string.IsNullOrWhiteSpace(id))
                     {
-                        _onDismissDelegation?.Invoke(id.Trim());
+                        currentDelegationId = id.Trim();
+                        _onDismissDelegation?.Invoke(currentDelegationId);
                     }
 
                     break;
@@ -164,7 +191,9 @@ public sealed partial class TeamOfficeTabViewModel : WorkspaceTabViewModel
                 {
                     var delegationId = root.TryGetProperty("delegationId", out var dProp) ? dProp.GetString() ?? string.Empty : string.Empty;
                     var sessionId = root.TryGetProperty("sessionId", out var sProp) ? sProp.GetString() ?? string.Empty : string.Empty;
-                    var result = await _onJumpToSessionAsync(delegationId.Trim(), sessionId.Trim()).ConfigureAwait(false);
+                    currentDelegationId = delegationId.Trim();
+                    currentAction = "jumpToSession";
+                    var result = await _onJumpToSessionAsync(currentDelegationId, sessionId.Trim()).ConfigureAwait(false);
                     EmitActionResult(result);
                     break;
                 }
@@ -173,17 +202,21 @@ public sealed partial class TeamOfficeTabViewModel : WorkspaceTabViewModel
                 {
                     var delegationId = root.TryGetProperty("delegationId", out var dProp) ? dProp.GetString() : null;
                     var rawAction = root.TryGetProperty("action", out var aProp) ? aProp.GetString() : null;
-                    if (string.IsNullOrWhiteSpace(delegationId) ||
+                    currentDelegationId = (delegationId ?? string.Empty).Trim();
+                    currentAction = string.IsNullOrWhiteSpace(rawAction) ? "decision" : rawAction.Trim();
+
+                    if (string.IsNullOrWhiteSpace(currentDelegationId) ||
                         !DelegationActionTypeJsonConverter.TryParse(rawAction, out var actionType))
                     {
                         EmitActionResult(new TeamOfficeActionResult(
                             false,
-                            delegationId ?? string.Empty,
+                            currentDelegationId,
                             rawAction ?? "unknown",
                             "결재 요청 형식이 올바르지 않습니다."));
                         return;
                     }
 
+                    currentAction = DelegationActionTypeJsonConverter.ToWireValue(actionType);
                     var prompt = root.TryGetProperty("prompt", out var pProp) && pProp.ValueKind == JsonValueKind.String
                         ? pProp.GetString()
                         : null;
@@ -192,7 +225,7 @@ public sealed partial class TeamOfficeTabViewModel : WorkspaceTabViewModel
                         : null;
 
                     var result = await _onDecisionAsync(new TeamOfficeDecisionRequest(
-                        delegationId.Trim(),
+                        currentDelegationId,
                         actionType,
                         prompt,
                         targetAgent)).ConfigureAwait(false);
@@ -201,9 +234,16 @@ public sealed partial class TeamOfficeTabViewModel : WorkspaceTabViewModel
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore malformed bridge messages cleanly.
+            var message = string.IsNullOrWhiteSpace(ex.Message)
+                ? "팀 오피스 요청 처리 중 오류가 발생했습니다."
+                : ex.Message;
+            EmitActionResult(new TeamOfficeActionResult(
+                false,
+                currentDelegationId,
+                currentAction,
+                message));
         }
     }
 

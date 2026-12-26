@@ -298,6 +298,7 @@ public sealed class TeamOfficeDelegationTests : IDisposable
             Assert.Equal(DelegationStatus.Done, source.Status);
             Assert.NotNull(source.LastDecision?.Note);
             Assert.True(File.Exists(source.LastDecision!.Note));
+            Assert.StartsWith(store.HandoffsDirectory, source.LastDecision.Note!, StringComparison.OrdinalIgnoreCase);
             var handoffMarkdown = File.ReadAllText(source.LastDecision.Note!);
             Assert.Contains("배너 불일치", handoffMarkdown, StringComparison.Ordinal);
             Assert.Contains("테스트까지 추가해서 고쳐줘", handoffMarkdown, StringComparison.Ordinal);
@@ -463,5 +464,321 @@ public sealed class TeamOfficeDelegationTests : IDisposable
         var response = processor.Handle(new AgentHookEventRequest(AgentReviewRules.RefreshDelegationsEvent));
         Assert.True(response.Matched);
         Assert.True(refreshed);
+    }
+
+    [Fact]
+    public void DelegationStore_CorruptJson_ThrowsAndProtectsExistingFileFromOverwrite()
+    {
+        const string corrupted = "{\"delegations\": [{\"delegationId\": \"keep-a\"}, {\"delegationId\": \"keep-b\"";
+        File.WriteAllText(_delegationsFile, corrupted);
+        using var store = new DelegationStore(_delegationsFile);
+
+        Assert.Throws<JsonException>(() => store.Load());
+        Assert.Throws<JsonException>(() => store.Upsert(new DelegationItem(
+            "new-item", "New", "pylon", "claude", "s1", DelegationStatus.Running)));
+        Assert.Throws<JsonException>(() => store.Mutate(b => b with { AssistantName = "overwrite" }));
+        Assert.Throws<JsonException>(() => store.Remove("keep-a"));
+
+        Assert.Equal(corrupted, File.ReadAllText(_delegationsFile));
+    }
+
+    [Fact]
+    public async Task DelegationStore_ConcurrentMultiInstanceUpserts_PreserveAllChangesWithoutError()
+    {
+        using var storeA = new DelegationStore(_delegationsFile);
+        using var storeB = new DelegationStore(_delegationsFile);
+
+        const int countPerInstance = 15;
+        var tasks = new List<Task>();
+        for (var i = 0; i < countPerInstance; i++)
+        {
+            var idx = i;
+            tasks.Add(Task.Run(() => storeA.Upsert(new DelegationItem(
+                $"cli-{idx}", $"CLI {idx}", "pylon", "claude", $"s-a-{idx}", DelegationStatus.Running))));
+            tasks.Add(Task.Run(() => storeB.Upsert(new DelegationItem(
+                $"gui-{idx}", $"GUI {idx}", "pylon", "codex", $"s-b-{idx}", DelegationStatus.Running))));
+        }
+
+        await Task.WhenAll(tasks);
+
+        var loaded = storeA.Load();
+        Assert.Equal(countPerInstance * 2, loaded.Delegations.Count);
+        for (var i = 0; i < countPerInstance; i++)
+        {
+            Assert.Contains(loaded.Delegations, d => d.DelegationId == $"cli-{i}");
+            Assert.Contains(loaded.Delegations, d => d.DelegationId == $"gui-{i}");
+        }
+    }
+
+    [Fact]
+    public async Task DuplicateReuseSession_DeliversPromptOnlyOnce()
+    {
+        var (shell, _, sessionFactory, store) = CreateShell();
+        try
+        {
+            var term = shell.Workspace.OpenOrFocusPowerShell(_repoDir, "pylon");
+            var fakeSession = sessionFactory.CreatedSessions.Last();
+            var deliveredChunks = new List<string>();
+            fakeSession.OutputReceived += (_, chunk) => deliveredChunks.Add(chunk);
+
+            store.Upsert(new DelegationItem(
+                DelegationId: "del_dup_reuse",
+                Title: "PR #43 리뷰",
+                Repo: "pylon",
+                AgentType: "claude",
+                SessionId: term.TabKey,
+                Status: DelegationStatus.WaitingDecision,
+                RecommendedAction: new DelegationRecommendedAction(
+                    DelegationActionType.ReuseSession,
+                    "수정 지시",
+                    "한 번만 전달되어야 하는 프롬프트"),
+                WorkingDirectory: _repoDir));
+
+            var req = new TeamOfficeDecisionRequest("del_dup_reuse", DelegationActionType.ReuseSession);
+            var results = await Task.WhenAll(
+                shell.HandleTeamOfficeDecisionAsync(req),
+                shell.HandleTeamOfficeDecisionAsync(req));
+
+            Assert.Equal(1, results.Count(r => r.Ok));
+            Assert.Equal(1, results.Count(r => !r.Ok));
+
+            var third = await shell.HandleTeamOfficeDecisionAsync(req);
+            Assert.False(third.Ok);
+
+            var promptMatches = deliveredChunks.Count(c => c.Contains("한 번만 전달되어야 하는 프롬프트", StringComparison.Ordinal));
+            Assert.Equal(1, promptMatches);
+        }
+        finally
+        {
+            shell.Shutdown();
+            store.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task DuplicateHandoffAndCompletedReHandoff_RejectedWithoutExtraTabs()
+    {
+        var (shell, _, sessionFactory, store) = CreateShell();
+        try
+        {
+            var originTerm = shell.Workspace.OpenOrFocusPowerShell(_repoDir, "pylon");
+            store.Upsert(new DelegationItem(
+                DelegationId: "del_dup_ho",
+                Title: "PR #43 리뷰",
+                Repo: "pylon",
+                AgentType: "claude",
+                SessionId: originTerm.TabKey,
+                Status: DelegationStatus.WaitingDecision,
+                WorkingDirectory: _repoDir));
+
+            var sessionsBefore = sessionFactory.CreatedSessions.Count;
+            var req = new TeamOfficeDecisionRequest("del_dup_ho", DelegationActionType.Handoff, "후속 수정", "antigravity");
+            var results = await Task.WhenAll(
+                shell.HandleTeamOfficeDecisionAsync(req),
+                shell.HandleTeamOfficeDecisionAsync(req));
+
+            Assert.Equal(1, results.Count(r => r.Ok));
+            Assert.Equal(1, results.Count(r => !r.Ok));
+            Assert.Equal(sessionsBefore + 1, sessionFactory.CreatedSessions.Count);
+
+            // Re-handoff on already completed item must also fail cleanly.
+            var reHandoff = await shell.HandleTeamOfficeDecisionAsync(req);
+            Assert.False(reHandoff.Ok);
+            Assert.Equal(sessionsBefore + 1, sessionFactory.CreatedSessions.Count);
+        }
+        finally
+        {
+            shell.Shutdown();
+            store.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ConsecutiveHandoffsWithinSameSecond_GenerateUniqueChildIds()
+    {
+        var (shell, _, _, store) = CreateShell();
+        try
+        {
+            var originTerm = shell.Workspace.OpenOrFocusPowerShell(_repoDir, "pylon");
+            store.Upsert(new DelegationItem(
+                DelegationId: "del_same_sec",
+                Title: "연속 핸드오프",
+                Repo: "pylon",
+                AgentType: "claude",
+                SessionId: originTerm.TabKey,
+                Status: DelegationStatus.WaitingDecision,
+                WorkingDirectory: _repoDir));
+
+            var first = await shell.HandleTeamOfficeDecisionAsync(
+                new TeamOfficeDecisionRequest("del_same_sec", DelegationActionType.Handoff, "1차", "antigravity"));
+            Assert.True(first.Ok);
+
+            // Re-open the source item (e.g. second review cycle) within the same second and handoff again.
+            store.Upsert(store.Load().Delegations.Single(d => d.DelegationId == "del_same_sec") with
+            {
+                Status = DelegationStatus.WaitingDecision
+            });
+
+            var second = await shell.HandleTeamOfficeDecisionAsync(
+                new TeamOfficeDecisionRequest("del_same_sec", DelegationActionType.Handoff, "2차", "grok-build"));
+            Assert.True(second.Ok);
+
+            var children = store.Load().Delegations.Where(d => d.DelegationId != "del_same_sec").ToList();
+            Assert.Equal(2, children.Count);
+            Assert.NotEqual(children[0].DelegationId, children[1].DelegationId);
+        }
+        finally
+        {
+            shell.Shutdown();
+            store.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task HandoffWithMissingWorkingDirectoryAndUnknownRepo_FailsInsteadOfFallingBackToFirstProject()
+    {
+        var (shell, _, sessionFactory, store) = CreateShell();
+        try
+        {
+            var missingDir = Path.Combine(_tempDir, "does-not-exist");
+            store.Upsert(new DelegationItem(
+                DelegationId: "del_missing_dir",
+                Title: "없는 레포",
+                Repo: "unknown-unrelated-repo",
+                AgentType: "claude",
+                SessionId: "missing-session",
+                Status: DelegationStatus.WaitingDecision,
+                WorkingDirectory: missingDir));
+
+            var sessionsBefore = sessionFactory.CreatedSessions.Count;
+            var result = await shell.HandleTeamOfficeDecisionAsync(
+                new TeamOfficeDecisionRequest("del_missing_dir", DelegationActionType.Handoff, "진행", "antigravity"));
+
+            Assert.False(result.Ok);
+            Assert.Equal(sessionsBefore, sessionFactory.CreatedSessions.Count);
+        }
+        finally
+        {
+            shell.Shutdown();
+            store.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task DelegationCliHandler_LateProgressDoesNotOverwriteWaitingDecision()
+    {
+        Task Notify(CancellationToken _) => Task.CompletedTask;
+
+        Assert.Equal(0, await DelegationCliHandler.ExecuteAsync(
+            ["start", "--path", _delegationsFile, "--id", "del_late_1", "--title", "PR 리뷰"],
+            stdout: new StringWriter(), stderr: new StringWriter(), notifyAppAsync: Notify));
+
+        Assert.Equal(0, await DelegationCliHandler.ExecuteAsync(
+            ["report", "del_late_1", "--path", _delegationsFile, "--summary", "검토 완료"],
+            stdout: new StringWriter(), stderr: new StringWriter(), notifyAppAsync: Notify));
+
+        using var err = new StringWriter();
+        var lateRc = await DelegationCliHandler.ExecuteAsync(
+            ["progress", "del_late_1", "45", "--bubble", "뒤늦은 진행률", "--path", _delegationsFile],
+            stdout: new StringWriter(), stderr: err, notifyAppAsync: Notify);
+
+        Assert.NotEqual(0, lateRc);
+        Assert.Contains("waiting_decision", err.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        using var store = new DelegationStore(_delegationsFile);
+        var item = store.Load().Delegations.Single(d => d.DelegationId == "del_late_1");
+        Assert.Equal(DelegationStatus.WaitingDecision, item.Status);
+        Assert.Equal(100, item.Progress);
+        Assert.NotEqual("뒤늦은 진행률", item.SpeechBubble);
+    }
+
+    [Fact]
+    public async Task DelegationCliHandler_RemoveMissingId_ReturnsNonZeroExitCode()
+    {
+        Task Notify(CancellationToken _) => Task.CompletedTask;
+        using var err = new StringWriter();
+
+        var rc = await DelegationCliHandler.ExecuteAsync(
+            ["remove", "does_not_exist", "--path", _delegationsFile],
+            stdout: new StringWriter(), stderr: err, notifyAppAsync: Notify);
+
+        Assert.NotEqual(0, rc);
+        Assert.Contains("does_not_exist", err.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DelegationCliHandler_SupportsStatePathIsolation()
+    {
+        var isolatedDir = Path.Combine(_tempDir, "iso-instance");
+        var statePath = Path.Combine(isolatedDir, "state.json");
+        var expectedDelegationsPath = Path.Combine(isolatedDir, "delegations.json");
+        Task Notify(CancellationToken _) => Task.CompletedTask;
+
+        var startRc = await DelegationCliHandler.ExecuteAsync(
+            ["start", "--state-path", statePath, "--id", "del_iso_1", "--title", "격리 테스트"],
+            stdout: new StringWriter(), stderr: new StringWriter(), notifyAppAsync: Notify);
+        Assert.Equal(0, startRc);
+        Assert.True(File.Exists(expectedDelegationsPath));
+
+        using var listOut = new StringWriter();
+        var listRc = await DelegationCliHandler.ExecuteAsync(
+            ["list", $"--state-path={statePath}", "--json"],
+            stdout: listOut, stderr: new StringWriter(), notifyAppAsync: Notify);
+        Assert.Equal(0, listRc);
+        Assert.Contains("del_iso_1", listOut.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TeamOfficeTabViewModel_EmitsFailureActionResult_WhenBridgeHandlerThrowsOrJsonIsMalformed()
+    {
+        var tab = new TeamOfficeTabViewModel(
+            DelegationBoardState.Empty(),
+            isDemoMode: false,
+            onDecisionAsync: _ => throw new InvalidOperationException("simulated decision failure"),
+            onJumpToSessionAsync: (_, _) => throw new InvalidOperationException("simulated jump failure"),
+            onToggleDemoMode: _ => { },
+            onRefreshRequested: () => { });
+
+        var outbound = new List<string>();
+        tab.WebMessageOutbound += (_, json) => outbound.Add(json);
+
+        await tab.HandleWebMessageAsync(JsonSerializer.Serialize(new
+        {
+            type = "decision",
+            delegationId = "del_err_1",
+            action = "reuse_session"
+        }));
+
+        await tab.HandleWebMessageAsync("{malformed-json");
+
+        Assert.Equal(2, outbound.Count);
+        Assert.Contains("\"ok\":false", outbound[0], StringComparison.Ordinal);
+        Assert.Contains("simulated decision failure", outbound[0], StringComparison.Ordinal);
+        Assert.Contains("del_err_1", outbound[0], StringComparison.Ordinal);
+
+        Assert.Contains("\"ok\":false", outbound[1], StringComparison.Ordinal);
+        Assert.Contains("\"type\":\"actionResult\"", outbound[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TeamOfficeTabViewModel_OnClosed_RaisesClosedEventOnce()
+    {
+        var tab = new TeamOfficeTabViewModel(
+            DelegationBoardState.Empty(),
+            isDemoMode: false,
+            onDecisionAsync: _ => Task.FromResult(new TeamOfficeActionResult(true, string.Empty, "complete", "ok")),
+            onJumpToSessionAsync: (_, _) => Task.FromResult(new TeamOfficeActionResult(true, string.Empty, "jumpToSession", "ok")),
+            onToggleDemoMode: _ => { },
+            onRefreshRequested: () => { });
+
+        var closedCount = 0;
+        tab.Closed += (_, _) => closedCount++;
+
+        Assert.False(tab.IsClosed);
+        tab.OnClosed();
+        tab.OnClosed();
+
+        Assert.True(tab.IsClosed);
+        Assert.Equal(1, closedCount);
     }
 }

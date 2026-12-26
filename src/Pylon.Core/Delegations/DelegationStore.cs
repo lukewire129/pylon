@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Pylon.Core.Services;
@@ -5,19 +7,31 @@ using Pylon.Core.Services;
 namespace Pylon.Core.Delegations;
 
 /// <summary>
-/// Thread-safe, atomic JSON persistence store for assistant bot delegations (~/.pylon/delegations.json)
-/// with optional file-system watching so external updates from the assistant bot CLI appear immediately.
+/// Thread-safe, cross-process locked, atomic JSON persistence store for assistant bot delegations
+/// (~/.pylon/delegations.json) with optional file-system watching so external updates from the
+/// assistant bot CLI appear immediately.
 /// </summary>
 public sealed class DelegationStore : IDisposable
 {
-    private readonly object _sync = new();
+    private static readonly ConcurrentDictionary<string, object> PathLocks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan CrossProcessLockTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly object _watcherSync = new();
+    private readonly object _pathLock;
     private readonly string _filePath;
+    private readonly string _lockFilePath;
     private FileSystemWatcher? _watcher;
     private Timer? _debounceTimer;
     private DateTimeOffset _lastSelfWriteUtc = DateTimeOffset.MinValue;
     private bool _disposed;
 
     public string FilePath => _filePath;
+
+    /// <summary>
+    /// Directory where handoff markdown context files should be written for this store instance
+    /// (isolated next to <see cref="FilePath"/> when using a custom/isolated store).
+    /// </summary>
+    public string HandoffsDirectory => PylonPaths.ResolveDelegationHandoffsDirectory(_filePath);
 
     public event EventHandler<DelegationBoardState>? Changed;
 
@@ -26,25 +40,24 @@ public sealed class DelegationStore : IDisposable
         _filePath = string.IsNullOrWhiteSpace(filePath)
             ? PylonPaths.DefaultDelegationsFilePath
             : Path.GetFullPath(filePath);
+        _lockFilePath = $"{_filePath}.lock";
+        _pathLock = PathLocks.GetOrAdd(_filePath, static _ => new object());
     }
 
     public DelegationBoardState Load()
     {
-        lock (_sync)
-        {
-            return LoadCore();
-        }
+        return ExecuteWithLock(LoadCore);
     }
 
     public DelegationBoardState Save(DelegationBoardState state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        DelegationBoardState normalized;
-        lock (_sync)
+        var normalized = ExecuteWithLock(() =>
         {
-            normalized = NormalizeBoard(state);
-            WriteCore(normalized);
-        }
+            var next = NormalizeBoard(state);
+            WriteCore(next);
+            return next;
+        });
 
         Changed?.Invoke(this, normalized);
         return normalized;
@@ -53,15 +66,25 @@ public sealed class DelegationStore : IDisposable
     public DelegationBoardState Mutate(Func<DelegationBoardState, DelegationBoardState> updater)
     {
         ArgumentNullException.ThrowIfNull(updater);
-        DelegationBoardState updated;
-        lock (_sync)
+        var (changed, updated) = ExecuteWithLock(() =>
         {
             var current = LoadCore();
-            updated = NormalizeBoard(updater(current));
-            WriteCore(updated);
+            var rawNext = updater(current);
+            if (ReferenceEquals(rawNext, current))
+            {
+                return (false, current);
+            }
+
+            var next = NormalizeBoard(rawNext);
+            WriteCore(next);
+            return (true, next);
+        });
+
+        if (changed)
+        {
+            Changed?.Invoke(this, updated);
         }
 
-        Changed?.Invoke(this, updated);
         return updated;
     }
 
@@ -91,29 +114,53 @@ public sealed class DelegationStore : IDisposable
         });
     }
 
-    public DelegationBoardState Remove(string delegationId)
+    public bool TryRemove(string delegationId, out DelegationBoardState updatedBoard)
     {
         if (string.IsNullOrWhiteSpace(delegationId))
         {
-            return Load();
+            updatedBoard = Load();
+            return false;
         }
 
-        return Mutate(board =>
+        var trimmed = delegationId.Trim();
+        var (removed, board) = ExecuteWithLock(() =>
         {
-            var list = board.Delegations
-                .Where(d => !string.Equals(d.DelegationId, delegationId.Trim(), StringComparison.OrdinalIgnoreCase))
+            var current = LoadCore();
+            var list = current.Delegations
+                .Where(d => !string.Equals(d.DelegationId, trimmed, StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            return board with
+            if (list.Count == current.Delegations.Count)
+            {
+                return (false, current);
+            }
+
+            var next = NormalizeBoard(current with
             {
                 UpdatedAt = DateTimeOffset.UtcNow,
                 Delegations = list
-            };
+            });
+            WriteCore(next);
+            return (true, next);
         });
+
+        updatedBoard = board;
+        if (removed)
+        {
+            Changed?.Invoke(this, board);
+        }
+
+        return removed;
+    }
+
+    public DelegationBoardState Remove(string delegationId)
+    {
+        TryRemove(delegationId, out var board);
+        return board;
     }
 
     public void StartWatching()
     {
-        lock (_sync)
+        lock (_watcherSync)
         {
             if (_disposed || _watcher is not null)
             {
@@ -157,7 +204,7 @@ public sealed class DelegationStore : IDisposable
 
     private void OnWatchedFileChanged(object sender, FileSystemEventArgs e)
     {
-        lock (_sync)
+        lock (_watcherSync)
         {
             if (_disposed)
             {
@@ -192,6 +239,46 @@ public sealed class DelegationStore : IDisposable
         }
     }
 
+    private T ExecuteWithLock<T>(Func<T> action)
+    {
+        lock (_pathLock)
+        {
+            var dir = Path.GetDirectoryName(_lockFilePath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            using var lockStream = AcquireCrossProcessFileLock(_lockFilePath, CrossProcessLockTimeout);
+            return action();
+        }
+    }
+
+    private static FileStream AcquireCrossProcessFileLock(string lockPath, TimeSpan timeout)
+    {
+        var sw = Stopwatch.StartNew();
+        var delayMs = 5;
+        Exception? lastError = null;
+        while (true)
+        {
+            try
+            {
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                lastError = ex;
+                if (sw.Elapsed >= timeout)
+                {
+                    throw new IOException($"Timed out waiting for delegation store lock '{lockPath}'.", lastError);
+                }
+
+                Thread.Sleep(delayMs);
+                delayMs = Math.Min(delayMs + 5, 25);
+            }
+        }
+    }
+
     private DelegationBoardState LoadCore()
     {
         if (!File.Exists(_filePath))
@@ -199,21 +286,28 @@ public sealed class DelegationStore : IDisposable
             return DelegationBoardState.Empty();
         }
 
-        for (var attempt = 0; attempt < 3; attempt++)
+        for (var attempt = 0; attempt < 5; attempt++)
         {
             try
             {
-                var raw = File.ReadAllText(_filePath, Encoding.UTF8);
+                string raw;
+                using (var stream = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                {
+                    raw = reader.ReadToEnd();
+                }
+
                 if (string.IsNullOrWhiteSpace(raw))
                 {
-                    return DelegationBoardState.Empty();
+                    throw new JsonException($"Delegation store file '{_filePath}' is empty.");
                 }
 
                 // Allow either a full DelegationBoardState object or a bare array of DelegationItem objects.
                 var trimmed = raw.TrimStart();
                 if (trimmed.StartsWith('['))
                 {
-                    var items = JsonSerializer.Deserialize<List<DelegationItem>>(raw, DelegationJson.SerializerOptions) ?? [];
+                    var items = JsonSerializer.Deserialize<List<DelegationItem>>(raw, DelegationJson.SerializerOptions)
+                        ?? throw new JsonException($"Delegation store file '{_filePath}' resolved to null.");
                     return NormalizeBoard(new DelegationBoardState(
                         DelegationBoardState.CurrentSchemaVersion,
                         DelegationBoardState.DefaultAssistantName,
@@ -221,20 +315,17 @@ public sealed class DelegationStore : IDisposable
                         items));
                 }
 
-                var parsed = JsonSerializer.Deserialize<DelegationBoardState>(raw, DelegationJson.SerializerOptions);
-                return parsed is null ? DelegationBoardState.Empty() : NormalizeBoard(parsed);
+                var parsed = JsonSerializer.Deserialize<DelegationBoardState>(raw, DelegationJson.SerializerOptions)
+                    ?? throw new JsonException($"Delegation store file '{_filePath}' resolved to null.");
+                return NormalizeBoard(parsed);
             }
-            catch (IOException) when (attempt < 2)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 4)
             {
-                Thread.Sleep(40);
-            }
-            catch
-            {
-                return DelegationBoardState.Empty();
+                Thread.Sleep(25 * (attempt + 1));
             }
         }
 
-        return DelegationBoardState.Empty();
+        throw new IOException($"Failed to read delegation store file '{_filePath}'.");
     }
 
     private void WriteCore(DelegationBoardState state)
@@ -247,10 +338,31 @@ public sealed class DelegationStore : IDisposable
 
         var json = JsonSerializer.Serialize(state, DelegationJson.SerializerOptions);
         var tempPath = $"{_filePath}.{Guid.NewGuid():N}.tmp";
+        var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         try
         {
-            File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, utf8NoBom))
+            {
+                writer.Write(json);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
             _lastSelfWriteUtc = DateTimeOffset.UtcNow;
+            for (var attempt = 0; attempt < 8; attempt++)
+            {
+                try
+                {
+                    File.Move(tempPath, _filePath, overwrite: true);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 7)
+                {
+                    Thread.Sleep(20 * (attempt + 1));
+                }
+            }
+
             File.Move(tempPath, _filePath, overwrite: true);
         }
         finally
@@ -321,7 +433,7 @@ public sealed class DelegationStore : IDisposable
 
     public void Dispose()
     {
-        lock (_sync)
+        lock (_watcherSync)
         {
             if (_disposed)
             {
