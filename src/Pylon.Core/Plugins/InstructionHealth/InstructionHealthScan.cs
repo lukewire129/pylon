@@ -273,8 +273,8 @@ public static class InstructionHealthScanner
             return null;
         }
 
-        // A scratch pad's CLAUDE.md and AGENTS.md belong to Pylon: both are rewritten from one template every
-        // time the pad is opened. Reporting them (two identical files) or offering to fix them would be undone.
+        // A scratch pad's AGENTS.md (and any legacy CLAUDE.md/GEMINI.md) belongs to Pylon: it is rewritten from one
+        // template every time the pad is opened. Reporting it or offering to fix it would be undone.
         if (ScratchFolder.IsScratch(directory.FullName))
         {
             return null;

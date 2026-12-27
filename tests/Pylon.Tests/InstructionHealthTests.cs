@@ -814,14 +814,15 @@ public class InstructionHealthTests
     {
         using var dir = Temp();
         var pad = ScratchFolder.Create(dir.Path);
-        Assert.True(File.Exists(Path.Combine(pad, "CLAUDE.md")));
         Assert.True(File.Exists(Path.Combine(pad, "AGENTS.md")));
+        Assert.False(File.Exists(Path.Combine(pad, "CLAUDE.md")));
+        Assert.False(File.Exists(Path.Combine(pad, "GEMINI.md")));
         Assert.Empty(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-scratch", "scratch", pad, null)]));
 
         // The same two files in a folder that is not a scratch pad are still reported.
         var plain = Path.Combine(dir.Path, "plain");
         Directory.CreateDirectory(plain);
-        File.Copy(Path.Combine(pad, "CLAUDE.md"), Path.Combine(plain, "CLAUDE.md"));
+        File.Copy(Path.Combine(pad, "AGENTS.md"), Path.Combine(plain, "CLAUDE.md"));
         File.Copy(Path.Combine(pad, "AGENTS.md"), Path.Combine(plain, "AGENTS.md"));
         var tree = Assert.Single(await InstructionHealthScanner.ScanAsync([new InstructionHealthRoot("proj-plain", "plain", plain, null)]));
         Assert.Contains(tree.Findings, finding => finding.Rule == InstructionHealthRulesCodes.Duplicate);

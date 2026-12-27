@@ -52,9 +52,9 @@ public sealed class ScratchTests : IDisposable
         var folder = ScratchFolder.Create(ScratchRoot, now);
 
         Assert.Equal("20261211143205123", Path.GetFileName(folder));
-        Assert.True(File.Exists(Path.Combine(folder, "CLAUDE.md")));
-        Assert.Equal(File.ReadAllText(Path.Combine(folder, "CLAUDE.md")), File.ReadAllText(Path.Combine(folder, "AGENTS.md")));
-        Assert.Equal(File.ReadAllText(Path.Combine(folder, "CLAUDE.md")), File.ReadAllText(Path.Combine(folder, "GEMINI.md")));
+        Assert.True(File.Exists(Path.Combine(folder, "AGENTS.md")));
+        Assert.False(File.Exists(Path.Combine(folder, "CLAUDE.md")));
+        Assert.False(File.Exists(Path.Combine(folder, "GEMINI.md")));
         Assert.True(File.Exists(ScratchFolder.MemoryPath(folder, "SOUL.md")));
         Assert.True(File.Exists(ScratchFolder.MemoryPath(folder, "MEMORY.md")));
         Assert.True(ScratchFolder.IsScratch(folder));
@@ -62,7 +62,7 @@ public sealed class ScratchTests : IDisposable
         Assert.Null(info.Name);
         Assert.False(info.Pinned);
         Assert.Equal("claude", info.Agent);
-        Assert.DoesNotContain("graft", File.ReadAllText(Path.Combine(folder, "CLAUDE.md")));
+        Assert.DoesNotContain("graft", File.ReadAllText(Path.Combine(folder, "AGENTS.md")));
     }
 
     [Fact]
@@ -73,20 +73,22 @@ public sealed class ScratchTests : IDisposable
     }
 
     [Fact]
-    public void WriteHarness_KeepsSoulAndMemory_OverwritesClaudeAndAgents()
+    public void WriteHarness_KeepsSoulAndMemory_OverwritesAgentsAndRemovesLegacyFiles()
     {
         var folder = ScratchFolder.Create(ScratchRoot);
         File.WriteAllText(ScratchFolder.MemoryPath(folder, "SOUL.md"), "my soul");
         File.WriteAllText(ScratchFolder.MemoryPath(folder, "MEMORY.md"), "my memory");
-        File.WriteAllText(Path.Combine(folder, "CLAUDE.md"), "edited");
+        File.WriteAllText(Path.Combine(folder, "CLAUDE.md"), "legacy claude");
+        File.WriteAllText(Path.Combine(folder, "GEMINI.md"), "legacy gemini");
         File.WriteAllText(Path.Combine(folder, "AGENTS.md"), "edited");
 
         ScratchFolder.WriteHarness(folder);
 
         Assert.Equal("my soul", File.ReadAllText(ScratchFolder.MemoryPath(folder, "SOUL.md")));
         Assert.Equal("my memory", File.ReadAllText(ScratchFolder.MemoryPath(folder, "MEMORY.md")));
-        Assert.NotEqual("edited", File.ReadAllText(Path.Combine(folder, "CLAUDE.md")));
         Assert.NotEqual("edited", File.ReadAllText(Path.Combine(folder, "AGENTS.md")));
+        Assert.False(File.Exists(Path.Combine(folder, "CLAUDE.md")));
+        Assert.False(File.Exists(Path.Combine(folder, "GEMINI.md")));
     }
 
     [Fact]
@@ -219,16 +221,14 @@ public sealed class ScratchTests : IDisposable
 
         ScratchFolder.WriteHarness(folder, workspaces);
 
-        var claude = File.ReadAllText(Path.Combine(folder, "CLAUDE.md"));
         var agents = File.ReadAllText(Path.Combine(folder, "AGENTS.md"));
-        var gemini = File.ReadAllText(Path.Combine(folder, "GEMINI.md"));
 
-        Assert.Equal(claude, agents);
-        Assert.Equal(claude, gemini);
-        Assert.Contains("등록된 작업공간", claude);
-        Assert.Contains("pylon", claude);
-        Assert.Contains(@"C:\src\pylon", claude);
-        Assert.Contains("api-server", claude);
+        Assert.False(File.Exists(Path.Combine(folder, "CLAUDE.md")));
+        Assert.False(File.Exists(Path.Combine(folder, "GEMINI.md")));
+        Assert.Contains("등록된 작업공간", agents);
+        Assert.Contains("pylon", agents);
+        Assert.Contains(@"C:\src\pylon", agents);
+        Assert.Contains("api-server", agents);
     }
 
     [Fact]
@@ -243,18 +243,16 @@ public sealed class ScratchTests : IDisposable
 
         ScratchFolder.WriteHarness(folder, workspaces: null, otherScratchPads: otherPads);
 
-        var claude = File.ReadAllText(Path.Combine(folder, "CLAUDE.md"));
         var agents = File.ReadAllText(Path.Combine(folder, "AGENTS.md"));
-        var gemini = File.ReadAllText(Path.Combine(folder, "GEMINI.md"));
 
-        Assert.Equal(claude, agents);
-        Assert.Equal(claude, gemini);
-        Assert.Contains("pylon agent list", claude);
-        Assert.Contains("pylon agent prompt", claude);
-        Assert.Contains("다른 낙서장", claude);
-        Assert.Contains("기획봇", claude);
-        Assert.Contains(@"C:\Users\me\.pylon\scratch\20261221100000111", claude);
-        Assert.Contains("개발봇", claude);
+        Assert.False(File.Exists(Path.Combine(folder, "CLAUDE.md")));
+        Assert.False(File.Exists(Path.Combine(folder, "GEMINI.md")));
+        Assert.Contains("pylon agent list", agents);
+        Assert.Contains("pylon agent prompt", agents);
+        Assert.Contains("다른 낙서장", agents);
+        Assert.Contains("기획봇", agents);
+        Assert.Contains(@"C:\Users\me\.pylon\scratch\20261221100000111", agents);
+        Assert.Contains("개발봇", agents);
     }
 
     [Fact]
@@ -423,7 +421,9 @@ public sealed class ScratchTests : IDisposable
         var restored = Assert.Single(result.ImportedFolders);
         Assert.Equal("루트압축", ScratchFolder.DisplayName(restored));
         Assert.Equal("루트 메모리", File.ReadAllText(ScratchFolder.MemoryPath(restored, "MEMORY.md")));
-        Assert.True(File.Exists(Path.Combine(restored, "CLAUDE.md")));
+        Assert.True(File.Exists(Path.Combine(restored, "AGENTS.md")));
+        Assert.False(File.Exists(Path.Combine(restored, "CLAUDE.md")));
+        Assert.False(File.Exists(Path.Combine(restored, "GEMINI.md")));
     }
 
     [Fact]
@@ -779,24 +779,24 @@ public sealed class ScratchTests : IDisposable
         var padB = await ScratchWorkspace.RegisterAsync(state, padBDir);
         shell.Sidebar.RefreshForScope(null);
 
-        // Pin pad B -> pad A's CLAUDE.md immediately lists pad B by its assigned name (and never lists itself).
+        // Pin pad B -> pad A's AGENTS.md immediately lists pad B by its assigned name (and never lists itself).
         shell.Sidebar.RequestScratchPinChange(padB, "개발봇");
-        var claudeA = File.ReadAllText(Path.Combine(padADir, "CLAUDE.md"));
-        var claudeB = File.ReadAllText(Path.Combine(padBDir, "CLAUDE.md"));
-        Assert.Contains("- 개발봇:", claudeA);
-        Assert.Contains(padBDir, claudeA);
-        Assert.DoesNotContain("- 개발봇:", claudeB);
+        var agentsA = File.ReadAllText(Path.Combine(padADir, "AGENTS.md"));
+        var agentsB = File.ReadAllText(Path.Combine(padBDir, "AGENTS.md"));
+        Assert.Contains("- 개발봇:", agentsA);
+        Assert.Contains(padBDir, agentsA);
+        Assert.DoesNotContain("- 개발봇:", agentsB);
 
-        // Rename pad B -> pad A's CLAUDE.md updates to the new name.
+        // Rename pad B -> pad A's AGENTS.md updates to the new name.
         shell.Sidebar.RequestScratchRename(state.GetProject(padB.Id)!, "리뷰봇");
-        claudeA = File.ReadAllText(Path.Combine(padADir, "CLAUDE.md"));
-        Assert.DoesNotContain("- 개발봇:", claudeA);
-        Assert.Contains("- 리뷰봇:", claudeA);
+        agentsA = File.ReadAllText(Path.Combine(padADir, "AGENTS.md"));
+        Assert.DoesNotContain("- 개발봇:", agentsA);
+        Assert.Contains("- 리뷰봇:", agentsA);
 
-        // Unpin pad B -> pad A's CLAUDE.md removes pad B from the pinned list.
+        // Unpin pad B -> pad A's AGENTS.md removes pad B from the pinned list.
         shell.Sidebar.RequestScratchPinChange(state.GetProject(padB.Id)!, null);
-        claudeA = File.ReadAllText(Path.Combine(padADir, "CLAUDE.md"));
-        Assert.DoesNotContain("- 리뷰봇:", claudeA);
+        agentsA = File.ReadAllText(Path.Combine(padADir, "AGENTS.md"));
+        Assert.DoesNotContain("- 리뷰봇:", agentsA);
 
         shell.Shutdown();
     }
@@ -815,7 +815,7 @@ public sealed class ScratchTests : IDisposable
         Assert.Equal("# SOUL\n일정 담당", File.ReadAllText(ScratchFolder.MemoryPath(bot.Path, ScratchFolder.SoulFileName)));
 
         // Sibling harness mentions pinned bot.
-        Assert.Contains("- 일정비서:", File.ReadAllText(Path.Combine(tempPad.Path, "CLAUDE.md")));
+        Assert.Contains("- 일정비서:", File.ReadAllText(Path.Combine(tempPad.Path, "AGENTS.md")));
 
         var all = ScratchManager.List(ScratchRoot);
         Assert.Equal(2, all.Count);

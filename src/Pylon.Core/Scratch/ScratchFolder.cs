@@ -22,9 +22,9 @@ public static class ScratchFolder
     public const string BotFileName = "bot.json";
     public const string SoulFileName = "SOUL.md";
     public const string MemoryFileName = "MEMORY.md";
-    public const string ClaudeInstructionsFileName = "CLAUDE.md";
     public const string AgentsInstructionsFileName = "AGENTS.md";
-    public const string GeminiInstructionsFileName = "GEMINI.md";
+    internal const string LegacyClaudeInstructionsFileName = "CLAUDE.md";
+    internal const string LegacyGeminiInstructionsFileName = "GEMINI.md";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private static readonly ConcurrentDictionary<string, object> InfoLocks = new(StringComparer.OrdinalIgnoreCase);
@@ -62,7 +62,7 @@ public static class ScratchFolder
         return folder;
     }
 
-    /// <summary>Rewrites CLAUDE.md/AGENTS.md/GEMINI.md (Pylon-owned) and creates SOUL.md/MEMORY.md only when missing (user/agent-owned).</summary>
+    /// <summary>Rewrites AGENTS.md (Pylon-owned), removes legacy CLAUDE.md/GEMINI.md duplicates, and creates SOUL.md/MEMORY.md only when missing (user/agent-owned).</summary>
     public static void WriteHarness(
         string folder,
         IReadOnlyList<ScratchWorkspaceEntry>? workspaces = null,
@@ -71,9 +71,9 @@ public static class ScratchFolder
         Directory.CreateDirectory(Path.Combine(folder, MemoryDirectoryName));
         var instructions = ScratchTemplates.BuildAgentInstructions(workspaces, otherScratchPads, currentBotFolder: folder);
         var utf8 = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        File.WriteAllText(Path.Combine(folder, ClaudeInstructionsFileName), instructions, utf8);
         File.WriteAllText(Path.Combine(folder, AgentsInstructionsFileName), instructions, utf8);
-        File.WriteAllText(Path.Combine(folder, GeminiInstructionsFileName), instructions, utf8);
+        DeleteIfExists(Path.Combine(folder, LegacyClaudeInstructionsFileName));
+        DeleteIfExists(Path.Combine(folder, LegacyGeminiInstructionsFileName));
 
         var soul = MemoryPath(folder, SoulFileName);
         if (!File.Exists(soul))
@@ -85,6 +85,14 @@ public static class ScratchFolder
         if (!File.Exists(memory))
         {
             File.WriteAllText(memory, ScratchTemplates.EmptyMemory, utf8);
+        }
+    }
+
+    private static void DeleteIfExists(string path)
+    {
+        if (File.Exists(path))
+        {
+            File.Delete(path);
         }
     }
 

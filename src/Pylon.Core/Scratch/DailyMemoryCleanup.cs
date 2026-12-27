@@ -20,9 +20,9 @@ public static class DailyMemoryCleanup
 
     private static readonly HashSet<string> IgnoredRootFiles = new(StringComparer.OrdinalIgnoreCase)
     {
-        ScratchFolder.ClaudeInstructionsFileName,
         ScratchFolder.AgentsInstructionsFileName,
-        ScratchFolder.GeminiInstructionsFileName
+        ScratchFolder.LegacyClaudeInstructionsFileName,
+        ScratchFolder.LegacyGeminiInstructionsFileName
     };
 
     public static string NormalizeTime(string? raw)
