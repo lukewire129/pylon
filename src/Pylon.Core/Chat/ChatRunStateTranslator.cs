@@ -150,7 +150,8 @@ public sealed class ChatRunStateTranslator
         _turnRunning = false;
         _pendingPermissions.Clear();
         var isError = evt["isError"]?.GetValue<bool>() == true;
-        return Facts(isError ? "failed" : "stop", at);
+        var isInterrupted = string.Equals(evt["subtype"]?.GetValue<string>(), "interrupted", StringComparison.OrdinalIgnoreCase);
+        return Facts(isError ? "failed" : isInterrupted ? AgentRunRules.CancelledEvent : "stop", at);
     }
 
     private AgentHookFacts OnError(JsonObject evt, DateTimeOffset at)

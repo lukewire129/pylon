@@ -359,7 +359,7 @@ public sealed class ChatRunStatusTests : IDisposable
     [InlineData(AgentType.Agy, AgentRunMode.Terminal, AgentStatusSignal.PermissionWaiting, false)]
     [InlineData(AgentType.Agy, AgentRunMode.Terminal, AgentStatusSignal.Failed, true)]
     [InlineData(AgentType.Agy, AgentRunMode.Chat, AgentStatusSignal.Running, true)]
-    [InlineData(AgentType.Agy, AgentRunMode.Chat, AgentStatusSignal.PermissionWaiting, false)]
+    [InlineData(AgentType.Agy, AgentRunMode.Chat, AgentStatusSignal.PermissionWaiting, true)]
     [InlineData(AgentType.Grok, AgentRunMode.Terminal, AgentStatusSignal.Running, true)]
     [InlineData(AgentType.Grok, AgentRunMode.Terminal, AgentStatusSignal.PermissionWaiting, true)]
     [InlineData(AgentType.Grok, AgentRunMode.Terminal, AgentStatusSignal.Failed, true)]
@@ -386,5 +386,38 @@ public sealed class ChatRunStatusTests : IDisposable
         Assert.Equal(WorktreeRunStatus.Idle, AgentRunRules.NextStatus(AgentRunRules.CancelledEvent, WorktreeRunStatus.Waiting));
         Assert.Null(AgentRunRules.NextStatus(AgentRunRules.CancelledEvent, WorktreeRunStatus.Completed));
         Assert.Null(AgentRunRules.NextStatus(AgentRunRules.CancelledEvent, WorktreeRunStatus.Idle));
+    }
+
+    [Fact]
+    public void Agy_chat_permission_request_and_interrupted_turn_update_worktree_status()
+    {
+        var fake = new FakeChatSession();
+        var vm = new AgentChatTabViewModel("agentchat:agy:perm", "Chat", @"C:\work\demo", agent: AgentType.Agy)
+        {
+            SessionFactory = (_, _) => fake
+        };
+
+        var wt = CreateWorktree();
+        vm.RunEvent += (_, facts) => wt = AgentRunRules.Apply(wt, facts);
+
+        vm.SendUserMessage("저장소 fetch 해줘");
+        Assert.Equal(WorktreeRunStatus.Running, wt.RunStatus);
+
+        fake.Emit(new JsonObject
+        {
+            ["type"] = "permission",
+            ["requestId"] = "acp-req-1",
+            ["tool"] = "run_command",
+            ["description"] = "git fetch origin"
+        });
+        Assert.Equal(WorktreeRunStatus.Waiting, wt.RunStatus);
+        Assert.Equal(AgentStatusKeys.Waiting, wt.StatusColorKey);
+
+        vm.RespondPermission("acp-req-1", allow: true, remember: false);
+        Assert.Equal(WorktreeRunStatus.Running, wt.RunStatus);
+
+        fake.Emit(new JsonObject { ["type"] = "turnEnd", ["subtype"] = "interrupted", ["isError"] = false, ["numTurns"] = 0 });
+        Assert.Equal(WorktreeRunStatus.Idle, wt.RunStatus);
+        Assert.False(wt.RunNeedsReview);
     }
 }

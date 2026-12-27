@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Pylon.Core.Chat;
 using Pylon.Core.Domain;
@@ -6,7 +7,7 @@ using Pylon.Core.ViewModels.Features.Workspace;
 namespace Pylon.Tests;
 
 /// <summary>
-/// agy / grok Chat: 실제 CLI(2026-12)가 낸 stream-json 줄을 화면 이벤트로 바꾸는지, 실행 인자, 모델 목록, 저장.
+/// agy(ACP) / grok(stream-json) Chat: 실제 CLI가 낸 프로토콜 메시지를 화면 이벤트로 바꾸는지, 실행 인자, 모델 목록, 저장.
 /// </summary>
 [Collection("ChatStore")]
 public sealed class AgyGrokChatTests : IDisposable
@@ -31,108 +32,232 @@ public sealed class AgyGrokChatTests : IDisposable
     private static string Text(IEnumerable<JsonObject> events) =>
         string.Concat(events.Where(e => T(e) == "textDelta").Select(e => e["text"]!.GetValue<string>()));
 
-    // ---- agy ----
+    // ---- agy (ACP) ----
+
+    private static List<JsonObject> RunAcpUpdates(AgyAcpTranslator tr, params string[] updateJsons)
+    {
+        var list = new List<JsonObject>();
+        foreach (var json in updateJsons)
+        {
+            using var doc = JsonDocument.Parse(json);
+            list.AddRange(tr.TranslateSessionUpdate(doc.RootElement));
+        }
+
+        return list;
+    }
 
     [Fact]
-    public void Agy_translator_streams_text_tools_and_turn_end()
+    public void Agy_acp_translator_streams_thought_tools_text_and_turn_end()
     {
-        var tr = new AgyStreamTranslator();
-        var events = Run(tr.Translate,
-            """{"event":"init","conversation_id":"c-1","init":{"cwd":"C:\\w","tools":["view_file"],"permission_mode":"request-review"}}""",
-            """{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":0,"state":"DONE","step_type":"user_input"}}""",
-            """{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":1,"state":"DONE","step_type":"agent_response","duration_seconds":4.8,"usage":{"input_tokens":10367,"output_tokens":171,"thinking_tokens":114,"cache_read_tokens":0}}}""",
-            """{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"C:\\w\\a.txt"}}}}""",
-            """{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"C:\\w\\a.txt"},"output":"1 lines, 12 bytes"}}}""",
-            """{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"hello "}}""",
-            """{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"world"}}""",
-            """{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"\n","duration_seconds":3.0,"usage":{"input_tokens":2411,"output_tokens":31,"thinking_tokens":28,"cache_read_tokens":8161}}}""",
-            """{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","response":"hello world\n","duration_seconds":13.99,"num_turns":1,"usage":{"input_tokens":12778,"output_tokens":202,"thinking_tokens":142,"cache_read_tokens":8161,"total_tokens":12980}}}""");
+        var tr = new AgyAcpTranslator { Model = "gemini-4-neon-high" };
+        var events = RunAcpUpdates(tr,
+            """{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking..."}}""",
+            """{"sessionUpdate":"tool_call","toolCallId":"call_1","name":"run_command","args":{"CommandLine":"Write-Output hello_acp"},"status":"in_progress","kind":"execute","title":"Write-Output hello_acp","rawInput":{"CommandLine":"Write-Output hello_acp"}}""",
+            """{"sessionUpdate":"tool_call_update","toolCallId":"call_1","name":"run_command","status":"pending","title":"Write-Output hello_acp"}""",
+            """{"sessionUpdate":"tool_call_update","toolCallId":"call_1","name":"run_command","status":"in_progress","title":"Write-Output hello_acp"}""",
+            """{"sessionUpdate":"tool_call_update","toolCallId":"call_1","name":"run_command","status":"completed","title":"Write-Output hello_acp","rawOutput":{"output":"Command exited with code 0.\n\nCommand output:\nhello_acp\r\n","exit_code":0},"content":[{"type":"content","content":{"type":"text","text":"Command exited with code 0.\n\nCommand output:\nhello_acp\r\n"}}]}""",
+            """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"DO"},"messageId":"step-9"}""",
+            """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"NE"},"messageId":"step-9"}""");
 
-        Assert.Equal("c-1", events[0]["sessionId"]!.GetValue<string>());
+        using (var resDoc = JsonDocument.Parse("""{"stopReason":"end_turn","usage":{"inputTokens":16374,"outputTokens":106,"cachedReadTokens":12143,"cachedWriteTokens":0,"thoughtTokens":53,"totalTokens":28623}}"""))
+        {
+            events.AddRange(tr.TranslatePromptResult(resDoc.RootElement, durationMs: 4200));
+        }
+
         Assert.Equal(
-            ["session", "blockStart", "toolInput", "toolResult", "blockStart", "textDelta", "textDelta", "textDelta", "blockStop", "turnEnd"],
+            ["blockStart", "blockStop", "blockStart", "toolInput", "toolResult", "blockStart", "textDelta", "textDelta", "blockStop", "turnEnd"],
             events.Select(T).ToArray());
 
-        var tool = events[1];
-        Assert.Equal("tool", tool["kind"]!.GetValue<string>());
-        Assert.Equal("read_file", tool["name"]!.GetValue<string>());
-        Assert.Equal(@"C:\w\a.txt", events[2]["input"]!["Path"]!.GetValue<string>());
-        Assert.Equal(tool["id"]!.GetValue<string>(), events[3]["toolId"]!.GetValue<string>());
-        Assert.Equal("1 lines, 12 bytes", events[3]["text"]!.GetValue<string>());
-        Assert.False(events[3]["isError"]!.GetValue<bool>());
-        Assert.Equal("hello world\n", Text(events));
+        Assert.Equal("thinking", events[0]["kind"]!.GetValue<string>());
+        Assert.Equal("tool", events[2]["kind"]!.GetValue<string>());
+        Assert.Equal("run_command", events[2]["name"]!.GetValue<string>());
+        Assert.Equal("Write-Output hello_acp", events[3]["input"]!["CommandLine"]!.GetValue<string>());
+        Assert.Equal(events[2]["id"]!.GetValue<string>(), events[4]["toolId"]!.GetValue<string>());
+        Assert.Contains("hello_acp", events[4]["text"]!.GetValue<string>());
+        Assert.False(events[4]["isError"]!.GetValue<bool>());
+        Assert.Equal("DONE", Text(events));
 
         var end = events[^1];
         Assert.False(end["isError"]!.GetValue<bool>());
-        Assert.Equal(13990, end["durationMs"]!.GetValue<long>());
+        Assert.Equal(4200, end["durationMs"]!.GetValue<long>());
         var usage = Assert.Single(end["models"]!.AsArray())!;
-        Assert.Equal(12778, usage["inputTokens"]!.GetValue<long>());
-        Assert.Equal(171 + 114 + 31 + 28, usage["outputTokens"]!.GetValue<long>());
-        Assert.Equal(8161, usage["cacheReadTokens"]!.GetValue<long>());
+        Assert.Equal("gemini-4-neon-high", usage["model"]!.GetValue<string>());
+        Assert.Equal(16374, usage["inputTokens"]!.GetValue<long>());
+        Assert.Equal(106 + 53, usage["outputTokens"]!.GetValue<long>());
+        Assert.Equal(12143, usage["cacheReadTokens"]!.GetValue<long>());
     }
 
     [Fact]
-    public void Agy_usage_after_resume_does_not_count_earlier_turns_again()
+    public void Agy_acp_translator_preserves_full_tool_error_on_failed_or_cancelled_tool()
     {
-        // --resume 으로 다시 띄운 프로세스: result.usage 는 대화 전체 누적(17978)이지만 이 프로세스의 단계 usage 만 센다.
-        var tr = new AgyStreamTranslator();
-        var events = Run(tr.Translate,
-            """{"event":"step_update","step_update":{"step_index":8,"state":"DONE","step_type":"agent_response","text_delta":"ok","usage":{"input_tokens":3024,"output_tokens":85,"thinking_tokens":0,"cache_read_tokens":8643}}}""",
-            """{"event":"result","result":{"status":"SUCCESS","response":"ok","num_turns":3,"usage":{"input_tokens":17978,"output_tokens":500,"cache_read_tokens":25326}}}""");
+        var tr = new AgyAcpTranslator();
+        var events = RunAcpUpdates(tr,
+            """{"sessionUpdate":"tool_call","toolCallId":"call_deny","name":"run_command","status":"in_progress","rawInput":{"BypassSandbox":true,"CommandLine":"git fetch origin"}}""",
+            """{"sessionUpdate":"tool_call_update","toolCallId":"call_deny","name":"run_command","status":"failed","rawOutput":"permission check failed: user denied permission","content":[{"type":"content","content":{"type":"text","text":"permission check failed: user denied permission"}}]}""",
+            """{"sessionUpdate":"tool_call_update","toolCallId":"call_cancel","name":"run_command","status":"cancelled"}""");
 
-        var usage = Assert.Single(events[^1]["models"]!.AsArray())!;
-        Assert.Equal(3024, usage["inputTokens"]!.GetValue<long>());
-        Assert.Equal(85, usage["outputTokens"]!.GetValue<long>());
-        Assert.Equal(8643, usage["cacheReadTokens"]!.GetValue<long>());
+        var results = events.Where(e => T(e) == "toolResult").ToList();
+        Assert.Equal(2, results.Count);
+        Assert.True(results[0]["isError"]!.GetValue<bool>());
+        Assert.Contains("user denied permission", results[0]["text"]!.GetValue<string>());
+        Assert.True(results[1]["isError"]!.GetValue<bool>());
+        Assert.Equal("cancelled", results[1]["text"]!.GetValue<string>());
     }
 
     [Fact]
-    public void Agy_error_result_ends_the_turn_as_an_error_and_closes_open_text()
+    public void Agy_acp_translator_maps_permission_request_and_selects_options()
     {
-        var tr = new AgyStreamTranslator();
-        var events = Run(tr.Translate,
-            """{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"partial"}}""",
-            """{"event":"result","result":{"status":"ERROR","response":"","error":"stream input message is missing the \"event\" field","num_turns":0}}""");
+        var tr = new AgyAcpTranslator();
+        using var reqDoc = JsonDocument.Parse(
+            """{"sessionId":"s-1","toolCall":{"toolCallId":"call_99","name":"run_command","title":"git fetch origin","rawInput":{"CommandLine":"git fetch origin"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"always","name":"Allow always","kind":"allow_always"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}""");
 
-        Assert.Equal(["blockStart", "textDelta", "blockStop", "turnEnd"], events.Select(T).ToArray());
-        Assert.True(events[^1]["isError"]!.GetValue<bool>());
-        Assert.Contains("missing the \"event\" field", events[^1]["text"]!.GetValue<string>());
+        var perm = tr.TranslatePermissionRequest("req-1", reqDoc.RootElement, out var options);
+        Assert.Equal("permission", T(perm));
+        Assert.Equal("req-1", perm["requestId"]!.GetValue<string>());
+        Assert.Equal(tr.FormatToolId("call_99"), perm["toolId"]!.GetValue<string>());
+        Assert.Equal("run_command", perm["tool"]!.GetValue<string>());
+        Assert.Equal("git fetch origin", perm["description"]!.GetValue<string>());
+        Assert.Equal("git fetch origin", perm["input"]!["CommandLine"]!.GetValue<string>());
+        Assert.True(perm["canRemember"]!.GetValue<bool>());
+
+        Assert.Equal("allow", AgyAcpTranslator.SelectPermissionOption(options, allow: true, remember: false));
+        Assert.Equal("always", AgyAcpTranslator.SelectPermissionOption(options, allow: true, remember: true));
+        Assert.Equal("deny", AgyAcpTranslator.SelectPermissionOption(options, allow: false, remember: false));
+
+        // allow_always 가 없으면 canRemember 는 false 이고, remember=true 여도 allow_once 로 폴백한다.
+        using var onceOnlyDoc = JsonDocument.Parse(
+            """{"sessionId":"s-1","toolCall":{"toolCallId":"call_100","name":"run_command"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}""");
+        var onceOnly = tr.TranslatePermissionRequest("req-2", onceOnlyDoc.RootElement, out var onceOptions);
+        Assert.False(onceOnly["canRemember"]!.GetValue<bool>());
+        Assert.Equal("allow", AgyAcpTranslator.SelectPermissionOption(onceOptions, allow: true, remember: true));
     }
 
     [Fact]
-    public void Agy_ignores_unknown_and_broken_lines()
+    public void Agy_acp_translator_accumulates_per_turn_usage_for_usage_tracker()
     {
-        var tr = new AgyStreamTranslator();
-        Assert.Empty(tr.Translate("not json"));
-        Assert.Empty(tr.Translate("{ broken"));
-        Assert.Empty(tr.Translate("""{"event":"something_new","x":1}"""));
+        // agy ACP 의 session/prompt result.usage 는 턴별 값이다 (2턴 입력이 1턴보다 작을 수 있다).
+        // 번역기가 프로세스 누적으로 더해 내보내야 ClaudeUsageTracker 가 두 턴을 정확히 합산한다.
+        var tr = new AgyAcpTranslator { Model = "gemini-4-neon-high" };
+        var tracker = new ClaudeUsageTracker();
+
+        using (var t1 = JsonDocument.Parse("""{"stopReason":"end_turn","usage":{"inputTokens":13658,"outputTokens":24,"cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":22}}"""))
+        {
+            foreach (var evt in tr.TranslatePromptResult(t1.RootElement, 1000))
+            {
+                tracker.Add(evt);
+            }
+        }
+
+        using (var t2 = JsonDocument.Parse("""{"stopReason":"end_turn","usage":{"inputTokens":2309,"outputTokens":125,"cachedReadTokens":11462,"cachedWriteTokens":10,"thoughtTokens":76}}"""))
+        {
+            foreach (var evt in tr.TranslatePromptResult(t2.RootElement, 2000))
+            {
+                tracker.Add(evt);
+            }
+        }
+
+        var snap = tracker.Snapshot();
+        Assert.Equal(2, snap.Turns);
+        Assert.Equal(13658 + 2309, snap.InputTokens);
+        Assert.Equal((24 + 22) + (125 + 76), snap.OutputTokens);
+        Assert.Equal(11462, snap.CacheReadTokens);
+        Assert.Equal(10, snap.CacheCreationTokens);
     }
 
     [Fact]
-    public void Agy_arguments_use_stdin_stream_json_without_print_flag()
+    public void Agy_acp_translator_tracks_usage_per_model_across_mid_session_model_switch_and_error()
     {
-        Assert.Equal(
-            ["--input-format", "stream-json", "--output-format", "stream-json"],
-            AgyChatSession.BuildArguments(null));
+        var tr = new AgyAcpTranslator { Model = "gemini-4-neon-high" };
+        var tracker = new ClaudeUsageTracker();
 
-        var args = AgyChatSession.BuildArguments("conv-9", "acceptEdits", "gemini-4-neon-high");
-        Assert.DoesNotContain("-p", args);
-        Assert.Equal("accept-edits", args[args.ToList().IndexOf("--mode") + 1]);
-        Assert.Equal("gemini-4-neon-high", args[args.ToList().IndexOf("--model") + 1]);
-        Assert.Equal("conv-9", args[args.ToList().IndexOf("--resume") + 1]);
+        using (var t1 = JsonDocument.Parse("""{"stopReason":"end_turn","usage":{"inputTokens":10000,"outputTokens":100,"cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":50}}"""))
+        {
+            foreach (var evt in tr.TranslatePromptResult(t1.RootElement, 1000))
+            {
+                tracker.Add(evt);
+            }
+        }
 
-        Assert.DoesNotContain("--mode", AgyChatSession.BuildArguments(null, "default"));
-        Assert.Equal("plan", AgyChatSession.ToAgyMode("plan"));
+        // 같은 프로세스 안에서 모델을 바꾼 뒤 2턴 실행 + 취소 턴 + 오류 턴
+        tr.Model = "gemini-helium-medium";
+        using (var t2 = JsonDocument.Parse("""{"stopReason":"end_turn","usage":{"inputTokens":2000,"outputTokens":40,"cachedReadTokens":500,"cachedWriteTokens":0,"thoughtTokens":10}}"""))
+        {
+            foreach (var evt in tr.TranslatePromptResult(t2.RootElement, 1000))
+            {
+                tracker.Add(evt);
+            }
+        }
+
+        using (var cancelled = JsonDocument.Parse("""{"stopReason":"cancelled","usage":{"inputTokens":999,"outputTokens":10}}"""))
+        {
+            foreach (var evt in tr.TranslatePromptResult(cancelled.RootElement, 200))
+            {
+                tracker.Add(evt);
+            }
+        }
+
+        foreach (var evt in tr.TranslatePromptError("rate limit", 300))
+        {
+            tracker.Add(evt);
+        }
+
+        var snap = tracker.Snapshot();
+        Assert.Equal(12000, snap.InputTokens);
+        Assert.Equal(150 + 50, snap.OutputTokens);
+        Assert.Equal(500, snap.CacheReadTokens);
+        Assert.Equal(2, snap.Models.Count);
+        Assert.Equal(10000, Assert.Single(snap.Models, m => m.Model == "gemini-4-neon-high").InputTokens);
+        Assert.Equal(2000, Assert.Single(snap.Models, m => m.Model == "gemini-helium-medium").InputTokens);
+    }
+
+    [Fact]
+    public void Agy_acp_translator_maps_cancelled_and_rpc_error_results()
+    {
+        var tr = new AgyAcpTranslator();
+        var cancelEvents = RunAcpUpdates(tr,
+            """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"partial"},"messageId":"m1"}""");
+        using (var cancelDoc = JsonDocument.Parse("""{"stopReason":"cancelled"}"""))
+        {
+            cancelEvents.AddRange(tr.TranslatePromptResult(cancelDoc.RootElement, 500));
+        }
+
+        Assert.Equal(["blockStart", "textDelta", "blockStop", "turnEnd"], cancelEvents.Select(T).ToArray());
+        Assert.Equal("interrupted", cancelEvents[^1]["subtype"]!.GetValue<string>());
+        Assert.False(cancelEvents[^1]["isError"]!.GetValue<bool>());
+        Assert.Equal(0, cancelEvents[^1]["numTurns"]!.GetValue<int>());
+
+        var errEvents = RunAcpUpdates(tr,
+            """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"half"},"messageId":"m2"}""");
+        errEvents.AddRange(tr.TranslatePromptError("quota exceeded", 800));
+        Assert.Equal(["blockStart", "textDelta", "blockStop", "turnEnd"], errEvents.Select(T).ToArray());
+        Assert.True(errEvents[^1]["isError"]!.GetValue<bool>());
+        Assert.Equal("quota exceeded", errEvents[^1]["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Agy_acp_parses_session_models_and_available_commands()
+    {
+        using var sessDoc = JsonDocument.Parse(
+            """{"sessionId":"s-1","models":{"currentModelId":"gemini-4-neon-high","availableModels":[{"modelId":"gemini-4-neon-high","name":"Gemini Neon (High)"},{"modelId":"gemini-helium-medium","name":"Gemini Helium (Medium)"}]}}""");
+        var (models, current) = AgyAcpTranslator.ParseSessionModels(sessDoc.RootElement);
+        Assert.Equal("gemini-4-neon-high", current);
+        Assert.Equal([("gemini-4-neon-high", "Gemini Neon (High)"), ("gemini-helium-medium", "Gemini Helium (Medium)")], models);
+
+        using var cmdDoc = JsonDocument.Parse(
+            """{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan","description":"Plan carefully"},{"name":"peanut","description":"개발 흐름"}]}""");
+        var commands = AgyAcpTranslator.ParseAvailableCommands(cmdDoc.RootElement);
+        Assert.Equal([("plan", "Plan carefully"), ("peanut", "개발 흐름")], commands);
+    }
+
+    [Fact]
+    public void Agy_arguments_use_acp_stdio_and_map_all_permission_modes()
+    {
+        Assert.Equal(["acp", "--stdio"], AgyChatSession.BuildArguments());
+        Assert.Equal("default", AgyChatSession.ToAgyMode("default"));
+        Assert.Equal("accept-edits", AgyChatSession.ToAgyMode("acceptEdits"));
         Assert.Equal("auto", AgyChatSession.ToAgyMode("auto"));
+        Assert.Equal("plan", AgyChatSession.ToAgyMode("plan"));
         Assert.Null(AgyChatSession.ToAgyMode(null));
-    }
-
-    [Fact]
-    public void Agy_user_line_has_the_event_field_agy_requires()
-    {
-        var line = JsonNode.Parse(AgyChatSession.BuildUserLine("안녕\n\"따옴표\""))!;
-        Assert.Equal("user", line["event"]!.GetValue<string>());
-        Assert.Equal("안녕\n\"따옴표\"", line["message"]!["content"]!.GetValue<string>());
     }
 
     [Fact]

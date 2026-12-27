@@ -7,9 +7,8 @@ using Pylon.Core.Plugins;
 namespace Pylon.Core.Chat;
 
 /// <summary>
-/// claude 가 아닌 에이전트 CLI(agy, grok) 대화의 공통 부분: 프로세스를 띄우고, stdout 을 줄 단위로 넘기고,
-/// stderr 끝부분을 모아 두고, 끝나면 알린다. 이 CLI 들은 권한 요청을 stdio 로 묻지 않으므로
-/// 권한 응답은 할 일이 없고, MCP 패널도 지원하지 않는다.
+/// stdio 권한 프로토콜이 없는 에이전트 CLI(grok 등) 대화의 공통 부분: 프로세스를 띄우고, stdout 을 줄 단위로 넘기고,
+/// stderr 끝부분을 모아 두고, 끝나면 알린다. 권한 응답은 할 일이 없고, MCP 패널도 지원하지 않는다.
 /// </summary>
 public abstract class CliChatSessionBase : IAgentChatSession
 {
@@ -159,7 +158,7 @@ public abstract class CliChatSessionBase : IAgentChatSession
             };
             if (redirectInput)
             {
-                // agy 는 BOM 이 붙으면 첫 줄을 읽지 못한다.
+                // BOM 이 붙으면 첫 JSON 줄 파싱이 깨지는 CLI 를 위해 BOM 없는 UTF-8 을 쓴다.
                 startInfo.StandardInputEncoding = new UTF8Encoding(false);
             }
 

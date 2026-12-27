@@ -942,7 +942,11 @@
         lastRow = null;
       });
     },
-    session: function (m) { if (m.model) { info.model = m.model; renderInfo(); } refreshInfo(); },
+    session: function (m) {
+      if (m.model) { info.model = m.model; renderInfo(); }
+      if (agent.key === 'agy' && slash.catalog && (!slash.catalog.commands || !slash.catalog.commands.length)) slash.catalog = null;
+      refreshInfo();
+    },
     status: function (m) { if (m.state === 'requesting') setBusy(true, '응답 대기 중…'); },
 
     blockStart: function (m) {
@@ -1060,6 +1064,7 @@
         if (bits.length && m.numTurns !== 0) msgs.appendChild(el('div', 'meta', bits.join(' · ')));
         lastRow = null;
       });
+      if (agent.key === 'agy' && slash.catalog && (!slash.catalog.commands || !slash.catalog.commands.length)) slash.catalog = null;
       refreshInfo();   // /effort, /model 같은 명령도 턴으로 끝나므로 여기서 표시를 맞춘다
     },
 
@@ -1739,9 +1744,16 @@
     { v: 'plan',        label: 'Plan',    title: 'Plan mode',        desc: 'Explores and proposes a plan. Nothing is changed until you approve.' },
     { v: '',            label: 'Default', title: 'Use my Claude settings', desc: 'Follows the permission mode set in your Claude Code settings.' }
   ];
-  // agy / grok 은 Chat 화면에서 도구 사용을 하나씩 물어볼 수 없다: "Ask" 를 빼고, 기본값은 각 CLI 설정을 따른다.
+  // agy 는 ACP 로 권한 요청을 주고받으므로 Claude 와 동일하게 Ask 모드를 지원한다.
+  // grok 은 Chat 화면에서 도구 사용을 하나씩 물어볼 수 없다: "Ask" 를 빼고, 기본값은 CLI 설정을 따른다.
   function modes() {
     if (agent.key === 'claude') return MODES;
+    if (agent.key === 'agy') {
+      return MODES.map(function (x) {
+        if (x.v === '') return { v: '', label: 'Default', title: 'Use my ' + agent.label + ' settings', desc: 'Follows the permission settings of the ' + agent.key + ' CLI.' };
+        return x;
+      });
+    }
     return MODES.filter(function (x) { return x.v !== 'default'; }).map(function (x) {
       if (x.v === 'acceptEdits') return { v: x.v, label: x.label, title: x.title, desc: 'Edits files without asking.' };
       if (x.v === 'auto') return { v: x.v, label: x.label, title: x.title, desc: 'Lets ' + agent.label + ' decide which actions to run on its own.' };
@@ -1874,7 +1886,7 @@
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.isComposing) return;
     e.preventDefault();
-    var order = agent.key === 'claude' ? ['default', 'acceptEdits', 'auto', 'plan'] : ['acceptEdits', 'auto', 'plan'];
+    var order = (agent.key === 'claude' || agent.key === 'agy') ? ['default', 'acceptEdits', 'auto', 'plan'] : ['acceptEdits', 'auto', 'plan'];
     var next = order[(order.indexOf(currentMode) + 1) % order.length];
     closeModeMenu();
     setModeUI(next);

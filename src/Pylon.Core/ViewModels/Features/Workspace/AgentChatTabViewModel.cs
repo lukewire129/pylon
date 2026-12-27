@@ -452,7 +452,7 @@ public sealed class AgentChatTabViewModel : WorkspaceTabViewModel
             Agent = normalized;
             _sessionId = null;
             _model = null;
-            if (Agent != AgentType.Claude && string.Equals(_permissionMode, "default", StringComparison.OrdinalIgnoreCase))
+            if (Agent is not (AgentType.Claude or AgentType.Agy) && string.Equals(_permissionMode, "default", StringComparison.OrdinalIgnoreCase))
             {
                 _permissionMode = null;
             }

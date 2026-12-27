@@ -58,7 +58,7 @@ Claude Code는 `Notification` 훅 입력의 `notification_type`으로 어떤 알
 | Claude Code | 터미널 | 지원 | 지원 | 지원 | 지원 | 알 수 없음 | 지원 |
 | Claude Code | Chat | 지원 | 지원 | 알 수 없음 | 지원 | 지원 | 지원 |
 | Antigravity | 터미널 | 지원 | 알 수 없음 | 알 수 없음 | 지원 | 지원 | 지원 |
-| Antigravity | Chat | 지원 | 알 수 없음 | 알 수 없음 | 지원 | 지원 | 지원 |
+| Antigravity | Chat | 지원 | 지원 | 알 수 없음 | 지원 | 지원 | 지원 |
 | Grok | 터미널 | 지원 | 지원 | 알 수 없음 | 지원 | 지원 | 지원 |
 | Grok | Chat | 지원 | 알 수 없음 | 알 수 없음 | 지원 | 지원 | 지원 |
 | Codex | 터미널 | 알 수 없음 | 알 수 없음 | 알 수 없음 | 지원 | 알 수 없음 | 지원 |

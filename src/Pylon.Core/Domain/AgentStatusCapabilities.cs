@@ -70,7 +70,7 @@ public static class AgentStatusCapabilities
             Failed: true,
             Ended: true),
 
-        // Antigravity(agy): 승인 대기 훅은 없지만 작업 중·완료·실패(Stop terminationReason=ERROR)·종료를 받는다.
+        // Antigravity(agy): 터미널은 승인 대기 훅이 없지만, Chat 은 agy acp 의 session/request_permission 으로 승인 대기까지 받는다.
         (AgentType.Agy, AgentRunMode.Terminal) => new(
             Running: true,
             PermissionWaiting: false,
@@ -80,7 +80,7 @@ public static class AgentStatusCapabilities
             Ended: true),
         (AgentType.Agy, AgentRunMode.Chat) => new(
             Running: true,
-            PermissionWaiting: false,
+            PermissionWaiting: true,
             InputWaiting: false,
             Completed: true,
             Failed: true,
