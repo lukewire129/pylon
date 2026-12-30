@@ -694,14 +694,53 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
         Action onRefreshRequested,
         Action<string>? onDismissDelegation = null)
     {
-        if (FindTab<TeamOfficeTabViewModel>(TeamOfficeTabViewModel.DefaultTabKey) is { } existing)
+        if (FindOpenTeamOffice() is { } open)
         {
-            existing.UpdateBoard(initialBoard, isDemoMode);
-            FocusExistingOrRestoreVisible(existing);
+            open.Office.UpdateBoard(initialBoard, isDemoMode);
+
+            if (ActivatePoppedOutTile?.Invoke(open.Root, false) == true ||
+                (!ReferenceEquals(open.Pane, open.Root) && ActivatePoppedOutTile?.Invoke(open.Pane, false) == true))
+            {
+                return open.Office;
+            }
+
+            if (string.Equals(AreaKeyOf(open.Root), ActiveAreaKey, StringComparison.OrdinalIgnoreCase))
+            {
+                open.Root.SetFocusedPane(open.Pane);
+                FocusExistingOrRestoreVisible(open.Root);
+                TabsChanged?.Invoke(this, EventArgs.Empty);
+                return open.Office;
+            }
+
+            // Team Office is open in another workspace area: bring it into the active area so the titlebar button always shows it.
+            if (open.Root.HasSplitPane || open.Pane.IsSplitChild)
+            {
+                open.Pane.DetachSelfForPopout();
+                open.Pane.ProjectId = ActiveProjectId;
+                open.Pane.AssignArea(ActiveWorktreeId);
+                open.Office.ProjectId = ActiveProjectId;
+                open.Office.AssignArea(ActiveWorktreeId);
+                WireDocumentWorkspace(open.Pane);
+                Tabs.Add(open.Pane);
+                ActiveTab = open.Pane;
+                TabsChanged?.Invoke(this, EventArgs.Empty);
+                return open.Office;
+            }
+
+            var previousArea = AreaKeyOf(open.Root);
+            _tileTree.DetachLeaf(previousArea, open.Root);
+            open.Root.ProjectId = ActiveProjectId;
+            open.Root.AssignArea(ActiveWorktreeId);
+            open.Office.ProjectId = ActiveProjectId;
+            open.Office.AssignArea(ActiveWorktreeId);
+            _tileTree.EnsureLeaf(AreaKeyOf(open.Root), open.Root);
+            RebuildVisibleTabStrips();
+            ActiveTab = open.Root;
             TabsChanged?.Invoke(this, EventArgs.Empty);
-            return existing;
+            return open.Office;
         }
 
+        var effectiveProjectId = ActiveProjectId;
         var tab = new TeamOfficeTabViewModel(
             initialBoard,
             isDemoMode,
@@ -710,20 +749,51 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
             onToggleDemoMode,
             onRefreshRequested,
             onDismissDelegation,
-            _themeService.CurrentTheme);
+            _themeService.CurrentTheme)
+        {
+            ProjectId = effectiveProjectId
+        };
 
-        Tabs.Add(tab);
-        ActiveTab = tab;
+        var container = new DocumentWorkspaceTabViewModel(
+            TeamOfficeTabViewModel.CardKey,
+            tab.Title,
+            effectiveProjectId,
+            tab);
+        WireDocumentWorkspace(container);
+        Tabs.Add(container);
+        ActiveTab = container;
         TabsChanged?.Invoke(this, EventArgs.Empty);
         return tab;
     }
 
     public void RefreshOpenTeamOffice(Pylon.Core.Delegations.DelegationBoardState board, bool isDemoMode)
     {
-        if (FindTab<TeamOfficeTabViewModel>(TeamOfficeTabViewModel.DefaultTabKey) is { } existing)
+        if (FindOpenTeamOffice() is { } open)
         {
-            existing.UpdateBoard(board, isDemoMode);
+            open.Office.UpdateBoard(board, isDemoMode);
+            return;
         }
+
+        if (FindTab<TeamOfficeTabViewModel>(TeamOfficeTabViewModel.DefaultTabKey) is { } legacy)
+        {
+            legacy.UpdateBoard(board, isDemoMode);
+        }
+    }
+
+    private (DocumentWorkspaceTabViewModel Root, DocumentWorkspaceTabViewModel Pane, TeamOfficeTabViewModel Office)? FindOpenTeamOffice()
+    {
+        foreach (var doc in Tabs.OfType<DocumentWorkspaceTabViewModel>())
+        {
+            foreach (var pane in doc.EnumeratePanes())
+            {
+                if (pane.Document is TeamOfficeTabViewModel office)
+                {
+                    return (doc, pane, office);
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

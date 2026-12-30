@@ -854,7 +854,7 @@ public partial class MainWindow : FluentWindow
         var current = Keyboard.FocusedElement as DependencyObject;
         while (current is not null)
         {
-            if (current is Pylon.Views.Workspace.DocumentWorkspaceTabView { DataContext: DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel } })
+            if (current is Pylon.Views.Workspace.DocumentWorkspaceTabView { DataContext: DocumentWorkspaceTabViewModel { Document: AgentChatTabViewModel or TeamOfficeTabViewModel } })
             {
                 return false;
             }
@@ -872,7 +872,7 @@ public partial class MainWindow : FluentWindow
                 : LogicalTreeHelper.GetParent(current);
         }
 
-        return _viewModel.Workspace.ActiveTab is DocumentWorkspaceTabViewModel { Document: not AgentChatTabViewModel }
+        return _viewModel.Workspace.ActiveTab is DocumentWorkspaceTabViewModel { Document: not AgentChatTabViewModel and not TeamOfficeTabViewModel }
             or CodeViewerTabViewModel
             or MarkdownViewerTabViewModel
             or GitDiffTabViewModel;

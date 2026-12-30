@@ -25,6 +25,7 @@ public sealed record TeamOfficeActionResult(
 public sealed partial class TeamOfficeTabViewModel : WorkspaceTabViewModel
 {
     public const string DefaultTabKey = "team-office:default";
+    public const string CardKey = "team-office-card:default";
 
     private readonly Func<TeamOfficeDecisionRequest, Task<TeamOfficeActionResult>> _onDecisionAsync;
     private readonly Func<string, string, Task<TeamOfficeActionResult>> _onJumpToSessionAsync;

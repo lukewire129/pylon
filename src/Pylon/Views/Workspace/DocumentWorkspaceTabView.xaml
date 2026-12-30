@@ -49,13 +49,23 @@
                     <DockPanel VerticalAlignment="Center">
                         <Button DockPanel.Dock="Right"
                                 Command="{Binding CloseCurrentPaneCommand}"
-                                ToolTip="이 문서 닫기"
                                 Background="Transparent"
                                 BorderThickness="0"
                                 Padding="4,1"
                                 Cursor="Hand"
-                                Foreground="{DynamicResource TextMutedBrush}"
-                                AutomationProperties.Name="문서 닫기">
+                                Foreground="{DynamicResource TextMutedBrush}">
+                            <Button.Style>
+                                <Style TargetType="Button">
+                                    <Setter Property="ToolTip" Value="이 문서 닫기" />
+                                    <Setter Property="AutomationProperties.Name" Value="문서 닫기" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsTeamOfficeDocument}" Value="True">
+                                            <Setter Property="ToolTip" Value="팀 오피스 닫기" />
+                                            <Setter Property="AutomationProperties.Name" Value="팀 오피스 닫기" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
                             <ui:SymbolIcon Symbol="Dismiss12" FontSize="12" />
                         </Button>
 
@@ -70,6 +80,9 @@
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsBrowserDocument}" Value="True">
                                                 <Setter Property="Symbol" Value="Globe20" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsTeamOfficeDocument}" Value="True">
+                                                <Setter Property="Symbol" Value="PeopleTeam20" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>

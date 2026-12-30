@@ -19,6 +19,7 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
     [NotifyPropertyChangedFor(nameof(DocumentSubtitle))]
     [NotifyPropertyChangedFor(nameof(IsDocumentDirty))]
     [NotifyPropertyChangedFor(nameof(IsBrowserDocument))]
+    [NotifyPropertyChangedFor(nameof(IsTeamOfficeDocument))]
     private WorkspaceTabViewModel _document;
 
     [ObservableProperty]
@@ -45,6 +46,7 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
     public string DocumentSubtitle => Document.Subtitle;
     public bool IsChatDocument => Document is AgentChatTabViewModel;
     public bool IsBrowserDocument => Document is WebBrowserTabViewModel;
+    public bool IsTeamOfficeDocument => Document is TeamOfficeTabViewModel;
     public override AgentType? TabAgentType => Document.TabAgentType;
     public override bool HasTabAgentLogo => Document.HasTabAgentLogo;
     public bool IsDocumentDirty => Document switch
@@ -144,6 +146,7 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
         WireDocumentEvents(newDocument);
         OnPropertyChanged(nameof(IsChatDocument));
         OnPropertyChanged(nameof(IsBrowserDocument));
+        OnPropertyChanged(nameof(IsTeamOfficeDocument));
         OnPropertyChanged(nameof(TabAgentType));
         OnPropertyChanged(nameof(HasTabAgentLogo));
     }
@@ -370,6 +373,10 @@ public sealed partial class DocumentWorkspaceTabViewModel : WorkspaceTabViewMode
             if (pane.Document is MarkdownViewerTabViewModel md)
             {
                 md.ApplyTheme(theme);
+            }
+            else if (pane.Document is TeamOfficeTabViewModel office)
+            {
+                office.UpdateTheme(theme);
             }
         }
     }

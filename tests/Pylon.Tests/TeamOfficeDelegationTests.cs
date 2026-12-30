@@ -180,7 +180,9 @@ public sealed class TeamOfficeDelegationTests : IDisposable
 
             shell.OpenTeamOffice();
             Assert.Equal(1, shell.WaitingDelegationCount);
-            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(shell.Workspace.ActiveTab);
+            var officeCard = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+            Assert.True(officeCard.IsTeamOfficeDocument);
+            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(officeCard.Document);
 
             var outbound = new List<string>();
             officeTab.WebMessageOutbound += (_, json) => outbound.Add(json);
@@ -230,7 +232,8 @@ public sealed class TeamOfficeDelegationTests : IDisposable
                 WorkingDirectory: _repoDir));
 
             shell.OpenTeamOffice();
-            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(shell.Workspace.ActiveTab);
+            var officeCard = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(officeCard.Document);
 
             await officeTab.HandleWebMessageAsync(JsonSerializer.Serialize(new
             {
@@ -275,7 +278,8 @@ public sealed class TeamOfficeDelegationTests : IDisposable
                 WorkingDirectory: _repoDir));
 
             shell.OpenTeamOffice();
-            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(shell.Workspace.ActiveTab);
+            var officeCard = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(officeCard.Document);
             var sessionsBefore = sessionFactory.CreatedSessions.Count;
 
             await officeTab.HandleWebMessageAsync(JsonSerializer.Serialize(new
@@ -332,8 +336,9 @@ public sealed class TeamOfficeDelegationTests : IDisposable
                 WorkingDirectory: _repoDir));
 
             shell.OpenTeamOffice();
-            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(shell.Workspace.ActiveTab);
-            Assert.Same(officeTab, shell.Workspace.ActiveTab);
+            var officeCard = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(officeCard.Document);
+            Assert.Same(officeCard, shell.Workspace.ActiveTab);
 
             await officeTab.HandleWebMessageAsync(JsonSerializer.Serialize(new
             {
@@ -369,7 +374,8 @@ public sealed class TeamOfficeDelegationTests : IDisposable
         try
         {
             shell.OpenTeamOffice();
-            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(shell.Workspace.ActiveTab);
+            var officeCard = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(officeCard.Document);
 
             await officeTab.HandleWebMessageAsync(JsonSerializer.Serialize(new { type = "toggleDemo", enabled = true }));
             Assert.True(officeTab.IsDemoMode);
@@ -780,5 +786,79 @@ public sealed class TeamOfficeDelegationTests : IDisposable
 
         Assert.True(tab.IsClosed);
         Assert.Equal(1, closedCount);
+    }
+
+    [Fact]
+    public void TeamOfficeCard_CanBeClosedViaCardHeaderCommand_AndReopened()
+    {
+        var (shell, _, _, store) = CreateShell();
+        try
+        {
+            shell.OpenTeamOffice();
+            var card = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(card.Document);
+
+            Assert.True(card.IsTeamOfficeDocument);
+            Assert.Equal("팀 오피스", card.DocumentTitle);
+            Assert.Contains(card, shell.Workspace.Tabs);
+
+            var closedRaised = 0;
+            officeTab.Closed += (_, _) => closedRaised++;
+
+            card.CloseCurrentPaneCommand.Execute(null);
+
+            Assert.True(officeTab.IsClosed);
+            Assert.Equal(1, closedRaised);
+            Assert.DoesNotContain(card, shell.Workspace.Tabs);
+            Assert.Null(shell.Workspace.ActiveTab);
+
+            shell.OpenTeamOffice();
+            var reopenedCard = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+            var reopenedOffice = Assert.IsType<TeamOfficeTabViewModel>(reopenedCard.Document);
+            Assert.NotSame(card, reopenedCard);
+            Assert.False(reopenedOffice.IsClosed);
+        }
+        finally
+        {
+            shell.Shutdown();
+            store.Dispose();
+        }
+    }
+
+    [Fact]
+    public void OpenTeamOffice_MovesCardToActiveWorkspaceArea_AndRefreshesWrappedBoard()
+    {
+        var (shell, _, _, store) = CreateShell();
+        try
+        {
+            shell.Workspace.SwitchProjectScope("proj-a");
+            shell.OpenTeamOffice();
+            var card = Assert.IsType<DocumentWorkspaceTabViewModel>(shell.Workspace.ActiveTab);
+            var officeTab = Assert.IsType<TeamOfficeTabViewModel>(card.Document);
+            Assert.Equal("proj-a", card.ProjectId);
+
+            shell.Workspace.SwitchProjectScope("proj-b");
+            Assert.Null(shell.Workspace.ActiveTileRoot);
+
+            store.Upsert(new DelegationItem(
+                DelegationId: "del_move_01",
+                Title: "영역 이동 테스트",
+                Repo: "pylon",
+                AgentType: "claude",
+                SessionId: "sess-1",
+                Status: DelegationStatus.WaitingDecision,
+                WorkingDirectory: _repoDir));
+
+            shell.OpenTeamOffice();
+            Assert.Same(card, shell.Workspace.ActiveTab);
+            Assert.Equal("proj-b", card.ProjectId);
+            Assert.NotNull(shell.Workspace.ActiveTileRoot);
+            Assert.Equal(1, officeTab.WaitingCount);
+        }
+        finally
+        {
+            shell.Shutdown();
+            store.Dispose();
+        }
     }
 }
