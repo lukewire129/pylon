@@ -144,9 +144,14 @@ public sealed partial class RightInspectorViewModel : ObservableObject
     public ObservableCollection<WorkModel> ActiveBotWorks { get; } = [];
     public ObservableCollection<WorktreeModel> ActiveBotWorktrees { get; } = [];
     private readonly Dictionary<string, bool> _worktreeRunExpandedStates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> _expandedFileTreePathsByTarget = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (DateTimeOffset LoadedAt, IReadOnlyList<GitFileChange> Changes, IReadOnlyList<FileTreeNode> Tree, GitRemoteHostKind RemoteHost)> _directorySnapshotCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan DirectoryCacheTtl = TimeSpan.FromSeconds(15);
     private const int MaxDirectorySnapshotCacheEntries = 24;
+    private const int MaxExpandedFileTreeTargets = 64;
+    private const int MaxLazyRefreshDirectoriesPerLoad = 64;
+    private static readonly HashSet<string> EmptyExpandedPathSet = new(StringComparer.OrdinalIgnoreCase);
+    private string? _activeFileTreeKey;
 
     private void PruneDirectorySnapshotCache(DateTimeOffset now)
     {
@@ -2662,14 +2667,21 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
                 ApplyChangedFiles(cached.Changes);
 
-                FileTree.Clear();
-                foreach (var node in cached.Tree)
+                var cachedExpandedKeys = ApplyFileTree(cacheKey, cached.Tree, out var cachedLazyDirsToRefresh);
+                ApplyRemoteHostKind(cached.RemoteHost);
+
+                if (isRealPath && cachedLazyDirsToRefresh.Count > 0)
                 {
-                    FileTree.Add(node);
+                    await RefreshExpandedLazyDirectoriesAsync(
+                        cachedLazyDirsToRefresh,
+                        targetId,
+                        path,
+                        cacheKey,
+                        cachedExpandedKeys,
+                        cts: null,
+                        CancellationToken.None);
                 }
 
-                HasNoFiles = FileTree.Count == 0;
-                ApplyRemoteHostKind(cached.RemoteHost);
                 return;
             }
 
@@ -2750,13 +2762,7 @@ public sealed partial class RightInspectorViewModel : ObservableObject
 
             ApplyChangedFiles(changesTask.Result);
 
-            FileTree.Clear();
-            foreach (var node in treeTask.Result)
-            {
-                FileTree.Add(node);
-            }
-
-            HasNoFiles = FileTree.Count == 0;
+            var expandedKeys = ApplyFileTree(cacheKey, treeTask.Result, out var lazyDirsToRefresh);
             ApplyRemoteHostKind(remoteHostTask.Result);
             RemoteAheadCount = syncStatusTask.Result.AheadCount;
             RemoteBehindCount = syncStatusTask.Result.BehindCount;
@@ -2764,8 +2770,26 @@ public sealed partial class RightInspectorViewModel : ObservableObject
             {
                 _workspaceState.UpdateProjectRemoteSync(targetId, syncStatusTask.Result.AheadCount, syncStatusTask.Result.BehindCount);
             }
+
+            if (isRealPath && lazyDirsToRefresh.Count > 0)
+            {
+                await RefreshExpandedLazyDirectoriesAsync(
+                    lazyDirsToRefresh,
+                    targetId,
+                    path,
+                    cacheKey,
+                    expandedKeys,
+                    cts,
+                    token);
+
+                if (token.IsCancellationRequested || !IsCurrentLoad(cts))
+                {
+                    return;
+                }
+            }
+
             var cachedAt = DateTimeOffset.UtcNow;
-            _directorySnapshotCache[cacheKey] = (cachedAt, changesTask.Result, treeTask.Result, remoteHostTask.Result);
+            _directorySnapshotCache[cacheKey] = (cachedAt, changesTask.Result, FileTree.ToList(), remoteHostTask.Result);
             PruneDirectorySnapshotCache(cachedAt);
         }
         catch (OperationCanceledException)
@@ -2965,9 +2989,348 @@ public sealed partial class RightInspectorViewModel : ObservableObject
         ActiveTargetPath = string.Empty;
         ClearDailyMemoryCleanupState();
         ApplyChangedFiles([]);
+        SaveExpandedFileTreeState();
+        _activeFileTreeKey = null;
         FileTree.Clear();
         HasNoFiles = true;
         ErrorMessage = null;
+    }
+
+    private readonly record struct FileTreeNodeKey(
+        bool IsDirectory,
+        bool IsVirtual,
+        bool IsPlaceholder,
+        string PathKey);
+
+    private sealed class FileTreeNodeKeyComparer : IEqualityComparer<FileTreeNodeKey>
+    {
+        public static readonly FileTreeNodeKeyComparer Instance = new();
+
+        public bool Equals(FileTreeNodeKey x, FileTreeNodeKey y) =>
+            x.IsDirectory == y.IsDirectory &&
+            x.IsVirtual == y.IsVirtual &&
+            x.IsPlaceholder == y.IsPlaceholder &&
+            StringComparer.OrdinalIgnoreCase.Equals(x.PathKey, y.PathKey);
+
+        public int GetHashCode(FileTreeNodeKey obj) =>
+            HashCode.Combine(
+                obj.IsDirectory,
+                obj.IsVirtual,
+                obj.IsPlaceholder,
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.PathKey));
+    }
+
+    private static string GetNodeIdentityKey(FileTreeNode node) =>
+        !string.IsNullOrWhiteSpace(node.RelativePath)
+            ? node.RelativePath.Replace('\\', '/')
+            : node.FullPath;
+
+    private static FileTreeNodeKey MakeNodeKey(FileTreeNode node) =>
+        new(node.IsDirectory, node.IsVirtual, node.IsPlaceholder, GetNodeIdentityKey(node));
+
+    private void SaveExpandedFileTreeState()
+    {
+        if (string.IsNullOrWhiteSpace(_activeFileTreeKey))
+        {
+            return;
+        }
+
+        var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        CollectExpandedDirectoryKeys(FileTree, expanded);
+        if (expanded.Count == 0)
+        {
+            _expandedFileTreePathsByTarget.Remove(_activeFileTreeKey);
+            return;
+        }
+
+        _expandedFileTreePathsByTarget[_activeFileTreeKey] = expanded;
+        if (_expandedFileTreePathsByTarget.Count > MaxExpandedFileTreeTargets)
+        {
+            var keyToRemove = _expandedFileTreePathsByTarget.Keys
+                .FirstOrDefault(k => !string.Equals(k, _activeFileTreeKey, StringComparison.OrdinalIgnoreCase));
+            if (keyToRemove is not null)
+            {
+                _expandedFileTreePathsByTarget.Remove(keyToRemove);
+            }
+        }
+    }
+
+    private static void CollectExpandedDirectoryKeys(
+        IEnumerable<FileTreeNode> nodes,
+        HashSet<string> destination)
+    {
+        foreach (var node in nodes)
+        {
+            if (!node.IsDirectory || node.IsPlaceholder)
+            {
+                continue;
+            }
+
+            if (node.IsExpanded)
+            {
+                var key = GetNodeIdentityKey(node);
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    destination.Add(key);
+                }
+            }
+
+            if (node.Children.Count > 0)
+            {
+                CollectExpandedDirectoryKeys(node.Children, destination);
+            }
+        }
+    }
+
+    private IReadOnlySet<string> ApplyFileTree(
+        string cacheKey,
+        IReadOnlyList<FileTreeNode> incomingNodes,
+        out List<FileTreeNode> lazyDirsToRefresh)
+    {
+        SaveExpandedFileTreeState();
+
+        var expandedDirKeys = _expandedFileTreePathsByTarget.TryGetValue(cacheKey, out var saved)
+            ? saved
+            : EmptyExpandedPathSet;
+
+        lazyDirsToRefresh = new List<FileTreeNode>();
+
+        if (string.Equals(_activeFileTreeKey, cacheKey, StringComparison.OrdinalIgnoreCase))
+        {
+            MergeFileTreeNodes(FileTree, incomingNodes, expandedDirKeys, lazyDirsToRefresh);
+        }
+        else
+        {
+            FileTree.Clear();
+            foreach (var node in incomingNodes)
+            {
+                ApplyExpandedStateRecursive(node, expandedDirKeys, lazyDirsToRefresh);
+                FileTree.Add(node);
+            }
+
+            _activeFileTreeKey = cacheKey;
+        }
+
+        HasNoFiles = FileTree.Count == 0;
+        return expandedDirKeys;
+    }
+
+    private static void ApplyExpandedStateRecursive(
+        FileTreeNode node,
+        IReadOnlySet<string> expandedDirKeys,
+        List<FileTreeNode> lazyDirsToRefresh)
+    {
+        if (!node.IsDirectory || node.IsPlaceholder)
+        {
+            return;
+        }
+
+        var key = GetNodeIdentityKey(node);
+        var shouldExpand = expandedDirKeys.Contains(key);
+        if (node.IsExpanded != shouldExpand)
+        {
+            node.IsExpanded = shouldExpand;
+        }
+
+        if (shouldExpand && node.HasUnloadedChildren)
+        {
+            lazyDirsToRefresh.Add(node);
+            return;
+        }
+
+        foreach (var child in node.Children)
+        {
+            ApplyExpandedStateRecursive(child, expandedDirKeys, lazyDirsToRefresh);
+        }
+    }
+
+    private static void MergeFileTreeNodes(
+        ObservableCollection<FileTreeNode> target,
+        IReadOnlyList<FileTreeNode> incoming,
+        IReadOnlySet<string> expandedDirKeys,
+        List<FileTreeNode> lazyDirsToRefresh)
+    {
+        var incomingKeys = new HashSet<FileTreeNodeKey>(FileTreeNodeKeyComparer.Instance);
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            incomingKeys.Add(MakeNodeKey(incoming[i]));
+        }
+
+        for (var i = target.Count - 1; i >= 0; i--)
+        {
+            if (!incomingKeys.Contains(MakeNodeKey(target[i])))
+            {
+                target.RemoveAt(i);
+            }
+        }
+
+        var existingByKey = new Dictionary<FileTreeNodeKey, FileTreeNode>(FileTreeNodeKeyComparer.Instance);
+        foreach (var node in target)
+        {
+            existingByKey.TryAdd(MakeNodeKey(node), node);
+        }
+
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            var incomingNode = incoming[i];
+            var key = MakeNodeKey(incomingNode);
+
+            if (existingByKey.TryGetValue(key, out var existing))
+            {
+                var currentIndex = target.IndexOf(existing);
+                if (currentIndex >= 0 && currentIndex != i)
+                {
+                    target.Move(currentIndex, i);
+                }
+
+                if (ReferenceEquals(existing, incomingNode))
+                {
+                    if (existing.IsDirectory && !existing.IsPlaceholder)
+                    {
+                        ApplyExpandedStateRecursive(existing, expandedDirKeys, lazyDirsToRefresh);
+                    }
+
+                    continue;
+                }
+
+                if (!string.Equals(existing.Name, incomingNode.Name, StringComparison.Ordinal))
+                {
+                    if (incomingNode.IsDirectory && !incomingNode.IsPlaceholder)
+                    {
+                        var shouldExpand = existing.IsExpanded || expandedDirKeys.Contains(key.PathKey);
+                        incomingNode.IsExpanded = shouldExpand;
+                        if (shouldExpand && incomingNode.HasUnloadedChildren)
+                        {
+                            lazyDirsToRefresh.Add(incomingNode);
+                        }
+                        else if (!incomingNode.HasUnloadedChildren)
+                        {
+                            foreach (var child in incomingNode.Children)
+                            {
+                                ApplyExpandedStateRecursive(child, expandedDirKeys, lazyDirsToRefresh);
+                            }
+                        }
+                    }
+
+                    target[i] = incomingNode;
+                    continue;
+                }
+
+                if (existing.IsDirectory && !existing.IsPlaceholder)
+                {
+                    var shouldExpand = existing.IsExpanded || expandedDirKeys.Contains(key.PathKey);
+                    if (existing.IsExpanded != shouldExpand)
+                    {
+                        existing.IsExpanded = shouldExpand;
+                    }
+
+                    if (incomingNode.HasUnloadedChildren)
+                    {
+                        if (existing.IsExpanded)
+                        {
+                            lazyDirsToRefresh.Add(existing);
+                        }
+                        else if (!existing.HasUnloadedChildren ||
+                                 existing.Children.Count != 1 ||
+                                 !existing.Children[0].IsPlaceholder)
+                        {
+                            existing.Children.Clear();
+                            existing.Children.Add(FileTreeNode.CreatePlaceholder());
+                            existing.HasUnloadedChildren = true;
+                        }
+                    }
+                    else
+                    {
+                        existing.HasUnloadedChildren = false;
+                        MergeFileTreeNodes(existing.Children, incomingNode.Children, expandedDirKeys, lazyDirsToRefresh);
+                    }
+                }
+            }
+            else
+            {
+                if (incomingNode.IsDirectory && !incomingNode.IsPlaceholder)
+                {
+                    ApplyExpandedStateRecursive(incomingNode, expandedDirKeys, lazyDirsToRefresh);
+                }
+
+                target.Insert(i, incomingNode);
+            }
+        }
+    }
+
+    private async Task RefreshExpandedLazyDirectoriesAsync(
+        List<FileTreeNode> initialDirectories,
+        string targetId,
+        string rootPath,
+        string cacheKey,
+        IReadOnlySet<string> expandedDirKeys,
+        CancellationTokenSource? cts,
+        CancellationToken token)
+    {
+        var queue = new Queue<FileTreeNode>(initialDirectories);
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var refreshedCount = 0;
+
+        while (queue.Count > 0 && refreshedCount < MaxLazyRefreshDirectoriesPerLoad)
+        {
+            if (token.IsCancellationRequested ||
+                (cts is not null && !IsCurrentLoad(cts)) ||
+                !string.Equals(_activeFileTreeKey, cacheKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var dir = queue.Dequeue();
+            if (!dir.IsDirectory || dir.IsVirtual || dir.IsPlaceholder || !dir.IsExpanded ||
+                dir.IsLoadingChildren || string.IsNullOrWhiteSpace(dir.FullPath))
+            {
+                continue;
+            }
+
+            if (!visited.Add(dir.FullPath))
+            {
+                continue;
+            }
+
+            refreshedCount++;
+            dir.IsLoadingChildren = true;
+            try
+            {
+                var children = await _fileSystem.LoadDirectoryChildrenAsync(
+                    ActiveWorktreeId ?? dir.WorktreeId ?? targetId,
+                    rootPath,
+                    dir.FullPath,
+                    token);
+
+                if (token.IsCancellationRequested ||
+                    (cts is not null && !IsCurrentLoad(cts)) ||
+                    !string.Equals(_activeFileTreeKey, cacheKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                var nestedLazyDirs = new List<FileTreeNode>();
+                MergeFileTreeNodes(dir.Children, children, expandedDirKeys, nestedLazyDirs);
+                dir.HasUnloadedChildren = false;
+
+                foreach (var nested in nestedLazyDirs)
+                {
+                    queue.Enqueue(nested);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch
+            {
+                // Keep existing children if transient IO error occurs while refreshing a lazy folder.
+            }
+            finally
+            {
+                dir.IsLoadingChildren = false;
+            }
+        }
     }
 
     private void ApplyWorktreeMetadata(WorktreeModel worktree)
