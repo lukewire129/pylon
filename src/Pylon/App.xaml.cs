@@ -449,7 +449,7 @@ public partial class App : Application
             pipeName: hookPipeName,
             publishRuntimeFile: !isIsolatedInstance));
         services.AddSingleton<ILocalApiInfo>(sp => sp.GetRequiredService<PylonHookPipeService>());
-        services.AddHostedService(sp => sp.GetRequiredService<PylonHookPipeService>());
+        services.AddHostedService(sp => new HookPipeHostedService(sp.GetRequiredService<PylonHookPipeService>()));
 
         // Plugins (out-of-process Node plugins; isolated next to the state file when --state-path is used)
         var pluginRoot = !string.IsNullOrWhiteSpace(statePathOverride)
@@ -656,5 +656,11 @@ public partial class App : Application
         }
 
         return null;
+    }
+
+    private sealed class HookPipeHostedService(PylonHookPipeService inner) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => inner.StartAsync(cancellationToken);
+        public Task StopAsync(CancellationToken cancellationToken) => inner.StopAsync(cancellationToken);
     }
 }

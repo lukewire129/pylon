@@ -884,14 +884,14 @@ public sealed class BotHarnessService : IBotHarnessService
 
             ## 작업 규칙
             - 중요한 설계 결정이나 회귀 위험 요소는 작업 종료 전 `MEMORY.md`에 짧게 남깁니다.
-            - 프로젝트·작업·워크트리 현황 조회는 필요 시 Pylon 로컬 읽기 전용 API(`/api/projects`, `/api/works`, `/api/worktrees`)를 참고합니다.
+            - 프로젝트·작업·워크트리 현황 조회는 필요 시 환경변수(`PYLON_PROJECTS`) 또는 상태 파일(`~/.pylon/state.json`)을 참고합니다.
             """;
     }
 
     private static string BuildOrchestratorGuideMarkdown(BotModel bot, IReadOnlyList<ProjectModel> projects)
     {
         var projectLines = projects.Count == 0
-            ? "- (아직 등록된 프로젝트가 없습니다. `GET $env:PYLON_API_URL/api/projects`로 최신 목록을 조회하세요.)"
+            ? "- (아직 등록된 프로젝트가 없습니다. 환경변수 `PYLON_PROJECTS` 또는 상태 파일(`~/.pylon/state.json`)에서 최신 목록을 확인하세요.)"
             : string.Join("\r\n", projects.Select(p => $"- **{p.Name}** (`{p.Id}`): `{p.RootPath}` (기본 브랜치: `{p.DefaultBranch}`)"));
 
         return $$"""

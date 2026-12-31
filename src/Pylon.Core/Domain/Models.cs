@@ -304,7 +304,7 @@ public static class BotRolePresetMetadata
 
                 ## 작업 원칙
                 - 오너가 전문 봇이나 특정 작업 탭으로 직접 대화하는 자유도를 존중합니다.
-                - 작업 실행은 작업(Work)·워크트리 단위 인터랙티브 터미널 세션 및 Pylon 훅 연동(`/api/works`, `/api/hooks/agent`)으로 상태를 추적합니다.
+                - 작업 실행은 작업(Work)·워크트리 단위 인터랙티브 터미널 세션 및 Pylon 훅 파이프(`pylon-hooks`) 연동으로 상태를 추적합니다.
                 - 중요한 업무 흐름 합의 사항과 맥락은 `MEMORY.md`에 남깁니다.
                 """,
             BotRolePreset.Orchestrator => """
