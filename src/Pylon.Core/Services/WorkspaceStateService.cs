@@ -168,6 +168,8 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
     private readonly List<SubtaskModel> _subtasks;
     private readonly List<WorkModel> _works;
     private readonly List<ChatMessageModel> _generalChatMessages = [];
+    private readonly Dictionary<string, ProjectRunSnapshot> _syncedProjectRuns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, WorktreeRunSnapshot> _syncedWorktreeRuns = new(StringComparer.OrdinalIgnoreCase);
     private AppUiState _lastUiState;
 
     public event EventHandler? StateChanged;
@@ -199,15 +201,11 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             _lastUiState = loaded.Ui;
             _bots = loaded.Bots ?? [];
             _projectGroups = loaded.ProjectGroups ?? [];
-            // Running/Waiting can't survive a restart (stale); finished runs keep their state so a pending
-            // "검토 요청" stays until someone opens it, in this app or the `pylon` TUI.
-            static bool IsStaleLive(WorktreeRunStatus s) => s is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting;
-            var hadStaleProjectRunStatus = (loaded.Projects ?? []).Any(p => IsStaleLive(p.RunStatus));
+            // Preserve persisted RunStatus/RunLive (same as worktrees) because daemon-owned agents
+            // survive GUI restarts and continue updating state.json while the UI is closed.
             _projects = (loaded.Projects ?? [])
                 .Select(p => p with
                 {
-                    RunStatus = IsStaleLive(p.RunStatus) ? WorktreeRunStatus.Idle : p.RunStatus,
-                    RunLive = string.Empty,
                     RemoteAheadCount = 0,
                     RemoteBehindCount = 0
                 })
@@ -218,14 +216,14 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             var migrated = loaded.SchemaVersion < AppPersistedState.CurrentSchemaVersion;
             var chiefInserted = EnsureChiefBotLocked();
             NormalizeAllWorktreesLocked();
+            RecordSyncedRunsLocked(_projects, _worktrees);
 
             if (_enableDiskHarnessSync)
             {
                 InitializeChiefHarness();
             }
 
-            // Write the Idle reset back so other clients (the `pylon` TUI) don't keep showing stale runs.
-            if ((migrated || chiefInserted || hadStaleProjectRunStatus) && _appStateStore is not null)
+            if ((migrated || chiefInserted) && _appStateStore is not null)
             {
                 PersistState(_lastUiState);
             }
@@ -1732,8 +1730,273 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
             return;
         }
 
+        if (_appStateStore is JsonAppStateStore jsonStore)
+        {
+            AppPersistedState? saved = null;
+            var wrote = jsonStore.SaveOrUpdate(onDisk =>
+            {
+                lock (_sync)
+                {
+                    if (onDisk is not null)
+                    {
+                        MergeExternalRunStateLocked(onDisk);
+                    }
+
+                    saved = new AppPersistedState(
+                        AppPersistedState.CurrentSchemaVersion,
+                        DateTimeOffset.Now,
+                        _bots.ToList(),
+                        _projectGroups.ToList(),
+                        _projects.ToList(),
+                        _worktrees.ToList(),
+                        _subtasks.ToList(),
+                        _works.ToList(),
+                        uiState);
+                    return saved;
+                }
+            }, allowOverwriteUnreadable: !HasLoadedPersistedState);
+
+            if (wrote && saved is not null)
+            {
+                lock (_sync)
+                {
+                    RecordSyncedRunsLocked(saved.Projects, saved.Worktrees);
+                }
+            }
+
+            return;
+        }
+
         var snapshot = CreatePersistedSnapshot(uiState);
         _appStateStore.Save(snapshot);
+        lock (_sync)
+        {
+            RecordSyncedRunsLocked(snapshot.Projects, snapshot.Worktrees);
+        }
+    }
+
+    /// <summary>
+    /// Resets stale persisted <see cref="WorktreeRunStatus.Running"/> / <see cref="WorktreeRunStatus.Waiting"/>
+    /// statuses back to <see cref="WorktreeRunStatus.Idle"/> when the daemon confirms no live agent/child
+    /// session is running in that project or worktree folder.
+    /// </summary>
+    public bool ReconcileLiveDaemonSessions(
+        IReadOnlyList<DaemonSessionInfo> liveSessions,
+        IReadOnlySet<string>? activeLocalKeys = null)
+    {
+        ArgumentNullException.ThrowIfNull(liveSessions);
+
+        var changed = false;
+        lock (_sync)
+        {
+            var liveKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var session in liveSessions)
+            {
+                if (!session.IsRunning || (string.IsNullOrWhiteSpace(session.ActiveAgent) && !session.HasActiveChildProcess))
+                {
+                    continue;
+                }
+
+                var (wt, proj) = AgentRunRules.ResolveTarget(null, null, session.WorkingDirectory, _worktrees, _projects);
+                if (wt is not null)
+                {
+                    liveKeys.Add($"wt:{wt.Id}");
+                }
+                else if (proj is not null)
+                {
+                    liveKeys.Add($"proj:{proj.Id}");
+                }
+            }
+
+            if (activeLocalKeys is not null)
+            {
+                foreach (var key in activeLocalKeys)
+                {
+                    liveKeys.Add(key);
+                }
+            }
+
+            for (var i = 0; i < _projects.Count; i++)
+            {
+                var p = _projects[i];
+                if (p.RunStatus is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting &&
+                    !liveKeys.Contains($"proj:{p.Id}"))
+                {
+                    _projects[i] = p with { RunStatus = WorktreeRunStatus.Idle, RunLive = string.Empty };
+                    changed = true;
+                }
+            }
+
+            for (var i = 0; i < _worktrees.Count; i++)
+            {
+                var w = _worktrees[i];
+                if (w.RunStatus is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting &&
+                    !liveKeys.Contains($"wt:{w.Id}"))
+                {
+                    _worktrees[i] = w with { RunStatus = WorktreeRunStatus.Idle, RunLive = string.Empty };
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed)
+        {
+            PersistIfStoreConfigured();
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        return changed;
+    }
+
+    private void RecordSyncedRunsLocked(IEnumerable<ProjectModel> projects, IEnumerable<WorktreeModel> worktrees)
+    {
+        _syncedProjectRuns.Clear();
+        foreach (var project in projects)
+        {
+            _syncedProjectRuns[project.Id] = ProjectRunSnapshot.From(project);
+        }
+
+        _syncedWorktreeRuns.Clear();
+        foreach (var worktree in worktrees)
+        {
+            _syncedWorktreeRuns[worktree.Id] = WorktreeRunSnapshot.From(worktree);
+        }
+    }
+
+    private void MergeExternalRunStateLocked(AppPersistedState onDisk)
+    {
+        if (onDisk.Projects is { Count: > 0 })
+        {
+            var diskProjects = onDisk.Projects.ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < _projects.Count; i++)
+            {
+                var local = _projects[i];
+                if (!diskProjects.TryGetValue(local.Id, out var disk))
+                {
+                    continue;
+                }
+
+                var localRun = ProjectRunSnapshot.From(local);
+                var diskRun = ProjectRunSnapshot.From(disk);
+                if (Equals(localRun, diskRun))
+                {
+                    continue;
+                }
+
+                // Preserve disk's run state when another process (e.g. daemon hook) updated it
+                // and this process has not modified the project's run state since last sync.
+                if (_syncedProjectRuns.TryGetValue(local.Id, out var synced) && Equals(localRun, synced))
+                {
+                    _projects[i] = diskRun.ApplyTo(local);
+                }
+            }
+        }
+
+        if (onDisk.Worktrees is { Count: > 0 })
+        {
+            var diskWorktrees = onDisk.Worktrees.ToDictionary(w => w.Id, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < _worktrees.Count; i++)
+            {
+                var local = _worktrees[i];
+                if (!diskWorktrees.TryGetValue(local.Id, out var disk))
+                {
+                    continue;
+                }
+
+                var localRun = WorktreeRunSnapshot.From(local);
+                var diskRun = WorktreeRunSnapshot.From(disk);
+                if (Equals(localRun, diskRun))
+                {
+                    continue;
+                }
+
+                if (_syncedWorktreeRuns.TryGetValue(local.Id, out var synced) && Equals(localRun, synced))
+                {
+                    _worktrees[i] = diskRun.ApplyTo(local);
+                }
+            }
+        }
+    }
+
+    private sealed record ProjectRunSnapshot(
+        WorktreeRunStatus RunStatus,
+        AgentType? RunAgentType,
+        string? RunSessionId,
+        string? RunTranscriptPath,
+        bool RunNeedsReview,
+        bool RunSessionFromPylon,
+        bool RunEnded,
+        string RunLive)
+    {
+        public static ProjectRunSnapshot From(ProjectModel p) => new(
+            p.RunStatus,
+            p.RunAgentType,
+            p.RunSessionId,
+            p.RunTranscriptPath,
+            p.RunNeedsReview,
+            p.RunSessionFromPylon,
+            p.RunEnded,
+            p.RunLive);
+
+        public ProjectModel ApplyTo(ProjectModel p) => p with
+        {
+            RunStatus = RunStatus,
+            RunAgentType = RunAgentType,
+            RunSessionId = RunSessionId,
+            RunTranscriptPath = RunTranscriptPath,
+            RunNeedsReview = RunNeedsReview,
+            RunSessionFromPylon = RunSessionFromPylon,
+            RunEnded = RunEnded,
+            RunLive = RunLive
+        };
+    }
+
+    private sealed record WorktreeRunSnapshot(
+        WorktreeRunStatus RunStatus,
+        AgentType? RunAgentType,
+        string? RunSessionId,
+        string RunSummary,
+        DateTimeOffset? RunStartedAt,
+        DateTimeOffset? RunCompletedAt,
+        int? RunExitCode,
+        string? RunTranscriptPath,
+        bool RunNeedsReview,
+        bool RunEnded,
+        string RunLive,
+        int DurationMinutes,
+        WorkStatus Status)
+    {
+        public static WorktreeRunSnapshot From(WorktreeModel w) => new(
+            w.RunStatus,
+            w.RunAgentType,
+            w.RunSessionId,
+            w.RunSummary,
+            w.RunStartedAt,
+            w.RunCompletedAt,
+            w.RunExitCode,
+            w.RunTranscriptPath,
+            w.RunNeedsReview,
+            w.RunEnded,
+            w.RunLive,
+            w.DurationMinutes,
+            w.Status);
+
+        public WorktreeModel ApplyTo(WorktreeModel w) => w with
+        {
+            RunStatus = RunStatus,
+            RunAgentType = RunAgentType,
+            RunSessionId = RunSessionId,
+            RunSummary = RunSummary,
+            RunStartedAt = RunStartedAt,
+            RunCompletedAt = RunCompletedAt,
+            RunExitCode = RunExitCode,
+            RunTranscriptPath = RunTranscriptPath,
+            RunNeedsReview = RunNeedsReview,
+            RunEnded = RunEnded,
+            RunLive = RunLive,
+            DurationMinutes = DurationMinutes,
+            Status = Status
+        };
     }
 
     /// <summary>

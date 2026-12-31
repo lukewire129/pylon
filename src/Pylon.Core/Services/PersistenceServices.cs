@@ -127,34 +127,111 @@ public sealed class JsonAppStateStore : IAppStateStore
         }, requireLock: true, onTimeout: false);
     }
 
+    private enum LoadOutcome
+    {
+        Loaded,
+        Missing,
+        CorruptQuarantined,
+        TransientError
+    }
+
+    internal bool SaveOrUpdate(
+        Func<AppPersistedState?, AppPersistedState> buildNext,
+        bool allowOverwriteUnreadable = false)
+    {
+        ArgumentNullException.ThrowIfNull(buildNext);
+        return WithCrossProcessLock(() =>
+        {
+            var current = LoadUnlockedWithOutcome(out var outcome);
+            if (outcome == LoadOutcome.TransientError)
+            {
+                return false;
+            }
+
+            if (outcome == LoadOutcome.CorruptQuarantined && !allowOverwriteUnreadable)
+            {
+                return false;
+            }
+
+            var next = buildNext(current);
+            SaveUnlocked(next);
+            return true;
+        }, requireLock: true, onTimeout: false);
+    }
+
     public AppPersistedState? Load()
     {
         return WithCrossProcessLock(LoadUnlocked);
     }
 
-    private AppPersistedState? LoadUnlocked()
+    private AppPersistedState? LoadUnlocked() => LoadUnlockedWithOutcome(out _);
+
+    private AppPersistedState? LoadUnlockedWithOutcome(out LoadOutcome outcome)
     {
         var sourcePath = StateFilePath;
         if (!File.Exists(sourcePath))
         {
+            outcome = LoadOutcome.Missing;
             return null;
         }
 
-        for (var attempt = 0; attempt < 3; attempt++)
+        const int maxAttempts = 5;
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
             try
             {
-                var json = File.ReadAllText(sourcePath, Encoding.UTF8);
+                var json = ReadAllTextShared(sourcePath);
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    if (attempt < maxAttempts - 1)
+                    {
+                        Thread.Sleep(25);
+                        continue;
+                    }
+
+                    outcome = LoadOutcome.TransientError;
+                    return null;
+                }
+
                 var node = JsonNode.Parse(json);
+                AppPersistedState? parsed;
                 if (node is JsonObject root)
                 {
                     MigrateLegacySchema(root);
-                    return root.Deserialize<AppPersistedState>(JsonOptions);
+                    parsed = root.Deserialize<AppPersistedState>(JsonOptions);
+                }
+                else
+                {
+                    parsed = JsonSerializer.Deserialize<AppPersistedState>(json, JsonOptions);
                 }
 
-                return JsonSerializer.Deserialize<AppPersistedState>(json, JsonOptions);
+                if (parsed is null)
+                {
+                    QuarantineUnreadableState(sourcePath);
+                    outcome = LoadOutcome.CorruptQuarantined;
+                    return null;
+                }
+
+                outcome = LoadOutcome.Loaded;
+                return parsed;
             }
-            catch (IOException) when (attempt < 2)
+            catch (FileNotFoundException)
+            {
+                outcome = LoadOutcome.Missing;
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < maxAttempts - 1)
+                {
+                    Thread.Sleep(25);
+                    continue;
+                }
+
+                outcome = LoadOutcome.TransientError;
+                return null;
+            }
+            catch (JsonException) when (attempt < maxAttempts - 1)
             {
                 Thread.Sleep(25);
             }
@@ -163,11 +240,24 @@ public sealed class JsonAppStateStore : IAppStateStore
                 // Callers treat null as "no state yet" and write a fresh one over this file.
                 // Keep a copy first so an unreadable state.json is never lost to that overwrite.
                 QuarantineUnreadableState(sourcePath);
+                outcome = LoadOutcome.CorruptQuarantined;
                 return null;
             }
         }
 
+        outcome = LoadOutcome.TransientError;
         return null;
+    }
+
+    private static string ReadAllTextShared(string path)
+    {
+        using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     /// <summary>Path of the last copy kept of a state file that could not be read, if any.</summary>
@@ -380,7 +470,7 @@ public sealed class JsonAppStateStore : IAppStateStore
                 return null;
             }
 
-            using var doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            using var doc = JsonDocument.Parse(ReadAllTextShared(path));
             return doc.RootElement.ValueKind == JsonValueKind.Object &&
                    TryGetPropertyCaseInsensitive(doc.RootElement, "schemaVersion", out var v) &&
                    v.TryGetInt32(out var version)
@@ -414,7 +504,7 @@ public sealed class JsonAppStateStore : IAppStateStore
         {
             SaveUnlocked(state);
             return true;
-        });
+        }, requireLock: true, onTimeout: false);
     }
 
     private void SaveUnlocked(AppPersistedState state)
@@ -548,36 +638,102 @@ internal static class AtomicFileWriter
     private static void MoveWithRetryOrFallback(string tempPath, string targetPath, string content)
     {
         Exception? lastError = null;
-        for (var attempt = 0; attempt <= ReplaceRetryDelaysMs.Length; attempt++)
+        var deadline = Environment.TickCount64 + 400;
+        var ioRetries = 0;
+        var spinCount = 0;
+
+        while (true)
         {
             try
             {
                 File.Move(tempPath, targetPath, overwrite: true);
                 return;
             }
+            catch (UnauthorizedAccessException ex) when (OperatingSystem.IsWindows())
+            {
+                lastError = ex;
+                if (IsReadOnlyFile(targetPath) || Environment.TickCount64 >= deadline)
+                {
+                    break;
+                }
+
+                if (spinCount < 32)
+                {
+                    spinCount++;
+                    Thread.Yield();
+                }
+                else
+                {
+                    Thread.Sleep(1);
+                }
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 lastError = ex;
-                if (attempt < ReplaceRetryDelaysMs.Length)
+                if (ioRetries >= ReplaceRetryDelaysMs.Length)
                 {
-                    Thread.Sleep(ReplaceRetryDelaysMs[attempt]);
+                    break;
                 }
+
+                Thread.Sleep(ReplaceRetryDelaysMs[ioRetries++]);
             }
         }
 
-        // On Windows, a concurrent reader holding FileShare.ReadWrite (without FileShare.Delete) rejects
-        // File.Move(..., overwrite: true) with UnauthorizedAccessException while permitting in-place overwrite.
-        // Exclusively locked (FileShare.None) or read-only targets still throw as expected.
+        // On Windows, a synchronous reader holding FileShare.ReadWrite (without FileShare.Delete)
+        // rejects File.Move(..., overwrite: true) with UnauthorizedAccessException while permitting
+        // in-place writes. Hold a mandatory exclusive byte-range lock across Write + SetLength + Flush
+        // so concurrent readers get IOException (ERROR_LOCK_VIOLATION) instead of torn JSON.
         if (OperatingSystem.IsWindows() && lastError is UnauthorizedAccessException && File.Exists(targetPath))
         {
-            using var stream = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
-            using var writer = new StreamWriter(stream, Utf8NoBom);
-            writer.Write(content);
-            writer.Flush();
-            stream.Flush(flushToDisk: true);
+            var bytes = Utf8NoBom.GetBytes(content);
+            using var stream = new FileStream(targetPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+            LockWholeFileWithRetry(stream);
+            try
+            {
+                stream.Write(bytes, 0, bytes.Length);
+                if (stream.Length > bytes.Length)
+                {
+                    stream.SetLength(bytes.Length);
+                }
+
+                stream.Flush(flushToDisk: true);
+            }
+            finally
+            {
+                stream.Unlock(0, long.MaxValue);
+            }
             return;
         }
 
         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(lastError!).Throw();
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void LockWholeFileWithRetry(FileStream stream)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                stream.Lock(0, long.MaxValue);
+                return;
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                Thread.Sleep(5);
+            }
+        }
+    }
+
+    private static bool IsReadOnlyFile(string path)
+    {
+        try
+        {
+            return File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }
