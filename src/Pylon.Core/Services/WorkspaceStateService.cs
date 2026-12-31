@@ -2743,12 +2743,25 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         try
         {
             BotModel chief;
+            List<BotModel> specialists;
             lock (_sync)
             {
                 chief = _bots.First(b => b.IsChief);
+                specialists = _bots.Where(b => !b.IsChief).ToList();
             }
 
             _botHarnessService.ScaffoldHarness(chief);
+            foreach (var specialist in specialists)
+            {
+                try
+                {
+                    _botHarnessService.MigrateLegacyGuidance(specialist);
+                }
+                catch
+                {
+                    // Keep initialization resilient per bot harness.
+                }
+            }
         }
         catch
         {

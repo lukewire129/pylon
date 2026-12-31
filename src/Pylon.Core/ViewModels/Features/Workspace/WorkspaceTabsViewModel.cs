@@ -1104,6 +1104,17 @@ public sealed partial class WorkspaceTabsViewModel : ObservableObject
                 // Keep terminal open resilient even if disk sync fails transiently.
             }
         }
+        else if (!bot.IsChief && !isWorktreeContext)
+        {
+            try
+            {
+                _botHarnessService?.MigrateLegacyGuidance(bot);
+            }
+            catch
+            {
+                // Keep terminal open resilient even if harness migration fails transiently.
+            }
+        }
 
         if (FindTab<TerminalTabViewModel>(key) is { } existing)
         {
