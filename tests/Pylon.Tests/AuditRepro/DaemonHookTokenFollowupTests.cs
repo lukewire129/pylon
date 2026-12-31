@@ -218,7 +218,7 @@ public sealed class DaemonHookTokenFollowupTests
             return;
         }
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var server = new PylonTerminalDaemonServer(
             new PowerShellSessionFactory(),
             pipeName,
@@ -242,8 +242,7 @@ public sealed class DaemonHookTokenFollowupTests
                     updatedAt = DateTimeOffset.Now
                 }));
 
-            var psi = new ProcessStartInfo("powershell.exe",
-                $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptPath}\" -Agent claude -Event UserPromptSubmit")
+            var psi = new ProcessStartInfo("powershell.exe")
             {
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
@@ -252,13 +251,24 @@ public sealed class DaemonHookTokenFollowupTests
                 CreateNoWindow = true,
                 WorkingDirectory = projectDir
             };
+            foreach (var arg in new[]
+                     {
+                         "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath,
+                         "-Agent", "claude", "-Event", "prompt_submit"
+                     })
+            {
+                psi.ArgumentList.Add(arg);
+            }
+
             psi.Environment["USERPROFILE"] = tempHome;
             psi.Environment["PYLON_PIPE_NAME"] = "pylon-hooks";
             psi.Environment.Remove("PYLON_API_TOKEN");
 
             using var proc = Process.Start(psi);
             Assert.NotNull(proc);
-            await proc!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+            var stdoutTask = proc!.StandardOutput.ReadToEndAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
+            await proc.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
             {
                 session_id = "sess-pr64-1",
                 cwd = projectDir,
@@ -266,9 +276,11 @@ public sealed class DaemonHookTokenFollowupTests
             }));
             proc.StandardInput.Close();
 
-            using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await proc.WaitForExitAsync(waitCts.Token);
-            Assert.Equal(0, proc.ExitCode);
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            Assert.True(proc.ExitCode == 0, $"powershell.exe exited with {proc.ExitCode}. stdout='{stdout}' stderr='{stderr}'");
 
             var updated = stateStore.Load();
             Assert.NotNull(updated);

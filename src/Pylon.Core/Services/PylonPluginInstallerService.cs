@@ -1236,7 +1236,7 @@ if (-not $deliveredToUi) {
                 if (-not [string]::IsNullOrWhiteSpace($proofLine)) {
                     $proofObj = $proofLine | ConvertFrom-Json
                 }
-                $hmac = New-Object System.Security.Cryptography.HMACSHA256 (,$utf8NoBom.GetBytes($daemonToken))
+                $hmac = [System.Security.Cryptography.HMACSHA256]::new($utf8NoBom.GetBytes($daemonToken))
                 try {
                     $expectedBytes = $hmac.ComputeHash($utf8NoBom.GetBytes("pylon-daemon-auth:$nonce"))
                     $expectedProof = ([System.BitConverter]::ToString($expectedBytes) -replace '-', '').ToLowerInvariant()
