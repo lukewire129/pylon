@@ -274,12 +274,29 @@ internal static class PylonTuiApp
 
     public static async Task<int> RunAsync()
     {
-        var prevOutEnc = Console.OutputEncoding;
-        var prevInEnc = Console.InputEncoding;
-        var prevTreatCtrlC = Console.TreatControlCAsInput;
-        Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        Console.InputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        Console.TreatControlCAsInput = true;
+        if (Console.IsInputRedirected || Console.IsOutputRedirected)
+        {
+            Console.Error.WriteLine("Pylon TUI는 대화형 콘솔(터미널) 환경에서만 실행할 수 있습니다.");
+            return 1;
+        }
+
+        Encoding prevOutEnc;
+        Encoding prevInEnc;
+        bool prevTreatCtrlC;
+        try
+        {
+            prevOutEnc = Console.OutputEncoding;
+            prevInEnc = Console.InputEncoding;
+            prevTreatCtrlC = Console.TreatControlCAsInput;
+            Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            Console.InputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            Console.TreatControlCAsInput = true;
+        }
+        catch (IOException)
+        {
+            Console.Error.WriteLine("Pylon TUI는 대화형 콘솔(터미널) 환경에서만 실행할 수 있습니다.");
+            return 1;
+        }
 
         var consoleScope = Win32Console.EnterRawMouseAndVtMode();
 
@@ -3516,11 +3533,18 @@ internal static class PylonTuiApp
             layoutWatcher?.Dispose();
             DetachAllPanes(rootTile);
 
-            Console.Write("\x1b[?7h\x1b[?25h\x1b[?1049l");
-            consoleScope.Dispose();
-            Console.TreatControlCAsInput = prevTreatCtrlC;
-            Console.OutputEncoding = prevOutEnc;
-            Console.InputEncoding = prevInEnc;
+            try
+            {
+                Console.Write("\x1b[?7h\x1b[?25h\x1b[?1049l");
+                consoleScope.Dispose();
+                Console.TreatControlCAsInput = prevTreatCtrlC;
+                Console.OutputEncoding = prevOutEnc;
+                Console.InputEncoding = prevInEnc;
+            }
+            catch (IOException)
+            {
+                // Console handle may already be detached during shutdown.
+            }
         }
 
         return 0;
