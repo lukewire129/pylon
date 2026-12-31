@@ -174,13 +174,13 @@ public sealed class DaemonHookTokenFollowupTests
                         .Cast<System.Security.AccessControl.FileSystemAccessRule>()
                         .ToList();
                     Assert.NotEmpty(rules);
-                    Assert.All(rules, rule =>
+                    foreach (var rule in rules)
                     {
                         Assert.False(rule.IsInherited);
                         Assert.True(
                             rule.IdentityReference.Equals(currentUser) || rule.IdentityReference.Equals(systemSid),
                             $"Unexpected ACL identity '{rule.IdentityReference}'.");
-                    });
+                    }
 
                     Assert.True(NamedPipeSecurity.TryGetMandatoryLabelSddl(filePath, out var labelSddl));
                     Assert.NotNull(labelSddl);
