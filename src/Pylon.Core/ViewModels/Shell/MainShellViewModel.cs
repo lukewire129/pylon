@@ -3848,18 +3848,19 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             {
                 try
                 {
-                    var listed = await PylonTerminalDaemonClient.TryListSessionsAsync(timeoutMs: 400, cancellationToken: token).ConfigureAwait(false);
+                    var daemonPipeName = Workspace.TerminalDaemonPipeName ?? PylonTerminalDaemonProtocol.DefaultPipeName;
+                    var listed = await PylonTerminalDaemonClient.TryListSessionsAsync(daemonPipeName, timeoutMs: 400, cancellationToken: token).ConfigureAwait(false);
                     var sessions = listed ?? Array.Empty<DaemonSessionInfo>();
                     DaemonPingResult? ping = null;
                     if (sessions.Count == 0 || !IsDaemonConnected || DaemonPid == 0)
                     {
-                        ping = await PylonTerminalDaemonClient.PingAsync(timeoutMs: 300, cancellationToken: token).ConfigureAwait(false);
+                        ping = await PylonTerminalDaemonClient.PingAsync(daemonPipeName, timeoutMs: 300, cancellationToken: token).ConfigureAwait(false);
                     }
 
-                    if (!reconciledStartupRuns && (listed is not null || ping is null))
+                    if (!reconciledStartupRuns && listed is not null)
                     {
                         reconciledStartupRuns = true;
-                        (_workspaceState as WorkspaceStateService)?.ReconcileLiveDaemonSessions(sessions);
+                        (_workspaceState as WorkspaceStateService)?.ReconcileLiveDaemonSessions(listed);
                     }
 
                     var map = AgentActivityBoard.MapDaemonAgents(sessions, _workspaceState.GetAllProjects(), _workspaceState.GetAllWorktrees());

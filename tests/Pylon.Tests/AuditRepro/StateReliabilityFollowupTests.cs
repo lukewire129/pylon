@@ -176,6 +176,81 @@ public sealed class StateReliabilityFollowupTests
         }
     }
 
+    [Fact]
+    public async Task GuiPoll_WhenDaemonUnreachable_DoesNotResetPersistedWaiting()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "pylon-pr60-unreach-" + Guid.NewGuid().ToString("N"));
+        var repo = Path.Combine(dir, "repo");
+        Directory.CreateDirectory(repo);
+        var statePath = Path.Combine(dir, "state.json");
+        var unreachablePipe = "pylon-pr60-no-daemon-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            var store = new JsonAppStateStore(statePath);
+            store.Save(new AppPersistedState(
+                AppPersistedState.CurrentSchemaVersion,
+                DateTimeOffset.UtcNow,
+                [new BotModel("chief", "Chief", "orchestrator", AgentType.Claude, "", BotStatus.Idle, "", IsChief: true)],
+                [],
+                [
+                    new ProjectModel("proj-wait", "Wait", repo, "main", "", IsRealPath: true, RunStatus: WorktreeRunStatus.Waiting, RunAgentType: AgentType.Claude, RunSessionId: "s-wait", RunSessionFromPylon: true, RunLive: "k1=w")
+                ],
+                [],
+                [],
+                [],
+                new AppUiState(AppThemeMode.Dark, null, true, [], null)));
+
+            var gitService = new GitService();
+            var gui = new WorkspaceStateService(
+                gitService,
+                seedData: null,
+                botHarnessService: new BotHarnessService(Path.Combine(dir, "bots")),
+                appStateStore: store);
+
+            var daemonFactory = new DaemonPowerShellSessionFactory(
+                pipeName: unreachablePipe,
+                launchDaemon: () => false);
+            var dispatcher = new ImmediateUiDispatcher();
+            var apiInfo = new FakeLocalApiInfo();
+            var sidebar = new Pylon.Core.ViewModels.Features.Sidebar.LeftSidebarViewModel(gui, new FakeFolderPickerService());
+            var workspace = new Pylon.Core.ViewModels.Features.Workspace.WorkspaceTabsViewModel(
+                daemonFactory,
+                dispatcher,
+                new MarkdownRenderService(),
+                apiInfo);
+            var inspector = new Pylon.Core.ViewModels.Features.Inspector.RightInspectorViewModel(
+                gui,
+                gitService,
+                new FileSystemService(),
+                new DiffService());
+            var shell = new Pylon.Core.ViewModels.Shell.MainShellViewModel(
+                gui,
+                apiInfo,
+                dispatcher,
+                sidebar,
+                workspace,
+                inspector);
+
+            try
+            {
+                shell.StartDaemonAgentPolling();
+                await Task.Delay(900);
+
+                Assert.Equal(WorktreeRunStatus.Waiting, gui.GetProject("proj-wait")!.RunStatus);
+                var persisted = store.Load()!;
+                Assert.Equal(WorktreeRunStatus.Waiting, persisted.Projects.Single(p => p.Id == "proj-wait").RunStatus);
+            }
+            finally
+            {
+                shell.Shutdown();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
     private static AppPersistedState MakeState(string repoPath, string botName) => new(
         AppPersistedState.CurrentSchemaVersion,
         DateTimeOffset.UtcNow,
