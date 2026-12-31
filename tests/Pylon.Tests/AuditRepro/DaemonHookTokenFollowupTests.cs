@@ -157,25 +157,43 @@ public sealed class DaemonHookTokenFollowupTests
         var filePath = Path.Combine(dir, "daemon-runtime.json");
         try
         {
-            NamedPipeSecurity.WriteProtectedSecretFile(filePath, """{"token":"test-secret","pid":1234}""");
-            Assert.True(File.Exists(filePath));
-
-            if (OperatingSystem.IsWindows())
+            foreach (var payload in new[] { """{"token":"test-secret-1","pid":1234}""", """{"token":"test-secret-2","pid":5678}""" })
             {
-                var acl = new FileInfo(filePath).GetAccessControl();
-                Assert.True(acl.AreAccessRulesProtected);
+                NamedPipeSecurity.WriteProtectedSecretFile(filePath, payload);
+                Assert.True(File.Exists(filePath));
+                Assert.Equal(payload, File.ReadAllText(filePath));
 
-                Assert.True(NamedPipeSecurity.TryGetMandatoryLabelSddl(filePath, out var labelSddl));
-                Assert.NotNull(labelSddl);
-                Assert.Contains("ML", labelSddl!, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains("NR", labelSddl!, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains("NW", labelSddl!, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains("ME", labelSddl!, StringComparison.OrdinalIgnoreCase);
-            }
-            else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-            {
-                var mode = File.GetUnixFileMode(filePath);
-                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
+                if (OperatingSystem.IsWindows())
+                {
+                    var acl = new FileInfo(filePath).GetAccessControl(System.Security.AccessControl.AccessControlSections.Access);
+                    Assert.True(acl.AreAccessRulesProtected);
+
+                    var currentUser = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+                    var systemSid = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null);
+                    var rules = acl.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(System.Security.Principal.SecurityIdentifier))
+                        .Cast<System.Security.AccessControl.FileSystemAccessRule>()
+                        .ToList();
+                    Assert.NotEmpty(rules);
+                    Assert.All(rules, rule =>
+                    {
+                        Assert.False(rule.IsInherited);
+                        Assert.True(
+                            rule.IdentityReference.Equals(currentUser) || rule.IdentityReference.Equals(systemSid),
+                            $"Unexpected ACL identity '{rule.IdentityReference}'.");
+                    });
+
+                    Assert.True(NamedPipeSecurity.TryGetMandatoryLabelSddl(filePath, out var labelSddl));
+                    Assert.NotNull(labelSddl);
+                    Assert.Contains("ML", labelSddl!, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("NR", labelSddl!, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("NW", labelSddl!, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("ME", labelSddl!, StringComparison.OrdinalIgnoreCase);
+                }
+                else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                {
+                    var mode = File.GetUnixFileMode(filePath);
+                    Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
+                }
             }
         }
         finally

@@ -59,8 +59,10 @@ public static class NamedPipeSecurity
         var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
 
         var security = new PipeSecurity();
-        // Protected DACL: grant GenericAll only to SYSTEM and the current user account.
-        security.SetSecurityDescriptorSddlForm($"D:P(A;;GA;;;{systemSid.Value})(A;;GA;;;{currentUserSid.Value})");
+        // Protected DACL only (AccessControlSections.Access avoids touching SACL / SeSecurityPrivilege).
+        security.SetSecurityDescriptorSddlForm(
+            $"D:P(A;;GA;;;{systemSid.Value})(A;;GA;;;{currentUserSid.Value})",
+            AccessControlSections.Access);
         return security;
     }
 
@@ -160,15 +162,24 @@ public static class NamedPipeSecurity
             if (currentUserSid is not null)
             {
                 var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                // Set ONLY the Protected DACL (never SACL/Audit) so non-elevated Medium IL processes
+                // succeed without SeSecurityPrivilege.
                 var fileSecurity = new FileSecurity();
-                fileSecurity.SetSecurityDescriptorSddlForm(
-                    $"D:P(A;;FA;;;{systemSid.Value})(A;;FA;;;{currentUserSid.Value})");
+                fileSecurity.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+                fileSecurity.AddAccessRule(new FileSystemAccessRule(
+                    systemSid,
+                    FileSystemRights.FullControl,
+                    AccessControlType.Allow));
+                fileSecurity.AddAccessRule(new FileSystemAccessRule(
+                    currentUserSid,
+                    FileSystemRights.FullControl,
+                    AccessControlType.Allow));
                 new FileInfo(path).SetAccessControl(fileSecurity);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Best-effort DACL hardening.
+            System.Diagnostics.Trace.TraceWarning($"NamedPipeSecurity: failed to apply protected DACL to '{path}': {ex.GetType().Name}: {ex.Message}");
         }
 
         // Apply Medium Integrity Mandatory Label with NO_READ_UP + NO_WRITE_UP so Low IL processes
@@ -190,7 +201,7 @@ public static class NamedPipeSecurity
                 return;
             }
 
-            _ = SetNamedSecurityInfoW(
+            var status = SetNamedSecurityInfoW(
                 path,
                 SeFileObject,
                 LabelSecurityInformation,
@@ -198,10 +209,14 @@ public static class NamedPipeSecurity
                 IntPtr.Zero,
                 IntPtr.Zero,
                 pSacl);
+            if (status != 0)
+            {
+                System.Diagnostics.Trace.TraceWarning($"NamedPipeSecurity: SetNamedSecurityInfoW(LABEL) failed on '{path}' with Win32 error {status}.");
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            // Best-effort integrity label hardening.
+            System.Diagnostics.Trace.TraceWarning($"NamedPipeSecurity: failed to apply Medium IL NRNW label to '{path}': {ex.GetType().Name}: {ex.Message}");
         }
         finally
         {
