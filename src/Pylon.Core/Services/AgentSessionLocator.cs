@@ -15,7 +15,7 @@ public static class AgentSessionLocator
 
     private static readonly ConcurrentDictionary<string, CachedTarget> FoundPaths = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Regex CodexRolloutPrefix = new(
-        @"^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-",
+        @"^rollout-(?:\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}|\d+)-",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly EnumerationOptions CodexScanOptions = new()
     {

@@ -54,14 +54,25 @@ public sealed class SessionLocatorFollowupTests
         Directory.CreateDirectory(dayDir);
         File.WriteAllText(Path.Combine(dayDir, "notes-orphan-id-0302.jsonl"), "{}");
         File.WriteAllText(Path.Combine(dayDir, "rollout-2026-12-31T01-02-03-compressed-01.jsonl.zst"), "zst");
+        File.WriteAllText(Path.Combine(dayDir, "rollout-1738000000-legacy-unix-01.jsonl"), "{}");
+        File.WriteAllText(Path.Combine(dayDir, "rollout-1738000000-legacy-unix-zst-02.jsonl.zst"), "zst");
+        var prevOverride = AgentSessionLocator.UserProfileOverride;
+        AgentSessionLocator.UserProfileOverride = home;
         try
         {
             Assert.False(AgentSessionLocator.SessionExists(AgentType.Codex, "orphan-id-0302", home));
             Assert.True(AgentSessionLocator.SessionExists(AgentType.Codex, "compressed-01", home));
             Assert.False(AgentSessionLocator.SessionExists(AgentType.Codex, "essed-01", home));
+            Assert.True(AgentSessionLocator.SessionExists(AgentType.Codex, "legacy-unix-01", home));
+            Assert.True(AgentSessionLocator.SessionExists(AgentType.Codex, "legacy-unix-zst-02", home));
+            Assert.False(AgentSessionLocator.SessionExists(AgentType.Codex, "unix-01", home));
+            Assert.Equal(
+                "codex resume legacy-unix-01",
+                AgentTypeMetadata.GetDefaultLaunchCommand(AgentType.Codex, "bot", "legacy-unix-01", resumeOnReopen: true));
         }
         finally
         {
+            AgentSessionLocator.UserProfileOverride = prevOverride;
             try { Directory.Delete(home, recursive: true); } catch { }
         }
     }
