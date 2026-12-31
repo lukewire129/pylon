@@ -1,6 +1,9 @@
 using System.Net;
 using Pylon.Core.Domain;
 using Markdig;
+using Markdig.Renderers.Html;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 
 namespace Pylon.Core.Services;
 
@@ -18,7 +21,106 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
 
     public string RenderBodyHtml(string markdownContent)
     {
-        return Markdown.ToHtml(markdownContent ?? string.Empty, Pipeline);
+        var document = Markdown.Parse(markdownContent ?? string.Empty, Pipeline);
+        SanitizeDocument(document);
+        return document.ToHtml(Pipeline);
+    }
+
+    private static void SanitizeDocument(MarkdownDocument document)
+    {
+        var blocksToRemove = new List<Block>();
+        var inlinesToRemove = new List<Inline>();
+
+        foreach (var node in document.Descendants())
+        {
+            switch (node)
+            {
+                case HtmlBlock htmlBlock:
+                    blocksToRemove.Add(htmlBlock);
+                    continue;
+
+                case HtmlInline htmlInline:
+                    inlinesToRemove.Add(htmlInline);
+                    continue;
+
+                case LinkInline link:
+                    if (!IsSafeMarkdownUrl(link.Url))
+                    {
+                        link.Url = string.Empty;
+                        link.GetDynamicUrl = null;
+                    }
+                    break;
+
+                case AutolinkInline autolink:
+                    if (!autolink.IsEmail && !IsSafeMarkdownUrl(autolink.Url))
+                    {
+                        inlinesToRemove.Add(autolink);
+                        continue;
+                    }
+                    break;
+            }
+
+            if (node.TryGetAttributes() is { Properties: { Count: > 0 } properties })
+            {
+                properties.RemoveAll(prop =>
+                    prop.Key.StartsWith("on", StringComparison.OrdinalIgnoreCase) ||
+                    (prop.Value is not null && !IsSafeAttributeValue(prop.Value)));
+            }
+        }
+
+        foreach (var inline in inlinesToRemove)
+        {
+            inline.Remove();
+        }
+
+        foreach (var block in blocksToRemove)
+        {
+            block.Parent?.Remove(block);
+        }
+    }
+
+    private static bool IsSafeMarkdownUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return true;
+        }
+
+        var trimmed = url.Trim();
+        var normalized = new string(trimmed.Where(ch => !char.IsControl(ch) && !char.IsWhiteSpace(ch)).ToArray());
+        if (normalized.Length == 0 ||
+            normalized.StartsWith('#') ||
+            normalized.StartsWith('/') ||
+            normalized.StartsWith("./", StringComparison.Ordinal) ||
+            normalized.StartsWith("../", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var colonIndex = normalized.IndexOf(':');
+        if (colonIndex < 0)
+        {
+            return true;
+        }
+
+        var pathOrQueryIndex = normalized.IndexOfAny(['/', '?', '#']);
+        if (pathOrQueryIndex >= 0 && pathOrQueryIndex < colonIndex)
+        {
+            return true;
+        }
+
+        var scheme = normalized[..colonIndex];
+        return scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+               scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+               scheme.Equals("mailto", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSafeAttributeValue(string value)
+    {
+        var normalized = new string(value.Where(ch => !char.IsControl(ch) && !char.IsWhiteSpace(ch)).ToArray());
+        return !normalized.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase) &&
+               !normalized.StartsWith("vbscript:", StringComparison.OrdinalIgnoreCase) &&
+               !normalized.StartsWith("data:", StringComparison.OrdinalIgnoreCase);
     }
 
     public string RenderToOfflineHtml(string markdownContent, string title, AppThemeMode theme = AppThemeMode.Dark)

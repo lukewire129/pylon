@@ -119,6 +119,8 @@ public partial class MarkdownViewerTabView : UserControl
                     return;
                 }
 
+                MarkdownWebView.CoreWebView2.NavigationStarting += OnNavigationStarting;
+                MarkdownWebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
                 MarkdownWebView.NavigationCompleted += OnNavigationCompleted;
                 _isWebViewInitialized = true;
             }
@@ -172,6 +174,21 @@ public partial class MarkdownViewerTabView : UserControl
         }
     }
 
+    private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (!WebView2EnvironmentProvider.IsAllowedInternalNavigation(e.Uri))
+        {
+            e.Cancel = true;
+            WebView2EnvironmentProvider.OpenExternalWebLink(e.Uri);
+        }
+    }
+
+    private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        e.Handled = true;
+        WebView2EnvironmentProvider.OpenExternalWebLink(e.Uri);
+    }
+
     private void ScheduleSuspendIfHidden()
     {
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
@@ -198,6 +215,12 @@ public partial class MarkdownViewerTabView : UserControl
 
         try
         {
+            if (MarkdownWebView.CoreWebView2 is { } core)
+            {
+                core.NavigationStarting -= OnNavigationStarting;
+                core.NewWindowRequested -= OnNewWindowRequested;
+            }
+
             MarkdownWebView.NavigationCompleted -= OnNavigationCompleted;
             MarkdownWebView.Dispose();
         }

@@ -1400,39 +1400,10 @@ public partial class WebBrowserTabView : UserControl
 
     private static string BuildInlineSvgViewerHtml(string svgMarkup, string title, AppThemeMode mode)
     {
-        var isLight = mode == AppThemeMode.Light;
-        var bg = isLight ? "#F1F5F9" : "#0E1117";
-        var border = isLight ? "#CBD5E1" : "#2B3240";
-        var safeTitle = WebUtility.HtmlEncode(title);
-
-        return $$"""
-<!DOCTYPE html>
-<html lang="ko">
-<head>
-<meta charset="utf-8" />
-<title>{{safeTitle}}</title>
-<style>
-  html, body {
-    margin: 0; padding: 0; width: 100%; height: 100%;
-    background: {{bg}};
-    display: flex; align-items: center; justify-content: center;
-    overflow: auto;
-  }
-  .wrap {
-    padding: 24px;
-    border: 1px solid {{border}};
-    border-radius: 6px;
-    max-width: calc(100vw - 48px);
-    max-height: calc(100vh - 48px);
-  }
-  .wrap svg { max-width: 100%; max-height: calc(100vh - 96px); display: block; }
-</style>
-</head>
-<body>
-  <div class="wrap">{{svgMarkup}}</div>
-</body>
-</html>
-""";
+        // Render SVG inside <img> via a base64 data URI so WebView2 loads it in non-scripting image
+        // mode and never executes embedded <script> or event handlers (onload/onerror).
+        var base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(svgMarkup ?? string.Empty));
+        return BuildImageViewerHtml($"data:image/svg+xml;base64,{base64}", title, mode);
     }
 
     private static string BuildErrorHtml(string heading, string detail, AppThemeMode mode)
