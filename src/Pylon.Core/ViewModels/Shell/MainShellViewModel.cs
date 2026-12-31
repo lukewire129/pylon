@@ -4694,16 +4694,85 @@ public sealed partial class MainShellViewModel : ObservableObject, Pylon.Core.Pl
             else if (tab is WebBrowserTabViewModel { IsLocalFile: true, FilePath: not null } webTab)
             {
                 var stamp = DiskFileStamp.Capture(webTab.FilePath);
-                if (!stamp.Exists || stamp == webTab.LastKnownDiskStamp)
+                if (!stamp.Exists)
                 {
                     continue;
                 }
 
-                // WebView 기반 뷰어(PDF/이미지/HTML 등)는 에이전트가 파일을 자주 갱신할 때
-                // 자동 리로드하면 화면이 깜빡이고 보던 페이지/스크롤이 초기화되므로 알림 배너만 띄운다.
-                _dispatcher.Invoke(() => webTab.MarkExternallyModified(stamp));
+                var assetFingerprint = webTab.ContentKind == WebBrowserContentKind.Html
+                    ? WebBrowserTabViewModel.CaptureAssetFingerprint(webTab.FilePath, webTab.ContentKind)
+                    : 0L;
+                var fileChanged = stamp != webTab.LastKnownDiskStamp;
+                var assetsChanged = webTab.ContentKind == WebBrowserContentKind.Html &&
+                                    assetFingerprint != webTab.LastKnownAssetFingerprint;
+                if (!fileChanged && !assetsChanged)
+                {
+                    continue;
+                }
+
+                if (webTab.IsAutoReloadEnabled && !webTab.IsDirty)
+                {
+                    await ReloadWebTabAutomaticallyAsync(webTab, stamp, assetFingerprint);
+                }
+                else
+                {
+                    // PDF, 자동 새로고침 일시정지, 또는 미저장 로컬 편집 중에는 수동 배너만 띄운다.
+                    _dispatcher.Invoke(() => webTab.MarkExternallyModified(stamp, assetFingerprint));
+                }
             }
         }
+    }
+
+    private async Task ReloadWebTabAutomaticallyAsync(
+        WebBrowserTabViewModel webTab,
+        DiskFileStamp stamp,
+        long assetFingerprint)
+    {
+        if (webTab.SupportsCodeEditing && !webTab.IsVirtual && !string.IsNullOrWhiteSpace(webTab.FilePath))
+        {
+            try
+            {
+                var node = new FileTreeNode
+                {
+                    Name = Path.GetFileName(webTab.FilePath),
+                    FullPath = webTab.FilePath,
+                    RelativePath = Path.GetFileName(webTab.FilePath),
+                    IsDirectory = false,
+                    IsVirtual = false,
+                    Extension = webTab.FileExtension
+                };
+                var readResult = await Task.Run(() => _fileSystem.ReadFileAsync(node));
+                if (_isShuttingDown)
+                {
+                    return;
+                }
+
+                _dispatcher.Invoke(() =>
+                {
+                    if (webTab.IsDirty)
+                    {
+                        webTab.MarkExternallyModified(stamp, assetFingerprint);
+                    }
+                    else
+                    {
+                        webTab.ApplyAutoReloadedDiskContent(
+                            readResult.Content,
+                            readResult.IsReadOnly,
+                            readResult.ReadOnlyReason,
+                            stamp,
+                            assetFingerprint);
+                    }
+                });
+                return;
+            }
+            catch
+            {
+                // Ignore transient file read errors while an external process is mid-write.
+                return;
+            }
+        }
+
+        _dispatcher.Invoke(() => webTab.ApplyAutoReloadedNonText(stamp, assetFingerprint));
     }
 
     private async Task ReloadFileTabFromDiskAsync(

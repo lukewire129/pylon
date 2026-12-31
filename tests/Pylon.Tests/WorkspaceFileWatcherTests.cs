@@ -322,7 +322,8 @@ public sealed class WorkspaceFileWatcherTests
 
                 await WaitUntilAsync(() =>
                     codeTab.Content == "class V2 { int X; }" &&
-                    mdTab.MarkdownContent == "# Title V2\n\nUpdated body");
+                    mdTab.MarkdownContent == "# Title V2\n\nUpdated body" &&
+                    mdTab.RenderedBodyHtml.Contains("Title V2", StringComparison.Ordinal));
 
                 Assert.False(codeTab.IsDirty);
                 Assert.False(mdTab.IsDirty);
@@ -351,109 +352,148 @@ public sealed class WorkspaceFileWatcherTests
         try
         {
             InitGitRepo(tempRepo);
-            var pdfFile = Path.Combine(tempRepo, "guide.pdf");
-            var htmlFile = Path.Combine(tempRepo, "preview.html");
-            var otherFile = Path.Combine(tempRepo, "other.txt");
-            File.WriteAllText(pdfFile, "%PDF-1.4 v1", Encoding.UTF8);
-            File.WriteAllText(htmlFile, "<h1>v1</h1>", Encoding.UTF8);
-            File.WriteAllText(otherFile, "hello", Encoding.UTF8);
-            RunGit(tempRepo, "add .");
-            RunGit(tempRepo, "commit -m \"initial\"");
+                var pdfFile = Path.Combine(tempRepo, "guide.pdf");
+                var htmlFile = Path.Combine(tempRepo, "preview.html");
+                var cssFile = Path.Combine(tempRepo, "styles.css");
+                var otherFile = Path.Combine(tempRepo, "other.txt");
+                File.WriteAllText(pdfFile, "%PDF-1.4 v1", Encoding.UTF8);
+                File.WriteAllText(htmlFile, "<h1>v1</h1>", Encoding.UTF8);
+                File.WriteAllText(cssFile, "body { color: black; }", Encoding.UTF8);
+                File.WriteAllText(otherFile, "hello", Encoding.UTF8);
+                RunGit(tempRepo, "add .");
+                RunGit(tempRepo, "commit -m \"initial\"");
 
-            var gitService = new GitService();
-            var fileSystem = new FileSystemService();
-            var diffService = new DiffService();
-            var markdownService = new MarkdownRenderService();
-            var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create());
-            var proj = state.GetAllProjects().First();
-            var wt = state.AddWorktree(new WorktreeCreateRequest(proj.Id, "wt-webview", "main", Path: tempRepo));
+                var gitService = new GitService();
+                var fileSystem = new FileSystemService();
+                var diffService = new DiffService();
+                var markdownService = new MarkdownRenderService();
+                var state = new WorkspaceStateService(gitService, SampleWorkspaceSeed.Create());
+                var proj = state.GetAllProjects().First();
+                var wt = state.AddWorktree(new WorktreeCreateRequest(proj.Id, "wt-webview", "main", Path: tempRepo));
 
-            var fakeWatcher = new FakeWorkspaceFileWatcherService();
-            var dispatcher = new ImmediateUiDispatcher();
-            var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService());
-            var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, markdownService, new FakeLocalApiInfo());
-            var inspector = new RightInspectorViewModel(state, gitService, fileSystem, diffService);
-            var shell = new MainShellViewModel(
-                state,
-                new FakeLocalApiInfo(),
-                dispatcher,
-                sidebar,
-                workspace,
-                inspector,
-                fileSystem: fileSystem,
-                gitService: gitService,
-                workspaceFileWatcher: fakeWatcher,
-                diffService: diffService);
+                var fakeWatcher = new FakeWorkspaceFileWatcherService();
+                var dispatcher = new ImmediateUiDispatcher();
+                var sidebar = new LeftSidebarViewModel(state, new FakeFolderPickerService());
+                var workspace = new WorkspaceTabsViewModel(new FakePowerShellSessionFactory(), dispatcher, markdownService, new FakeLocalApiInfo());
+                var inspector = new RightInspectorViewModel(state, gitService, fileSystem, diffService);
+                var shell = new MainShellViewModel(
+                    state,
+                    new FakeLocalApiInfo(),
+                    dispatcher,
+                    sidebar,
+                    workspace,
+                    inspector,
+                    fileSystem: fileSystem,
+                    gitService: gitService,
+                    workspaceFileWatcher: fakeWatcher,
+                    diffService: diffService);
 
-            try
-            {
-                await inspector.LoadWorktreeAsync(wt, forceRefresh: true);
+                try
+                {
+                    await inspector.LoadWorktreeAsync(wt, forceRefresh: true);
 
-                var pdfNode = Assert.Single(inspector.FileTree, n => n.Name == "guide.pdf");
-                var htmlNode = Assert.Single(inspector.FileTree, n => n.Name == "preview.html");
+                    var pdfNode = Assert.Single(inspector.FileTree, n => n.Name == "guide.pdf");
+                    var htmlNode = Assert.Single(inspector.FileTree, n => n.Name == "preview.html");
 
-                await inspector.OpenFileNodeAsync(pdfNode);
-                var htmlRead = await fileSystem.ReadFileAsync(htmlNode);
-                workspace.OpenOrFocusDocument(htmlNode, htmlRead.Content, proj.Id, proj.Name, htmlRead.IsReadOnly, htmlRead.ReadOnlyReason, openInSplit: true);
+                    await inspector.OpenFileNodeAsync(pdfNode);
+                    var htmlRead = await fileSystem.ReadFileAsync(htmlNode);
+                    workspace.OpenOrFocusDocument(htmlNode, htmlRead.Content, proj.Id, proj.Name, htmlRead.IsReadOnly, htmlRead.ReadOnlyReason, openInSplit: true);
 
-                var openTabs = workspace.GetOpenFileTabs(tempRepo).OfType<WebBrowserTabViewModel>().ToList();
-                var pdfTab = Assert.Single(openTabs, t => t.FilePath == pdfFile);
-                var htmlTab = Assert.Single(openTabs, t => t.FilePath == htmlFile);
+                    var openTabs = workspace.GetOpenFileTabs(tempRepo).OfType<WebBrowserTabViewModel>().ToList();
+                    var pdfTab = Assert.Single(openTabs, t => t.FilePath == pdfFile);
+                    var htmlTab = Assert.Single(openTabs, t => t.FilePath == htmlFile);
 
-                var pdfReloadCount = 0;
-                var htmlReloadCount = 0;
-                pdfTab.ReloadRequested += (_, _) => pdfReloadCount++;
-                htmlTab.ReloadRequested += (_, _) => htmlReloadCount++;
+                    Assert.False(pdfTab.SupportsAutoReload);
+                    Assert.False(pdfTab.IsAutoReloadEnabled);
+                    Assert.True(htmlTab.SupportsAutoReload);
+                    Assert.True(htmlTab.IsAutoReloadEnabled);
 
-                // 1) Unrelated file in the same folder changes -> neither PDF nor HTML should reload or show a banner.
-                File.WriteAllText(otherFile, "hello updated by agent", Encoding.UTF8);
-                fakeWatcher.EmitChanged(tempRepo);
+                    var pdfReloadCount = 0;
+                    var htmlReloadCount = 0;
+                    var htmlSourcePreviewCount = 0;
+                    pdfTab.ReloadRequested += (_, _) => pdfReloadCount++;
+                    htmlTab.ReloadRequested += (_, _) => htmlReloadCount++;
+                    htmlTab.SourcePreviewUpdated += (_, _) => htmlSourcePreviewCount++;
 
-                await WaitUntilAsync(() => inspector.ChangedFiles.Any(c => c.RelativePath == "other.txt"));
-                Assert.False(pdfTab.HasExternalUpdate);
-                Assert.False(htmlTab.HasExternalUpdate);
-                Assert.Equal(0, pdfReloadCount);
-                Assert.Equal(0, htmlReloadCount);
+                    // 1) Unrelated file in the same folder changes -> neither PDF nor HTML should reload or show a banner.
+                    File.WriteAllText(otherFile, "hello updated by agent", Encoding.UTF8);
+                    fakeWatcher.EmitChanged(tempRepo);
 
-                // 2) Actual PDF and HTML files change on disk -> show banner, do NOT auto-reload WebView.
-                File.WriteAllText(pdfFile, "%PDF-1.4 v2-longer-content", Encoding.UTF8);
-                File.WriteAllText(htmlFile, "<h1>v2 updated</h1>", Encoding.UTF8);
-                fakeWatcher.EmitChanged(tempRepo);
+                    await WaitUntilAsync(() => inspector.ChangedFiles.Any(c => c.RelativePath == "other.txt"));
+                    Assert.False(pdfTab.HasExternalUpdate);
+                    Assert.False(htmlTab.HasExternalUpdate);
+                    Assert.Equal(0, pdfReloadCount);
+                    Assert.Equal(0, htmlReloadCount);
 
-                await WaitUntilAsync(() => pdfTab.HasExternalUpdate && htmlTab.HasExternalUpdate);
-                Assert.Equal(0, pdfReloadCount);
-                Assert.Equal(0, htmlReloadCount);
-                Assert.Equal("<h1>v1</h1>", htmlTab.SourceContent);
+                    // 2) HTML auto-reloads cleanly by default (no banner, no duplicate SourcePreviewUpdated),
+                    //    while PDF shows the manual banner without auto-reloading.
+                    File.WriteAllText(pdfFile, "%PDF-1.4 v2-longer-content", Encoding.UTF8);
+                    File.WriteAllText(htmlFile, "<h1>v2 updated</h1>", Encoding.UTF8);
+                    fakeWatcher.EmitChanged(tempRepo);
 
-                // 3) Dismissing PDF banner hides it until the PDF changes again.
-                pdfTab.DismissExternalUpdateCommand.Execute(null);
-                Assert.False(pdfTab.HasExternalUpdate);
+                    await WaitUntilAsync(() => pdfTab.HasExternalUpdate && htmlReloadCount == 1);
+                    Assert.Equal(0, pdfReloadCount);
+                    Assert.False(htmlTab.HasExternalUpdate);
+                    Assert.Equal("<h1>v2 updated</h1>", htmlTab.SourceContent);
+                    Assert.Contains("자동 갱신", htmlTab.SaveStatusMessage, StringComparison.Ordinal);
+                    Assert.Equal(0, htmlSourcePreviewCount);
 
-                File.WriteAllText(otherFile, "another unrelated change", Encoding.UTF8);
-                fakeWatcher.EmitChanged(tempRepo);
-                await Task.Delay(120);
-                Assert.False(pdfTab.HasExternalUpdate);
-                Assert.Equal(0, pdfReloadCount);
+                    // 3) Sibling CSS asset changes also auto-reload the HTML viewer.
+                    File.WriteAllText(cssFile, "body { color: rebeccapurple; font-size: 16px; }", Encoding.UTF8);
+                    fakeWatcher.EmitChanged(tempRepo);
 
-                // 4) Clicking "새로고침" reloads latest content and clears the banner.
-                await htmlTab.ApplyExternalReloadCommand.ExecuteAsync(null);
-                Assert.False(htmlTab.HasExternalUpdate);
-                Assert.Equal("<h1>v2 updated</h1>", htmlTab.SourceContent);
-                Assert.Equal(1, htmlReloadCount);
+                    await WaitUntilAsync(() => htmlReloadCount == 2);
+                    Assert.False(htmlTab.HasExternalUpdate);
 
-                // 5) Another edit to PDF shows banner again, and applying reload triggers ReloadRequested once.
-                File.WriteAllText(pdfFile, "%PDF-1.4 v3-even-longer-content", Encoding.UTF8);
-                fakeWatcher.EmitChanged(tempRepo);
-                await WaitUntilAsync(() => pdfTab.HasExternalUpdate);
+                    // 4) Pausing auto-reload on HTML switches it to manual banner mode; re-enabling applies pending reload.
+                    htmlTab.ToggleAutoReloadCommand.Execute(null);
+                    Assert.False(htmlTab.IsAutoReloadEnabled);
 
-                await pdfTab.ApplyExternalReloadCommand.ExecuteAsync(null);
-                Assert.False(pdfTab.HasExternalUpdate);
-                Assert.Equal(1, pdfReloadCount);
-            }
-            finally
-            {
-                shell.Shutdown();
-            }
+                    File.WriteAllText(htmlFile, "<h1>v3 paused</h1>", Encoding.UTF8);
+                    fakeWatcher.EmitChanged(tempRepo);
+
+                    await WaitUntilAsync(() => htmlTab.HasExternalUpdate);
+                    Assert.Equal(2, htmlReloadCount);
+                    Assert.Equal("<h1>v2 updated</h1>", htmlTab.SourceContent);
+
+                    htmlTab.ToggleAutoReloadCommand.Execute(null);
+                    Assert.True(htmlTab.IsAutoReloadEnabled);
+                    await WaitUntilAsync(() => htmlReloadCount == 3 && !htmlTab.HasExternalUpdate);
+                    Assert.Equal("<h1>v3 paused</h1>", htmlTab.SourceContent);
+
+                    // 5) Unsaved local edits (IsDirty) are protected even while auto-reload is ON.
+                    htmlTab.SourceContent = "<h1>unsaved local edit</h1>";
+                    Assert.True(htmlTab.IsDirty);
+
+                    File.WriteAllText(htmlFile, "<h1>v4 external while dirty</h1>", Encoding.UTF8);
+                    fakeWatcher.EmitChanged(tempRepo);
+
+                    await WaitUntilAsync(() => htmlTab.HasExternalUpdate);
+                    Assert.Equal(3, htmlReloadCount);
+                    Assert.Equal("<h1>unsaved local edit</h1>", htmlTab.SourceContent);
+
+                    // 6) Dismissing PDF banner hides it until the PDF changes again, and manual reload works.
+                    pdfTab.DismissExternalUpdateCommand.Execute(null);
+                    Assert.False(pdfTab.HasExternalUpdate);
+
+                    File.WriteAllText(otherFile, "another unrelated change", Encoding.UTF8);
+                    fakeWatcher.EmitChanged(tempRepo);
+                    await Task.Delay(120);
+                    Assert.False(pdfTab.HasExternalUpdate);
+                    Assert.Equal(0, pdfReloadCount);
+
+                    File.WriteAllText(pdfFile, "%PDF-1.4 v3-even-longer-content", Encoding.UTF8);
+                    fakeWatcher.EmitChanged(tempRepo);
+                    await WaitUntilAsync(() => pdfTab.HasExternalUpdate);
+
+                    await pdfTab.ApplyExternalReloadCommand.ExecuteAsync(null);
+                    Assert.False(pdfTab.HasExternalUpdate);
+                    Assert.Equal(1, pdfReloadCount);
+                }
+                finally
+                {
+                    shell.Shutdown();
+                }
         }
         finally
         {

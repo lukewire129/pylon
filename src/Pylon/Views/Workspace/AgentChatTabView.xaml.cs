@@ -289,13 +289,19 @@ public partial class AgentChatTabView : UserControl
 
                 case "switchAgent":
                     var targetAgent = root.TryGetProperty("agent", out var ag) ? ag.GetString() : null;
-                    if (_boundVm is not null && Shell() is { } switchShell)
+                    if (_boundVm is { } switchVm)
                     {
-                        var switchRes = switchShell.SwitchChatAgent(_boundVm, targetAgent);
-                        if (!switchRes.Ok && !string.IsNullOrWhiteSpace(switchRes.Message))
+                        _ = Dispatcher.BeginInvoke(() =>
                         {
-                            Post(new { type = "notice", message = switchRes.Message });
-                        }
+                            if (!_isDisposed && Shell() is { } switchShell)
+                            {
+                                var switchRes = switchShell.SwitchChatAgent(switchVm, targetAgent);
+                                if (!switchRes.Ok && !string.IsNullOrWhiteSpace(switchRes.Message))
+                                {
+                                    Post(new { type = "notice", message = switchRes.Message });
+                                }
+                            }
+                        });
                     }
 
                     break;
@@ -305,23 +311,35 @@ public partial class AgentChatTabView : UserControl
                     break;
 
                 case "continueGuest":
-                    if (_boundVm is not null && Shell() is { } guestShell)
+                    if (_boundVm is { } guestVm)
                     {
                         var gKind = root.TryGetProperty("kind", out var gk) ? gk.GetString() : null;
                         var gPath = root.TryGetProperty("targetPath", out var gp) && gp.ValueKind == JsonValueKind.String ? gp.GetString() : null;
                         var gAgent = root.TryGetProperty("agent", out var ga) ? ga.GetString() : null;
-                        var contRes = guestShell.ContinueGuestConversation(_boundVm, gKind, gPath, gAgent);
-                        if (!contRes.Ok && !string.IsNullOrWhiteSpace(contRes.Message))
+                        _ = Dispatcher.BeginInvoke(() =>
                         {
-                            Post(new { type = "notice", message = contRes.Message });
-                        }
+                            if (!_isDisposed && Shell() is { } guestShell)
+                            {
+                                var contRes = guestShell.ContinueGuestConversation(guestVm, gKind, gPath, gAgent);
+                                if (!contRes.Ok && !string.IsNullOrWhiteSpace(contRes.Message))
+                                {
+                                    Post(new { type = "notice", message = contRes.Message });
+                                }
+                            }
+                        });
                     }
 
                     break;
 
                 case "focusChat":
                     var focusKey = root.TryGetProperty("tabKey", out var fk) ? fk.GetString() : null;
-                    Shell()?.FocusChatByTabKey(focusKey);
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!_isDisposed)
+                        {
+                            Shell()?.FocusChatByTabKey(focusKey);
+                        }
+                    });
                     break;
 
                 case "permission":
@@ -378,24 +396,40 @@ public partial class AgentChatTabView : UserControl
                     break;
 
                 case "prefixStart":
-                    (Window.GetWindow(this) as Pylon.Windows.MainWindow)?.BeginPrefixMode();
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!_isDisposed)
+                        {
+                            (Window.GetWindow(this) as Pylon.Windows.MainWindow)?.BeginPrefixMode();
+                        }
+                    });
                     break;
 
                 case "prefixKey":
-                    if (Window.GetWindow(this) is Pylon.Windows.MainWindow shortcutWindow)
+                {
+                    var keyCode = root.TryGetProperty("code", out var kc) ? kc.GetString() : null;
+                    var withShift = root.TryGetProperty("shift", out var ks) && ks.ValueKind == JsonValueKind.True;
+                    var withCtrl = root.TryGetProperty("ctrl", out var kct) && kct.ValueKind == JsonValueKind.True;
+                    _ = Dispatcher.BeginInvoke(() =>
                     {
-                        var keyCode = root.TryGetProperty("code", out var kc) ? kc.GetString() : null;
-                        var withShift = root.TryGetProperty("shift", out var ks) && ks.ValueKind == JsonValueKind.True;
-                        var withCtrl = root.TryGetProperty("ctrl", out var kct) && kct.ValueKind == JsonValueKind.True;
-                        var more = shortcutWindow.HandleForwardedShortcutKey(keyCode ?? string.Empty, withShift, withCtrl);
-                        Post(new { type = "keyCapture", active = more });
-                    }
-                    else
-                    {
-                        Post(new { type = "keyCapture", active = false });
-                    }
+                        if (_isDisposed)
+                        {
+                            return;
+                        }
+
+                        if (Window.GetWindow(this) is Pylon.Windows.MainWindow shortcutWindow)
+                        {
+                            var more = shortcutWindow.HandleForwardedShortcutKey(keyCode ?? string.Empty, withShift, withCtrl);
+                            Post(new { type = "keyCapture", active = more });
+                        }
+                        else
+                        {
+                            Post(new { type = "keyCapture", active = false });
+                        }
+                    });
 
                     break;
+                }
 
                 case "listSessions":
                     PostSessionList();
@@ -406,15 +440,33 @@ public partial class AgentChatTabView : UserControl
                     break;
 
                 case "sendToChat":
+                {
                     var sendTarget = root.TryGetProperty("target", out var st) ? st.GetString() : null;
                     var sendText = root.TryGetProperty("text", out var sx) ? sx.GetString() : null;
-                    PostChatTransfer(_boundVm is null ? null : Shell()?.SendChatMessage(_boundVm, sendTarget, sendText));
+                    var sourceVm = _boundVm;
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!_isDisposed)
+                        {
+                            PostChatTransfer(sourceVm is null ? null : Shell()?.SendChatMessage(sourceVm, sendTarget, sendText));
+                        }
+                    });
                     break;
+                }
 
                 case "handoffToChat":
+                {
                     var handoffTarget = root.TryGetProperty("target", out var ht) ? ht.GetString() : null;
-                    PostChatTransfer(_boundVm is null ? null : Shell()?.HandoffChat(_boundVm, handoffTarget));
+                    var sourceVm = _boundVm;
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!_isDisposed)
+                        {
+                            PostChatTransfer(sourceVm is null ? null : Shell()?.HandoffChat(sourceVm, handoffTarget));
+                        }
+                    });
                     break;
+                }
 
                 case "clearCleanupReply":
                     _boundVm?.ClearPendingCleanupReply();
@@ -430,28 +482,41 @@ public partial class AgentChatTabView : UserControl
                     break;
 
                 case "openLink":
+                {
                     var target = root.TryGetProperty("target", out var tg) ? tg.GetString() : null;
                     var isCtrlClick = root.TryGetProperty("ctrl", out var ctrlProp) &&
                         ctrlProp.ValueKind == JsonValueKind.True;
+                    var workingDir = _boundVm?.WorkingDirectory;
                     if (!IsExecutableTarget(target))
                     {
-                        if (Adapters.LinkLauncher.ResolveExistingFile(target, _boundVm?.WorkingDirectory) is { } filePath &&
-                            Shell() is { } fileShell)
+                        // Defer cross-WebView / WPF layout operations out of the WebView2 WebMessageReceived COM callback
+                        // to prevent STA re-entrancy deadlocks when opening or focusing another WebView2 pane.
+                        _ = Dispatcher.BeginInvoke(() =>
                         {
-                            fileShell.OpenFileInPylon(filePath);
-                        }
-                        else if (WebBrowserTabViewModel.TryParseHttpUrl(target, out var httpUrl) &&
-                                 Shell() is { } webShell)
-                        {
-                            webShell.OpenClickedWebLink(httpUrl, invertPreference: isCtrlClick);
-                        }
-                        else
-                        {
-                            Adapters.LinkLauncher.Open(target, _boundVm?.WorkingDirectory);
-                        }
+                            if (_isDisposed)
+                            {
+                                return;
+                            }
+
+                            if (Adapters.LinkLauncher.ResolveExistingFile(target, workingDir) is { } filePath &&
+                                Shell() is { } fileShell)
+                            {
+                                fileShell.OpenFileInPylon(filePath);
+                            }
+                            else if (WebBrowserTabViewModel.TryParseHttpUrl(target, out var httpUrl) &&
+                                     Shell() is { } webShell)
+                            {
+                                webShell.OpenClickedWebLink(httpUrl, invertPreference: isCtrlClick);
+                            }
+                            else
+                            {
+                                Adapters.LinkLauncher.Open(target, workingDir);
+                            }
+                        });
                     }
 
                     break;
+                }
             }
         }
         catch (JsonException)

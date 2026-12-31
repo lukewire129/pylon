@@ -77,10 +77,19 @@ public sealed class WebView2EnvironmentProvider
                     "WebView2Browser");
                 Directory.CreateDirectory(userDataFolder);
 
+                var options = new CoreWebView2EnvironmentOptions
+                {
+                    AdditionalBrowserArguments = string.Join(" ",
+                        "--disable-background-timer-throttling",
+                        "--disable-backgrounding-occluded-windows",
+                        "--disable-renderer-backgrounding",
+                        "--disable-features=msEdgeEfficiencyMode,CalculateNativeWinOcclusion")
+                };
+
                 _browserEnvironment = await CoreWebView2Environment.CreateAsync(
                     browserExecutableFolder: null,
                     userDataFolder: userDataFolder,
-                    options: null);
+                    options: options);
             }
 
             return _browserEnvironment;

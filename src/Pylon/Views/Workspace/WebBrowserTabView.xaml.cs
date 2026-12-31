@@ -1,7 +1,9 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -33,8 +35,27 @@ public partial class WebBrowserTabView : UserControl
     private bool _hasPendingPreviewUpdate;
     private bool _hasPendingThemeUpdate;
     private string? _pendingNavigateTarget;
+    private int _htmlNavigateGeneration;
+    private (string FilePath, double X, double Y)? _pendingScrollRestore;
 
     private bool ShouldShowWebView => !_isDisposed && IsLoaded && IsVisible && (_boundVm?.ShowPreview ?? true);
+
+    private void RunOnUi(Action action)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(action);
+        }
+    }
 
     public WebBrowserTabView()
     {
@@ -377,8 +398,13 @@ public partial class WebBrowserTabView : UserControl
     {
         if (e.PropertyName == nameof(WebBrowserTabViewModel.ViewMode))
         {
-            Dispatcher.Invoke(() =>
+            RunOnUi(() =>
             {
+                if (_isDisposed)
+                {
+                    return;
+                }
+
                 ApplyViewModeLayout();
                 if (_boundVm?.ShowPreview == true)
                 {
@@ -397,13 +423,19 @@ public partial class WebBrowserTabView : UserControl
 
         if (e.PropertyName == nameof(WebBrowserTabViewModel.SourceContent))
         {
-            Dispatcher.Invoke(() => SyncEditorFromViewModel(preserveViewport: _hasInitialEditorSync));
+            RunOnUi(() =>
+            {
+                if (!_isDisposed)
+                {
+                    SyncEditorFromViewModel(preserveViewport: _hasInitialEditorSync);
+                }
+            });
         }
     }
 
     private void OnNavigateRequested(object? sender, string target)
     {
-        Dispatcher.Invoke(() =>
+        RunOnUi(() =>
         {
             if (_isDisposed)
             {
@@ -434,7 +466,7 @@ public partial class WebBrowserTabView : UserControl
 
     private void OnGoBackRequested(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(() =>
+        RunOnUi(() =>
         {
             if (!_isDisposed && BrowserWebView.CoreWebView2 is { CanGoBack: true } core)
             {
@@ -445,7 +477,7 @@ public partial class WebBrowserTabView : UserControl
 
     private void OnGoForwardRequested(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(() =>
+        RunOnUi(() =>
         {
             if (!_isDisposed && BrowserWebView.CoreWebView2 is { CanGoForward: true } core)
             {
@@ -456,16 +488,17 @@ public partial class WebBrowserTabView : UserControl
 
     private void OnReloadRequested(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(() =>
+        RunOnUi(() =>
         {
             if (_isDisposed || BrowserWebView.CoreWebView2 is null || _boundVm is null)
             {
                 return;
             }
 
+            _previewDebounceTimer.Stop();
             if (_boundVm.IsLocalFile)
             {
-                RefreshLocalPreview(forceReload: true);
+                RefreshLocalPreview(forceReload: true, preserveScroll: true);
             }
             else if (!_isShowingStartPage)
             {
@@ -476,7 +509,7 @@ public partial class WebBrowserTabView : UserControl
 
     private void OnOpenDevToolsRequested(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(() =>
+        RunOnUi(() =>
         {
             if (!_isDisposed && BrowserWebView.CoreWebView2 is { } core)
             {
@@ -487,29 +520,38 @@ public partial class WebBrowserTabView : UserControl
 
     private void OnOpenExternalRequested(object? sender, string target)
     {
-        Dispatcher.Invoke(() => LinkLauncher.Open(target, null));
+        RunOnUi(() =>
+        {
+            if (!_isDisposed)
+            {
+                LinkLauncher.Open(target, null);
+            }
+        });
     }
 
     private void OnSourcePreviewUpdated(object? sender, EventArgs e)
     {
-        if (_isDisposed)
+        RunOnUi(() =>
         {
-            return;
-        }
+            if (_isDisposed)
+            {
+                return;
+            }
 
-        if (!ShouldShowWebView)
-        {
-            _hasPendingPreviewUpdate = true;
-            return;
-        }
+            if (!ShouldShowWebView)
+            {
+                _hasPendingPreviewUpdate = true;
+                return;
+            }
 
-        if (_boundVm?.ShowPreview != true)
-        {
-            return;
-        }
+            if (_boundVm?.ShowPreview != true)
+            {
+                return;
+            }
 
-        _previewDebounceTimer.Stop();
-        _previewDebounceTimer.Start();
+            _previewDebounceTimer.Stop();
+            _previewDebounceTimer.Start();
+        });
     }
 
     private void OnPreviewDebounceTick(object? sender, EventArgs e)
@@ -520,7 +562,7 @@ public partial class WebBrowserTabView : UserControl
             return;
         }
 
-        RefreshLocalPreview(forceReload: true);
+        RefreshLocalPreview(forceReload: true, preserveScroll: true);
     }
 
     private void OnSourceEditorTextChanged(object? sender, EventArgs e)
@@ -580,12 +622,7 @@ public partial class WebBrowserTabView : UserControl
 
     private void OnThemeChanged(object? sender, AppThemeMode mode)
     {
-        if (_isDisposed)
-        {
-            return;
-        }
-
-        Dispatcher.Invoke(() =>
+        RunOnUi(() =>
         {
             if (_isDisposed)
             {
@@ -653,10 +690,49 @@ public partial class WebBrowserTabView : UserControl
             e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled &&
             BrowserWebView.CoreWebView2 is not null)
         {
+            _pendingScrollRestore = null;
             var detail = string.IsNullOrWhiteSpace(_lastNavigatedTarget)
                 ? $"오류 코드: {e.WebErrorStatus}"
                 : $"{_lastNavigatedTarget} ({e.WebErrorStatus})";
-            BrowserWebView.NavigateToString(BuildErrorHtml("페이지를 불러오지 못했습니다.", detail, CurrentTheme()));
+            var errorHtml = BuildErrorHtml("페이지를 불러오지 못했습니다.", detail, CurrentTheme());
+            // Defer navigation out of the NavigationCompleted COM callback to avoid WebView2 re-entrancy deadlocks.
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (!_isDisposed && BrowserWebView.CoreWebView2 is not null)
+                {
+                    BrowserWebView.NavigateToString(errorHtml);
+                }
+            });
+            return;
+        }
+
+        if (e.IsSuccess && _pendingScrollRestore is { } restore)
+        {
+            _pendingScrollRestore = null;
+            if (!string.IsNullOrWhiteSpace(_lastNavigatedTarget) &&
+                WorkspacePath.IsSame(restore.FilePath, _lastNavigatedTarget) &&
+                (restore.X > 0 || restore.Y > 0))
+            {
+                var xStr = restore.X.ToString("0.##", CultureInfo.InvariantCulture);
+                var yStr = restore.Y.ToString("0.##", CultureInfo.InvariantCulture);
+                var script = $"window.scrollTo({xStr},{yStr});requestAnimationFrame(function(){{window.scrollTo({xStr},{yStr});}});";
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, async () =>
+                {
+                    if (_isDisposed || BrowserWebView.CoreWebView2 is not { } core)
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        await core.ExecuteScriptAsync(script);
+                    }
+                    catch
+                    {
+                        // Ignore navigation/disposal races when restoring scroll.
+                    }
+                });
+            }
         }
     }
 
@@ -700,7 +776,13 @@ public partial class WebBrowserTabView : UserControl
 
         if (WebBrowserTabViewModel.TryParseHttpUrl(e.Uri, out var httpUrl))
         {
-            BrowserWebView.CoreWebView2.Navigate(httpUrl);
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (!_isDisposed && BrowserWebView.CoreWebView2 is { } core)
+                {
+                    core.Navigate(httpUrl);
+                }
+            });
         }
     }
 
@@ -777,7 +859,7 @@ public partial class WebBrowserTabView : UserControl
         }
     }
 
-    private void RefreshLocalPreview(bool forceReload)
+    private void RefreshLocalPreview(bool forceReload, bool preserveScroll = false)
     {
         if (_isDisposed || _boundVm is null || !_boundVm.IsLocalFile || string.IsNullOrWhiteSpace(_boundVm.FilePath) || BrowserWebView.CoreWebView2 is null)
         {
@@ -788,9 +870,15 @@ public partial class WebBrowserTabView : UserControl
         if (!File.Exists(filePath))
         {
             _isShowingStartPage = false;
+            _pendingScrollRestore = null;
             BrowserWebView.NavigateToString(BuildErrorHtml("파일을 찾을 수 없습니다.", filePath, CurrentTheme()));
             return;
         }
+
+        var isSameFileReload = preserveScroll &&
+                               !_isShowingStartPage &&
+                               !string.IsNullOrWhiteSpace(_lastNavigatedTarget) &&
+                               WorkspacePath.IsSame(_lastNavigatedTarget, filePath);
 
         var virtualUrl = EnsureVirtualHostUrl(filePath, _boundVm.MappingRootPath);
         _isShowingStartPage = false;
@@ -804,10 +892,20 @@ public partial class WebBrowserTabView : UserControl
                 // OnWebResourceRequested serves the in-memory SourceContent when dirty and
                 // normalizes encoding + explicit UTF-8 Content-Type headers when clean.
                 var targetUrl = (forceReload || _boundVm.IsDirty) ? AppendCacheBuster(virtualUrl) : virtualUrl;
-                BrowserWebView.CoreWebView2.Navigate(targetUrl);
+                if (isSameFileReload)
+                {
+                    _ = NavigateHtmlPreservingScrollAsync(filePath, targetUrl);
+                }
+                else
+                {
+                    _htmlNavigateGeneration++;
+                    _pendingScrollRestore = null;
+                    BrowserWebView.CoreWebView2.Navigate(targetUrl);
+                }
                 break;
 
             case WebBrowserContentKind.Svg:
+                _pendingScrollRestore = null;
                 if (_boundVm.IsDirty)
                 {
                     BrowserWebView.NavigateToString(BuildInlineSvgViewerHtml(_boundVm.SourceContent, _boundVm.Title, CurrentTheme()));
@@ -819,13 +917,84 @@ public partial class WebBrowserTabView : UserControl
                 break;
 
             case WebBrowserContentKind.Image:
+                _pendingScrollRestore = null;
                 BrowserWebView.NavigateToString(BuildImageViewerHtml(AppendCacheBuster(virtualUrl), _boundVm.Title, CurrentTheme()));
                 break;
 
             case WebBrowserContentKind.Pdf:
             default:
+                _pendingScrollRestore = null;
                 BrowserWebView.CoreWebView2.Navigate(forceReload ? AppendCacheBuster(virtualUrl) : virtualUrl);
                 break;
+        }
+    }
+
+    private async Task NavigateHtmlPreservingScrollAsync(string filePath, string targetUrl)
+    {
+        var generation = ++_htmlNavigateGeneration;
+        double scrollX = 0;
+        double scrollY = 0;
+
+        if (!_isDisposed && BrowserWebView.CoreWebView2 is { } core)
+        {
+            try
+            {
+                var scriptTask = core.ExecuteScriptAsync(
+                    "JSON.stringify({x:window.scrollX||document.documentElement.scrollLeft||0,y:window.scrollY||document.documentElement.scrollTop||0})");
+                var completed = await Task.WhenAny(scriptTask, Task.Delay(150));
+                if (completed == scriptTask && !_isDisposed && generation == _htmlNavigateGeneration)
+                {
+                    var rawResult = await scriptTask;
+                    TryParseScrollCoordinates(rawResult, out scrollX, out scrollY);
+                }
+            }
+            catch
+            {
+                // Ignore transient script errors if the page is mid-navigation.
+            }
+        }
+
+        if (_isDisposed || generation != _htmlNavigateGeneration || BrowserWebView.CoreWebView2 is not { } activeCore)
+        {
+            return;
+        }
+
+        _pendingScrollRestore = (scrollX > 0 || scrollY > 0) ? (filePath, scrollX, scrollY) : null;
+        activeCore.Navigate(targetUrl);
+    }
+
+    private static void TryParseScrollCoordinates(string? executeScriptResult, out double x, out double y)
+    {
+        x = 0;
+        y = 0;
+        if (string.IsNullOrWhiteSpace(executeScriptResult))
+        {
+            return;
+        }
+
+        try
+        {
+            // ExecuteScriptAsync returns a JSON-encoded string literal for JSON.stringify(...)
+            var unwrapped = JsonSerializer.Deserialize<string>(executeScriptResult);
+            if (string.IsNullOrWhiteSpace(unwrapped))
+            {
+                return;
+            }
+
+            using var doc = JsonDocument.Parse(unwrapped);
+            if (doc.RootElement.TryGetProperty("x", out var xp) && xp.TryGetDouble(out var vx) && double.IsFinite(vx))
+            {
+                x = Math.Max(0, vx);
+            }
+
+            if (doc.RootElement.TryGetProperty("y", out var yp) && yp.TryGetDouble(out var vy) && double.IsFinite(vy))
+            {
+                y = Math.Max(0, vy);
+            }
+        }
+        catch
+        {
+            // Best-effort scroll parsing.
         }
     }
 
@@ -843,7 +1012,7 @@ public partial class WebBrowserTabView : UserControl
         return url;
     }
 
-    private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    private async void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
         if (_isDisposed || BrowserWebView.CoreWebView2 is not { } core)
         {
@@ -856,6 +1025,7 @@ public partial class WebBrowserTabView : UserControl
             return;
         }
 
+        var env = core.Environment;
         var resolvedPath = WebBrowserTabViewModel.ResolveVirtualHostFilePath(
             mapping.MappedRoot,
             mapping.PrimaryFileDir,
@@ -864,8 +1034,8 @@ public partial class WebBrowserTabView : UserControl
         if (resolvedPath is null)
         {
             var notFoundBytes = Encoding.UTF8.GetBytes("404 Not Found");
-            e.Response = core.Environment.CreateWebResourceResponse(
-                new MemoryStream(notFoundBytes),
+            e.Response = env.CreateWebResourceResponse(
+                new MemoryStream(notFoundBytes) { Position = 0 },
                 404,
                 "Not Found",
                 "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store");
@@ -879,48 +1049,67 @@ public partial class WebBrowserTabView : UserControl
             WorkspacePath.IsSame(dirtyVm.FilePath, resolvedPath))
         {
             var dirtyBytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(dirtyVm.SourceContent ?? string.Empty);
-            e.Response = core.Environment.CreateWebResourceResponse(
-                new MemoryStream(dirtyBytes),
+            e.Response = env.CreateWebResourceResponse(
+                new MemoryStream(dirtyBytes) { Position = 0 },
                 200,
                 "OK",
                 $"Content-Type: {contentType}\r\nContent-Length: {dirtyBytes.Length}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *");
             return;
         }
 
+        // Perform disk I/O off the WPF STA UI thread using a WebView2 deferral so large or frequent
+        // asset requests never block or deadlock the UI message pump alongside other WebView2 controls.
+        using var deferral = e.GetDeferral();
         try
         {
-            if (WebBrowserTabViewModel.IsTextMimeType(contentType))
+            var isText = WebBrowserTabViewModel.IsTextMimeType(contentType);
+            var isHtml = contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase);
+
+            var payload = await Task.Run<(byte[]? Bytes, long Length, string? LargeFilePath)>(() =>
             {
-                var rawBytes = ReadFileBytesShared(resolvedPath);
-                var isHtml = contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase);
-                var utf8Bytes = WebBrowserTabViewModel.NormalizeTextBytesToUtf8(rawBytes, isHtmlHint: isHtml);
-                e.Response = core.Environment.CreateWebResourceResponse(
-                    new MemoryStream(utf8Bytes),
-                    200,
-                    "OK",
-                    $"Content-Type: {contentType}\r\nContent-Length: {utf8Bytes.Length}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *");
+                if (isText)
+                {
+                    var rawBytes = ReadFileBytesShared(resolvedPath);
+                    var utf8Bytes = WebBrowserTabViewModel.NormalizeTextBytesToUtf8(rawBytes, isHtmlHint: isHtml);
+                    return (utf8Bytes, utf8Bytes.Length, null);
+                }
+
+                var fileInfo = new FileInfo(resolvedPath);
+                if (fileInfo.Length <= MaxInMemoryAssetBytes)
+                {
+                    var bytes = ReadFileBytesShared(resolvedPath);
+                    return (bytes, bytes.Length, null);
+                }
+
+                return (null, fileInfo.Length, resolvedPath);
+            });
+
+            if (_isDisposed)
+            {
                 return;
             }
 
-            var fileInfo = new FileInfo(resolvedPath);
-            Stream bodyStream = fileInfo.Length <= MaxInMemoryAssetBytes
-                ? new MemoryStream(ReadFileBytesShared(resolvedPath))
-                : new FileStream(resolvedPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            Stream bodyStream = payload.Bytes is not null
+                ? new MemoryStream(payload.Bytes) { Position = 0 }
+                : new FileStream(payload.LargeFilePath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
-            e.Response = core.Environment.CreateWebResourceResponse(
+            e.Response = env.CreateWebResourceResponse(
                 bodyStream,
                 200,
                 "OK",
-                $"Content-Type: {contentType}\r\nContent-Length: {fileInfo.Length}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *");
+                $"Content-Type: {contentType}\r\nContent-Length: {payload.Length}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            var errBytes = Encoding.UTF8.GetBytes($"파일을 읽을 수 없습니다: {ex.Message}");
-            e.Response = core.Environment.CreateWebResourceResponse(
-                new MemoryStream(errBytes),
-                500,
-                "Internal Server Error",
-                "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store");
+            if (!_isDisposed)
+            {
+                var errBytes = Encoding.UTF8.GetBytes($"파일을 읽을 수 없습니다: {ex.Message}");
+                e.Response = env.CreateWebResourceResponse(
+                    new MemoryStream(errBytes) { Position = 0 },
+                    500,
+                    "Internal Server Error",
+                    "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store");
+            }
         }
     }
 

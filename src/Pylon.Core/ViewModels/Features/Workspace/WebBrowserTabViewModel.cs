@@ -30,6 +30,18 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
     private readonly string _baseTitle;
     private bool _isForcedReadOnly;
     private string _readOnlyReason;
+    private bool _suppressSourcePreviewEvent;
+    private int _autoReloadPulseGeneration;
+
+    private static readonly HashSet<string> WatchedWebAssetExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".css", ".js", ".mjs", ".cjs", ".svg"
+    };
+
+    private static readonly HashSet<string> IgnoredAssetDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", "node_modules", "bin", "obj", ".vs", ".next", ".nuxt", "dist", "build", "out", "target", "__pycache__", ".venv"
+    };
 
     public WebBrowserContentKind ContentKind { get; }
     public string? FilePath { get; }
@@ -38,7 +50,9 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
     public bool IsLocalFile => !string.IsNullOrWhiteSpace(FilePath);
     public bool IsVirtual { get; }
     public DiskFileStamp LastKnownDiskStamp { get; private set; }
+    public long LastKnownAssetFingerprint { get; private set; }
     public bool SupportsCodeEditing => ContentKind is WebBrowserContentKind.Html or WebBrowserContentKind.Svg;
+    public bool SupportsAutoReload => IsLocalFile && !IsVirtual && ContentKind is WebBrowserContentKind.Html or WebBrowserContentKind.Svg or WebBrowserContentKind.Image;
     public bool ShowAddressBar => ContentKind == WebBrowserContentKind.Web;
     public bool IsReadOnly => IsVirtual || _isForcedReadOnly || _fileSystem is null || !SupportsCodeEditing;
     public string ReadOnlyReason => _readOnlyReason;
@@ -85,6 +99,17 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
 
     [ObservableProperty]
     private bool _hasExternalUpdate;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AutoReloadButtonToolTip))]
+    private bool _isAutoReloadEnabled;
+
+    [ObservableProperty]
+    private bool _isRecentlyAutoReloaded;
+
+    public string AutoReloadButtonToolTip => IsAutoReloadEnabled
+        ? "자동 새로고침 켜짐 · HTML/CSS/JS 변경 시 스크롤을 유지하며 자동 반영 (클릭하여 일시정지)"
+        : "자동 새로고침 일시정지 · 파일 변경 시 수동 새로고침 배너만 표시 (클릭하여 켜기)";
 
     public bool IsDirty => SupportsCodeEditing && !IsReadOnly && !string.Equals(SourceContent, SavedContent, StringComparison.Ordinal);
     public bool CanSave => SupportsCodeEditing && !IsReadOnly && IsDirty;
@@ -158,6 +183,8 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
             : mappingRootPath;
         IsVirtual = isVirtual;
         LastKnownDiskStamp = isVirtual ? default : DiskFileStamp.Capture(filePath);
+        LastKnownAssetFingerprint = isVirtual ? 0L : CaptureAssetFingerprint(filePath, contentKind);
+        _isAutoReloadEnabled = SupportsAutoReload;
         _fileSystem = fileSystem;
         _baseTitle = fileName;
         _isForcedReadOnly = isForcedReadOnly;
@@ -194,6 +221,133 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
 
     public static bool IsEditableWebExtension(string? extension) =>
         ClassifyExtension(extension) is WebBrowserContentKind.Html or WebBrowserContentKind.Svg;
+
+    /// <summary>
+    /// Computes a lightweight fingerprint of sibling/local web assets (<c>.css</c>, <c>.js</c>, <c>.svg</c>)
+    /// near an HTML file so edits to linked stylesheets or scripts also trigger smart auto-reload without
+    /// reacting to unrelated files in the workspace.
+    /// </summary>
+    public static long CaptureAssetFingerprint(string? filePath, WebBrowserContentKind contentKind)
+    {
+        if (contentKind != WebBrowserContentKind.Html || string.IsNullOrWhiteSpace(filePath))
+        {
+            return 0L;
+        }
+
+        try
+        {
+            var fullFile = Path.GetFullPath(filePath);
+            var baseDir = Path.GetDirectoryName(fullFile);
+            if (string.IsNullOrWhiteSpace(baseDir) || !Directory.Exists(baseDir))
+            {
+                return 0L;
+            }
+
+            var entries = new List<(string Rel, long Ticks, long Length)>();
+            CollectAssetEntries(baseDir, baseDir, depth: 0, maxDepth: 2, maxEntries: 250, entries);
+            if (entries.Count == 0)
+            {
+                return 0L;
+            }
+
+            entries.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Rel, b.Rel));
+            unchecked
+            {
+                const ulong offsetBasis = 14695981039346656037UL;
+                const ulong prime = 1099511628211UL;
+                var hash = offsetBasis;
+                foreach (var entry in entries)
+                {
+                    foreach (var ch in entry.Rel)
+                    {
+                        hash ^= char.ToLowerInvariant(ch);
+                        hash *= prime;
+                    }
+
+                    hash ^= (ulong)entry.Ticks;
+                    hash *= prime;
+                    hash ^= (ulong)entry.Length;
+                    hash *= prime;
+                }
+
+                return (long)hash;
+            }
+        }
+        catch
+        {
+            return 0L;
+        }
+    }
+
+    private static void CollectAssetEntries(
+        string rootDir,
+        string currentDir,
+        int depth,
+        int maxDepth,
+        int maxEntries,
+        List<(string Rel, long Ticks, long Length)> destination)
+    {
+        if (depth > maxDepth || destination.Count >= maxEntries)
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(currentDir))
+            {
+                if (destination.Count >= maxEntries)
+                {
+                    return;
+                }
+
+                var ext = Path.GetExtension(file);
+                if (!WatchedWebAssetExtensions.Contains(ext))
+                {
+                    continue;
+                }
+
+                var info = new FileInfo(file);
+                if (!info.Exists)
+                {
+                    continue;
+                }
+
+                var rel = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
+                destination.Add((rel, info.LastWriteTimeUtc.Ticks, info.Length));
+            }
+
+            if (depth >= maxDepth)
+            {
+                return;
+            }
+
+            foreach (var dir in Directory.EnumerateDirectories(currentDir))
+            {
+                if (destination.Count >= maxEntries)
+                {
+                    return;
+                }
+
+                var name = Path.GetFileName(dir);
+                if (IgnoredAssetDirectoryNames.Contains(name))
+                {
+                    continue;
+                }
+
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                CollectAssetEntries(rootDir, dir, depth + 1, maxDepth, maxEntries, destination);
+            }
+        }
+        catch
+        {
+            // Skip unreadable directories gracefully.
+        }
+    }
 
     public static bool TryParseHttpUrl(string? raw, out string normalizedUrl)
     {
@@ -670,7 +824,10 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         }
 
         RefreshDirtyTitle();
-        SourcePreviewUpdated?.Invoke(this, EventArgs.Empty);
+        if (!_suppressSourcePreviewEvent)
+        {
+            SourcePreviewUpdated?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     partial void OnSavedContentChanged(string value)
@@ -732,10 +889,46 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
             return;
         }
 
-        ApplyDiskContent(content, isForcedReadOnly, readOnlyReason);
+        ApplyDiskContent(content, isForcedReadOnly, readOnlyReason, isAutoReload: false);
     }
 
-    private void ApplyDiskContent(string content, bool isForcedReadOnly, string? readOnlyReason)
+    public void ApplyAutoReloadedDiskContent(
+        string content,
+        bool isForcedReadOnly,
+        string? readOnlyReason,
+        DiskFileStamp stamp,
+        long assetFingerprint)
+    {
+        if (!SupportsCodeEditing || IsDirty)
+        {
+            return;
+        }
+
+        ApplyDiskContent(content, isForcedReadOnly, readOnlyReason, isAutoReload: true, explicitStamp: stamp, explicitAssetFingerprint: assetFingerprint);
+    }
+
+    public void ApplyAutoReloadedNonText(DiskFileStamp stamp, long assetFingerprint)
+    {
+        if (!IsLocalFile || IsVirtual)
+        {
+            return;
+        }
+
+        LastKnownDiskStamp = stamp;
+        LastKnownAssetFingerprint = assetFingerprint;
+        HasExternalUpdate = false;
+        SaveStatusMessage = $"자동 갱신 · {DateTimeOffset.Now:HH:mm:ss}";
+        PulseAutoReloadIndicator();
+        ReloadRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ApplyDiskContent(
+        string content,
+        bool isForcedReadOnly,
+        string? readOnlyReason,
+        bool isAutoReload,
+        DiskFileStamp? explicitStamp = null,
+        long? explicitAssetFingerprint = null)
     {
         _isForcedReadOnly = isForcedReadOnly;
         _readOnlyReason = readOnlyReason ?? string.Empty;
@@ -745,14 +938,55 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(CanSave));
 
-        LastKnownDiskStamp = IsVirtual ? default : DiskFileStamp.Capture(FilePath);
+        LastKnownDiskStamp = explicitStamp ?? (IsVirtual ? default : DiskFileStamp.Capture(FilePath));
+        LastKnownAssetFingerprint = explicitAssetFingerprint ?? (IsVirtual ? 0L : CaptureAssetFingerprint(FilePath, ContentKind));
         HasExternalUpdate = false;
-        SavedContent = content ?? string.Empty;
-        SourceContent = SavedContent;
+
+        // Suppress the edit-debounce preview event so ReloadRequested triggers a single clean navigation.
+        _suppressSourcePreviewEvent = true;
+        try
+        {
+            SavedContent = content ?? string.Empty;
+            SourceContent = SavedContent;
+        }
+        finally
+        {
+            _suppressSourcePreviewEvent = false;
+        }
+
+        if (isAutoReload)
+        {
+            SaveStatusMessage = $"자동 갱신 · {DateTimeOffset.Now:HH:mm:ss}";
+            PulseAutoReloadIndicator();
+        }
+
         ReloadRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    public void MarkExternallyModified(DiskFileStamp diskStamp)
+    private void PulseAutoReloadIndicator()
+    {
+        var generation = Interlocked.Increment(ref _autoReloadPulseGeneration);
+        IsRecentlyAutoReloaded = true;
+        _ = ResetAutoReloadPulseLaterAsync(generation);
+    }
+
+    private async Task ResetAutoReloadPulseLaterAsync(int generation)
+    {
+        try
+        {
+            await Task.Delay(1800);
+            if (Volatile.Read(ref _autoReloadPulseGeneration) == generation)
+            {
+                IsRecentlyAutoReloaded = false;
+            }
+        }
+        catch
+        {
+            // Ignore shutdown races.
+        }
+    }
+
+    public void MarkExternallyModified(DiskFileStamp diskStamp, long? assetFingerprint = null)
     {
         if (!IsLocalFile || IsVirtual)
         {
@@ -760,6 +994,11 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         }
 
         LastKnownDiskStamp = diskStamp;
+        if (assetFingerprint.HasValue)
+        {
+            LastKnownAssetFingerprint = assetFingerprint.Value;
+        }
+
         HasExternalUpdate = true;
     }
 
@@ -771,12 +1010,32 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         }
 
         LastKnownDiskStamp = IsVirtual ? default : DiskFileStamp.Capture(FilePath);
+        LastKnownAssetFingerprint = IsVirtual ? 0L : CaptureAssetFingerprint(FilePath, ContentKind);
         HasExternalUpdate = false;
         ReloadRequested?.Invoke(this, EventArgs.Empty);
     }
 
     [RelayCommand]
-    public async Task ApplyExternalReloadAsync()
+    public void ToggleAutoReload()
+    {
+        if (!SupportsAutoReload)
+        {
+            return;
+        }
+
+        IsAutoReloadEnabled = !IsAutoReloadEnabled;
+        if (IsAutoReloadEnabled && HasExternalUpdate && !IsDirty)
+        {
+            _ = ApplyExternalReloadCoreAsync(isAutoReload: true);
+        }
+    }
+
+    [RelayCommand]
+    public Task ApplyExternalReloadAsync() => ApplyExternalReloadCoreAsync(isAutoReload: false);
+
+    public Task ApplyExternalAutoReloadAsync() => ApplyExternalReloadCoreAsync(isAutoReload: true);
+
+    private async Task ApplyExternalReloadCoreAsync(bool isAutoReload)
     {
         if (!IsLocalFile || string.IsNullOrWhiteSpace(FilePath))
         {
@@ -797,7 +1056,13 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
                     Extension = FileExtension
                 };
                 var result = await Task.Run(() => _fileSystem.ReadFileAsync(node));
-                ApplyDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason);
+                if (isAutoReload && IsDirty)
+                {
+                    MarkExternallyModified(DiskFileStamp.Capture(FilePath), CaptureAssetFingerprint(FilePath, ContentKind));
+                    return;
+                }
+
+                ApplyDiskContent(result.Content, result.IsReadOnly, result.ReadOnlyReason, isAutoReload);
                 return;
             }
             catch
@@ -807,7 +1072,14 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         }
 
         LastKnownDiskStamp = IsVirtual ? default : DiskFileStamp.Capture(FilePath);
+        LastKnownAssetFingerprint = IsVirtual ? 0L : CaptureAssetFingerprint(FilePath, ContentKind);
         HasExternalUpdate = false;
+        if (isAutoReload)
+        {
+            SaveStatusMessage = $"자동 갱신 · {DateTimeOffset.Now:HH:mm:ss}";
+            PulseAutoReloadIndicator();
+        }
+
         ReloadRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -847,6 +1119,7 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         if (IsLocalFile && !IsVirtual)
         {
             LastKnownDiskStamp = DiskFileStamp.Capture(FilePath);
+            LastKnownAssetFingerprint = CaptureAssetFingerprint(FilePath, ContentKind);
         }
 
         ReloadRequested?.Invoke(this, EventArgs.Empty);
@@ -924,6 +1197,7 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         {
             await _fileSystem.WriteFileContentAsync(FilePath, SourceContent);
             LastKnownDiskStamp = DiskFileStamp.Capture(FilePath);
+            LastKnownAssetFingerprint = CaptureAssetFingerprint(FilePath, ContentKind);
             HasExternalUpdate = false;
             SavedContent = SourceContent;
             SaveStatusMessage = $"저장됨 · {DateTimeOffset.Now:HH:mm:ss}";

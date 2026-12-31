@@ -414,6 +414,59 @@ public sealed class WebBrowserAndLinkModeTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task External_reload_suppresses_duplicate_source_preview_event_and_tracks_css_js_assets()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "smart-reload")).FullName;
+        var htmlPath = Path.Combine(dir, "index.html");
+        var cssPath = Path.Combine(dir, "app.css");
+        var txtPath = Path.Combine(dir, "notes.txt");
+        await File.WriteAllTextAsync(htmlPath, "<h1>v1</h1>");
+        await File.WriteAllTextAsync(cssPath, "h1 { color: red; }");
+        await File.WriteAllTextAsync(txtPath, "ignore me");
+
+        var vm = new WebBrowserTabViewModel(
+            "webfile:index.html",
+            "index.html",
+            htmlPath,
+            ".html",
+            WebBrowserContentKind.Html,
+            "<h1>v1</h1>",
+            isVirtual: false,
+            fileSystem: new FileSystemService(),
+            mappingRootPath: dir);
+
+        Assert.True(vm.SupportsAutoReload);
+        Assert.True(vm.IsAutoReloadEnabled);
+
+        var initialFp = vm.LastKnownAssetFingerprint;
+        Assert.NotEqual(0L, initialFp);
+
+        // Changing unrelated .txt file does not change asset fingerprint
+        await File.WriteAllTextAsync(txtPath, "ignore me updated longer");
+        Assert.Equal(initialFp, WebBrowserTabViewModel.CaptureAssetFingerprint(htmlPath, WebBrowserContentKind.Html));
+
+        // Changing sibling .css file changes asset fingerprint
+        await File.WriteAllTextAsync(cssPath, "h1 { color: blue; font-weight: 700; }");
+        var updatedFp = WebBrowserTabViewModel.CaptureAssetFingerprint(htmlPath, WebBrowserContentKind.Html);
+        Assert.NotEqual(initialFp, updatedFp);
+
+        // Reloading from disk fires ReloadRequested once and does NOT fire SourcePreviewUpdated
+        var reloadCount = 0;
+        var sourcePreviewCount = 0;
+        vm.ReloadRequested += (_, _) => reloadCount++;
+        vm.SourcePreviewUpdated += (_, _) => sourcePreviewCount++;
+
+        await File.WriteAllTextAsync(htmlPath, "<h1>v2</h1>");
+        await vm.ApplyExternalAutoReloadAsync();
+
+        Assert.Equal("<h1>v2</h1>", vm.SourceContent);
+        Assert.Equal(1, reloadCount);
+        Assert.Equal(0, sourcePreviewCount);
+        Assert.Contains("자동 갱신", vm.SaveStatusMessage, StringComparison.Ordinal);
+        Assert.True(vm.IsRecentlyAutoReloaded);
+    }
+
     private (MainShellViewModel Shell, WorkspaceStateService State, FakePowerShellSessionFactory Sessions) CreateShell(string? storePath = null)
     {
         var git = new FakeGitService();

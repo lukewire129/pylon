@@ -102,9 +102,20 @@
                         <TextBlock Visibility="{Binding SaveStatusMessage, Converter={StaticResource StringToVisibility}}"
                                    Text="{Binding SaveStatusMessage}"
                                    FontSize="{StaticResource FontSizeCaption}"
-                                   Foreground="{DynamicResource TextMutedBrush}"
                                    Margin="0,0,8,0"
-                                   VerticalAlignment="Center" />
+                                   VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsRecentlyAutoReloaded}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                     </StackPanel>
                 </StackPanel>
 
@@ -133,6 +144,50 @@
                 <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
+                    <ui:Button Visibility="{Binding SupportsAutoReload, Converter={StaticResource BoolToVisibility}}"
+                               Command="{Binding ToggleAutoReloadCommand}"
+                               Appearance="Transparent"
+                               Padding="7,3"
+                               Margin="0,0,2,0"
+                               ToolTip="{Binding AutoReloadButtonToolTip}"
+                               AutomationProperties.AutomationId="WebBrowserAutoReloadToggleButton"
+                               AutomationProperties.Name="자동 새로고침 토글">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="6"
+                                     Height="6"
+                                     Margin="0,0,5,0"
+                                     VerticalAlignment="Center">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
+                                        <Setter Property="Opacity" Value="0.45" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsAutoReloadEnabled}" Value="True">
+                                                <Setter Property="Fill" Value="{DynamicResource StatusSuccessBrush}" />
+                                                <Setter Property="Opacity" Value="1" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
+                            <TextBlock Text="자동"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsAutoReloadEnabled}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </ui:Button>
+
                     <ui:Button Visibility="{Binding IsLocalFile, Converter={StaticResource BoolToVisibility}}"
                                Command="{Binding ReloadCommand}"
                                Appearance="Transparent"
