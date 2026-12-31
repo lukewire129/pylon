@@ -210,7 +210,7 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
         return extension.Trim().ToLowerInvariant() switch
         {
             ".html" or ".htm" => WebBrowserContentKind.Html,
-            ".svg" => WebBrowserContentKind.Svg,
+            ".svg" or ".svgz" => WebBrowserContentKind.Svg,
             ".pdf" => WebBrowserContentKind.Pdf,
             ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".ico" => WebBrowserContentKind.Image,
             _ => null
@@ -220,7 +220,8 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
     public static bool IsWebViewableExtension(string? extension) => ClassifyExtension(extension).HasValue;
 
     public static bool IsEditableWebExtension(string? extension) =>
-        ClassifyExtension(extension) is WebBrowserContentKind.Html or WebBrowserContentKind.Svg;
+        ClassifyExtension(extension) == WebBrowserContentKind.Html ||
+        string.Equals(extension?.Trim(), ".svg", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Computes a lightweight fingerprint of sibling/local web assets (<c>.css</c>, <c>.js</c>, <c>.svg</c>)
@@ -498,6 +499,7 @@ public sealed partial class WebBrowserTabViewModel : WorkspaceTabViewModel
             ".css" => "text/css; charset=utf-8",
             ".js" or ".mjs" or ".cjs" => "text/javascript; charset=utf-8",
             ".svg" => "image/svg+xml; charset=utf-8",
+            ".svgz" => "image/svg+xml",
             ".json" or ".map" => "application/json; charset=utf-8",
             ".xml" => "application/xml; charset=utf-8",
             ".txt" or ".md" or ".csv" or ".log" => "text/plain; charset=utf-8",

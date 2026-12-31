@@ -109,7 +109,41 @@ public sealed class WebView2EnvironmentProvider
         var settings = webView.CoreWebView2.Settings;
         settings.AreDefaultContextMenusEnabled = false;
         settings.IsStatusBarEnabled = false;
+#if DEBUG
         settings.AreDevToolsEnabled = true;
+#else
+        settings.AreDevToolsEnabled = false;
+#endif
+    }
+
+    /// <summary>
+    /// Returns true only when <paramref name="uriString"/> stays inside the internal WebView's
+    /// assigned virtual host (or <c>about:blank</c> for <c>NavigateToString</c> views).
+    /// </summary>
+    public static bool IsAllowedInternalNavigation(string? uriString, string? allowedVirtualHost = null)
+    {
+        if (string.IsNullOrWhiteSpace(uriString) || !Uri.TryCreate(uriString, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(allowedVirtualHost))
+        {
+            return uri.Scheme is "https" or "http" &&
+                   string.Equals(uri.Host, allowedVirtualHost, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return string.Equals(uri.Scheme, "about", StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(uri.AbsolutePath, "blank", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Opens http/https links in the system browser; ignores file://, javascript:, etc.</summary>
+    public static void OpenExternalWebLink(string? uriString)
+    {
+        if (Uri.TryCreate(uriString, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+        {
+            LinkLauncher.Open(uri.AbsoluteUri, null);
+        }
     }
 
     public async Task InitializeBrowserWebViewAsync(WebView2 webView, Color? backgroundColor = null)

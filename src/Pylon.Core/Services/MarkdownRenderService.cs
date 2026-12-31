@@ -1,6 +1,11 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Pylon.Core.Domain;
 using Markdig;
+using Markdig.Extensions.MediaLinks;
+using Markdig.Renderers.Html;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 
 namespace Pylon.Core.Services;
 
@@ -12,14 +17,156 @@ public interface IMarkdownRenderService
 
 public sealed class MarkdownRenderService : IMarkdownRenderService
 {
-    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
-        .UseAdvancedExtensions()
-        .Build();
+    private static readonly MarkdownPipeline Pipeline = CreatePipeline();
+    private static readonly Regex CssEscapePattern = new(@"\\[0-9a-fA-F]{1,6}\s?|\\.", RegexOptions.Compiled);
+
+    private static MarkdownPipeline CreatePipeline()
+    {
+        var builder = new MarkdownPipelineBuilder()
+            .UseAdvancedExtensions();
+        // MediaLinks turns YouTube/Vimeo URLs into external <iframe> embeds; disable it so offline
+        // markdown previews never embed external origins or active frames.
+        builder.Extensions.RemoveAll(ext => ext is MediaLinkExtension);
+        return builder.Build();
+    }
 
     public string RenderBodyHtml(string markdownContent)
     {
-        return Markdown.ToHtml(markdownContent ?? string.Empty, Pipeline);
+        var document = Markdown.Parse(markdownContent ?? string.Empty, Pipeline);
+        SanitizeDocument(document);
+        return document.ToHtml(Pipeline);
     }
+
+    private static void SanitizeDocument(MarkdownDocument document)
+    {
+        var blocksToRemove = new List<Block>();
+        var inlinesToRemove = new List<Inline>();
+
+        foreach (var node in document.Descendants())
+        {
+            switch (node)
+            {
+                case HtmlBlock htmlBlock:
+                    blocksToRemove.Add(htmlBlock);
+                    continue;
+
+                case HtmlInline htmlInline:
+                    inlinesToRemove.Add(htmlInline);
+                    continue;
+
+                case LinkInline link:
+                    if (!IsSafeMarkdownUrl(link.Url))
+                    {
+                        link.Url = string.Empty;
+                        link.GetDynamicUrl = null;
+                    }
+                    break;
+
+                case AutolinkInline autolink:
+                    if (!autolink.IsEmail && !IsSafeMarkdownUrl(autolink.Url))
+                    {
+                        inlinesToRemove.Add(autolink);
+                        continue;
+                    }
+                    break;
+            }
+
+            if (node.TryGetAttributes() is { Properties: { Count: > 0 } properties })
+            {
+                properties.RemoveAll(prop =>
+                    prop.Key.StartsWith("on", StringComparison.OrdinalIgnoreCase) ||
+                    prop.Key.Equals("style", StringComparison.OrdinalIgnoreCase) ||
+                    (prop.Value is not null && !IsSafeAttributeValue(prop.Key, prop.Value)));
+            }
+        }
+
+        foreach (var inline in inlinesToRemove)
+        {
+            inline.Remove();
+        }
+
+        foreach (var block in blocksToRemove)
+        {
+            block.Parent?.Remove(block);
+        }
+    }
+
+    private static bool IsSafeMarkdownUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return true;
+        }
+
+        var trimmed = url.Trim();
+        var normalized = new string(trimmed.Where(ch => !char.IsControl(ch) && !char.IsWhiteSpace(ch)).ToArray());
+        if (normalized.Length == 0 ||
+            normalized.StartsWith('#') ||
+            normalized.StartsWith('/') ||
+            normalized.StartsWith("./", StringComparison.Ordinal) ||
+            normalized.StartsWith("../", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var colonIndex = normalized.IndexOf(':');
+        if (colonIndex < 0)
+        {
+            return true;
+        }
+
+        var pathOrQueryIndex = normalized.IndexOfAny(['/', '?', '#']);
+        if (pathOrQueryIndex >= 0 && pathOrQueryIndex < colonIndex)
+        {
+            return true;
+        }
+
+        var scheme = normalized[..colonIndex];
+        return scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+               scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+               scheme.Equals("mailto", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly Regex CssCommentPattern = new(@"/\*.*?\*/", RegexOptions.Singleline | RegexOptions.Compiled);
+
+    private static bool IsSafeAttributeValue(string attributeName, string value)
+    {
+        var decoded = WebUtility.HtmlDecode(value);
+        if (attributeName.Equals("style", StringComparison.OrdinalIgnoreCase))
+        {
+            decoded = CssCommentPattern.Replace(DecodeCssEscapes(decoded), string.Empty);
+        }
+
+        var normalized = new string(decoded.Where(ch => !char.IsControl(ch) && !char.IsWhiteSpace(ch)).ToArray());
+        if (normalized.Contains("javascript:", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Contains("vbscript:", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Contains("data:", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Contains("expression(", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (attributeName.Equals("style", StringComparison.OrdinalIgnoreCase) &&
+            (normalized.Contains("url(", StringComparison.OrdinalIgnoreCase) ||
+             normalized.Contains("@import", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string DecodeCssEscapes(string input) =>
+        CssEscapePattern.Replace(input, match =>
+        {
+            var raw = match.Value[1..].Trim();
+            if (raw.Length > 0 && int.TryParse(raw, System.Globalization.NumberStyles.HexNumber, null, out var codePoint))
+            {
+                return codePoint is > 0 and <= 0x10FFFF ? char.ConvertFromUtf32(codePoint) : string.Empty;
+            }
+
+            return raw;
+        });
 
     public string RenderToOfflineHtml(string markdownContent, string title, AppThemeMode theme = AppThemeMode.Dark)
     {
