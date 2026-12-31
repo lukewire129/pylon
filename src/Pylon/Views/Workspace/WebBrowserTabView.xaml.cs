@@ -656,7 +656,7 @@ public partial class WebBrowserTabView : UserControl
         {
             NavigateToStartPage();
         }
-        else if (_boundVm.ContentKind == WebBrowserContentKind.Image)
+        else if (_boundVm.ContentKind is WebBrowserContentKind.Image or WebBrowserContentKind.Svg)
         {
             RefreshLocalPreview(forceReload: false);
         }
@@ -834,14 +834,15 @@ public partial class WebBrowserTabView : UserControl
             var virtualUrl = EnsureVirtualHostUrl(target, Path.GetDirectoryName(target));
             _isShowingStartPage = false;
             _lastNavigatedTarget = target;
-            if (WebBrowserTabViewModel.ClassifyExtension(ext) == WebBrowserContentKind.Image)
+            var contentKind = WebBrowserTabViewModel.ClassifyExtension(ext);
+            if (contentKind is WebBrowserContentKind.Image or WebBrowserContentKind.Svg)
             {
                 BrowserWebView.DefaultBackgroundColor = GetCurrentCanvasColor();
                 BrowserWebView.NavigateToString(BuildImageViewerHtml(virtualUrl, Path.GetFileName(target), CurrentTheme()));
             }
             else
             {
-                BrowserWebView.DefaultBackgroundColor = WebBrowserTabViewModel.ClassifyExtension(ext) == WebBrowserContentKind.Html
+                BrowserWebView.DefaultBackgroundColor = contentKind == WebBrowserContentKind.Html
                     ? System.Drawing.Color.White
                     : GetCurrentCanvasColor();
                 BrowserWebView.CoreWebView2.Navigate(virtualUrl);

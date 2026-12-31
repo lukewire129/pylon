@@ -1,6 +1,8 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Pylon.Core.Domain;
 using Markdig;
+using Markdig.Extensions.MediaLinks;
 using Markdig.Renderers.Html;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
@@ -15,9 +17,18 @@ public interface IMarkdownRenderService
 
 public sealed class MarkdownRenderService : IMarkdownRenderService
 {
-    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
-        .UseAdvancedExtensions()
-        .Build();
+    private static readonly MarkdownPipeline Pipeline = CreatePipeline();
+    private static readonly Regex CssEscapePattern = new(@"\\[0-9a-fA-F]{1,6}\s?|\\.", RegexOptions.Compiled);
+
+    private static MarkdownPipeline CreatePipeline()
+    {
+        var builder = new MarkdownPipelineBuilder()
+            .UseAdvancedExtensions();
+        // MediaLinks turns YouTube/Vimeo URLs into external <iframe> embeds; disable it so offline
+        // markdown previews never embed external origins or active frames.
+        builder.Extensions.RemoveAll(ext => ext is MediaLinkExtension);
+        return builder.Build();
+    }
 
     public string RenderBodyHtml(string markdownContent)
     {
@@ -64,7 +75,7 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
             {
                 properties.RemoveAll(prop =>
                     prop.Key.StartsWith("on", StringComparison.OrdinalIgnoreCase) ||
-                    (prop.Value is not null && !IsSafeAttributeValue(prop.Value)));
+                    (prop.Value is not null && !IsSafeAttributeValue(prop.Key, prop.Value)));
             }
         }
 
@@ -115,13 +126,43 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
                scheme.Equals("mailto", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsSafeAttributeValue(string value)
+    private static bool IsSafeAttributeValue(string attributeName, string value)
     {
-        var normalized = new string(value.Where(ch => !char.IsControl(ch) && !char.IsWhiteSpace(ch)).ToArray());
-        return !normalized.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase) &&
-               !normalized.StartsWith("vbscript:", StringComparison.OrdinalIgnoreCase) &&
-               !normalized.StartsWith("data:", StringComparison.OrdinalIgnoreCase);
+        var decoded = WebUtility.HtmlDecode(value);
+        if (attributeName.Equals("style", StringComparison.OrdinalIgnoreCase))
+        {
+            decoded = DecodeCssEscapes(decoded);
+        }
+
+        var normalized = new string(decoded.Where(ch => !char.IsControl(ch) && !char.IsWhiteSpace(ch)).ToArray());
+        if (normalized.Contains("javascript:", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Contains("vbscript:", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Contains("data:", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Contains("expression(", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (attributeName.Equals("style", StringComparison.OrdinalIgnoreCase) &&
+            normalized.Contains("url(", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
     }
+
+    private static string DecodeCssEscapes(string input) =>
+        CssEscapePattern.Replace(input, match =>
+        {
+            var raw = match.Value[1..].Trim();
+            if (raw.Length > 0 && int.TryParse(raw, System.Globalization.NumberStyles.HexNumber, null, out var codePoint))
+            {
+                return codePoint is > 0 and <= 0x10FFFF ? char.ConvertFromUtf32(codePoint) : string.Empty;
+            }
+
+            return raw;
+        });
 
     public string RenderToOfflineHtml(string markdownContent, string title, AppThemeMode theme = AppThemeMode.Dark)
     {

@@ -114,6 +114,7 @@ public partial class WorkGraphTabView : UserControl
             }
 
             GraphWebView.CoreWebView2.NavigationStarting += OnNavigationStarting;
+            GraphWebView.CoreWebView2.FrameNavigationStarting += OnFrameNavigationStarting;
             GraphWebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
             GraphWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
             GraphWebView.NavigationCompleted += OnNavigationCompleted;
@@ -164,6 +165,14 @@ public partial class WorkGraphTabView : UserControl
         }
     }
 
+    private void OnFrameNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (!WebView2EnvironmentProvider.IsAllowedInternalNavigation(e.Uri))
+        {
+            e.Cancel = true;
+        }
+    }
+
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
@@ -196,6 +205,7 @@ public partial class WorkGraphTabView : UserControl
             if (GraphWebView.CoreWebView2 is not null)
             {
                 GraphWebView.CoreWebView2.NavigationStarting -= OnNavigationStarting;
+                GraphWebView.CoreWebView2.FrameNavigationStarting -= OnFrameNavigationStarting;
                 GraphWebView.CoreWebView2.NewWindowRequested -= OnNewWindowRequested;
                 GraphWebView.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
             }

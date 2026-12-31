@@ -137,6 +137,7 @@ public partial class AgentChatTabView : UserControl
             var core = ChatWebView.CoreWebView2;
             core.SetVirtualHostNameToFolderMapping(VirtualHostName, chatDir, CoreWebView2HostResourceAccessKind.Allow);
             core.NavigationStarting += OnNavigationStarting;
+            core.FrameNavigationStarting += OnFrameNavigationStarting;
             core.NewWindowRequested += OnNewWindowRequested;
             core.WebMessageReceived += OnWebMessageReceived;
 
@@ -168,6 +169,14 @@ public partial class AgentChatTabView : UserControl
         {
             e.Cancel = true;
             WebView2EnvironmentProvider.OpenExternalWebLink(e.Uri);
+        }
+    }
+
+    private void OnFrameNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (!WebView2EnvironmentProvider.IsAllowedInternalNavigation(e.Uri, VirtualHostName))
+        {
+            e.Cancel = true;
         }
     }
 
@@ -204,6 +213,7 @@ public partial class AgentChatTabView : UserControl
             if (ChatWebView.CoreWebView2 is { } core)
             {
                 core.NavigationStarting -= OnNavigationStarting;
+                core.FrameNavigationStarting -= OnFrameNavigationStarting;
                 core.NewWindowRequested -= OnNewWindowRequested;
                 core.WebMessageReceived -= OnWebMessageReceived;
             }
