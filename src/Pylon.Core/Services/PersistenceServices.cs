@@ -127,12 +127,32 @@ public sealed class JsonAppStateStore : IAppStateStore
         }, requireLock: true, onTimeout: false);
     }
 
-    internal bool SaveOrUpdate(Func<AppPersistedState?, AppPersistedState> buildNext)
+    private enum LoadOutcome
+    {
+        Loaded,
+        Missing,
+        CorruptQuarantined,
+        TransientError
+    }
+
+    internal bool SaveOrUpdate(
+        Func<AppPersistedState?, AppPersistedState> buildNext,
+        bool allowOverwriteUnreadable = false)
     {
         ArgumentNullException.ThrowIfNull(buildNext);
         return WithCrossProcessLock(() =>
         {
-            var current = File.Exists(StateFilePath) ? LoadUnlocked() : null;
+            var current = LoadUnlockedWithOutcome(out var outcome);
+            if (outcome == LoadOutcome.TransientError)
+            {
+                return false;
+            }
+
+            if (outcome == LoadOutcome.CorruptQuarantined && !allowOverwriteUnreadable)
+            {
+                return false;
+            }
+
             var next = buildNext(current);
             SaveUnlocked(next);
             return true;
@@ -144,11 +164,14 @@ public sealed class JsonAppStateStore : IAppStateStore
         return WithCrossProcessLock(LoadUnlocked);
     }
 
-    private AppPersistedState? LoadUnlocked()
+    private AppPersistedState? LoadUnlocked() => LoadUnlockedWithOutcome(out _);
+
+    private AppPersistedState? LoadUnlockedWithOutcome(out LoadOutcome outcome)
     {
         var sourcePath = StateFilePath;
         if (!File.Exists(sourcePath))
         {
+            outcome = LoadOutcome.Missing;
             return null;
         }
 
@@ -166,20 +189,35 @@ public sealed class JsonAppStateStore : IAppStateStore
                         continue;
                     }
 
+                    outcome = LoadOutcome.TransientError;
                     return null;
                 }
 
                 var node = JsonNode.Parse(json);
+                AppPersistedState? parsed;
                 if (node is JsonObject root)
                 {
                     MigrateLegacySchema(root);
-                    return root.Deserialize<AppPersistedState>(JsonOptions);
+                    parsed = root.Deserialize<AppPersistedState>(JsonOptions);
+                }
+                else
+                {
+                    parsed = JsonSerializer.Deserialize<AppPersistedState>(json, JsonOptions);
                 }
 
-                return JsonSerializer.Deserialize<AppPersistedState>(json, JsonOptions);
+                if (parsed is null)
+                {
+                    QuarantineUnreadableState(sourcePath);
+                    outcome = LoadOutcome.CorruptQuarantined;
+                    return null;
+                }
+
+                outcome = LoadOutcome.Loaded;
+                return parsed;
             }
             catch (FileNotFoundException)
             {
+                outcome = LoadOutcome.Missing;
                 return null;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -190,6 +228,7 @@ public sealed class JsonAppStateStore : IAppStateStore
                     continue;
                 }
 
+                outcome = LoadOutcome.TransientError;
                 return null;
             }
             catch (JsonException) when (attempt < maxAttempts - 1)
@@ -201,10 +240,12 @@ public sealed class JsonAppStateStore : IAppStateStore
                 // Callers treat null as "no state yet" and write a fresh one over this file.
                 // Keep a copy first so an unreadable state.json is never lost to that overwrite.
                 QuarantineUnreadableState(sourcePath);
+                outcome = LoadOutcome.CorruptQuarantined;
                 return null;
             }
         }
 
+        outcome = LoadOutcome.TransientError;
         return null;
     }
 
@@ -640,22 +681,48 @@ internal static class AtomicFileWriter
 
         // On Windows, a synchronous reader holding FileShare.ReadWrite (without FileShare.Delete)
         // rejects File.Move(..., overwrite: true) with UnauthorizedAccessException while permitting
-        // in-place writes. Write with FileMode.Open (never FileMode.Create) so the file is not
-        // zero-truncated first; exclusively locked (FileShare.None) or read-only targets still throw.
+        // in-place writes. Hold a mandatory exclusive byte-range lock across Write + SetLength + Flush
+        // so concurrent readers get IOException (ERROR_LOCK_VIOLATION) instead of torn JSON.
         if (OperatingSystem.IsWindows() && lastError is UnauthorizedAccessException && File.Exists(targetPath))
         {
             var bytes = Utf8NoBom.GetBytes(content);
             using var stream = new FileStream(targetPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
-            stream.Write(bytes, 0, bytes.Length);
-            if (stream.Length > bytes.Length)
+            LockWholeFileWithRetry(stream);
+            try
             {
-                stream.SetLength(bytes.Length);
+                stream.Write(bytes, 0, bytes.Length);
+                if (stream.Length > bytes.Length)
+                {
+                    stream.SetLength(bytes.Length);
+                }
+
+                stream.Flush(flushToDisk: true);
             }
-            stream.Flush(flushToDisk: true);
+            finally
+            {
+                stream.Unlock(0, long.MaxValue);
+            }
             return;
         }
 
         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(lastError!).Throw();
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void LockWholeFileWithRetry(FileStream stream)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                stream.Lock(0, long.MaxValue);
+                return;
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                Thread.Sleep(5);
+            }
+        }
     }
 
     private static bool IsReadOnlyFile(string path)

@@ -1754,7 +1754,7 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
                         uiState);
                     return saved;
                 }
-            });
+            }, allowOverwriteUnreadable: !HasLoadedPersistedState);
 
             if (wrote && saved is not null)
             {
@@ -1773,6 +1773,79 @@ public sealed class WorkspaceStateService : IWorkspaceStateService
         {
             RecordSyncedRunsLocked(snapshot.Projects, snapshot.Worktrees);
         }
+    }
+
+    /// <summary>
+    /// Resets stale persisted <see cref="WorktreeRunStatus.Running"/> / <see cref="WorktreeRunStatus.Waiting"/>
+    /// statuses back to <see cref="WorktreeRunStatus.Idle"/> when the daemon confirms no live agent/child
+    /// session is running in that project or worktree folder.
+    /// </summary>
+    public bool ReconcileLiveDaemonSessions(
+        IReadOnlyList<DaemonSessionInfo> liveSessions,
+        IReadOnlySet<string>? activeLocalKeys = null)
+    {
+        ArgumentNullException.ThrowIfNull(liveSessions);
+
+        var changed = false;
+        lock (_sync)
+        {
+            var liveKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var session in liveSessions)
+            {
+                if (!session.IsRunning || (string.IsNullOrWhiteSpace(session.ActiveAgent) && !session.HasActiveChildProcess))
+                {
+                    continue;
+                }
+
+                var (wt, proj) = AgentRunRules.ResolveTarget(null, null, session.WorkingDirectory, _worktrees, _projects);
+                if (wt is not null)
+                {
+                    liveKeys.Add($"wt:{wt.Id}");
+                }
+                else if (proj is not null)
+                {
+                    liveKeys.Add($"proj:{proj.Id}");
+                }
+            }
+
+            if (activeLocalKeys is not null)
+            {
+                foreach (var key in activeLocalKeys)
+                {
+                    liveKeys.Add(key);
+                }
+            }
+
+            for (var i = 0; i < _projects.Count; i++)
+            {
+                var p = _projects[i];
+                if (p.RunStatus is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting &&
+                    !liveKeys.Contains($"proj:{p.Id}"))
+                {
+                    _projects[i] = p with { RunStatus = WorktreeRunStatus.Idle, RunLive = string.Empty };
+                    changed = true;
+                }
+            }
+
+            for (var i = 0; i < _worktrees.Count; i++)
+            {
+                var w = _worktrees[i];
+                if (w.RunStatus is WorktreeRunStatus.Running or WorktreeRunStatus.Waiting &&
+                    !liveKeys.Contains($"wt:{w.Id}"))
+                {
+                    _worktrees[i] = w with { RunStatus = WorktreeRunStatus.Idle, RunLive = string.Empty };
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed)
+        {
+            PersistIfStoreConfigured();
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        return changed;
     }
 
     private void RecordSyncedRunsLocked(IEnumerable<ProjectModel> projects, IEnumerable<WorktreeModel> worktrees)
