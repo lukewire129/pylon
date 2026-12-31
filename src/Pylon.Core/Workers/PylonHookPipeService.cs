@@ -551,7 +551,7 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
 
                 var envelope = JsonSerializer.Deserialize<PipeHookEnvelope>(line, JsonOptions);
                 AgentHookEventResponse response;
-                if (envelope is null || !string.Equals(envelope.Token, SessionToken, StringComparison.Ordinal))
+                if (envelope is null || !PylonTerminalDaemonToken.FixedTimeEquals(envelope.Token, SessionToken))
                 {
                     response = new AgentHookEventResponse(false, null, WorktreeRunStatus.Idle, Message: "Invalid session token.");
                 }
@@ -580,12 +580,6 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
 
         try
         {
-            var dir = Path.GetDirectoryName(_runtimeInfoFilePath);
-            if (!string.IsNullOrWhiteSpace(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-
             var json = JsonSerializer.Serialize(new
             {
                 pipeName = PipeName,
@@ -593,18 +587,7 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
                 pid = Environment.ProcessId,
                 updatedAt = DateTimeOffset.Now
             });
-            var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            var tempPath = $"{_runtimeInfoFilePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-            try
-            {
-                File.WriteAllText(tempPath, json, utf8NoBom);
-                File.Move(tempPath, _runtimeInfoFilePath, overwrite: true);
-            }
-            catch
-            {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-                File.WriteAllText(_runtimeInfoFilePath, json, utf8NoBom);
-            }
+            NamedPipeSecurity.WriteProtectedSecretFile(_runtimeInfoFilePath, json);
         }
         catch
         {

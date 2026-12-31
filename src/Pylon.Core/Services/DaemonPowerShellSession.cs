@@ -378,6 +378,47 @@ public static class PylonTerminalDaemonClient
         return resp.Hooks;
     }
 
+    internal static async Task<bool> AuthenticateServerAsync(
+        NamedPipeClientStream pipe,
+        StreamWriter writer,
+        StreamReader reader,
+        string token,
+        int? expectedPid,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        if (expectedPid is > 0 && !NamedPipeSecurity.TryVerifyServerProcessId(pipe, expectedPid.Value))
+        {
+            return false;
+        }
+
+        var nonce = PylonTerminalDaemonToken.GenerateNonce();
+        var challengePayload = JsonSerializer.Serialize(
+            new DaemonClientMessage("auth_challenge", Data: nonce),
+            PylonTerminalDaemonProtocol.JsonOptions);
+        await writer.WriteLineAsync(challengePayload.AsMemory(), cancellationToken).ConfigureAwait(false);
+
+        var proofLine = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(proofLine))
+        {
+            return false;
+        }
+
+        var proofMessage = JsonSerializer.Deserialize<DaemonServerMessage>(proofLine, PylonTerminalDaemonProtocol.JsonOptions);
+        if (proofMessage is null ||
+            !string.Equals(proofMessage.Type, "auth_proof", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var expectedProof = PylonTerminalDaemonToken.ComputeAuthProof(token, nonce);
+        return PylonTerminalDaemonToken.FixedTimeEquals(proofMessage.Data, expectedProof);
+    }
+
     private static async Task<DaemonServerMessage?> SendOneShotAsync(
         string pipeName,
         DaemonClientMessage message,
@@ -386,6 +427,18 @@ public static class PylonTerminalDaemonClient
     {
         try
         {
+            var resolved = PylonTerminalDaemonToken.ResolveWithPid(pipeName);
+            var hasExplicitToken = !string.IsNullOrWhiteSpace(message.Token);
+            var outboundToken = hasExplicitToken ? message.Token!.Trim() : resolved?.Token;
+            if (string.IsNullOrWhiteSpace(outboundToken))
+            {
+                return null;
+            }
+
+            int? expectedPid = !hasExplicitToken
+                ? resolved?.ExpectedPid
+                : (resolved is { } r && PylonTerminalDaemonToken.FixedTimeEquals(outboundToken, r.Token) ? r.ExpectedPid : null);
+
             using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(Math.Clamp(timeoutMs, 100, 10_000));
@@ -399,9 +452,12 @@ public static class PylonTerminalDaemonClient
             };
             using var reader = new StreamReader(pipe, PylonTerminalDaemonProtocol.Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
 
-            var outbound = string.IsNullOrWhiteSpace(message.Token)
-                ? message with { Token = PylonTerminalDaemonToken.Resolve(pipeName) }
-                : message;
+            if (!await AuthenticateServerAsync(pipe, writer, reader, outboundToken, expectedPid, timeoutCts.Token).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var outbound = hasExplicitToken ? message : message with { Token = outboundToken };
             var payload = JsonSerializer.Serialize(outbound, PylonTerminalDaemonProtocol.JsonOptions);
             await writer.WriteLineAsync(payload.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
 
@@ -681,6 +737,13 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 return;
             }
 
+            var resolved = PylonTerminalDaemonToken.ResolveWithPid(_pipeName);
+            if (resolved is null)
+            {
+                StartFallbackSession();
+                return;
+            }
+
             pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             pipe.Connect(3000);
 
@@ -690,6 +753,23 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 NewLine = "\n"
             };
             reader = new StreamReader(pipe, PylonTerminalDaemonProtocol.Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
+
+            using (var authCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(3000)))
+            {
+                var verified = PylonTerminalDaemonClient
+                    .AuthenticateServerAsync(pipe, writer, reader, resolved.Value.Token, resolved.Value.ExpectedPid, authCts.Token)
+                    .GetAwaiter()
+                    .GetResult();
+                if (!verified)
+                {
+                    DisposeTransientPipe(reader, writer, pipe);
+                    reader = null;
+                    writer = null;
+                    pipe = null;
+                    StartFallbackSession();
+                    return;
+                }
+            }
 
             var attachReq = new DaemonClientMessage(
                 "attach_or_create",
@@ -703,7 +783,7 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 Cols: InitialSizeOrNull(_options.InitialCols, _requestedCols),
                 Rows: InitialSizeOrNull(_options.InitialRows, _requestedRows),
                 Replace: _options.ReplaceExisting ? true : null,
-                Token: PylonTerminalDaemonToken.Resolve(_pipeName));
+                Token: resolved.Value.Token);
 
             writer.WriteLine(JsonSerializer.Serialize(attachReq, PylonTerminalDaemonProtocol.JsonOptions));
 

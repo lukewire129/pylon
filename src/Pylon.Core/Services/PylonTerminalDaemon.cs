@@ -46,16 +46,28 @@ public static class PylonTerminalDaemonProtocol
 
 internal static class PylonTerminalDaemonToken
 {
-    private static readonly ConcurrentDictionary<string, string> InProcessTokens = new(StringComparer.OrdinalIgnoreCase);
+    internal readonly record struct ResolvedToken(string Token, int? ExpectedPid);
+
+    private static readonly ConcurrentDictionary<string, ResolvedToken> InProcessTokens = new(StringComparer.OrdinalIgnoreCase);
 
     public static string Generate() =>
         Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
 
-    public static void Register(string pipeName, string token)
+    public static string GenerateNonce() =>
+        Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+
+    public static string ComputeAuthProof(string token, string nonce)
+    {
+        var keyBytes = Encoding.UTF8.GetBytes(token);
+        var msgBytes = Encoding.UTF8.GetBytes("pylon-daemon-auth:" + nonce);
+        return Convert.ToHexString(HMACSHA256.HashData(keyBytes, msgBytes)).ToLowerInvariant();
+    }
+
+    public static void Register(string pipeName, string token, int? pid = null)
     {
         if (!string.IsNullOrWhiteSpace(pipeName) && !string.IsNullOrWhiteSpace(token))
         {
-            InProcessTokens[pipeName.Trim()] = token;
+            InProcessTokens[pipeName.Trim()] = new ResolvedToken(token, pid ?? Environment.ProcessId);
         }
     }
 
@@ -67,13 +79,15 @@ internal static class PylonTerminalDaemonToken
         }
 
         var key = pipeName.Trim();
-        if (InProcessTokens.TryGetValue(key, out var current) && FixedTimeEquals(current, token))
+        if (InProcessTokens.TryGetValue(key, out var current) && FixedTimeEquals(current.Token, token))
         {
             InProcessTokens.TryRemove(key, out _);
         }
     }
 
-    public static string? Resolve(string pipeName)
+    public static string? Resolve(string pipeName) => ResolveWithPid(pipeName)?.Token;
+
+    public static ResolvedToken? ResolveWithPid(string pipeName)
     {
         if (string.IsNullOrWhiteSpace(pipeName))
         {
@@ -88,13 +102,15 @@ internal static class PylonTerminalDaemonToken
 
         if (string.Equals(key, PylonTerminalDaemonProtocol.DefaultPipeName, StringComparison.OrdinalIgnoreCase))
         {
-            return TryReadTokenFromFile(PylonPaths.DaemonRuntimeInfoFilePath);
+            return TryReadTokenAndPidFromFile(PylonPaths.DaemonRuntimeInfoFilePath);
         }
 
         return null;
     }
 
-    public static string? TryReadTokenFromFile(string path)
+    public static string? TryReadTokenFromFile(string path) => TryReadTokenAndPidFromFile(path)?.Token;
+
+    public static ResolvedToken? TryReadTokenAndPidFromFile(string path)
     {
         try
         {
@@ -110,15 +126,29 @@ internal static class PylonTerminalDaemonToken
                 return null;
             }
 
+            string? token = null;
+            int? pid = null;
             foreach (var prop in doc.RootElement.EnumerateObject())
             {
                 if (string.Equals(prop.Name, "token", StringComparison.OrdinalIgnoreCase) &&
                     prop.Value.ValueKind == JsonValueKind.String)
                 {
                     var value = prop.Value.GetString();
-                    return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        token = value.Trim();
+                    }
+                }
+                else if (string.Equals(prop.Name, "pid", StringComparison.OrdinalIgnoreCase) &&
+                         prop.Value.ValueKind == JsonValueKind.Number &&
+                         prop.Value.TryGetInt32(out var parsedPid) &&
+                         parsedPid > 0)
+                {
+                    pid = parsedPid;
                 }
             }
+
+            return token is not null ? new ResolvedToken(token, pid) : null;
         }
         catch
         {
@@ -301,10 +331,32 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             return false;
         }
 
+        var firstOptions = OperatingSystem.IsWindows()
+            ? PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance
+            : PipeOptions.Asynchronous;
+        NamedPipeServerStream? firstPipe;
+        try
+        {
+            firstPipe = NamedPipeSecurity.CreateUserOnlyServer(_pipeName, options: firstOptions);
+        }
+        catch
+        {
+            try
+            {
+                mutex.ReleaseMutex();
+            }
+            catch
+            {
+                // Ignore if already released on another thread.
+            }
+
+            return false;
+        }
+
         _shutdownCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var token = _shutdownCts.Token;
 
-        PylonTerminalDaemonToken.Register(_pipeName, _authToken);
+        PylonTerminalDaemonToken.Register(_pipeName, _authToken, Environment.ProcessId);
         WriteDaemonRuntimeInfoIfEnabled();
         StartAutomationHost();
         ResetIdleShutdownTimerIfEmpty();
@@ -316,7 +368,15 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 NamedPipeServerStream? pipe = null;
                 try
                 {
-                    pipe = NamedPipeSecurity.CreateUserOnlyServer(_pipeName);
+                    if (firstPipe is not null)
+                    {
+                        pipe = firstPipe;
+                        firstPipe = null;
+                    }
+                    else
+                    {
+                        pipe = NamedPipeSecurity.CreateUserOnlyServer(_pipeName);
+                    }
 
                     await pipe.WaitForConnectionAsync(token).ConfigureAwait(false);
                     var connectedPipe = pipe;
@@ -347,6 +407,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         }
         finally
         {
+            firstPipe?.Dispose();
             CancelIdleTimer();
             StopAutomationHost();
             DisposeAllSessions();
@@ -374,12 +435,6 @@ public sealed class PylonTerminalDaemonServer : IDisposable
 
         try
         {
-            var dir = Path.GetDirectoryName(_daemonRuntimeFilePath);
-            if (!string.IsNullOrWhiteSpace(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-
             var json = JsonSerializer.Serialize(new
             {
                 pipeName = _pipeName,
@@ -387,7 +442,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 pid = Environment.ProcessId,
                 updatedAt = DateTimeOffset.Now
             });
-            AtomicFileWriter.WriteAllText(_daemonRuntimeFilePath, json);
+            NamedPipeSecurity.WriteProtectedSecretFile(_daemonRuntimeFilePath, json);
         }
         catch
         {
@@ -594,6 +649,32 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             {
                 await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("error", Error: "Invalid request."), serverToken).ConfigureAwait(false);
                 return;
+            }
+
+            if (string.Equals(initial.Type.Trim(), "auth_challenge", StringComparison.OrdinalIgnoreCase))
+            {
+                var nonce = initial.Data?.Trim();
+                if (string.IsNullOrEmpty(nonce) || nonce.Length > 128)
+                {
+                    await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("error", Error: "Invalid auth challenge."), serverToken).ConfigureAwait(false);
+                    return;
+                }
+
+                var proof = PylonTerminalDaemonToken.ComputeAuthProof(_authToken, nonce);
+                await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("auth_proof", Data: proof), serverToken).ConfigureAwait(false);
+
+                var nextLine = await reader.ReadLineAsync(serverToken).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(nextLine))
+                {
+                    return;
+                }
+
+                initial = JsonSerializer.Deserialize<DaemonClientMessage>(nextLine, PylonTerminalDaemonProtocol.JsonOptions);
+                if (initial is null || string.IsNullOrWhiteSpace(initial.Type))
+                {
+                    await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("error", Error: "Invalid request."), serverToken).ConfigureAwait(false);
+                    return;
+                }
             }
 
             if (!IsValidDaemonToken(initial.Token))
@@ -1089,7 +1170,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 worktreeId = worktree?.Id,
                 projectId = project?.Id,
                 cwd = workingDirectory,
-                terminalKey
+                terminalKey,
+                token = _authToken
             });
             _bufferedHooks.Enqueue(raw);
             TrackBufferedHookState(raw);

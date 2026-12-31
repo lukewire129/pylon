@@ -926,10 +926,15 @@ if ($Agent -eq "claude" -and (-not [string]::IsNullOrWhiteSpace($env:GROK_HOOK_E
     exit 0
 }
 
+function Get-PylonProfileDir {
+    $dir = $env:USERPROFILE
+    if ([string]::IsNullOrWhiteSpace($dir)) { $dir = [Environment]::GetFolderPath("UserProfile") }
+    if ([string]::IsNullOrWhiteSpace($dir)) { $dir = $HOME }
+    return $dir
+}
+
 function Read-PylonRuntimeInfo {
-    $profileDir = $env:USERPROFILE
-    if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath("UserProfile") }
-    if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = $HOME }
+    $profileDir = Get-PylonProfileDir
     if ([string]::IsNullOrWhiteSpace($profileDir)) { return $null }
     $rtPath = Join-Path $profileDir ".pylon\runtime.json"
     if (-not (Test-Path $rtPath)) { return $null }
@@ -1192,30 +1197,62 @@ if (-not $deliveredToUi) {
     $daemonPipe = $null
     try {
         $daemonToken = ""
-        $daemonRtPath = Join-Path $profileDir ".pylon\daemon-runtime.json"
-        if (Test-Path -LiteralPath $daemonRtPath) {
-            try {
-                $daemonRt = Get-Content -LiteralPath $daemonRtPath -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($null -ne $daemonRt -and -not [string]::IsNullOrWhiteSpace([string]$daemonRt.token)) {
-                    $daemonToken = [string]$daemonRt.token
+        $daemonPipeName = "pylon-pty-daemon"
+        $daemonProfileDir = Get-PylonProfileDir
+        if (-not [string]::IsNullOrWhiteSpace($daemonProfileDir)) {
+            $daemonRtPath = Join-Path $daemonProfileDir ".pylon\daemon-runtime.json"
+            if (Test-Path -LiteralPath $daemonRtPath) {
+                try {
+                    $daemonRt = Get-Content -LiteralPath $daemonRtPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($null -ne $daemonRt -and -not [string]::IsNullOrWhiteSpace([string]$daemonRt.token)) {
+                        $daemonToken = ([string]$daemonRt.token).Trim()
+                        if (-not [string]::IsNullOrWhiteSpace([string]$daemonRt.pipeName)) {
+                            $daemonPipeName = ([string]$daemonRt.pipeName).Trim()
+                        }
+                    }
+                } catch {
+                    $daemonToken = ""
                 }
-            } catch {
-                $daemonToken = ""
             }
         }
 
         if (-not [string]::IsNullOrWhiteSpace($daemonToken)) {
-            $daemonHookBody = Build-HookPayload $daemonToken
-            $daemonPipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "pylon-pty-daemon", [System.IO.Pipes.PipeDirection]::InOut)
+            $daemonPipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", $daemonPipeName, [System.IO.Pipes.PipeDirection]::InOut)
             $daemonPipe.Connect(400)
             $dWriter = New-Object System.IO.StreamWriter($daemonPipe, $utf8NoBom, 4096, $true)
             $dWriter.AutoFlush = $true
+            $dWriter.NewLine = "`n"
             $dReader = New-Object System.IO.StreamReader($daemonPipe, $utf8NoBom, $false, 4096, $true)
-            $envelope = @{ type = "hook_enqueue"; token = $daemonToken; data = $daemonHookBody } | ConvertTo-Json -Compress
-            $dWriter.WriteLine($envelope)
-            $null = $dReader.ReadLine()
-            $dWriter.Dispose()
-            $dReader.Dispose()
+            try {
+                # Mutual auth: prove peer holds daemon token via HMAC-SHA256 challenge before sending token.
+                $nonceBytes = New-Object byte[] 16
+                $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+                try { $rng.GetBytes($nonceBytes) } finally { $rng.Dispose() }
+                $nonce = ([System.BitConverter]::ToString($nonceBytes) -replace '-', '').ToLowerInvariant()
+                $challengeEnv = @{ type = "auth_challenge"; data = $nonce } | ConvertTo-Json -Compress
+                $dWriter.WriteLine($challengeEnv)
+                $proofLine = $dReader.ReadLine()
+                $proofObj = $null
+                if (-not [string]::IsNullOrWhiteSpace($proofLine)) {
+                    $proofObj = $proofLine | ConvertFrom-Json
+                }
+                $hmac = New-Object System.Security.Cryptography.HMACSHA256 (,$utf8NoBom.GetBytes($daemonToken))
+                try {
+                    $expectedBytes = $hmac.ComputeHash($utf8NoBom.GetBytes("pylon-daemon-auth:$nonce"))
+                    $expectedProof = ([System.BitConverter]::ToString($expectedBytes) -replace '-', '').ToLowerInvariant()
+                } finally {
+                    $hmac.Dispose()
+                }
+                if ($null -ne $proofObj -and ([string]$proofObj.type -eq "auth_proof") -and ([string]$proofObj.data -ceq $expectedProof)) {
+                    $daemonHookBody = Build-HookPayload $daemonToken
+                    $envelope = @{ type = "hook_enqueue"; token = $daemonToken; data = $daemonHookBody } | ConvertTo-Json -Compress
+                    $dWriter.WriteLine($envelope)
+                    $null = $dReader.ReadLine()
+                }
+            } finally {
+                $dWriter.Dispose()
+                $dReader.Dispose()
+            }
         }
     } catch {
         # Outside Pylon (neither UI nor daemon running): exit silently with zero side effects.
