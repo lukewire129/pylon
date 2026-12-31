@@ -1155,7 +1155,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         string? transcriptPath,
         string? terminalKey = null)
     {
-        if (_stateStore is null || string.IsNullOrWhiteSpace(evt))
+        if (_stateStore is null || string.IsNullOrWhiteSpace(evt) || IsGuiRuntimeActive(_stateStore.StateFilePath))
         {
             return;
         }
@@ -1224,6 +1224,38 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             catch (UnauthorizedAccessException)
             {
             }
+        }
+    }
+
+    private static bool IsGuiRuntimeActive(string stateFilePath)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(stateFilePath);
+            if (string.IsNullOrWhiteSpace(dir))
+            {
+                return false;
+            }
+
+            var runtimePath = Path.Combine(dir, "runtime.json");
+            if (!File.Exists(runtimePath))
+            {
+                return false;
+            }
+
+            using var stream = new FileStream(runtimePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var doc = JsonDocument.Parse(stream);
+            if (!doc.RootElement.TryGetProperty("pid", out var pidProp) || !pidProp.TryGetInt32(out var pid) || pid <= 0 || pid == Environment.ProcessId)
+            {
+                return false;
+            }
+
+            using var proc = System.Diagnostics.Process.GetProcessById(pid);
+            return !proc.HasExited;
+        }
+        catch
+        {
+            return false;
         }
     }
 

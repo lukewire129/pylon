@@ -127,6 +127,18 @@ public sealed class JsonAppStateStore : IAppStateStore
         }, requireLock: true, onTimeout: false);
     }
 
+    internal bool SaveOrUpdate(Func<AppPersistedState?, AppPersistedState> buildNext)
+    {
+        ArgumentNullException.ThrowIfNull(buildNext);
+        return WithCrossProcessLock(() =>
+        {
+            var current = File.Exists(StateFilePath) ? LoadUnlocked() : null;
+            var next = buildNext(current);
+            SaveUnlocked(next);
+            return true;
+        }, requireLock: true, onTimeout: false);
+    }
+
     public AppPersistedState? Load()
     {
         return WithCrossProcessLock(LoadUnlocked);
@@ -140,11 +152,23 @@ public sealed class JsonAppStateStore : IAppStateStore
             return null;
         }
 
-        for (var attempt = 0; attempt < 3; attempt++)
+        const int maxAttempts = 5;
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
             try
             {
-                var json = File.ReadAllText(sourcePath, Encoding.UTF8);
+                var json = ReadAllTextShared(sourcePath);
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    if (attempt < maxAttempts - 1)
+                    {
+                        Thread.Sleep(25);
+                        continue;
+                    }
+
+                    return null;
+                }
+
                 var node = JsonNode.Parse(json);
                 if (node is JsonObject root)
                 {
@@ -154,7 +178,21 @@ public sealed class JsonAppStateStore : IAppStateStore
 
                 return JsonSerializer.Deserialize<AppPersistedState>(json, JsonOptions);
             }
-            catch (IOException) when (attempt < 2)
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < maxAttempts - 1)
+                {
+                    Thread.Sleep(25);
+                    continue;
+                }
+
+                return null;
+            }
+            catch (JsonException) when (attempt < maxAttempts - 1)
             {
                 Thread.Sleep(25);
             }
@@ -168,6 +206,17 @@ public sealed class JsonAppStateStore : IAppStateStore
         }
 
         return null;
+    }
+
+    private static string ReadAllTextShared(string path)
+    {
+        using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     /// <summary>Path of the last copy kept of a state file that could not be read, if any.</summary>
@@ -380,7 +429,7 @@ public sealed class JsonAppStateStore : IAppStateStore
                 return null;
             }
 
-            using var doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            using var doc = JsonDocument.Parse(ReadAllTextShared(path));
             return doc.RootElement.ValueKind == JsonValueKind.Object &&
                    TryGetPropertyCaseInsensitive(doc.RootElement, "schemaVersion", out var v) &&
                    v.TryGetInt32(out var version)
@@ -414,7 +463,7 @@ public sealed class JsonAppStateStore : IAppStateStore
         {
             SaveUnlocked(state);
             return true;
-        });
+        }, requireLock: true, onTimeout: false);
     }
 
     private void SaveUnlocked(AppPersistedState state)
@@ -548,36 +597,76 @@ internal static class AtomicFileWriter
     private static void MoveWithRetryOrFallback(string tempPath, string targetPath, string content)
     {
         Exception? lastError = null;
-        for (var attempt = 0; attempt <= ReplaceRetryDelaysMs.Length; attempt++)
+        var deadline = Environment.TickCount64 + 400;
+        var ioRetries = 0;
+        var spinCount = 0;
+
+        while (true)
         {
             try
             {
                 File.Move(tempPath, targetPath, overwrite: true);
                 return;
             }
+            catch (UnauthorizedAccessException ex) when (OperatingSystem.IsWindows())
+            {
+                lastError = ex;
+                if (IsReadOnlyFile(targetPath) || Environment.TickCount64 >= deadline)
+                {
+                    break;
+                }
+
+                if (spinCount < 32)
+                {
+                    spinCount++;
+                    Thread.Yield();
+                }
+                else
+                {
+                    Thread.Sleep(1);
+                }
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 lastError = ex;
-                if (attempt < ReplaceRetryDelaysMs.Length)
+                if (ioRetries >= ReplaceRetryDelaysMs.Length)
                 {
-                    Thread.Sleep(ReplaceRetryDelaysMs[attempt]);
+                    break;
                 }
+
+                Thread.Sleep(ReplaceRetryDelaysMs[ioRetries++]);
             }
         }
 
-        // On Windows, a concurrent reader holding FileShare.ReadWrite (without FileShare.Delete) rejects
-        // File.Move(..., overwrite: true) with UnauthorizedAccessException while permitting in-place overwrite.
-        // Exclusively locked (FileShare.None) or read-only targets still throw as expected.
+        // On Windows, a synchronous reader holding FileShare.ReadWrite (without FileShare.Delete)
+        // rejects File.Move(..., overwrite: true) with UnauthorizedAccessException while permitting
+        // in-place writes. Write with FileMode.Open (never FileMode.Create) so the file is not
+        // zero-truncated first; exclusively locked (FileShare.None) or read-only targets still throw.
         if (OperatingSystem.IsWindows() && lastError is UnauthorizedAccessException && File.Exists(targetPath))
         {
-            using var stream = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
-            using var writer = new StreamWriter(stream, Utf8NoBom);
-            writer.Write(content);
-            writer.Flush();
+            var bytes = Utf8NoBom.GetBytes(content);
+            using var stream = new FileStream(targetPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+            stream.Write(bytes, 0, bytes.Length);
+            if (stream.Length > bytes.Length)
+            {
+                stream.SetLength(bytes.Length);
+            }
             stream.Flush(flushToDisk: true);
             return;
         }
 
         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(lastError!).Throw();
+    }
+
+    private static bool IsReadOnlyFile(string path)
+    {
+        try
+        {
+            return File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }
