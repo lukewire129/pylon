@@ -75,6 +75,7 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
             {
                 properties.RemoveAll(prop =>
                     prop.Key.StartsWith("on", StringComparison.OrdinalIgnoreCase) ||
+                    prop.Key.Equals("style", StringComparison.OrdinalIgnoreCase) ||
                     (prop.Value is not null && !IsSafeAttributeValue(prop.Key, prop.Value)));
             }
         }
@@ -126,12 +127,14 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
                scheme.Equals("mailto", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static readonly Regex CssCommentPattern = new(@"/\*.*?\*/", RegexOptions.Singleline | RegexOptions.Compiled);
+
     private static bool IsSafeAttributeValue(string attributeName, string value)
     {
         var decoded = WebUtility.HtmlDecode(value);
         if (attributeName.Equals("style", StringComparison.OrdinalIgnoreCase))
         {
-            decoded = DecodeCssEscapes(decoded);
+            decoded = CssCommentPattern.Replace(DecodeCssEscapes(decoded), string.Empty);
         }
 
         var normalized = new string(decoded.Where(ch => !char.IsControl(ch) && !char.IsWhiteSpace(ch)).ToArray());
@@ -144,7 +147,8 @@ public sealed class MarkdownRenderService : IMarkdownRenderService
         }
 
         if (attributeName.Equals("style", StringComparison.OrdinalIgnoreCase) &&
-            normalized.Contains("url(", StringComparison.OrdinalIgnoreCase))
+            (normalized.Contains("url(", StringComparison.OrdinalIgnoreCase) ||
+             normalized.Contains("@import", StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
