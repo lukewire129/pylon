@@ -7,7 +7,6 @@ using Pylon.Core.Plugins.SessionJournal;
 using Pylon.Core.Domain;
 using Pylon.Core.Scratch;
 using Pylon.Core.Services;
-using Microsoft.Extensions.Hosting;
 
 namespace Pylon.Core.Workers;
 
@@ -320,7 +319,7 @@ public sealed class AgentHookProcessor
 /// Port-free Windows Named Pipe IPC server (`\\.\pipe\pylon-hooks`) for agent lifecycle hooks.
 /// Uses Byte-mode NDJSON streaming (no fixed packet size cap) so hooks work without binding any TCP port.
 /// </summary>
-public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
+public sealed class PylonHookPipeService : ILocalApiInfo, IDisposable
 {
     public const string DefaultPipeName = "pylon-hooks";
 
@@ -334,6 +333,8 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
     private readonly AgentHookProcessor _processor;
     private readonly bool _publishRuntimeFile;
     private readonly string _runtimeInfoFilePath;
+    private Task? _executeTask;
+    private CancellationTokenSource? _stoppingCts;
 
     public string PipeName { get; }
     public string BaseUrl => $"pipe://{PipeName}";
@@ -392,7 +393,47 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
             : runtimeInfoFilePath.Trim();
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        _stoppingCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _executeTask = ExecuteAsync(_stoppingCts.Token);
+        return _executeTask.IsCompleted ? _executeTask : Task.CompletedTask;
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (_executeTask is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _stoppingCts?.Cancel();
+        }
+        finally
+        {
+            var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = cancellationToken.Register(s => ((TaskCompletionSource<object>)s!).TrySetResult(null!), tcs);
+            await Task.WhenAny(_executeTask, tcs.Task).ConfigureAwait(false);
+        }
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            _stoppingCts?.Cancel();
+        }
+        catch
+        {
+            // Ignore disposal races.
+        }
+
+        _stoppingCts?.Dispose();
+    }
+
+    private async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         IsRunning = true;
         NamedPipeServerStream? pendingServer = null;

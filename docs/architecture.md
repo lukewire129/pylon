@@ -16,7 +16,6 @@ Pylon은 WPF + WebView2 기반의 멀티 프로젝트 Git Worktree · 에이전�
 - **경로 규칙**: Pylon 경로·폴더명 규칙(`PylonPaths`) — [데이터 폴더 구조](data-layout.md)
 - **크로스-에이전트 컨텍스트 공유**: `WorktreeContextService` — [에이전트 훅](agent-hooks.md)
 - **훅 인스톨러**: `PylonPluginInstallerService`
-- **로컬 HTTP API**: 경량 Kestrel, `127.0.0.1:0` 바인딩 + `X-Pylon-Token` 헤더 검증
 - **훅 파이프**: 에이전트 훅은 Named Pipe `pylon-hooks`(NDJSON)로 앱의 `PylonHookPipeService`가 받음. 앱이 꺼져 있으면 데몬이 버퍼링 — [터미널 데몬](#터미널-데몬)
 - **ViewModel 계층**: UI에 의존하지 않음
 
@@ -62,4 +61,4 @@ flowchart LR
 - 전역 작업 스코프, 5종 워크스페이스 탭
 - 작업 폴더 규칙, `~/.pylon/works/` 경로
 - `pylon install` 훅 인스톨러
-- 크로스-에이전트 컨텍스트 핸드오프, 로컬 API
+- 크로스-에이전트 컨텍스트 핸드오프, 훅 파이프

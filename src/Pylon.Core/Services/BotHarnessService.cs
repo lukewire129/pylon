@@ -20,6 +20,7 @@ public interface IBotHarnessService
     string EnsureHarnessFile(BotModel bot, string fileName);
     BotHarnessInfo ReadHarnessInfo(BotModel bot);
     void SyncOrchestratorInstructions(BotModel chiefBot, IReadOnlyList<ProjectModel> projects) { }
+    void MigrateLegacyGuidance(BotModel bot) { }
     Task<HarnessTreeLoadResult> LoadHarnessTreeAsync(
         string? harnessPath,
         bool includeSystemFiles = true,
@@ -382,6 +383,52 @@ public sealed class BotHarnessService : IBotHarnessService
         return false;
     }
 
+    private static readonly (string Legacy, string Replacement)[] LegacyHttpApiGuidanceReplacements =
+    [
+        (
+            "프로젝트·작업·워크트리 현황 조회는 필요 시 Pylon 로컬 읽기 전용 API(`/api/projects`, `/api/works`, `/api/worktrees`)를 참고합니다.",
+            "프로젝트·작업·워크트리 현황 조회는 필요 시 환경변수(`PYLON_PROJECTS`) 또는 상태 파일(`~/.pylon/state.json`)을 참고합니다."
+        ),
+        (
+            "작업 실행은 작업(Work)·워크트리 단위 인터랙티브 터미널 세션 및 Pylon 훅 연동(`/api/works`, `/api/hooks/agent`)으로 상태를 추적합니다.",
+            "작업 실행은 작업(Work)·워크트리 단위 인터랙티브 터미널 세션 및 Pylon 훅 파이프(`pylon-hooks`) 연동으로 상태를 추적합니다."
+        ),
+        (
+            "(아직 등록된 프로젝트가 없습니다. `GET $env:PYLON_API_URL/api/projects`로 최신 목록을 조회하세요.)",
+            "(아직 등록된 프로젝트가 없습니다. 환경변수 `PYLON_PROJECTS` 또는 상태 파일(`~/.pylon/state.json`)에서 최신 목록을 확인하세요.)"
+        ),
+    ];
+
+    private static void MigrateLegacyLocalHttpApiGuidance(string filePath)
+    {
+        if (!filePath.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || !File.Exists(filePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var original = File.ReadAllText(filePath, Encoding.UTF8);
+            var updated = original;
+            foreach (var (legacy, replacement) in LegacyHttpApiGuidanceReplacements)
+            {
+                if (updated.Contains(legacy, StringComparison.Ordinal))
+                {
+                    updated = updated.Replace(legacy, replacement, StringComparison.Ordinal);
+                }
+            }
+
+            if (!string.Equals(updated, original, StringComparison.Ordinal))
+            {
+                AtomicFileWriter.WriteAllText(filePath, updated);
+            }
+        }
+        catch
+        {
+            // Keep existing harness file resilient if read-only or temporarily locked.
+        }
+    }
+
     private static void WriteIfMissing(
         string filePath,
         string content,
@@ -390,12 +437,31 @@ public sealed class BotHarnessService : IBotHarnessService
     {
         if (File.Exists(filePath))
         {
+            MigrateLegacyLocalHttpApiGuidance(filePath);
             preserved.Add(filePath);
             return;
         }
 
         File.WriteAllText(filePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         created.Add(filePath);
+    }
+
+    public void MigrateLegacyGuidance(BotModel bot)
+    {
+        if (bot is null)
+        {
+            return;
+        }
+
+        var harnessPath = TryNormalizeHarnessPath(bot.HarnessPath);
+        if (string.IsNullOrWhiteSpace(harnessPath) || !Directory.Exists(harnessPath))
+        {
+            return;
+        }
+
+        MigrateLegacyLocalHttpApiGuidance(Path.Combine(harnessPath, AgentsFileName));
+        MigrateLegacyLocalHttpApiGuidance(Path.Combine(harnessPath, SoulFileName));
+        MigrateLegacyLocalHttpApiGuidance(Path.Combine(harnessPath, ClaudeFileName));
     }
 
     public void SyncOrchestratorInstructions(BotModel chiefBot, IReadOnlyList<ProjectModel> projects)
@@ -413,6 +479,7 @@ public sealed class BotHarnessService : IBotHarnessService
         var guide = BuildOrchestratorGuideMarkdown(chiefBot, projects);
         AtomicFileWriter.WriteAllText(Path.Combine(harnessPath, ClaudeFileName), guide);
         AtomicFileWriter.WriteAllText(Path.Combine(harnessPath, AgentsFileName), guide);
+        MigrateLegacyLocalHttpApiGuidance(Path.Combine(harnessPath, SoulFileName));
     }
 
     public Task<HarnessTreeLoadResult> LoadHarnessTreeAsync(
@@ -884,14 +951,14 @@ public sealed class BotHarnessService : IBotHarnessService
 
             ## 작업 규칙
             - 중요한 설계 결정이나 회귀 위험 요소는 작업 종료 전 `MEMORY.md`에 짧게 남깁니다.
-            - 프로젝트·작업·워크트리 현황 조회는 필요 시 Pylon 로컬 읽기 전용 API(`/api/projects`, `/api/works`, `/api/worktrees`)를 참고합니다.
+            - 프로젝트·작업·워크트리 현황 조회는 필요 시 환경변수(`PYLON_PROJECTS`) 또는 상태 파일(`~/.pylon/state.json`)을 참고합니다.
             """;
     }
 
     private static string BuildOrchestratorGuideMarkdown(BotModel bot, IReadOnlyList<ProjectModel> projects)
     {
         var projectLines = projects.Count == 0
-            ? "- (아직 등록된 프로젝트가 없습니다. `GET $env:PYLON_API_URL/api/projects`로 최신 목록을 조회하세요.)"
+            ? "- (아직 등록된 프로젝트가 없습니다. 환경변수 `PYLON_PROJECTS` 또는 상태 파일(`~/.pylon/state.json`)에서 최신 목록을 확인하세요.)"
             : string.Join("\r\n", projects.Select(p => $"- **{p.Name}** (`{p.Id}`): `{p.RootPath}` (기본 브랜치: `{p.DefaultBranch}`)"));
 
         return $$"""

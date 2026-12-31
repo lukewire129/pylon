@@ -21,33 +21,6 @@ public sealed class PluginTrustBoundaryTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { }
     }
 
-    [Fact]
-    public async Task LocalApiHostService_RejectsRemovedHookWriteEndpoint()
-    {
-        var state = new WorkspaceStateService(new FakeGitService(), seedData: null);
-        using var apiHost = new LocalApiHostService(state, publishRuntimeFile: false);
-        await apiHost.StartAsync(CancellationToken.None);
-
-        try
-        {
-            using var http = new HttpClient { BaseAddress = new Uri(apiHost.BaseUrl) };
-            http.DefaultRequestHeaders.Add(LocalApiHostService.TokenHeaderName, apiHost.SessionToken);
-
-            var resp = await http.PostAsJsonAsync("/api/hooks/agent", new
-            {
-                @event = "prompt_submit",
-                agentType = "claude",
-                cwd = _root
-            });
-
-            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
-        }
-        finally
-        {
-            await apiHost.StopAsync(CancellationToken.None);
-        }
-    }
-
     [Theory]
     [InlineData("create_worktree")]
     [InlineData("add_workspace")]

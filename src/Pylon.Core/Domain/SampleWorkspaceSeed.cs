@@ -235,12 +235,12 @@ public static class SampleWorkspaceSeed
                 "feat/local-api-token",
                 realRepoPath,
                 "bot-ci",
-                "로컬 Kestrel API 세션 토큰 환경변수 주입 및 헬스체크 스크립트 점검",
+                "로컬 훅 파이프 세션 토큰 환경변수 주입 및 헬스체크 스크립트 점검",
                 WorkStatus.InProgress,
                 8,
                 1,
                 hasRealRepo,
-                "봇 터미널 실행 시 PYLON_API_URL·PYLON_API_TOKEN 환경변수 주입과 로컬 Kestrel 인증 헤더 동작을 점검합니다."),
+                "봇 터미널 실행 시 PYLON_API_URL·PYLON_API_TOKEN 환경변수 주입과 로컬 훅 파이프 토큰 검증 동작을 점검합니다."),
 
             // 작업 #3: 완료된 작업
             new(
