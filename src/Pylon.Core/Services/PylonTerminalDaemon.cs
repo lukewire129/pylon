@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -40,6 +41,103 @@ public static class PylonTerminalDaemonProtocol
         }
 
         return sb.ToString();
+    }
+}
+
+internal static class PylonTerminalDaemonToken
+{
+    private static readonly ConcurrentDictionary<string, string> InProcessTokens = new(StringComparer.OrdinalIgnoreCase);
+
+    public static string Generate() =>
+        Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+
+    public static void Register(string pipeName, string token)
+    {
+        if (!string.IsNullOrWhiteSpace(pipeName) && !string.IsNullOrWhiteSpace(token))
+        {
+            InProcessTokens[pipeName.Trim()] = token;
+        }
+    }
+
+    public static void Unregister(string pipeName, string token)
+    {
+        if (string.IsNullOrWhiteSpace(pipeName))
+        {
+            return;
+        }
+
+        var key = pipeName.Trim();
+        if (InProcessTokens.TryGetValue(key, out var current) && FixedTimeEquals(current, token))
+        {
+            InProcessTokens.TryRemove(key, out _);
+        }
+    }
+
+    public static string? Resolve(string pipeName)
+    {
+        if (string.IsNullOrWhiteSpace(pipeName))
+        {
+            return null;
+        }
+
+        var key = pipeName.Trim();
+        if (InProcessTokens.TryGetValue(key, out var inProc))
+        {
+            return inProc;
+        }
+
+        if (string.Equals(key, PylonTerminalDaemonProtocol.DefaultPipeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return TryReadTokenFromFile(PylonPaths.DaemonRuntimeInfoFilePath);
+        }
+
+        return null;
+    }
+
+    public static string? TryReadTokenFromFile(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return null;
+            }
+
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var doc = JsonDocument.Parse(stream);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "token", StringComparison.OrdinalIgnoreCase) &&
+                    prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    var value = prop.Value.GetString();
+                    return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort token discovery.
+        }
+
+        return null;
+    }
+
+    public static bool FixedTimeEquals(string? a, string? b)
+    {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b))
+        {
+            return false;
+        }
+
+        var bytesA = Encoding.UTF8.GetBytes(a);
+        var bytesB = Encoding.UTF8.GetBytes(b);
+        return bytesA.Length == bytesB.Length && CryptographicOperations.FixedTimeEquals(bytesA, bytesB);
     }
 }
 
@@ -89,7 +187,8 @@ public sealed record DaemonClientMessage(
     string? BotFolder = null,
     string? Name = null,
     string? Key = null,
-    bool? Accepted = null);
+    bool? Accepted = null,
+    string? Token = null);
 
 public sealed record DaemonServerMessage(
     string Type,
@@ -131,6 +230,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
     private const int MaxBufferedHooks = 500;
     private readonly IPowerShellSessionFactory _sessionFactory;
     private readonly string _pipeName;
+    private readonly string _authToken;
+    private readonly string? _daemonRuntimeFilePath;
     private readonly TimeSpan _idleShutdownDelay;
     private readonly TimeSpan? _explicitOrphanIdleShutdownDelay;
     private readonly int _replayBufferMaxChars;
@@ -150,6 +251,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
     private bool _disposed;
 
     public string PipeName => _pipeName;
+    public string AuthToken => _authToken;
     public int ActiveSessionCount => _sessions.Count;
     public int TotalClientCount => _sessions.Values.Sum(s => s.ClientCount);
 
@@ -161,10 +263,15 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         TimeSpan? orphanIdleShutdownDelay = null,
         string? stateFilePath = null,
         bool keepAlive = false,
-        bool? hostAutomations = null)
+        bool? hostAutomations = null,
+        string? authToken = null)
     {
         _sessionFactory = sessionFactory ?? new PowerShellSessionFactory();
         _pipeName = string.IsNullOrWhiteSpace(pipeName) ? PylonTerminalDaemonProtocol.DefaultPipeName : pipeName.Trim();
+        _authToken = string.IsNullOrWhiteSpace(authToken) ? PylonTerminalDaemonToken.Generate() : authToken.Trim();
+        _daemonRuntimeFilePath = string.Equals(_pipeName, PylonTerminalDaemonProtocol.DefaultPipeName, StringComparison.OrdinalIgnoreCase)
+            ? PylonPaths.DaemonRuntimeInfoFilePath
+            : null;
         _idleShutdownDelay = idleShutdownDelay ?? TimeSpan.FromSeconds(30);
         _explicitOrphanIdleShutdownDelay = orphanIdleShutdownDelay;
         _replayBufferMaxChars = Math.Clamp(replayBufferMaxChars, 4096, 2_097_152);
@@ -197,6 +304,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         _shutdownCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var token = _shutdownCts.Token;
 
+        PylonTerminalDaemonToken.Register(_pipeName, _authToken);
+        WriteDaemonRuntimeInfoIfEnabled();
         StartAutomationHost();
         ResetIdleShutdownTimerIfEmpty();
 
@@ -241,6 +350,8 @@ public sealed class PylonTerminalDaemonServer : IDisposable
             CancelIdleTimer();
             StopAutomationHost();
             DisposeAllSessions();
+            DeleteDaemonRuntimeInfoIfEnabled();
+            PylonTerminalDaemonToken.Unregister(_pipeName, _authToken);
             try
             {
                 mutex.ReleaseMutex();
@@ -252,6 +363,126 @@ public sealed class PylonTerminalDaemonServer : IDisposable
         }
 
         return true;
+    }
+
+    private void WriteDaemonRuntimeInfoIfEnabled()
+    {
+        if (string.IsNullOrWhiteSpace(_daemonRuntimeFilePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var dir = Path.GetDirectoryName(_daemonRuntimeFilePath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            var json = JsonSerializer.Serialize(new
+            {
+                pipeName = _pipeName,
+                token = _authToken,
+                pid = Environment.ProcessId,
+                updatedAt = DateTimeOffset.Now
+            });
+            AtomicFileWriter.WriteAllText(_daemonRuntimeFilePath, json);
+        }
+        catch
+        {
+            // Best-effort runtime discovery file.
+        }
+    }
+
+    private void DeleteDaemonRuntimeInfoIfEnabled()
+    {
+        if (string.IsNullOrWhiteSpace(_daemonRuntimeFilePath))
+        {
+            return;
+        }
+
+        try
+        {
+            if (!File.Exists(_daemonRuntimeFilePath))
+            {
+                return;
+            }
+
+            var fileToken = PylonTerminalDaemonToken.TryReadTokenFromFile(_daemonRuntimeFilePath);
+            if (!PylonTerminalDaemonToken.FixedTimeEquals(fileToken, _authToken))
+            {
+                return;
+            }
+
+            File.Delete(_daemonRuntimeFilePath);
+        }
+        catch
+        {
+            // Best-effort cleanup.
+        }
+    }
+
+    private bool IsValidDaemonToken(string? candidateToken) =>
+        PylonTerminalDaemonToken.FixedTimeEquals(candidateToken, _authToken);
+
+    private bool IsAuthenticatedHookPayload(string rawHookJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(rawHookJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            string? hookToken = null;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "token", StringComparison.OrdinalIgnoreCase) &&
+                    prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    hookToken = prop.Value.GetString();
+                    break;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(hookToken))
+            {
+                return false;
+            }
+
+            if (PylonTerminalDaemonToken.FixedTimeEquals(hookToken, _authToken))
+            {
+                return true;
+            }
+
+            var guiRuntimePath = ResolveGuiRuntimePath();
+            var guiToken = string.IsNullOrWhiteSpace(guiRuntimePath)
+                ? null
+                : PylonTerminalDaemonToken.TryReadTokenFromFile(guiRuntimePath);
+            return PylonTerminalDaemonToken.FixedTimeEquals(hookToken, guiToken);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private string? ResolveGuiRuntimePath()
+    {
+        if (_stateStore is not null)
+        {
+            var dir = Path.GetDirectoryName(_stateStore.StateFilePath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                return Path.Combine(dir, "runtime.json");
+            }
+        }
+
+        return string.Equals(_pipeName, PylonTerminalDaemonProtocol.DefaultPipeName, StringComparison.OrdinalIgnoreCase)
+            ? PylonPaths.RuntimeInfoFilePath
+            : null;
     }
 
     public void RequestStop()
@@ -365,6 +596,12 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 return;
             }
 
+            if (!IsValidDaemonToken(initial.Token))
+            {
+                await WriteMessageAsync(writer, writeLock, new DaemonServerMessage("error", Error: "Invalid daemon token."), serverToken).ConfigureAwait(false);
+                return;
+            }
+
             switch (initial.Type.Trim().ToLowerInvariant())
             {
                 case "ping":
@@ -446,7 +683,7 @@ public sealed class PylonTerminalDaemonServer : IDisposable
                 }
 
                 case "hook_enqueue":
-                    if (!string.IsNullOrWhiteSpace(initial.Data))
+                    if (!string.IsNullOrWhiteSpace(initial.Data) && IsAuthenticatedHookPayload(initial.Data))
                     {
                         _bufferedHooks.Enqueue(initial.Data);
                         while (_bufferedHooks.Count > MaxBufferedHooks && _bufferedHooks.TryDequeue(out _))

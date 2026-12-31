@@ -489,6 +489,7 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
             .DrainBufferedHooksAsync(daemonPipeName, timeoutMs: 1000, cancellationToken)
             .ConfigureAwait(false);
 
+        var daemonToken = PylonTerminalDaemonToken.Resolve(daemonPipeName);
         var applied = 0;
         // The daemon journaled these when they arrived. Replaying them now would date yesterday's work as today.
         using (SessionJournalRecording.Suppress())
@@ -504,6 +505,14 @@ public sealed class PylonHookPipeService : BackgroundService, ILocalApiInfo
                 {
                     var envelope = JsonSerializer.Deserialize<PipeHookEnvelope>(raw, JsonOptions);
                     if (envelope is null)
+                    {
+                        continue;
+                    }
+
+                    var tokenValid = PylonTerminalDaemonToken.FixedTimeEquals(envelope.Token, SessionToken) ||
+                                     (!string.IsNullOrWhiteSpace(daemonToken) &&
+                                      PylonTerminalDaemonToken.FixedTimeEquals(envelope.Token, daemonToken));
+                    if (!tokenValid)
                     {
                         continue;
                     }

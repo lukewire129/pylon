@@ -29,8 +29,10 @@ public static class AgentReviewNotifier
             return true;
         }
 
+        var daemonToken = PylonTerminalDaemonToken.Resolve(PylonTerminalDaemonProtocol.DefaultPipeName);
         var raw = JsonSerializer.Serialize(new
         {
+            token = daemonToken,
             @event = eventName,
             worktreeId,
             projectId

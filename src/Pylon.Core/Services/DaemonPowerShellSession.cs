@@ -399,7 +399,10 @@ public static class PylonTerminalDaemonClient
             };
             using var reader = new StreamReader(pipe, PylonTerminalDaemonProtocol.Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
 
-            var payload = JsonSerializer.Serialize(message, PylonTerminalDaemonProtocol.JsonOptions);
+            var outbound = string.IsNullOrWhiteSpace(message.Token)
+                ? message with { Token = PylonTerminalDaemonToken.Resolve(pipeName) }
+                : message;
+            var payload = JsonSerializer.Serialize(outbound, PylonTerminalDaemonProtocol.JsonOptions);
             await writer.WriteLineAsync(payload.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
 
             var line = await reader.ReadLineAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -699,7 +702,8 @@ public sealed class DaemonPowerShellSession : IPowerShellSession
                 // (the agent would redraw at the default width and that frame would land garbled in xterm).
                 Cols: InitialSizeOrNull(_options.InitialCols, _requestedCols),
                 Rows: InitialSizeOrNull(_options.InitialRows, _requestedRows),
-                Replace: _options.ReplaceExisting ? true : null);
+                Replace: _options.ReplaceExisting ? true : null,
+                Token: PylonTerminalDaemonToken.Resolve(_pipeName));
 
             writer.WriteLine(JsonSerializer.Serialize(attachReq, PylonTerminalDaemonProtocol.JsonOptions));
 

@@ -1187,19 +1187,36 @@ if ($hasUiPipe) {
 
 if (-not $deliveredToUi) {
     # UI pipe unavailable (e.g. TUI-only mode or Pylon UI closed while terminal daemon is running):
-    # send hook event to pylon-pty-daemon so it updates shared state.json immediately and buffers for UI.
+    # send hook event to pylon-pty-daemon with its daemon-runtime.json token so it updates shared state.json
+    # immediately and buffers for UI.
     $daemonPipe = $null
     try {
-        $daemonPipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "pylon-pty-daemon", [System.IO.Pipes.PipeDirection]::InOut)
-        $daemonPipe.Connect(400)
-        $dWriter = New-Object System.IO.StreamWriter($daemonPipe, $utf8NoBom, 4096, $true)
-        $dWriter.AutoFlush = $true
-        $dReader = New-Object System.IO.StreamReader($daemonPipe, $utf8NoBom, $false, 4096, $true)
-        $envelope = @{ type = "hook_enqueue"; data = $body } | ConvertTo-Json -Compress
-        $dWriter.WriteLine($envelope)
-        $null = $dReader.ReadLine()
-        $dWriter.Dispose()
-        $dReader.Dispose()
+        $daemonToken = ""
+        $daemonRtPath = Join-Path $profileDir ".pylon\daemon-runtime.json"
+        if (Test-Path -LiteralPath $daemonRtPath) {
+            try {
+                $daemonRt = Get-Content -LiteralPath $daemonRtPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($null -ne $daemonRt -and -not [string]::IsNullOrWhiteSpace([string]$daemonRt.token)) {
+                    $daemonToken = [string]$daemonRt.token
+                }
+            } catch {
+                $daemonToken = ""
+            }
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($daemonToken)) {
+            $daemonHookBody = Build-HookPayload $daemonToken
+            $daemonPipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "pylon-pty-daemon", [System.IO.Pipes.PipeDirection]::InOut)
+            $daemonPipe.Connect(400)
+            $dWriter = New-Object System.IO.StreamWriter($daemonPipe, $utf8NoBom, 4096, $true)
+            $dWriter.AutoFlush = $true
+            $dReader = New-Object System.IO.StreamReader($daemonPipe, $utf8NoBom, $false, 4096, $true)
+            $envelope = @{ type = "hook_enqueue"; token = $daemonToken; data = $daemonHookBody } | ConvertTo-Json -Compress
+            $dWriter.WriteLine($envelope)
+            $null = $dReader.ReadLine()
+            $dWriter.Dispose()
+            $dReader.Dispose()
+        }
     } catch {
         # Outside Pylon (neither UI nor daemon running): exit silently with zero side effects.
     } finally {
