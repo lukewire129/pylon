@@ -9,6 +9,7 @@ namespace Pylon.Tests.AuditRepro;
 /// Expected if fixed: when a Grok session store exists and the id is absent, SessionExists is false
 /// and GetDefaultLaunchCommand does not emit --resume.
 /// </summary>
+[Collection("AgentSessionLocator")]
 public sealed class Finding05GrokSessionExistsTests
 {
     [Fact]

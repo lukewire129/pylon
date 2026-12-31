@@ -11,9 +11,9 @@ namespace Pylon.Core.Services;
 /// </summary>
 public static class AgentSessionLocator
 {
-    private static readonly TimeSpan MissingCacheTtl = TimeSpan.FromSeconds(30);
-    private static readonly ConcurrentDictionary<string, string> FoundPaths = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, DateTimeOffset> Missing = new(StringComparer.OrdinalIgnoreCase);
+    private readonly record struct CachedTarget(string Path, bool IsDirectory);
+
+    private static readonly ConcurrentDictionary<string, CachedTarget> FoundPaths = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Regex CodexRolloutPrefix = new(
         @"^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -23,14 +23,23 @@ public static class AgentSessionLocator
         IgnoreInaccessible = true,
         MatchCasing = MatchCasing.CaseInsensitive
     };
+    private static readonly EnumerationOptions FlatScanOptions = new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = true,
+        MatchCasing = MatchCasing.CaseInsensitive
+    };
 
     /// <summary>Test hook: overrides the user profile directory the agent stores are read from.</summary>
     public static string? UserProfileOverride { get; set; }
 
     public static bool SessionExists(AgentType agentType, string? sessionId) =>
-        SessionExists(agentType, sessionId, UserProfileOverride);
+        SessionExistsCore(agentType, sessionId, explicitUserProfile: null);
 
-    public static bool SessionExists(AgentType agentType, string? sessionId, string? userProfile)
+    public static bool SessionExists(AgentType agentType, string? sessionId, string? userProfile) =>
+        SessionExistsCore(agentType, sessionId, explicitUserProfile: userProfile);
+
+    private static bool SessionExistsCore(AgentType agentType, string? sessionId, string? explicitUserProfile)
     {
         if (string.IsNullOrWhiteSpace(sessionId))
         {
@@ -43,10 +52,16 @@ public static class AgentSessionLocator
             return false;
         }
 
-        var cacheKey = $"{agentType}:{userProfile}:{id}";
-        if (FoundPaths.TryGetValue(cacheKey, out var cachedPath))
+        var storeRoot = ResolveStoreRoot(agentType, explicitUserProfile);
+        if (storeRoot is null)
         {
-            if (File.Exists(cachedPath) || Directory.Exists(cachedPath))
+            return true;
+        }
+
+        var cacheKey = $"{agentType}:{storeRoot}:{id}";
+        if (FoundPaths.TryGetValue(cacheKey, out var cached))
+        {
+            if (cached.IsDirectory ? RealDirectoryExists(cached.Path) : RealFileExists(cached.Path))
             {
                 return true;
             }
@@ -54,36 +69,28 @@ public static class AgentSessionLocator
             FoundPaths.TryRemove(cacheKey, out _);
         }
 
-        if (Missing.TryGetValue(cacheKey, out var checkedAt) && DateTimeOffset.UtcNow - checkedAt < MissingCacheTtl)
-        {
-            return false;
-        }
-
         bool exists;
-        string? foundPath;
+        CachedTarget? foundTarget;
         try
         {
-            (exists, foundPath) = Probe(agentType, id, userProfile);
+            (exists, foundTarget) = Probe(agentType, id, storeRoot);
         }
         catch
         {
             exists = true; // Unreadable store: don't drop the session.
-            foundPath = null;
+            foundTarget = null;
         }
 
         if (exists)
         {
-            if (!string.IsNullOrWhiteSpace(foundPath))
+            if (foundTarget is { } target)
             {
-                FoundPaths[cacheKey] = foundPath;
+                FoundPaths[cacheKey] = target;
             }
-
-            Missing.TryRemove(cacheKey, out _);
         }
         else
         {
             FoundPaths.TryRemove(cacheKey, out _);
-            Missing[cacheKey] = DateTimeOffset.UtcNow;
         }
 
         return exists;
@@ -105,8 +112,7 @@ public static class AgentSessionLocator
         IWorktreeContextService contexts,
         string? userProfile = null)
     {
-        userProfile ??= UserProfileOverride;
-        if (SessionExists(agent, recordedSessionId, userProfile))
+        if (SessionExistsCore(agent, recordedSessionId, userProfile))
         {
             return recordedSessionId!.Trim();
         }
@@ -124,26 +130,68 @@ public static class AgentSessionLocator
         return snapshot is not null &&
                (string.IsNullOrWhiteSpace(snapshot.LastAgentType) ||
                 string.Equals(snapshot.LastAgentType.Trim(), agent.ToString(), StringComparison.OrdinalIgnoreCase)) &&
-               SessionExists(agent, snapshot.LastSessionId, userProfile)
+               SessionExistsCore(agent, snapshot.LastSessionId, userProfile)
             ? snapshot.LastSessionId!.Trim()
             : null;
     }
 
-    private static (bool Exists, string? FoundPath) Probe(AgentType agentType, string id, string? userProfile)
+    private static string? ResolveStoreRoot(AgentType agentType, string? explicitUserProfile)
     {
-        var home = userProfile ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var home = explicitUserProfile ?? UserProfileOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        switch (agentType)
+        {
+            case AgentType.Claude:
+                return Path.Combine(home, ".claude", "projects");
+
+            case AgentType.Codex:
+                if (explicitUserProfile is null)
+                {
+                    var codexHome = Environment.GetEnvironmentVariable("CODEX_HOME");
+                    if (!string.IsNullOrWhiteSpace(codexHome))
+                    {
+                        return Path.Combine(codexHome.Trim(), "sessions");
+                    }
+                }
+
+                return Path.Combine(home, ".codex", "sessions");
+
+            case AgentType.Agy:
+                return Path.Combine(home, ".gemini", "antigravity-cli", "brain");
+
+            case AgentType.Grok:
+                if (explicitUserProfile is null)
+                {
+                    var grokHome = Environment.GetEnvironmentVariable("GROK_HOME");
+                    if (!string.IsNullOrWhiteSpace(grokHome))
+                    {
+                        return Path.Combine(grokHome.Trim(), "sessions");
+                    }
+                }
+
+                return Path.Combine(home, ".grok", "sessions");
+
+            default:
+                return null;
+        }
+    }
+
+    private static (bool Exists, CachedTarget? FoundTarget) Probe(AgentType agentType, string id, string root)
+    {
+        if (!RealDirectoryExists(root))
+        {
+            return (true, null);
+        }
+
         switch (agentType)
         {
             case AgentType.Claude:
             {
-                var root = Path.Combine(home, ".claude", "projects");
-                if (!Directory.Exists(root)) return (true, null);
-                foreach (var dir in Directory.EnumerateDirectories(root))
+                foreach (var dir in Directory.EnumerateDirectories(root, "*", FlatScanOptions))
                 {
                     var candidate = Path.Combine(dir, id + ".jsonl");
-                    if (File.Exists(candidate))
+                    if (RealFileExists(candidate))
                     {
-                        return (true, candidate);
+                        return (true, new CachedTarget(candidate, IsDirectory: false));
                     }
                 }
 
@@ -152,26 +200,26 @@ public static class AgentSessionLocator
 
             case AgentType.Codex:
             {
-                var root = Path.Combine(home, ".codex", "sessions");
-                if (!Directory.Exists(root)) return (true, null);
                 var match = FindCodexSessionFile(root, id);
-                return (match is not null, match);
+                return match is not null
+                    ? (true, new CachedTarget(match, IsDirectory: false))
+                    : (false, null);
             }
 
             case AgentType.Agy:
             {
-                var root = Path.Combine(home, ".gemini", "antigravity-cli", "brain");
-                if (!Directory.Exists(root)) return (true, null);
                 var candidate = Path.Combine(root, id);
-                return Directory.Exists(candidate) ? (true, candidate) : (false, null);
+                return RealDirectoryExists(candidate)
+                    ? (true, new CachedTarget(candidate, IsDirectory: true))
+                    : (false, null);
             }
 
             case AgentType.Grok:
             {
-                var root = Path.Combine(home, ".grok", "sessions");
-                if (!Directory.Exists(root)) return (true, null);
                 var match = FindGrokSessionPath(root, id);
-                return (match is not null, match);
+                return match is not null
+                    ? (true, new CachedTarget(match, IsDirectory: false))
+                    : (false, null);
             }
 
             default:
@@ -181,22 +229,25 @@ public static class AgentSessionLocator
 
     private static string? FindGrokSessionPath(string root, string id)
     {
+        // Legacy/flat session file directly under ~/.grok/sessions/{id}.jsonl(.json).
         var directJsonl = Path.Combine(root, id + ".jsonl");
-        if (File.Exists(directJsonl)) return directJsonl;
+        if (RealFileExists(directJsonl)) return directJsonl;
 
         var directJson = Path.Combine(root, id + ".json");
-        if (File.Exists(directJson)) return directJson;
+        if (RealFileExists(directJson)) return directJson;
 
-        var directDir = Path.Combine(root, id);
-        if (Directory.Exists(directDir)) return directDir;
-
-        foreach (var dir in Directory.EnumerateDirectories(root))
+        // Top-level directories under ~/.grok/sessions/ are encoded CWD project folders
+        // (~/.grok/sessions/<encoded-cwd>/<session-id>/updates.jsonl), never session IDs themselves.
+        foreach (var projectDir in Directory.EnumerateDirectories(root, "*", FlatScanOptions))
         {
-            var nestedJsonl = Path.Combine(dir, id + ".jsonl");
-            if (File.Exists(nestedJsonl)) return nestedJsonl;
+            var updates = Path.Combine(projectDir, id, "updates.jsonl");
+            if (RealFileExists(updates)) return updates;
 
-            var nestedJson = Path.Combine(dir, id + ".json");
-            if (File.Exists(nestedJson)) return nestedJson;
+            var nestedJsonl = Path.Combine(projectDir, id + ".jsonl");
+            if (RealFileExists(nestedJsonl)) return nestedJsonl;
+
+            var nestedJson = Path.Combine(projectDir, id + ".json");
+            if (RealFileExists(nestedJson)) return nestedJson;
         }
 
         return null;
@@ -204,10 +255,16 @@ public static class AgentSessionLocator
 
     private static string? FindCodexSessionFile(string root, string id)
     {
-        var direct = Path.Combine(root, id + ".jsonl");
-        if (File.Exists(direct))
+        var directJsonl = Path.Combine(root, id + ".jsonl");
+        if (RealFileExists(directJsonl))
         {
-            return direct;
+            return directJsonl;
+        }
+
+        var directZst = Path.Combine(root, id + ".jsonl.zst");
+        if (RealFileExists(directZst))
+        {
+            return directZst;
         }
 
         if (TryExtractUuidV7DateUtc(id, out var utcDate))
@@ -216,14 +273,14 @@ public static class AgentSessionLocator
             {
                 var day = utcDate.AddDays(dayOffset);
                 var dayDir = Path.Combine(root, day.Year.ToString("0000"), day.Month.ToString("00"), day.Day.ToString("00"));
-                if (!Directory.Exists(dayDir))
+                if (!RealDirectoryExists(dayDir))
                 {
                     continue;
                 }
 
-                foreach (var file in Directory.EnumerateFiles(dayDir, $"*{id}.jsonl"))
+                foreach (var file in Directory.EnumerateFiles(dayDir, $"*{id}.jsonl*", FlatScanOptions))
                 {
-                    if (IsExactCodexSessionMatch(Path.GetFileName(file), id))
+                    if (IsExactCodexSessionMatch(Path.GetFileName(file), id) && RealFileExists(file))
                     {
                         return file;
                     }
@@ -231,9 +288,9 @@ public static class AgentSessionLocator
             }
         }
 
-        foreach (var file in Directory.EnumerateFiles(root, $"*{id}.jsonl", CodexScanOptions))
+        foreach (var file in Directory.EnumerateFiles(root, $"*{id}.jsonl*", CodexScanOptions))
         {
-            if (IsExactCodexSessionMatch(Path.GetFileName(file), id))
+            if (IsExactCodexSessionMatch(Path.GetFileName(file), id) && RealFileExists(file))
             {
                 return file;
             }
@@ -279,12 +336,20 @@ public static class AgentSessionLocator
 
     private static bool IsExactCodexSessionMatch(string fileName, string id)
     {
-        if (!fileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
+        string stem;
+        if (fileName.EndsWith(".jsonl.zst", StringComparison.OrdinalIgnoreCase))
+        {
+            stem = fileName[..^10];
+        }
+        else if (fileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
+        {
+            stem = fileName[..^6];
+        }
+        else
         {
             return false;
         }
 
-        var stem = fileName[..^6];
         if (string.Equals(stem, id, StringComparison.OrdinalIgnoreCase))
         {
             return true;
@@ -297,8 +362,54 @@ public static class AgentSessionLocator
             return string.Equals(extractedId, id, StringComparison.OrdinalIgnoreCase);
         }
 
-        return stem.Length > id.Length &&
-               stem[^(id.Length + 1)] == '-' &&
-               stem.EndsWith(id, StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    private static bool RealFileExists(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                return false;
+            }
+
+            if (info.LinkTarget is not null)
+            {
+                var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                return target is not null && File.Exists(target.FullName);
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool RealDirectoryExists(string path)
+    {
+        try
+        {
+            var info = new DirectoryInfo(path);
+            if (!info.Exists)
+            {
+                return false;
+            }
+
+            if (info.LinkTarget is not null)
+            {
+                var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                return target is not null && Directory.Exists(target.FullName);
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }
