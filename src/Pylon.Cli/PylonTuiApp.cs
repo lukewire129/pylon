@@ -272,11 +272,59 @@ internal static class PylonTuiApp
     private readonly record struct PaneRect(TerminalPane Pane, int X, int Y, int Width, int Height);
     private readonly record struct SplitDivider(int X, int Y, int Length, SplitAxis Axis);
 
+    private static void WriteNonInteractiveConsoleError()
+    {
+        const string message = "Pylon TUI는 대화형 콘솔(터미널) 환경에서만 실행할 수 있습니다.";
+        var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        try
+        {
+            if (Console.IsErrorRedirected)
+            {
+                using var stderrStream = Console.OpenStandardError();
+                using var writer = new StreamWriter(stderrStream, utf8NoBom, leaveOpen: true);
+                writer.WriteLine(message);
+                writer.Flush();
+                return;
+            }
+
+            Encoding? prevOutEnc = null;
+            try
+            {
+                prevOutEnc = Console.OutputEncoding;
+                Console.OutputEncoding = utf8NoBom;
+            }
+            catch (IOException)
+            {
+                using var stderrStream = Console.OpenStandardError();
+                using var writer = new StreamWriter(stderrStream, utf8NoBom, leaveOpen: true);
+                writer.WriteLine(message);
+                writer.Flush();
+                return;
+            }
+
+            try
+            {
+                Console.Error.WriteLine(message);
+            }
+            finally
+            {
+                if (prevOutEnc is not null)
+                {
+                    try { Console.OutputEncoding = prevOutEnc; } catch { }
+                }
+            }
+        }
+        catch
+        {
+            // Broken/closed stderr pipe or detached process with no stderr handle.
+        }
+    }
+
     public static async Task<int> RunAsync()
     {
         if (Console.IsInputRedirected || Console.IsOutputRedirected)
         {
-            Console.Error.WriteLine("Pylon TUI는 대화형 콘솔(터미널) 환경에서만 실행할 수 있습니다.");
+            WriteNonInteractiveConsoleError();
             return 1;
         }
 
@@ -294,7 +342,7 @@ internal static class PylonTuiApp
         }
         catch (IOException)
         {
-            Console.Error.WriteLine("Pylon TUI는 대화형 콘솔(터미널) 환경에서만 실행할 수 있습니다.");
+            WriteNonInteractiveConsoleError();
             return 1;
         }
 
@@ -3533,18 +3581,11 @@ internal static class PylonTuiApp
             layoutWatcher?.Dispose();
             DetachAllPanes(rootTile);
 
-            try
-            {
-                Console.Write("\x1b[?7h\x1b[?25h\x1b[?1049l");
-                consoleScope.Dispose();
-                Console.TreatControlCAsInput = prevTreatCtrlC;
-                Console.OutputEncoding = prevOutEnc;
-                Console.InputEncoding = prevInEnc;
-            }
-            catch (IOException)
-            {
-                // Console handle may already be detached during shutdown.
-            }
+            try { Console.Write("\x1b[?7h\x1b[?25h\x1b[?1049l"); } catch { }
+            try { consoleScope.Dispose(); } catch { }
+            try { Console.TreatControlCAsInput = prevTreatCtrlC; } catch { }
+            try { Console.OutputEncoding = prevOutEnc; } catch { }
+            try { Console.InputEncoding = prevInEnc; } catch { }
         }
 
         return 0;
