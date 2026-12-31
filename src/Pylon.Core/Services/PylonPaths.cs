@@ -21,6 +21,7 @@ public static partial class PylonPaths
     public static string DefaultDelegationsFilePath => Path.Combine(UserRootDirectory, "delegations.json");
     public static string DefaultDelegationHandoffsDirectory => Path.Combine(DefaultContextsDirectory, "delegations");
     public static string RuntimeInfoFilePath => Path.Combine(UserRootDirectory, "runtime.json");
+    public static string DaemonRuntimeInfoFilePath => Path.Combine(UserRootDirectory, "daemon-runtime.json");
 
     /// <summary>
     /// Resolves the delegations.json path corresponding to an explicit <c>--state-path</c> override.

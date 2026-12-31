@@ -327,7 +327,7 @@ public sealed class PylonTerminalDaemonTests
             var hookPipe = new PylonHookPipeService(workspaceState, publishRuntimeFile: false);
 
             var startHook = JsonSerializer.Serialize(new PipeHookEnvelope(
-                Token: "stale-token",
+                Token: server.AuthToken,
                 Event: "prompt_submit",
                 AgentType: "claude",
                 WorktreeId: createdWt.Id,
@@ -335,7 +335,7 @@ public sealed class PylonTerminalDaemonTests
                 SessionId: "sess-123"));
 
             var stopHook = JsonSerializer.Serialize(new PipeHookEnvelope(
-                Token: "stale-token",
+                Token: server.AuthToken,
                 Event: "stop",
                 AgentType: "claude",
                 WorktreeId: createdWt.Id,
@@ -561,7 +561,7 @@ public sealed class PylonTerminalDaemonTests
 
         // Agent enters WAIT (waiting for user input / approval) before UI detaches.
         var waitingHook = JsonSerializer.Serialize(new PipeHookEnvelope(
-            Token: "t",
+            Token: server.AuthToken,
             Event: "waiting",
             AgentType: "claude",
             WorktreeId: "wt-wait"));
@@ -576,7 +576,7 @@ public sealed class PylonTerminalDaemonTests
 
         // Once the agent finishes (stop), orphan idle shutdown proceeds.
         var stopHook = JsonSerializer.Serialize(new PipeHookEnvelope(
-            Token: "t",
+            Token: server.AuthToken,
             Event: "stop",
             AgentType: "claude",
             WorktreeId: "wt-wait"));
@@ -617,7 +617,7 @@ public sealed class PylonTerminalDaemonTests
 
         // Mark an agent run as active via buffered hook before UI detaches.
         var runningHook = JsonSerializer.Serialize(new PipeHookEnvelope(
-            Token: "t",
+            Token: server.AuthToken,
             Event: "prompt_submit",
             AgentType: "claude",
             WorktreeId: "wt-bg"));
@@ -632,7 +632,7 @@ public sealed class PylonTerminalDaemonTests
 
         // Agent finishes and sends stop hook -> daemon should auto-exit after grace period.
         var stopHook = JsonSerializer.Serialize(new PipeHookEnvelope(
-            Token: "t",
+            Token: server.AuthToken,
             Event: "stop",
             AgentType: "claude",
             WorktreeId: "wt-bg"));
@@ -989,6 +989,7 @@ public sealed class PylonTerminalDaemonTests
 
             var runningHook = JsonSerializer.Serialize(new
             {
+                token = server.AuthToken,
                 @event = "prompt_submit",
                 agentType = "claude",
                 cwd = repoPath,
@@ -1004,6 +1005,7 @@ public sealed class PylonTerminalDaemonTests
 
             var stopHook = JsonSerializer.Serialize(new
             {
+                token = server.AuthToken,
                 @event = "stop",
                 agentType = "claude",
                 cwd = repoPath
@@ -1017,6 +1019,7 @@ public sealed class PylonTerminalDaemonTests
             // A new agent starting in the folder has no conversation yet: it must not replace the real one.
             var startHook = JsonSerializer.Serialize(new
             {
+                token = server.AuthToken,
                 @event = "session_start",
                 agentType = "claude",
                 cwd = repoPath,
@@ -1028,6 +1031,7 @@ public sealed class PylonTerminalDaemonTests
             // The agent quitting (or the daemon stopping) only makes it idle: the last agent stays resumable.
             var endHook = JsonSerializer.Serialize(new
             {
+                token = server.AuthToken,
                 @event = "session_end",
                 agentType = "claude",
                 cwd = repoPath
@@ -1089,7 +1093,7 @@ public sealed class PylonTerminalDaemonTests
             {
                 var hook = JsonSerializer.Serialize(new
                 {
-                    token = "stale-token",
+                    token = server.AuthToken,
                     @event = evt,
                     agentType = "claude",
                     projectId,
@@ -1192,7 +1196,7 @@ public sealed class PylonTerminalDaemonTests
             Assert.True(await PylonTerminalDaemonClient.NoteAgentAsync("pwsh:tab-a", AgentType.Agy, pipeName));
             var hookB = JsonSerializer.Serialize(new
             {
-                token = "t",
+                token = server.AuthToken,
                 @event = "blocked",
                 agentType = "claude",
                 terminalKey = "pwsh:tab-b",
